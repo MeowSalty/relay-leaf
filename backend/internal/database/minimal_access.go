@@ -1,0 +1,103 @@
+package database
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+)
+
+var ErrMinimalAccessMissingEndpoint = errors.New("minimal access requires an endpoint and credential authentication for the same native interface")
+
+type NewMinimalAccess struct {
+	Upstream                  UpstreamConfig
+	Credential                NewMinimalAccessCredential
+	RequestProfileDisplayName *string
+	GatewayKeyDisplayName     *string
+}
+
+type NewMinimalAccessCredential struct {
+	DisplayName    *string
+	Labels         []string
+	Authentication map[NativeInterface]UpstreamAuth
+	Material       string `json:"-"`
+}
+
+type MinimalAccessIDs struct {
+	UpstreamID           int64
+	UpstreamCredentialID int64
+	RequestProfileID     int64
+	GatewayKeyID         int64
+}
+
+// CreateMinimalAccess saves the upstream, its credential, a request profile
+// allowing exactly that pair, and a gateway key bound to the profile.
+// The identifiers and generated key material are returned after commit.
+func (s *Store) CreateMinimalAccess(ctx context.Context, input NewMinimalAccess) (MinimalAccessIDs, string, error) {
+	if err := validateUpstream(input.Upstream); err != nil {
+		return MinimalAccessIDs{}, "", err
+	}
+	if !hasAuthenticatedEndpoint(input.Upstream, input.Credential) {
+		return MinimalAccessIDs{}, "", ErrMinimalAccessMissingEndpoint
+	}
+	var ids MinimalAccessIDs
+	var material string
+	err := s.transact(ctx, sql.TxOptions{}, "commit minimal access creation", func(tx transaction) error {
+		state, err := readInitializationState(ctx, tx)
+		if err != nil {
+			return err
+		}
+		if state == Uninitialized {
+			return ErrDatabaseUninitialized
+		}
+
+		ids.UpstreamID, err = createUpstream(ctx, tx, input.Upstream)
+		if err != nil {
+			return err
+		}
+		ids.UpstreamCredentialID, err = createUpstreamCredential(ctx, tx, NewUpstreamCredential{
+			UpstreamID:     ids.UpstreamID,
+			DisplayName:    input.Credential.DisplayName,
+			Labels:         input.Credential.Labels,
+			Authentication: input.Credential.Authentication,
+			Material:       input.Credential.Material,
+		})
+		if err != nil {
+			return err
+		}
+		ids.RequestProfileID, err = createRequestProfile(ctx, tx, NewRequestProfile{
+			DisplayName: input.RequestProfileDisplayName,
+			TargetSelection: &NewTargetSelection{
+				Upstream:   allowOnlyTarget(ids.UpstreamID),
+				Credential: allowOnlyTarget(ids.UpstreamCredentialID),
+			},
+		})
+		if err != nil {
+			return err
+		}
+		ids.GatewayKeyID, material, err = createGatewayKey(ctx, tx, NewGatewayKey{
+			RequestProfileID: ids.RequestProfileID,
+			DisplayName:      input.GatewayKeyDisplayName,
+		})
+		return err
+	})
+	if err != nil {
+		return MinimalAccessIDs{}, "", err
+	}
+	return ids, material, nil
+}
+
+func hasAuthenticatedEndpoint(upstream UpstreamConfig, credential NewMinimalAccessCredential) bool {
+	for native, connection := range upstream.Connections {
+		if _, ok := credential.Authentication[native]; ok && len(connection.Endpoints) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+func allowOnlyTarget(id int64) NewTargetRange {
+	return NewTargetRange{
+		AllowMode: TargetAllowMatching,
+		Allow:     []TargetConditionInput{{ObjectMode: TargetObjectIDs, ObjectIDs: []int64{id}}},
+	}
+}

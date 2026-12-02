@@ -24,6 +24,7 @@ var (
 // express missing configuration.
 type UpstreamConfig struct {
 	DisplayName *string
+	Labels      []string
 	Connections map[NativeInterface]UpstreamConnection
 }
 
@@ -52,30 +53,43 @@ func (s *Store) CreateUpstream(ctx context.Context, input UpstreamConfig) (int64
 			return ErrDatabaseUninitialized
 		}
 
-		root, err := tx.Upstream.Create().SetNillableDisplayName(input.DisplayName).Save(ctx)
-		if err != nil {
-			return dbError("insert upstream", err)
-		}
-		for native, conn := range input.Connections {
-			row, err := tx.UpstreamConnection.Create().SetUpstreamID(root.ID).
-				SetNativeInterface(string(native)).SetBaseURL(conn.BaseURL).Save(ctx)
-			if err != nil {
-				return dbError("insert upstream connection", err)
-			}
-			for endpoint, path := range conn.Endpoints {
-				if err := tx.UpstreamEndpoint.Create().SetConnectionID(row.ID).
-					SetNativeVersion(endpoint.Version).SetOperation(string(endpoint.Operation)).SetPath(path).Exec(ctx); err != nil {
-					return dbError("insert upstream endpoint", err)
-				}
-			}
-		}
-		id = root.ID
-		return nil
+		id, err = createUpstream(ctx, tx, input)
+		return err
 	})
 	if err != nil {
 		return 0, err
 	}
 	return id, nil
+}
+
+// createUpstream requires validated configuration and an initialized schema.
+func createUpstream(ctx context.Context, tx transaction, input UpstreamConfig) (int64, error) {
+	labels, err := normalizeTargetLabels(input.Labels)
+	if err != nil {
+		return 0, fmt.Errorf("%w: invalid labels", ErrInvalidUpstream)
+	}
+	builder := tx.Upstream.Create().SetNillableDisplayName(input.DisplayName)
+	if len(labels) > 0 {
+		builder.SetLabels(labels)
+	}
+	root, err := builder.Save(ctx)
+	if err != nil {
+		return 0, dbError("insert upstream", err)
+	}
+	for native, conn := range input.Connections {
+		row, err := tx.UpstreamConnection.Create().SetUpstreamID(root.ID).
+			SetNativeInterface(string(native)).SetBaseURL(conn.BaseURL).Save(ctx)
+		if err != nil {
+			return 0, dbError("insert upstream connection", err)
+		}
+		for endpoint, path := range conn.Endpoints {
+			if err := tx.UpstreamEndpoint.Create().SetConnectionID(row.ID).
+				SetNativeVersion(endpoint.Version).SetOperation(string(endpoint.Operation)).SetPath(path).Exec(ctx); err != nil {
+				return 0, dbError("insert upstream endpoint", err)
+			}
+		}
+	}
+	return root.ID, nil
 }
 
 // GetUpstream loads the root, connections and endpoints from the same snapshot.
@@ -91,6 +105,7 @@ func (s *Store) GetUpstream(ctx context.Context, id int64) (Upstream, error) {
 		}
 		var rows []struct {
 			DisplayName     *string `sql:"display_name"`
+			Labels          []byte  `sql:"labels"`
 			NativeInterface *string `sql:"native_interface"`
 			BaseURL         *string `sql:"base_url"`
 			Version         *string `sql:"native_version"`
@@ -104,7 +119,7 @@ func (s *Store) GetUpstream(ctx context.Context, id int64) (Upstream, error) {
 			endpoint := entsql.Table(upstreamendpoint.Table).Schema(namespace)
 			root.LeftJoin(conn).On(conn.C(upstreamconnection.FieldUpstreamID), root.C(entupstream.FieldID)).
 				LeftJoin(endpoint).On(endpoint.C(upstreamendpoint.FieldConnectionID), conn.C(upstreamconnection.FieldID)).
-				Select(root.C(entupstream.FieldDisplayName), conn.C(upstreamconnection.FieldNativeInterface),
+				Select(root.C(entupstream.FieldDisplayName), root.C(entupstream.FieldLabels), conn.C(upstreamconnection.FieldNativeInterface),
 					conn.C(upstreamconnection.FieldBaseURL), endpoint.C(upstreamendpoint.FieldNativeVersion),
 					endpoint.C(upstreamendpoint.FieldOperation), endpoint.C(upstreamendpoint.FieldPath))
 		}).Scan(ctx, &rows)
@@ -114,7 +129,14 @@ func (s *Store) GetUpstream(ctx context.Context, id int64) (Upstream, error) {
 		if len(rows) == 0 {
 			return ErrUpstreamNotFound
 		}
-		result = Upstream{ID: id, UpstreamConfig: UpstreamConfig{DisplayName: rows[0].DisplayName}}
+		labels, err := decodeTargetLabels(rows[0].Labels)
+		if err != nil {
+			return err
+		}
+		result = Upstream{ID: id, UpstreamConfig: UpstreamConfig{
+			DisplayName: rows[0].DisplayName,
+			Labels:      labels,
+		}}
 		for _, row := range rows {
 			if (row.NativeInterface == nil) != (row.BaseURL == nil) ||
 				(row.Version == nil) != (row.Operation == nil) ||

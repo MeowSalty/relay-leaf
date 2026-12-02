@@ -39,13 +39,11 @@ type NativeEndpoint struct {
 }
 
 func validateUpstream(input UpstreamConfig) error {
-	if input.DisplayName != nil && (!utf8.ValidString(*input.DisplayName) || strings.ContainsRune(*input.DisplayName, 0)) {
+	if !validDisplayName(input.DisplayName) {
 		return fmt.Errorf("%w: display name must be valid UTF-8 without NUL bytes", ErrInvalidUpstream)
 	}
 	for native, conn := range input.Connections {
-		switch native {
-		case NativeResponses, NativeChatCompletions, NativeMessages, NativeGemini:
-		default:
+		if !supportsNativeInterface(native) {
 			return fmt.Errorf("%w: unsupported native interface", ErrInvalidUpstream)
 		}
 		if !validUpstreamBaseURL(conn.BaseURL) {
@@ -61,6 +59,19 @@ func validateUpstream(input UpstreamConfig) error {
 		}
 	}
 	return nil
+}
+
+func validDisplayName(name *string) bool {
+	return name == nil || (utf8.ValidString(*name) && !strings.ContainsRune(*name, 0))
+}
+
+func supportsNativeInterface(native NativeInterface) bool {
+	switch native {
+	case NativeResponses, NativeChatCompletions, NativeMessages, NativeGemini:
+		return true
+	default:
+		return false
+	}
 }
 
 func supportsNativeEndpoint(native NativeInterface, endpoint NativeEndpoint) bool {

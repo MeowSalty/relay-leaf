@@ -60,12 +60,16 @@ func testUpstream(t *testing.T, config Config) {
 	if _, err := reader.GetUpstream(ctx, 1); !errors.Is(err, ErrUpstreamNotFound) {
 		t.Fatalf("invalid input changed the database: %v", err)
 	}
+	if id, err := store.CreateUpstream(ctx, UpstreamConfig{Labels: []string{"ok", "bad\nlabel"}}); id != 0 ||
+		!errors.Is(err, ErrInvalidUpstream) {
+		t.Fatalf("create with invalid upstream labels = %d, %v", id, err)
+	}
 
 	name := "  同名 upstream  "
 	generate := NativeEndpoint{NativeVersionV1, OperationGenerate}
 	count := NativeEndpoint{NativeVersionV1, OperationCountTokens}
 	stream := NativeEndpoint{NativeVersionV1Beta, OperationStreamGenerateContent}
-	input := UpstreamConfig{DisplayName: &name, Connections: map[NativeInterface]UpstreamConnection{
+	input := UpstreamConfig{DisplayName: &name, Labels: []string{" GPU ", "生产", "GPU"}, Connections: map[NativeInterface]UpstreamConnection{
 		NativeResponses: {BaseURL: "https://same.test/prefix/",
 			Endpoints: map[NativeEndpoint]string{generate: "/vendor%20one/v2/responses"}},
 		NativeChatCompletions: {BaseURL: "https://same.test/another"},
@@ -110,7 +114,9 @@ func testUpstream(t *testing.T, config Config) {
 	reader = openTestStore(t, ctx, config, ReadOnly)
 	expectState(t, ctx, reader, Initialized)
 	saved, err := reader.GetUpstream(ctx, configuredResult.id)
-	if err != nil || saved.ID != configuredResult.id || !reflect.DeepEqual(saved.UpstreamConfig, input) {
+	expected := input
+	expected.Labels = []string{"GPU", "生产"}
+	if err != nil || saved.ID != configuredResult.id || !reflect.DeepEqual(saved.UpstreamConfig, expected) {
 		t.Fatalf("read configured upstream = %+v, %v", saved, err)
 	}
 	empty, err := reader.GetUpstream(ctx, sameNameResult.id)
