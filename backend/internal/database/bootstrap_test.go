@@ -130,6 +130,12 @@ func testBootstrap(t *testing.T, config Config) {
 	if err := reopened.initialize(ctx, "unexpected-admin", "unexpected-admin", verifier); !errors.Is(err, ErrIncompatibleSchema) {
 		t.Fatalf("initialize with obsolete schema = %v", err)
 	}
+	if id, err := reopened.CreateUpstream(ctx, UpstreamConfig{}); id != 0 || !errors.Is(err, ErrIncompatibleSchema) {
+		t.Fatalf("create upstream with obsolete schema = %d, %v", id, err)
+	}
+	if _, err := readonly.GetUpstream(ctx, 1); !errors.Is(err, ErrIncompatibleSchema) {
+		t.Fatalf("read upstream with obsolete schema = %v", err)
+	}
 	var obsoleteVersion, upstreams int
 	err = reopened.driver.DB().QueryRowContext(ctx, "SELECT schema_version, (SELECT count(*) FROM "+prefix+
 		"relay_upstreams) FROM "+prefix+"relay_initialization").Scan(&obsoleteVersion, &upstreams)

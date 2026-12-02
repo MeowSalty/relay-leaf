@@ -1,0 +1,135 @@
+package database
+
+import (
+	"fmt"
+	"net/url"
+	"strconv"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+)
+
+type NativeInterface string
+
+const (
+	NativeResponses       NativeInterface = "responses"
+	NativeChatCompletions NativeInterface = "chat_completions"
+	NativeMessages        NativeInterface = "messages"
+	NativeGemini          NativeInterface = "gemini"
+)
+
+type NativeOperation string
+
+const (
+	OperationGenerate              NativeOperation = "generate"
+	OperationCompact               NativeOperation = "compact"
+	OperationCountTokens           NativeOperation = "count_tokens"
+	OperationStreamGenerateContent NativeOperation = "stream_generate_content"
+)
+
+const (
+	NativeVersionV1     = "v1"
+	NativeVersionV1Beta = "v1beta"
+)
+
+// NativeEndpoint identifies one explicit operation within a connection's interface.
+type NativeEndpoint struct {
+	Version   string
+	Operation NativeOperation
+}
+
+func validateUpstream(input UpstreamConfig) error {
+	if input.DisplayName != nil && (!utf8.ValidString(*input.DisplayName) || strings.ContainsRune(*input.DisplayName, 0)) {
+		return fmt.Errorf("%w: display name must be valid UTF-8 without NUL bytes", ErrInvalidUpstream)
+	}
+	for native, conn := range input.Connections {
+		switch native {
+		case NativeResponses, NativeChatCompletions, NativeMessages, NativeGemini:
+		default:
+			return fmt.Errorf("%w: unsupported native interface", ErrInvalidUpstream)
+		}
+		if !validUpstreamBaseURL(conn.BaseURL) {
+			return fmt.Errorf("%w: %s requires an HTTP(S) base URL with a host and optional path prefix", ErrInvalidUpstream, native)
+		}
+		for endpoint, path := range conn.Endpoints {
+			if !supportsNativeEndpoint(native, endpoint) {
+				return fmt.Errorf("%w: unsupported version or operation for %s", ErrInvalidUpstream, native)
+			}
+			if !validUpstreamEndpointPath(path, native == NativeGemini) {
+				return fmt.Errorf("%w: invalid path for %s %s %s", ErrInvalidUpstream, native, endpoint.Version, endpoint.Operation)
+			}
+		}
+	}
+	return nil
+}
+
+func supportsNativeEndpoint(native NativeInterface, endpoint NativeEndpoint) bool {
+	if endpoint.Version != NativeVersionV1 && (native != NativeGemini || endpoint.Version != NativeVersionV1Beta) {
+		return false
+	}
+	switch native {
+	case NativeResponses:
+		return endpoint.Operation == OperationGenerate || endpoint.Operation == OperationCompact
+	case NativeChatCompletions:
+		return endpoint.Operation == OperationGenerate
+	case NativeMessages:
+		return endpoint.Operation == OperationGenerate || endpoint.Operation == OperationCountTokens
+	case NativeGemini:
+		return endpoint.Operation == OperationGenerate || endpoint.Operation == OperationStreamGenerateContent || endpoint.Operation == OperationCountTokens
+	default:
+		return false
+	}
+}
+
+func validUpstreamBaseURL(raw string) bool {
+	if !validURLText(raw) {
+		return false
+	}
+	base, err := url.Parse(raw)
+	if err != nil || (base.Scheme != "http" && base.Scheme != "https") || base.Hostname() == "" || base.User != nil {
+		return false
+	}
+	if port := base.Port(); port != "" {
+		value, err := strconv.ParseUint(port, 10, 16)
+		if err != nil || value == 0 {
+			return false
+		}
+	}
+	return validPathSegments(base.Path)
+}
+
+func validUpstreamEndpointPath(raw string, gemini bool) bool {
+	if raw == "" || !validURLText(raw) || strings.HasPrefix(raw, "//") {
+		return false
+	}
+	first, _, _ := strings.Cut(raw, "/")
+	if strings.ContainsRune(first, ':') {
+		return false
+	}
+	if gemini {
+		if strings.Count(raw, "{model}") != 1 {
+			return false
+		}
+		raw = strings.Replace(raw, "{model}", "model", 1)
+	}
+	decoded, err := url.PathUnescape(raw)
+	return !strings.ContainsAny(raw, "{}") && err == nil && validPathSegments(decoded)
+}
+
+func validURLText(raw string) bool {
+	return utf8.ValidString(raw) && !strings.ContainsAny(raw, "?#\\") && !strings.ContainsFunc(raw, func(r rune) bool {
+		return unicode.IsSpace(r) || unicode.IsControl(r)
+	})
+}
+
+func validPathSegments(decoded string) bool {
+	if strings.ContainsAny(decoded, "\\\x00") {
+		return false
+	}
+	for part := range strings.SplitSeq(decoded, "/") {
+		if part == "." || part == ".." {
+			return false
+		}
+	}
+	return true
+}
