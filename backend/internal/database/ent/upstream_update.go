@@ -13,6 +13,7 @@ import (
 
 	"entgo.io/ent/dialect/sql"
 	"entgo.io/ent/dialect/sql/sqlgraph"
+	"entgo.io/ent/dialect/sql/sqljson"
 	"entgo.io/ent/schema/field"
 )
 
@@ -47,6 +48,24 @@ func (_u *UpstreamUpdate) SetNillableDisplayName(v *string) *UpstreamUpdate {
 // ClearDisplayName clears the value of the "display_name" field.
 func (_u *UpstreamUpdate) ClearDisplayName() *UpstreamUpdate {
 	_u.mutation.ClearDisplayName()
+	return _u
+}
+
+// SetLabels sets the "labels" field.
+func (_u *UpstreamUpdate) SetLabels(v []string) *UpstreamUpdate {
+	_u.mutation.SetLabels(v)
+	return _u
+}
+
+// AppendLabels appends value to the "labels" field.
+func (_u *UpstreamUpdate) AppendLabels(v []string) *UpstreamUpdate {
+	_u.mutation.AppendLabels(v)
+	return _u
+}
+
+// ClearLabels clears the value of the "labels" field.
+func (_u *UpstreamUpdate) ClearLabels() *UpstreamUpdate {
+	_u.mutation.ClearLabels()
 	return _u
 }
 
@@ -139,6 +158,17 @@ func (_u *UpstreamUpdate) sqlSave(ctx context.Context) (_node int, err error) {
 	if _u.mutation.DisplayNameCleared() {
 		_spec.ClearField(upstream.FieldDisplayName, field.TypeString)
 	}
+	if value, ok := _u.mutation.Labels(); ok {
+		_spec.SetField(upstream.FieldLabels, field.TypeJSON, value)
+	}
+	if value, ok := _u.mutation.AppendedLabels(); ok {
+		_spec.AddModifier(func(u *sql.UpdateBuilder) {
+			sqljson.Append(u, upstream.FieldLabels, value)
+		})
+	}
+	if _u.mutation.LabelsCleared() {
+		_spec.ClearField(upstream.FieldLabels, field.TypeJSON)
+	}
 	if _u.mutation.ConnectionsCleared() {
 		edge := &sqlgraph.EdgeSpec{
 			Rel:     sqlgraph.O2M,
@@ -228,6 +258,24 @@ func (_u *UpstreamUpdateOne) SetNillableDisplayName(v *string) *UpstreamUpdateOn
 // ClearDisplayName clears the value of the "display_name" field.
 func (_u *UpstreamUpdateOne) ClearDisplayName() *UpstreamUpdateOne {
 	_u.mutation.ClearDisplayName()
+	return _u
+}
+
+// SetLabels sets the "labels" field.
+func (_u *UpstreamUpdateOne) SetLabels(v []string) *UpstreamUpdateOne {
+	_u.mutation.SetLabels(v)
+	return _u
+}
+
+// AppendLabels appends value to the "labels" field.
+func (_u *UpstreamUpdateOne) AppendLabels(v []string) *UpstreamUpdateOne {
+	_u.mutation.AppendLabels(v)
+	return _u
+}
+
+// ClearLabels clears the value of the "labels" field.
+func (_u *UpstreamUpdateOne) ClearLabels() *UpstreamUpdateOne {
+	_u.mutation.ClearLabels()
 	return _u
 }
 
@@ -349,6 +397,17 @@ func (_u *UpstreamUpdateOne) sqlSave(ctx context.Context) (_node *Upstream, err 
 	}
 	if _u.mutation.DisplayNameCleared() {
 		_spec.ClearField(upstream.FieldDisplayName, field.TypeString)
+	}
+	if value, ok := _u.mutation.Labels(); ok {
+		_spec.SetField(upstream.FieldLabels, field.TypeJSON, value)
+	}
+	if value, ok := _u.mutation.AppendedLabels(); ok {
+		_spec.AddModifier(func(u *sql.UpdateBuilder) {
+			sqljson.Append(u, upstream.FieldLabels, value)
+		})
+	}
+	if _u.mutation.LabelsCleared() {
+		_spec.ClearField(upstream.FieldLabels, field.TypeJSON)
 	}
 	if _u.mutation.ConnectionsCleared() {
 		edge := &sqlgraph.EdgeSpec{

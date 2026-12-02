@@ -9,9 +9,15 @@ import (
 	"reflect"
 	"relay-leaf/backend/internal/database/ent/adminaccount"
 	"relay-leaf/backend/internal/database/ent/admincredential"
+	"relay-leaf/backend/internal/database/ent/gatewaykey"
 	"relay-leaf/backend/internal/database/ent/initialization"
+	"relay-leaf/backend/internal/database/ent/requestprofile"
+	"relay-leaf/backend/internal/database/ent/requestprofilecondition"
+	"relay-leaf/backend/internal/database/ent/requestprofileconditionobject"
 	"relay-leaf/backend/internal/database/ent/upstream"
 	"relay-leaf/backend/internal/database/ent/upstreamconnection"
+	"relay-leaf/backend/internal/database/ent/upstreamcredential"
+	"relay-leaf/backend/internal/database/ent/upstreamcredentialauth"
 	"relay-leaf/backend/internal/database/ent/upstreamendpoint"
 	"sync"
 
@@ -78,12 +84,18 @@ var (
 func checkColumn(t, c string) error {
 	initCheck.Do(func() {
 		columnCheck = sql.NewColumnCheck(map[string]func(string) bool{
-			adminaccount.Table:       adminaccount.ValidColumn,
-			admincredential.Table:    admincredential.ValidColumn,
-			initialization.Table:     initialization.ValidColumn,
-			upstream.Table:           upstream.ValidColumn,
-			upstreamconnection.Table: upstreamconnection.ValidColumn,
-			upstreamendpoint.Table:   upstreamendpoint.ValidColumn,
+			adminaccount.Table:                  adminaccount.ValidColumn,
+			admincredential.Table:               admincredential.ValidColumn,
+			gatewaykey.Table:                    gatewaykey.ValidColumn,
+			initialization.Table:                initialization.ValidColumn,
+			requestprofile.Table:                requestprofile.ValidColumn,
+			requestprofilecondition.Table:       requestprofilecondition.ValidColumn,
+			requestprofileconditionobject.Table: requestprofileconditionobject.ValidColumn,
+			upstream.Table:                      upstream.ValidColumn,
+			upstreamconnection.Table:            upstreamconnection.ValidColumn,
+			upstreamcredential.Table:            upstreamcredential.ValidColumn,
+			upstreamcredentialauth.Table:        upstreamcredentialauth.ValidColumn,
+			upstreamendpoint.Table:              upstreamendpoint.ValidColumn,
 		})
 	})
 	return columnCheck(t, c)

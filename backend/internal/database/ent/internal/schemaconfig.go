@@ -7,12 +7,18 @@ import "context"
 // SchemaConfig represents alternative schema names for all tables
 // that can be passed at runtime.
 type SchemaConfig struct {
-	AdminAccount       string // AdminAccount table.
-	AdminCredential    string // AdminCredential table.
-	Initialization     string // Initialization table.
-	Upstream           string // Upstream table.
-	UpstreamConnection string // UpstreamConnection table.
-	UpstreamEndpoint   string // UpstreamEndpoint table.
+	AdminAccount                  string // AdminAccount table.
+	AdminCredential               string // AdminCredential table.
+	GatewayKey                    string // GatewayKey table.
+	Initialization                string // Initialization table.
+	RequestProfile                string // RequestProfile table.
+	RequestProfileCondition       string // RequestProfileCondition table.
+	RequestProfileConditionObject string // RequestProfileConditionObject table.
+	Upstream                      string // Upstream table.
+	UpstreamConnection            string // UpstreamConnection table.
+	UpstreamCredential            string // UpstreamCredential table.
+	UpstreamCredentialAuth        string // UpstreamCredentialAuth table.
+	UpstreamEndpoint              string // UpstreamEndpoint table.
 }
 
 type schemaCtxKey struct{}

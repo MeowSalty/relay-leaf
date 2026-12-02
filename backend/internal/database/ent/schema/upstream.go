@@ -19,7 +19,11 @@ func (Upstream) Annotations() []schema.Annotation {
 }
 
 func (Upstream) Fields() []ent.Field {
-	return []ent.Field{field.Int64("id").Immutable(), field.Text("display_name").Optional().Nillable()}
+	return []ent.Field{
+		field.Int64("id").Immutable(),
+		field.Text("display_name").Optional().Nillable(),
+		field.Strings("labels").Optional(),
+	}
 }
 
 func (Upstream) Edges() []ent.Edge {

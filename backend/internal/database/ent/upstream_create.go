@@ -33,6 +33,12 @@ func (_c *UpstreamCreate) SetNillableDisplayName(v *string) *UpstreamCreate {
 	return _c
 }
 
+// SetLabels sets the "labels" field.
+func (_c *UpstreamCreate) SetLabels(v []string) *UpstreamCreate {
+	_c.mutation.SetLabels(v)
+	return _c
+}
+
 // SetID sets the "id" field.
 func (_c *UpstreamCreate) SetID(v int64) *UpstreamCreate {
 	_c.mutation.SetID(v)
@@ -124,6 +130,10 @@ func (_c *UpstreamCreate) createSpec() (*Upstream, *sqlgraph.CreateSpec) {
 	if value, ok := _c.mutation.DisplayName(); ok {
 		_spec.SetField(upstream.FieldDisplayName, field.TypeString, value)
 		_node.DisplayName = &value
+	}
+	if value, ok := _c.mutation.Labels(); ok {
+		_spec.SetField(upstream.FieldLabels, field.TypeJSON, value)
+		_node.Labels = value
 	}
 	if nodes := _c.mutation.ConnectionsIDs(); len(nodes) > 0 {
 		edge := &sqlgraph.EdgeSpec{

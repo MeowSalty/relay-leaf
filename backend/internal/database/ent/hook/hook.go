@@ -32,6 +32,18 @@ func (f AdminCredentialFunc) Mutate(ctx context.Context, m ent.Mutation) (ent.Va
 	return nil, fmt.Errorf("unexpected mutation type %T. expect *ent.AdminCredentialMutation", m)
 }
 
+// The GatewayKeyFunc type is an adapter to allow the use of ordinary
+// function as GatewayKey mutator.
+type GatewayKeyFunc func(context.Context, *ent.GatewayKeyMutation) (ent.Value, error)
+
+// Mutate calls f(ctx, m).
+func (f GatewayKeyFunc) Mutate(ctx context.Context, m ent.Mutation) (ent.Value, error) {
+	if mv, ok := m.(*ent.GatewayKeyMutation); ok {
+		return f(ctx, mv)
+	}
+	return nil, fmt.Errorf("unexpected mutation type %T. expect *ent.GatewayKeyMutation", m)
+}
+
 // The InitializationFunc type is an adapter to allow the use of ordinary
 // function as Initialization mutator.
 type InitializationFunc func(context.Context, *ent.InitializationMutation) (ent.Value, error)
@@ -42,6 +54,42 @@ func (f InitializationFunc) Mutate(ctx context.Context, m ent.Mutation) (ent.Val
 		return f(ctx, mv)
 	}
 	return nil, fmt.Errorf("unexpected mutation type %T. expect *ent.InitializationMutation", m)
+}
+
+// The RequestProfileFunc type is an adapter to allow the use of ordinary
+// function as RequestProfile mutator.
+type RequestProfileFunc func(context.Context, *ent.RequestProfileMutation) (ent.Value, error)
+
+// Mutate calls f(ctx, m).
+func (f RequestProfileFunc) Mutate(ctx context.Context, m ent.Mutation) (ent.Value, error) {
+	if mv, ok := m.(*ent.RequestProfileMutation); ok {
+		return f(ctx, mv)
+	}
+	return nil, fmt.Errorf("unexpected mutation type %T. expect *ent.RequestProfileMutation", m)
+}
+
+// The RequestProfileConditionFunc type is an adapter to allow the use of ordinary
+// function as RequestProfileCondition mutator.
+type RequestProfileConditionFunc func(context.Context, *ent.RequestProfileConditionMutation) (ent.Value, error)
+
+// Mutate calls f(ctx, m).
+func (f RequestProfileConditionFunc) Mutate(ctx context.Context, m ent.Mutation) (ent.Value, error) {
+	if mv, ok := m.(*ent.RequestProfileConditionMutation); ok {
+		return f(ctx, mv)
+	}
+	return nil, fmt.Errorf("unexpected mutation type %T. expect *ent.RequestProfileConditionMutation", m)
+}
+
+// The RequestProfileConditionObjectFunc type is an adapter to allow the use of ordinary
+// function as RequestProfileConditionObject mutator.
+type RequestProfileConditionObjectFunc func(context.Context, *ent.RequestProfileConditionObjectMutation) (ent.Value, error)
+
+// Mutate calls f(ctx, m).
+func (f RequestProfileConditionObjectFunc) Mutate(ctx context.Context, m ent.Mutation) (ent.Value, error) {
+	if mv, ok := m.(*ent.RequestProfileConditionObjectMutation); ok {
+		return f(ctx, mv)
+	}
+	return nil, fmt.Errorf("unexpected mutation type %T. expect *ent.RequestProfileConditionObjectMutation", m)
 }
 
 // The UpstreamFunc type is an adapter to allow the use of ordinary
@@ -66,6 +114,30 @@ func (f UpstreamConnectionFunc) Mutate(ctx context.Context, m ent.Mutation) (ent
 		return f(ctx, mv)
 	}
 	return nil, fmt.Errorf("unexpected mutation type %T. expect *ent.UpstreamConnectionMutation", m)
+}
+
+// The UpstreamCredentialFunc type is an adapter to allow the use of ordinary
+// function as UpstreamCredential mutator.
+type UpstreamCredentialFunc func(context.Context, *ent.UpstreamCredentialMutation) (ent.Value, error)
+
+// Mutate calls f(ctx, m).
+func (f UpstreamCredentialFunc) Mutate(ctx context.Context, m ent.Mutation) (ent.Value, error) {
+	if mv, ok := m.(*ent.UpstreamCredentialMutation); ok {
+		return f(ctx, mv)
+	}
+	return nil, fmt.Errorf("unexpected mutation type %T. expect *ent.UpstreamCredentialMutation", m)
+}
+
+// The UpstreamCredentialAuthFunc type is an adapter to allow the use of ordinary
+// function as UpstreamCredentialAuth mutator.
+type UpstreamCredentialAuthFunc func(context.Context, *ent.UpstreamCredentialAuthMutation) (ent.Value, error)
+
+// Mutate calls f(ctx, m).
+func (f UpstreamCredentialAuthFunc) Mutate(ctx context.Context, m ent.Mutation) (ent.Value, error) {
+	if mv, ok := m.(*ent.UpstreamCredentialAuthMutation); ok {
+		return f(ctx, mv)
+	}
+	return nil, fmt.Errorf("unexpected mutation type %T. expect *ent.UpstreamCredentialAuthMutation", m)
 }
 
 // The UpstreamEndpointFunc type is an adapter to allow the use of ordinary

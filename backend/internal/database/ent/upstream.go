@@ -3,6 +3,7 @@
 package ent
 
 import (
+	"encoding/json"
 	"fmt"
 	"relay-leaf/backend/internal/database/ent/upstream"
 	"strings"
@@ -18,6 +19,8 @@ type Upstream struct {
 	ID int64 `json:"id,omitempty"`
 	// DisplayName holds the value of the "display_name" field.
 	DisplayName *string `json:"display_name,omitempty"`
+	// Labels holds the value of the "labels" field.
+	Labels []string `json:"labels,omitempty"`
 	// Edges holds the relations/edges for other nodes in the graph.
 	// The values are being populated by the UpstreamQuery when eager-loading is set.
 	Edges        UpstreamEdges `json:"edges"`
@@ -47,6 +50,8 @@ func (*Upstream) scanValues(columns []string) ([]any, error) {
 	values := make([]any, len(columns))
 	for i := range columns {
 		switch columns[i] {
+		case upstream.FieldLabels:
+			values[i] = new([]byte)
 		case upstream.FieldID:
 			values[i] = new(sql.NullInt64)
 		case upstream.FieldDisplayName:
@@ -78,6 +83,14 @@ func (_m *Upstream) assignValues(columns []string, values []any) error {
 			} else if value.Valid {
 				_m.DisplayName = new(string)
 				*_m.DisplayName = value.String
+			}
+		case upstream.FieldLabels:
+			if value, ok := values[i].(*[]byte); !ok {
+				return fmt.Errorf("unexpected type %T for field labels", values[i])
+			} else if value != nil && len(*value) > 0 {
+				if err := json.Unmarshal(*value, &_m.Labels); err != nil {
+					return fmt.Errorf("unmarshal field labels: %w", err)
+				}
 			}
 		default:
 			_m.selectValues.Set(columns[i], values[i])
@@ -124,6 +137,9 @@ func (_m *Upstream) String() string {
 		builder.WriteString("display_name=")
 		builder.WriteString(*v)
 	}
+	builder.WriteString(", ")
+	builder.WriteString("labels=")
+	builder.WriteString(fmt.Sprintf("%v", _m.Labels))
 	builder.WriteByte(')')
 	return builder.String()
 }

@@ -14,6 +14,8 @@ const (
 	FieldID = "id"
 	// FieldDisplayName holds the string denoting the display_name field in the database.
 	FieldDisplayName = "display_name"
+	// FieldLabels holds the string denoting the labels field in the database.
+	FieldLabels = "labels"
 	// EdgeConnections holds the string denoting the connections edge name in mutations.
 	EdgeConnections = "connections"
 	// Table holds the table name of the upstream in the database.
@@ -31,6 +33,7 @@ const (
 var Columns = []string{
 	FieldID,
 	FieldDisplayName,
+	FieldLabels,
 }
 
 // ValidColumn reports if the column name is valid (part of the table columns).

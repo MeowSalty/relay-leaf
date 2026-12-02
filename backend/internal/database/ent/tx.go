@@ -16,12 +16,24 @@ type Tx struct {
 	AdminAccount *AdminAccountClient
 	// AdminCredential is the client for interacting with the AdminCredential builders.
 	AdminCredential *AdminCredentialClient
+	// GatewayKey is the client for interacting with the GatewayKey builders.
+	GatewayKey *GatewayKeyClient
 	// Initialization is the client for interacting with the Initialization builders.
 	Initialization *InitializationClient
+	// RequestProfile is the client for interacting with the RequestProfile builders.
+	RequestProfile *RequestProfileClient
+	// RequestProfileCondition is the client for interacting with the RequestProfileCondition builders.
+	RequestProfileCondition *RequestProfileConditionClient
+	// RequestProfileConditionObject is the client for interacting with the RequestProfileConditionObject builders.
+	RequestProfileConditionObject *RequestProfileConditionObjectClient
 	// Upstream is the client for interacting with the Upstream builders.
 	Upstream *UpstreamClient
 	// UpstreamConnection is the client for interacting with the UpstreamConnection builders.
 	UpstreamConnection *UpstreamConnectionClient
+	// UpstreamCredential is the client for interacting with the UpstreamCredential builders.
+	UpstreamCredential *UpstreamCredentialClient
+	// UpstreamCredentialAuth is the client for interacting with the UpstreamCredentialAuth builders.
+	UpstreamCredentialAuth *UpstreamCredentialAuthClient
 	// UpstreamEndpoint is the client for interacting with the UpstreamEndpoint builders.
 	UpstreamEndpoint *UpstreamEndpointClient
 
@@ -157,9 +169,15 @@ func (tx *Tx) Client() *Client {
 func (tx *Tx) init() {
 	tx.AdminAccount = NewAdminAccountClient(tx.config)
 	tx.AdminCredential = NewAdminCredentialClient(tx.config)
+	tx.GatewayKey = NewGatewayKeyClient(tx.config)
 	tx.Initialization = NewInitializationClient(tx.config)
+	tx.RequestProfile = NewRequestProfileClient(tx.config)
+	tx.RequestProfileCondition = NewRequestProfileConditionClient(tx.config)
+	tx.RequestProfileConditionObject = NewRequestProfileConditionObjectClient(tx.config)
 	tx.Upstream = NewUpstreamClient(tx.config)
 	tx.UpstreamConnection = NewUpstreamConnectionClient(tx.config)
+	tx.UpstreamCredential = NewUpstreamCredentialClient(tx.config)
+	tx.UpstreamCredentialAuth = NewUpstreamCredentialAuthClient(tx.config)
 	tx.UpstreamEndpoint = NewUpstreamEndpointClient(tx.config)
 }
 

@@ -135,6 +135,16 @@ func DisplayNameContainsFold(v string) predicate.Upstream {
 	return predicate.Upstream(sql.FieldContainsFold(FieldDisplayName, v))
 }
 
+// LabelsIsNil applies the IsNil predicate on the "labels" field.
+func LabelsIsNil() predicate.Upstream {
+	return predicate.Upstream(sql.FieldIsNull(FieldLabels))
+}
+
+// LabelsNotNil applies the NotNil predicate on the "labels" field.
+func LabelsNotNil() predicate.Upstream {
+	return predicate.Upstream(sql.FieldNotNull(FieldLabels))
+}
+
 // HasConnections applies the HasEdge predicate on the "connections" edge.
 func HasConnections() predicate.Upstream {
 	return predicate.Upstream(func(s *sql.Selector) {

@@ -66,6 +66,9 @@ func (s *Store) transact(ctx context.Context, opts sql.TxOptions, commit string,
 	client := ent.NewClient(ent.Driver(driver), ent.AlternateSchema(ent.SchemaConfig{
 		AdminAccount: namespace, AdminCredential: namespace, Initialization: namespace,
 		Upstream: namespace, UpstreamConnection: namespace, UpstreamEndpoint: namespace,
+		UpstreamCredential: namespace, UpstreamCredentialAuth: namespace,
+		RequestProfile: namespace, RequestProfileCondition: namespace, RequestProfileConditionObject: namespace,
+		GatewayKey: namespace,
 	}))
 	if err := action(transaction{Client: client, transactionDriver: driver}); err != nil {
 		return err

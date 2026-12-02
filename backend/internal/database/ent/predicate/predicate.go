@@ -12,14 +12,32 @@ type AdminAccount func(*sql.Selector)
 // AdminCredential is the predicate function for admincredential builders.
 type AdminCredential func(*sql.Selector)
 
+// GatewayKey is the predicate function for gatewaykey builders.
+type GatewayKey func(*sql.Selector)
+
 // Initialization is the predicate function for initialization builders.
 type Initialization func(*sql.Selector)
+
+// RequestProfile is the predicate function for requestprofile builders.
+type RequestProfile func(*sql.Selector)
+
+// RequestProfileCondition is the predicate function for requestprofilecondition builders.
+type RequestProfileCondition func(*sql.Selector)
+
+// RequestProfileConditionObject is the predicate function for requestprofileconditionobject builders.
+type RequestProfileConditionObject func(*sql.Selector)
 
 // Upstream is the predicate function for upstream builders.
 type Upstream func(*sql.Selector)
 
 // UpstreamConnection is the predicate function for upstreamconnection builders.
 type UpstreamConnection func(*sql.Selector)
+
+// UpstreamCredential is the predicate function for upstreamcredential builders.
+type UpstreamCredential func(*sql.Selector)
+
+// UpstreamCredentialAuth is the predicate function for upstreamcredentialauth builders.
+type UpstreamCredentialAuth func(*sql.Selector)
 
 // UpstreamEndpoint is the predicate function for upstreamendpoint builders.
 type UpstreamEndpoint func(*sql.Selector)

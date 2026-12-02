@@ -41,6 +41,35 @@ var (
 			},
 		},
 	}
+	// RelayGatewayKeysColumns holds the columns for the "relay_gateway_keys" table.
+	RelayGatewayKeysColumns = []*schema.Column{
+		{Name: "id", Type: field.TypeInt64, Increment: true},
+		{Name: "display_name", Type: field.TypeString, Nullable: true, Size: 2147483647},
+		{Name: "material", Type: field.TypeString, Size: 2147483647},
+		{Name: "material_digest", Type: field.TypeBytes, Unique: true},
+		{Name: "request_profile_id", Type: field.TypeInt64},
+	}
+	// RelayGatewayKeysTable holds the schema information for the "relay_gateway_keys" table.
+	RelayGatewayKeysTable = &schema.Table{
+		Name:       "relay_gateway_keys",
+		Columns:    RelayGatewayKeysColumns,
+		PrimaryKey: []*schema.Column{RelayGatewayKeysColumns[0]},
+		ForeignKeys: []*schema.ForeignKey{
+			{
+				Symbol:     "relay_gateway_keys_relay_request_profiles_request_profile",
+				Columns:    []*schema.Column{RelayGatewayKeysColumns[4]},
+				RefColumns: []*schema.Column{RelayRequestProfilesColumns[0]},
+				OnDelete:   schema.NoAction,
+			},
+		},
+		Indexes: []*schema.Index{
+			{
+				Name:    "gatewaykey_request_profile_id",
+				Unique:  false,
+				Columns: []*schema.Column{RelayGatewayKeysColumns[4]},
+			},
+		},
+	}
 	// RelayInitializationColumns holds the columns for the "relay_initialization" table.
 	RelayInitializationColumns = []*schema.Column{
 		{Name: "singleton", Type: field.TypeInt, SchemaType: map[string]string{"postgres": "integer"}},
@@ -60,10 +89,110 @@ var (
 			},
 		},
 	}
+	// RelayRequestProfilesColumns holds the columns for the "relay_request_profiles" table.
+	RelayRequestProfilesColumns = []*schema.Column{
+		{Name: "id", Type: field.TypeInt64, Increment: true},
+		{Name: "display_name", Type: field.TypeString, Nullable: true, Size: 2147483647},
+		{Name: "upstream_allow_mode", Type: field.TypeEnum, Enums: []string{"all", "matching"}},
+		{Name: "credential_allow_mode", Type: field.TypeEnum, Enums: []string{"all", "matching"}},
+	}
+	// RelayRequestProfilesTable holds the schema information for the "relay_request_profiles" table.
+	RelayRequestProfilesTable = &schema.Table{
+		Name:       "relay_request_profiles",
+		Columns:    RelayRequestProfilesColumns,
+		PrimaryKey: []*schema.Column{RelayRequestProfilesColumns[0]},
+	}
+	// RelayRequestProfileConditionsColumns holds the columns for the "relay_request_profile_conditions" table.
+	RelayRequestProfileConditionsColumns = []*schema.Column{
+		{Name: "id", Type: field.TypeInt64, Increment: true},
+		{Name: "dimension", Type: field.TypeEnum, Enums: []string{"upstream", "credential"}},
+		{Name: "effect", Type: field.TypeEnum, Enums: []string{"allow", "exclude"}},
+		{Name: "object_mode", Type: field.TypeEnum, Enums: []string{"none", "ids", "by_upstream"}},
+		{Name: "label_mode", Type: field.TypeEnum, Enums: []string{"none", "all", "any"}},
+		{Name: "labels", Type: field.TypeJSON},
+		{Name: "request_profile_id", Type: field.TypeInt64},
+	}
+	// RelayRequestProfileConditionsTable holds the schema information for the "relay_request_profile_conditions" table.
+	RelayRequestProfileConditionsTable = &schema.Table{
+		Name:       "relay_request_profile_conditions",
+		Columns:    RelayRequestProfileConditionsColumns,
+		PrimaryKey: []*schema.Column{RelayRequestProfileConditionsColumns[0]},
+		ForeignKeys: []*schema.ForeignKey{
+			{
+				Symbol:     "relay_request_profile_conditions_relay_request_profiles_request_profile",
+				Columns:    []*schema.Column{RelayRequestProfileConditionsColumns[6]},
+				RefColumns: []*schema.Column{RelayRequestProfilesColumns[0]},
+				OnDelete:   schema.NoAction,
+			},
+		},
+		Indexes: []*schema.Index{
+			{
+				Name:    "requestprofilecondition_request_profile_id",
+				Unique:  false,
+				Columns: []*schema.Column{RelayRequestProfileConditionsColumns[6]},
+			},
+		},
+	}
+	// RelayRequestProfileConditionObjectsColumns holds the columns for the "relay_request_profile_condition_objects" table.
+	RelayRequestProfileConditionObjectsColumns = []*schema.Column{
+		{Name: "id", Type: field.TypeInt64, Increment: true},
+		{Name: "condition_id", Type: field.TypeInt64},
+		{Name: "upstream_id", Type: field.TypeInt64, Nullable: true},
+		{Name: "credential_id", Type: field.TypeInt64, Nullable: true},
+	}
+	// RelayRequestProfileConditionObjectsTable holds the schema information for the "relay_request_profile_condition_objects" table.
+	RelayRequestProfileConditionObjectsTable = &schema.Table{
+		Name:       "relay_request_profile_condition_objects",
+		Columns:    RelayRequestProfileConditionObjectsColumns,
+		PrimaryKey: []*schema.Column{RelayRequestProfileConditionObjectsColumns[0]},
+		ForeignKeys: []*schema.ForeignKey{
+			{
+				Symbol:     "relay_request_profile_condition_objects_relay_request_profile_conditions_condition",
+				Columns:    []*schema.Column{RelayRequestProfileConditionObjectsColumns[1]},
+				RefColumns: []*schema.Column{RelayRequestProfileConditionsColumns[0]},
+				OnDelete:   schema.NoAction,
+			},
+			{
+				Symbol:     "relay_request_profile_condition_objects_relay_upstreams_upstream",
+				Columns:    []*schema.Column{RelayRequestProfileConditionObjectsColumns[2]},
+				RefColumns: []*schema.Column{RelayUpstreamsColumns[0]},
+				OnDelete:   schema.NoAction,
+			},
+			{
+				Symbol:     "relay_request_profile_condition_objects_relay_upstream_credentials_credential",
+				Columns:    []*schema.Column{RelayRequestProfileConditionObjectsColumns[3]},
+				RefColumns: []*schema.Column{RelayUpstreamCredentialsColumns[0]},
+				OnDelete:   schema.NoAction,
+			},
+		},
+		Indexes: []*schema.Index{
+			{
+				Name:    "requestprofileconditionobject_condition_id_upstream_id",
+				Unique:  true,
+				Columns: []*schema.Column{RelayRequestProfileConditionObjectsColumns[1], RelayRequestProfileConditionObjectsColumns[2]},
+			},
+			{
+				Name:    "requestprofileconditionobject_condition_id_credential_id",
+				Unique:  true,
+				Columns: []*schema.Column{RelayRequestProfileConditionObjectsColumns[1], RelayRequestProfileConditionObjectsColumns[3]},
+			},
+			{
+				Name:    "requestprofileconditionobject_upstream_id",
+				Unique:  false,
+				Columns: []*schema.Column{RelayRequestProfileConditionObjectsColumns[2]},
+			},
+			{
+				Name:    "requestprofileconditionobject_credential_id",
+				Unique:  false,
+				Columns: []*schema.Column{RelayRequestProfileConditionObjectsColumns[3]},
+			},
+		},
+	}
 	// RelayUpstreamsColumns holds the columns for the "relay_upstreams" table.
 	RelayUpstreamsColumns = []*schema.Column{
 		{Name: "id", Type: field.TypeInt64, Increment: true},
 		{Name: "display_name", Type: field.TypeString, Nullable: true, Size: 2147483647},
+		{Name: "labels", Type: field.TypeJSON, Nullable: true},
 	}
 	// RelayUpstreamsTable holds the schema information for the "relay_upstreams" table.
 	RelayUpstreamsTable = &schema.Table{
@@ -96,6 +225,65 @@ var (
 				Name:    "upstreamconnection_upstream_id_native_interface",
 				Unique:  true,
 				Columns: []*schema.Column{RelayUpstreamConnectionsColumns[3], RelayUpstreamConnectionsColumns[1]},
+			},
+		},
+	}
+	// RelayUpstreamCredentialsColumns holds the columns for the "relay_upstream_credentials" table.
+	RelayUpstreamCredentialsColumns = []*schema.Column{
+		{Name: "id", Type: field.TypeInt64, Increment: true},
+		{Name: "display_name", Type: field.TypeString, Nullable: true, Size: 2147483647},
+		{Name: "labels", Type: field.TypeJSON, Nullable: true},
+		{Name: "material", Type: field.TypeString, Size: 2147483647},
+		{Name: "upstream_id", Type: field.TypeInt64},
+	}
+	// RelayUpstreamCredentialsTable holds the schema information for the "relay_upstream_credentials" table.
+	RelayUpstreamCredentialsTable = &schema.Table{
+		Name:       "relay_upstream_credentials",
+		Columns:    RelayUpstreamCredentialsColumns,
+		PrimaryKey: []*schema.Column{RelayUpstreamCredentialsColumns[0]},
+		ForeignKeys: []*schema.ForeignKey{
+			{
+				Symbol:     "relay_upstream_credentials_relay_upstreams_upstream",
+				Columns:    []*schema.Column{RelayUpstreamCredentialsColumns[4]},
+				RefColumns: []*schema.Column{RelayUpstreamsColumns[0]},
+				OnDelete:   schema.NoAction,
+			},
+		},
+		Indexes: []*schema.Index{
+			{
+				Name:    "upstreamcredential_upstream_id",
+				Unique:  false,
+				Columns: []*schema.Column{RelayUpstreamCredentialsColumns[4]},
+			},
+		},
+	}
+	// RelayUpstreamCredentialAuthColumns holds the columns for the "relay_upstream_credential_auth" table.
+	RelayUpstreamCredentialAuthColumns = []*schema.Column{
+		{Name: "id", Type: field.TypeInt64, Increment: true},
+		{Name: "native_interface", Type: field.TypeString, Size: 2147483647},
+		{Name: "mode", Type: field.TypeEnum, Enums: []string{"bearer", "header"}},
+		{Name: "header_name", Type: field.TypeString, Size: 2147483647},
+		{Name: "prefix", Type: field.TypeString, Size: 2147483647},
+		{Name: "credential_id", Type: field.TypeInt64},
+	}
+	// RelayUpstreamCredentialAuthTable holds the schema information for the "relay_upstream_credential_auth" table.
+	RelayUpstreamCredentialAuthTable = &schema.Table{
+		Name:       "relay_upstream_credential_auth",
+		Columns:    RelayUpstreamCredentialAuthColumns,
+		PrimaryKey: []*schema.Column{RelayUpstreamCredentialAuthColumns[0]},
+		ForeignKeys: []*schema.ForeignKey{
+			{
+				Symbol:     "relay_upstream_credential_auth_relay_upstream_credentials_credential",
+				Columns:    []*schema.Column{RelayUpstreamCredentialAuthColumns[5]},
+				RefColumns: []*schema.Column{RelayUpstreamCredentialsColumns[0]},
+				OnDelete:   schema.NoAction,
+			},
+		},
+		Indexes: []*schema.Index{
+			{
+				Name:    "upstreamcredentialauth_credential_id_native_interface",
+				Unique:  true,
+				Columns: []*schema.Column{RelayUpstreamCredentialAuthColumns[5], RelayUpstreamCredentialAuthColumns[1]},
 			},
 		},
 	}
@@ -132,9 +320,15 @@ var (
 	Tables = []*schema.Table{
 		RelayAdminAccountsTable,
 		RelayAdminCredentialsTable,
+		RelayGatewayKeysTable,
 		RelayInitializationTable,
+		RelayRequestProfilesTable,
+		RelayRequestProfileConditionsTable,
+		RelayRequestProfileConditionObjectsTable,
 		RelayUpstreamsTable,
 		RelayUpstreamConnectionsTable,
+		RelayUpstreamCredentialsTable,
+		RelayUpstreamCredentialAuthTable,
 		RelayUpstreamEndpointsTable,
 	}
 )
@@ -155,12 +349,45 @@ func init() {
 	RelayAdminCredentialsTable.Annotation.Checks = map[string]string{
 		"relay_admin_password_hash_format": "password_hash LIKE '$argon2id$%'",
 	}
+	RelayGatewayKeysTable.ForeignKeys[0].RefTable = RelayRequestProfilesTable
+	RelayGatewayKeysTable.Annotation = &entsql.Annotation{
+		Table: "relay_gateway_keys",
+	}
+	RelayGatewayKeysTable.Annotation.Checks = map[string]string{
+		"relay_gateway_key_digest_length":   "length(material_digest) = 32",
+		"relay_gateway_key_id_positive":     "id > 0",
+		"relay_gateway_key_material_length": "length(material) = 43",
+	}
 	RelayInitializationTable.ForeignKeys[0].RefTable = RelayAdminAccountsTable
 	RelayInitializationTable.Annotation = &entsql.Annotation{
 		Table: "relay_initialization",
 	}
 	RelayInitializationTable.Annotation.Checks = map[string]string{
 		"relay_initialization_singleton": "singleton = 1",
+	}
+	RelayRequestProfilesTable.Annotation = &entsql.Annotation{
+		Table: "relay_request_profiles",
+	}
+	RelayRequestProfilesTable.Annotation.Checks = map[string]string{
+		"relay_request_profile_id_positive": "id > 0",
+	}
+	RelayRequestProfileConditionsTable.ForeignKeys[0].RefTable = RelayRequestProfilesTable
+	RelayRequestProfileConditionsTable.Annotation = &entsql.Annotation{
+		Table: "relay_request_profile_conditions",
+	}
+	RelayRequestProfileConditionsTable.Annotation.Checks = map[string]string{
+		"relay_request_profile_condition_has_filter":  "object_mode <> 'none' OR label_mode <> 'none'",
+		"relay_request_profile_condition_has_owner":   "object_mode <> 'by_upstream' OR dimension = 'credential'",
+		"relay_request_profile_condition_id_positive": "id > 0",
+	}
+	RelayRequestProfileConditionObjectsTable.ForeignKeys[0].RefTable = RelayRequestProfileConditionsTable
+	RelayRequestProfileConditionObjectsTable.ForeignKeys[1].RefTable = RelayUpstreamsTable
+	RelayRequestProfileConditionObjectsTable.ForeignKeys[2].RefTable = RelayUpstreamCredentialsTable
+	RelayRequestProfileConditionObjectsTable.Annotation = &entsql.Annotation{
+		Table: "relay_request_profile_condition_objects",
+	}
+	RelayRequestProfileConditionObjectsTable.Annotation.Checks = map[string]string{
+		"relay_request_profile_condition_object_has_target": "((upstream_id IS NULL) <> (credential_id IS NULL))",
 	}
 	RelayUpstreamsTable.Annotation = &entsql.Annotation{
 		Table: "relay_upstreams",
@@ -174,6 +401,21 @@ func init() {
 	}
 	RelayUpstreamConnectionsTable.Annotation.Checks = map[string]string{
 		"relay_upstream_base_present": "base_url <> ''",
+	}
+	RelayUpstreamCredentialsTable.ForeignKeys[0].RefTable = RelayUpstreamsTable
+	RelayUpstreamCredentialsTable.Annotation = &entsql.Annotation{
+		Table: "relay_upstream_credentials",
+	}
+	RelayUpstreamCredentialsTable.Annotation.Checks = map[string]string{
+		"relay_upstream_credential_id_positive":      "id > 0",
+		"relay_upstream_credential_material_present": "material <> ''",
+	}
+	RelayUpstreamCredentialAuthTable.ForeignKeys[0].RefTable = RelayUpstreamCredentialsTable
+	RelayUpstreamCredentialAuthTable.Annotation = &entsql.Annotation{
+		Table: "relay_upstream_credential_auth",
+	}
+	RelayUpstreamCredentialAuthTable.Annotation.Checks = map[string]string{
+		"relay_upstream_credential_auth_fields": "((mode = 'bearer' AND header_name = '' AND prefix = '') OR (mode = 'header' AND header_name <> ''))",
 	}
 	RelayUpstreamEndpointsTable.ForeignKeys[0].RefTable = RelayUpstreamConnectionsTable
 	RelayUpstreamEndpointsTable.Annotation = &entsql.Annotation{

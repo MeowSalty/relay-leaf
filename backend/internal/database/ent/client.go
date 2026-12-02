@@ -13,9 +13,15 @@ import (
 
 	"relay-leaf/backend/internal/database/ent/adminaccount"
 	"relay-leaf/backend/internal/database/ent/admincredential"
+	"relay-leaf/backend/internal/database/ent/gatewaykey"
 	"relay-leaf/backend/internal/database/ent/initialization"
+	"relay-leaf/backend/internal/database/ent/requestprofile"
+	"relay-leaf/backend/internal/database/ent/requestprofilecondition"
+	"relay-leaf/backend/internal/database/ent/requestprofileconditionobject"
 	"relay-leaf/backend/internal/database/ent/upstream"
 	"relay-leaf/backend/internal/database/ent/upstreamconnection"
+	"relay-leaf/backend/internal/database/ent/upstreamcredential"
+	"relay-leaf/backend/internal/database/ent/upstreamcredentialauth"
 	"relay-leaf/backend/internal/database/ent/upstreamendpoint"
 
 	"entgo.io/ent"
@@ -35,12 +41,24 @@ type Client struct {
 	AdminAccount *AdminAccountClient
 	// AdminCredential is the client for interacting with the AdminCredential builders.
 	AdminCredential *AdminCredentialClient
+	// GatewayKey is the client for interacting with the GatewayKey builders.
+	GatewayKey *GatewayKeyClient
 	// Initialization is the client for interacting with the Initialization builders.
 	Initialization *InitializationClient
+	// RequestProfile is the client for interacting with the RequestProfile builders.
+	RequestProfile *RequestProfileClient
+	// RequestProfileCondition is the client for interacting with the RequestProfileCondition builders.
+	RequestProfileCondition *RequestProfileConditionClient
+	// RequestProfileConditionObject is the client for interacting with the RequestProfileConditionObject builders.
+	RequestProfileConditionObject *RequestProfileConditionObjectClient
 	// Upstream is the client for interacting with the Upstream builders.
 	Upstream *UpstreamClient
 	// UpstreamConnection is the client for interacting with the UpstreamConnection builders.
 	UpstreamConnection *UpstreamConnectionClient
+	// UpstreamCredential is the client for interacting with the UpstreamCredential builders.
+	UpstreamCredential *UpstreamCredentialClient
+	// UpstreamCredentialAuth is the client for interacting with the UpstreamCredentialAuth builders.
+	UpstreamCredentialAuth *UpstreamCredentialAuthClient
 	// UpstreamEndpoint is the client for interacting with the UpstreamEndpoint builders.
 	UpstreamEndpoint *UpstreamEndpointClient
 }
@@ -56,9 +74,15 @@ func (c *Client) init() {
 	c.Schema = migrate.NewSchema(c.driver)
 	c.AdminAccount = NewAdminAccountClient(c.config)
 	c.AdminCredential = NewAdminCredentialClient(c.config)
+	c.GatewayKey = NewGatewayKeyClient(c.config)
 	c.Initialization = NewInitializationClient(c.config)
+	c.RequestProfile = NewRequestProfileClient(c.config)
+	c.RequestProfileCondition = NewRequestProfileConditionClient(c.config)
+	c.RequestProfileConditionObject = NewRequestProfileConditionObjectClient(c.config)
 	c.Upstream = NewUpstreamClient(c.config)
 	c.UpstreamConnection = NewUpstreamConnectionClient(c.config)
+	c.UpstreamCredential = NewUpstreamCredentialClient(c.config)
+	c.UpstreamCredentialAuth = NewUpstreamCredentialAuthClient(c.config)
 	c.UpstreamEndpoint = NewUpstreamEndpointClient(c.config)
 }
 
@@ -152,14 +176,20 @@ func (c *Client) Tx(ctx context.Context) (*Tx, error) {
 	cfg := c.config
 	cfg.driver = tx
 	return &Tx{
-		ctx:                ctx,
-		config:             cfg,
-		AdminAccount:       NewAdminAccountClient(cfg),
-		AdminCredential:    NewAdminCredentialClient(cfg),
-		Initialization:     NewInitializationClient(cfg),
-		Upstream:           NewUpstreamClient(cfg),
-		UpstreamConnection: NewUpstreamConnectionClient(cfg),
-		UpstreamEndpoint:   NewUpstreamEndpointClient(cfg),
+		ctx:                           ctx,
+		config:                        cfg,
+		AdminAccount:                  NewAdminAccountClient(cfg),
+		AdminCredential:               NewAdminCredentialClient(cfg),
+		GatewayKey:                    NewGatewayKeyClient(cfg),
+		Initialization:                NewInitializationClient(cfg),
+		RequestProfile:                NewRequestProfileClient(cfg),
+		RequestProfileCondition:       NewRequestProfileConditionClient(cfg),
+		RequestProfileConditionObject: NewRequestProfileConditionObjectClient(cfg),
+		Upstream:                      NewUpstreamClient(cfg),
+		UpstreamConnection:            NewUpstreamConnectionClient(cfg),
+		UpstreamCredential:            NewUpstreamCredentialClient(cfg),
+		UpstreamCredentialAuth:        NewUpstreamCredentialAuthClient(cfg),
+		UpstreamEndpoint:              NewUpstreamEndpointClient(cfg),
 	}, nil
 }
 
@@ -177,14 +207,20 @@ func (c *Client) BeginTx(ctx context.Context, opts *sql.TxOptions) (*Tx, error) 
 	cfg := c.config
 	cfg.driver = &txDriver{tx: tx, drv: c.driver}
 	return &Tx{
-		ctx:                ctx,
-		config:             cfg,
-		AdminAccount:       NewAdminAccountClient(cfg),
-		AdminCredential:    NewAdminCredentialClient(cfg),
-		Initialization:     NewInitializationClient(cfg),
-		Upstream:           NewUpstreamClient(cfg),
-		UpstreamConnection: NewUpstreamConnectionClient(cfg),
-		UpstreamEndpoint:   NewUpstreamEndpointClient(cfg),
+		ctx:                           ctx,
+		config:                        cfg,
+		AdminAccount:                  NewAdminAccountClient(cfg),
+		AdminCredential:               NewAdminCredentialClient(cfg),
+		GatewayKey:                    NewGatewayKeyClient(cfg),
+		Initialization:                NewInitializationClient(cfg),
+		RequestProfile:                NewRequestProfileClient(cfg),
+		RequestProfileCondition:       NewRequestProfileConditionClient(cfg),
+		RequestProfileConditionObject: NewRequestProfileConditionObjectClient(cfg),
+		Upstream:                      NewUpstreamClient(cfg),
+		UpstreamConnection:            NewUpstreamConnectionClient(cfg),
+		UpstreamCredential:            NewUpstreamCredentialClient(cfg),
+		UpstreamCredentialAuth:        NewUpstreamCredentialAuthClient(cfg),
+		UpstreamEndpoint:              NewUpstreamEndpointClient(cfg),
 	}, nil
 }
 
@@ -214,8 +250,10 @@ func (c *Client) Close() error {
 // In order to add hooks to a specific client, call: `client.Node.Use(...)`.
 func (c *Client) Use(hooks ...Hook) {
 	for _, n := range []interface{ Use(...Hook) }{
-		c.AdminAccount, c.AdminCredential, c.Initialization, c.Upstream,
-		c.UpstreamConnection, c.UpstreamEndpoint,
+		c.AdminAccount, c.AdminCredential, c.GatewayKey, c.Initialization,
+		c.RequestProfile, c.RequestProfileCondition, c.RequestProfileConditionObject,
+		c.Upstream, c.UpstreamConnection, c.UpstreamCredential,
+		c.UpstreamCredentialAuth, c.UpstreamEndpoint,
 	} {
 		n.Use(hooks...)
 	}
@@ -225,8 +263,10 @@ func (c *Client) Use(hooks ...Hook) {
 // In order to add interceptors to a specific client, call: `client.Node.Intercept(...)`.
 func (c *Client) Intercept(interceptors ...Interceptor) {
 	for _, n := range []interface{ Intercept(...Interceptor) }{
-		c.AdminAccount, c.AdminCredential, c.Initialization, c.Upstream,
-		c.UpstreamConnection, c.UpstreamEndpoint,
+		c.AdminAccount, c.AdminCredential, c.GatewayKey, c.Initialization,
+		c.RequestProfile, c.RequestProfileCondition, c.RequestProfileConditionObject,
+		c.Upstream, c.UpstreamConnection, c.UpstreamCredential,
+		c.UpstreamCredentialAuth, c.UpstreamEndpoint,
 	} {
 		n.Intercept(interceptors...)
 	}
@@ -239,12 +279,24 @@ func (c *Client) Mutate(ctx context.Context, m Mutation) (Value, error) {
 		return c.AdminAccount.mutate(ctx, m)
 	case *AdminCredentialMutation:
 		return c.AdminCredential.mutate(ctx, m)
+	case *GatewayKeyMutation:
+		return c.GatewayKey.mutate(ctx, m)
 	case *InitializationMutation:
 		return c.Initialization.mutate(ctx, m)
+	case *RequestProfileMutation:
+		return c.RequestProfile.mutate(ctx, m)
+	case *RequestProfileConditionMutation:
+		return c.RequestProfileCondition.mutate(ctx, m)
+	case *RequestProfileConditionObjectMutation:
+		return c.RequestProfileConditionObject.mutate(ctx, m)
 	case *UpstreamMutation:
 		return c.Upstream.mutate(ctx, m)
 	case *UpstreamConnectionMutation:
 		return c.UpstreamConnection.mutate(ctx, m)
+	case *UpstreamCredentialMutation:
+		return c.UpstreamCredential.mutate(ctx, m)
+	case *UpstreamCredentialAuthMutation:
+		return c.UpstreamCredentialAuth.mutate(ctx, m)
 	case *UpstreamEndpointMutation:
 		return c.UpstreamEndpoint.mutate(ctx, m)
 	default:
@@ -556,6 +608,158 @@ func (c *AdminCredentialClient) mutate(ctx context.Context, m *AdminCredentialMu
 	}
 }
 
+// GatewayKeyClient is a client for the GatewayKey schema.
+type GatewayKeyClient struct {
+	config
+}
+
+// NewGatewayKeyClient returns a client for the GatewayKey from the given config.
+func NewGatewayKeyClient(c config) *GatewayKeyClient {
+	return &GatewayKeyClient{config: c}
+}
+
+// Use adds a list of mutation hooks to the hooks stack.
+// A call to `Use(f, g, h)` equals to `gatewaykey.Hooks(f(g(h())))`.
+func (c *GatewayKeyClient) Use(hooks ...Hook) {
+	c.hooks.GatewayKey = append(c.hooks.GatewayKey, hooks...)
+}
+
+// Intercept adds a list of query interceptors to the interceptors stack.
+// A call to `Intercept(f, g, h)` equals to `gatewaykey.Intercept(f(g(h())))`.
+func (c *GatewayKeyClient) Intercept(interceptors ...Interceptor) {
+	c.inters.GatewayKey = append(c.inters.GatewayKey, interceptors...)
+}
+
+// Create returns a builder for creating a GatewayKey entity.
+func (c *GatewayKeyClient) Create() *GatewayKeyCreate {
+	mutation := newGatewayKeyMutation(c.config, OpCreate)
+	return &GatewayKeyCreate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// CreateBulk returns a builder for creating a bulk of GatewayKey entities.
+func (c *GatewayKeyClient) CreateBulk(builders ...*GatewayKeyCreate) *GatewayKeyCreateBulk {
+	return &GatewayKeyCreateBulk{config: c.config, builders: builders}
+}
+
+// MapCreateBulk creates a bulk creation builder from the given slice. For each item in the slice, the function creates
+// a builder and applies setFunc on it.
+func (c *GatewayKeyClient) MapCreateBulk(slice any, setFunc func(*GatewayKeyCreate, int)) *GatewayKeyCreateBulk {
+	rv := reflect.ValueOf(slice)
+	if rv.Kind() != reflect.Slice {
+		return &GatewayKeyCreateBulk{err: fmt.Errorf("calling to GatewayKeyClient.MapCreateBulk with wrong type %T, need slice", slice)}
+	}
+	builders := make([]*GatewayKeyCreate, rv.Len())
+	for i := 0; i < rv.Len(); i++ {
+		builders[i] = c.Create()
+		setFunc(builders[i], i)
+	}
+	return &GatewayKeyCreateBulk{config: c.config, builders: builders}
+}
+
+// Update returns an update builder for GatewayKey.
+func (c *GatewayKeyClient) Update() *GatewayKeyUpdate {
+	mutation := newGatewayKeyMutation(c.config, OpUpdate)
+	return &GatewayKeyUpdate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOne returns an update builder for the given entity.
+func (c *GatewayKeyClient) UpdateOne(_m *GatewayKey) *GatewayKeyUpdateOne {
+	mutation := newGatewayKeyMutation(c.config, OpUpdateOne, withGatewayKey(_m))
+	return &GatewayKeyUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOneID returns an update builder for the given id.
+func (c *GatewayKeyClient) UpdateOneID(id int64) *GatewayKeyUpdateOne {
+	mutation := newGatewayKeyMutation(c.config, OpUpdateOne, withGatewayKeyID(id))
+	return &GatewayKeyUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// Delete returns a delete builder for GatewayKey.
+func (c *GatewayKeyClient) Delete() *GatewayKeyDelete {
+	mutation := newGatewayKeyMutation(c.config, OpDelete)
+	return &GatewayKeyDelete{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// DeleteOne returns a builder for deleting the given entity.
+func (c *GatewayKeyClient) DeleteOne(_m *GatewayKey) *GatewayKeyDeleteOne {
+	return c.DeleteOneID(_m.ID)
+}
+
+// DeleteOneID returns a builder for deleting the given entity by its id.
+func (c *GatewayKeyClient) DeleteOneID(id int64) *GatewayKeyDeleteOne {
+	builder := c.Delete().Where(gatewaykey.ID(id))
+	builder.mutation.id = &id
+	builder.mutation.op = OpDeleteOne
+	return &GatewayKeyDeleteOne{builder}
+}
+
+// Query returns a query builder for GatewayKey.
+func (c *GatewayKeyClient) Query() *GatewayKeyQuery {
+	return &GatewayKeyQuery{
+		config: c.config,
+		ctx:    &QueryContext{Type: TypeGatewayKey},
+		inters: c.Interceptors(),
+	}
+}
+
+// Get returns a GatewayKey entity by its id.
+func (c *GatewayKeyClient) Get(ctx context.Context, id int64) (*GatewayKey, error) {
+	return c.Query().Where(gatewaykey.ID(id)).Only(ctx)
+}
+
+// GetX is like Get, but panics if an error occurs.
+func (c *GatewayKeyClient) GetX(ctx context.Context, id int64) *GatewayKey {
+	obj, err := c.Get(ctx, id)
+	if err != nil {
+		panic(err)
+	}
+	return obj
+}
+
+// QueryRequestProfile queries the request_profile edge of a GatewayKey.
+func (c *GatewayKeyClient) QueryRequestProfile(_m *GatewayKey) *RequestProfileQuery {
+	query := (&RequestProfileClient{config: c.config}).Query()
+	query.path = func(context.Context) (fromV *sql.Selector, _ error) {
+		id := _m.ID
+		step := sqlgraph.NewStep(
+			sqlgraph.From(gatewaykey.Table, gatewaykey.FieldID, id),
+			sqlgraph.To(requestprofile.Table, requestprofile.FieldID),
+			sqlgraph.Edge(sqlgraph.M2O, false, gatewaykey.RequestProfileTable, gatewaykey.RequestProfileColumn),
+		)
+		schemaConfig := _m.schemaConfig
+		step.To.Schema = schemaConfig.RequestProfile
+		step.Edge.Schema = schemaConfig.GatewayKey
+		fromV = sqlgraph.Neighbors(_m.driver.Dialect(), step)
+		return fromV, nil
+	}
+	return query
+}
+
+// Hooks returns the client hooks.
+func (c *GatewayKeyClient) Hooks() []Hook {
+	return c.hooks.GatewayKey
+}
+
+// Interceptors returns the client interceptors.
+func (c *GatewayKeyClient) Interceptors() []Interceptor {
+	return c.inters.GatewayKey
+}
+
+func (c *GatewayKeyClient) mutate(ctx context.Context, m *GatewayKeyMutation) (Value, error) {
+	switch m.Op() {
+	case OpCreate:
+		return (&GatewayKeyCreate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdate:
+		return (&GatewayKeyUpdate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdateOne:
+		return (&GatewayKeyUpdateOne{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpDelete, OpDeleteOne:
+		return (&GatewayKeyDelete{config: c.config, hooks: c.Hooks(), mutation: m}).Exec(ctx)
+	default:
+		return nil, fmt.Errorf("ent: unknown GatewayKey mutation op: %q", m.Op())
+	}
+}
+
 // InitializationClient is a client for the Initialization schema.
 type InitializationClient struct {
 	config
@@ -705,6 +909,481 @@ func (c *InitializationClient) mutate(ctx context.Context, m *InitializationMuta
 		return (&InitializationDelete{config: c.config, hooks: c.Hooks(), mutation: m}).Exec(ctx)
 	default:
 		return nil, fmt.Errorf("ent: unknown Initialization mutation op: %q", m.Op())
+	}
+}
+
+// RequestProfileClient is a client for the RequestProfile schema.
+type RequestProfileClient struct {
+	config
+}
+
+// NewRequestProfileClient returns a client for the RequestProfile from the given config.
+func NewRequestProfileClient(c config) *RequestProfileClient {
+	return &RequestProfileClient{config: c}
+}
+
+// Use adds a list of mutation hooks to the hooks stack.
+// A call to `Use(f, g, h)` equals to `requestprofile.Hooks(f(g(h())))`.
+func (c *RequestProfileClient) Use(hooks ...Hook) {
+	c.hooks.RequestProfile = append(c.hooks.RequestProfile, hooks...)
+}
+
+// Intercept adds a list of query interceptors to the interceptors stack.
+// A call to `Intercept(f, g, h)` equals to `requestprofile.Intercept(f(g(h())))`.
+func (c *RequestProfileClient) Intercept(interceptors ...Interceptor) {
+	c.inters.RequestProfile = append(c.inters.RequestProfile, interceptors...)
+}
+
+// Create returns a builder for creating a RequestProfile entity.
+func (c *RequestProfileClient) Create() *RequestProfileCreate {
+	mutation := newRequestProfileMutation(c.config, OpCreate)
+	return &RequestProfileCreate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// CreateBulk returns a builder for creating a bulk of RequestProfile entities.
+func (c *RequestProfileClient) CreateBulk(builders ...*RequestProfileCreate) *RequestProfileCreateBulk {
+	return &RequestProfileCreateBulk{config: c.config, builders: builders}
+}
+
+// MapCreateBulk creates a bulk creation builder from the given slice. For each item in the slice, the function creates
+// a builder and applies setFunc on it.
+func (c *RequestProfileClient) MapCreateBulk(slice any, setFunc func(*RequestProfileCreate, int)) *RequestProfileCreateBulk {
+	rv := reflect.ValueOf(slice)
+	if rv.Kind() != reflect.Slice {
+		return &RequestProfileCreateBulk{err: fmt.Errorf("calling to RequestProfileClient.MapCreateBulk with wrong type %T, need slice", slice)}
+	}
+	builders := make([]*RequestProfileCreate, rv.Len())
+	for i := 0; i < rv.Len(); i++ {
+		builders[i] = c.Create()
+		setFunc(builders[i], i)
+	}
+	return &RequestProfileCreateBulk{config: c.config, builders: builders}
+}
+
+// Update returns an update builder for RequestProfile.
+func (c *RequestProfileClient) Update() *RequestProfileUpdate {
+	mutation := newRequestProfileMutation(c.config, OpUpdate)
+	return &RequestProfileUpdate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOne returns an update builder for the given entity.
+func (c *RequestProfileClient) UpdateOne(_m *RequestProfile) *RequestProfileUpdateOne {
+	mutation := newRequestProfileMutation(c.config, OpUpdateOne, withRequestProfile(_m))
+	return &RequestProfileUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOneID returns an update builder for the given id.
+func (c *RequestProfileClient) UpdateOneID(id int64) *RequestProfileUpdateOne {
+	mutation := newRequestProfileMutation(c.config, OpUpdateOne, withRequestProfileID(id))
+	return &RequestProfileUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// Delete returns a delete builder for RequestProfile.
+func (c *RequestProfileClient) Delete() *RequestProfileDelete {
+	mutation := newRequestProfileMutation(c.config, OpDelete)
+	return &RequestProfileDelete{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// DeleteOne returns a builder for deleting the given entity.
+func (c *RequestProfileClient) DeleteOne(_m *RequestProfile) *RequestProfileDeleteOne {
+	return c.DeleteOneID(_m.ID)
+}
+
+// DeleteOneID returns a builder for deleting the given entity by its id.
+func (c *RequestProfileClient) DeleteOneID(id int64) *RequestProfileDeleteOne {
+	builder := c.Delete().Where(requestprofile.ID(id))
+	builder.mutation.id = &id
+	builder.mutation.op = OpDeleteOne
+	return &RequestProfileDeleteOne{builder}
+}
+
+// Query returns a query builder for RequestProfile.
+func (c *RequestProfileClient) Query() *RequestProfileQuery {
+	return &RequestProfileQuery{
+		config: c.config,
+		ctx:    &QueryContext{Type: TypeRequestProfile},
+		inters: c.Interceptors(),
+	}
+}
+
+// Get returns a RequestProfile entity by its id.
+func (c *RequestProfileClient) Get(ctx context.Context, id int64) (*RequestProfile, error) {
+	return c.Query().Where(requestprofile.ID(id)).Only(ctx)
+}
+
+// GetX is like Get, but panics if an error occurs.
+func (c *RequestProfileClient) GetX(ctx context.Context, id int64) *RequestProfile {
+	obj, err := c.Get(ctx, id)
+	if err != nil {
+		panic(err)
+	}
+	return obj
+}
+
+// Hooks returns the client hooks.
+func (c *RequestProfileClient) Hooks() []Hook {
+	return c.hooks.RequestProfile
+}
+
+// Interceptors returns the client interceptors.
+func (c *RequestProfileClient) Interceptors() []Interceptor {
+	return c.inters.RequestProfile
+}
+
+func (c *RequestProfileClient) mutate(ctx context.Context, m *RequestProfileMutation) (Value, error) {
+	switch m.Op() {
+	case OpCreate:
+		return (&RequestProfileCreate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdate:
+		return (&RequestProfileUpdate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdateOne:
+		return (&RequestProfileUpdateOne{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpDelete, OpDeleteOne:
+		return (&RequestProfileDelete{config: c.config, hooks: c.Hooks(), mutation: m}).Exec(ctx)
+	default:
+		return nil, fmt.Errorf("ent: unknown RequestProfile mutation op: %q", m.Op())
+	}
+}
+
+// RequestProfileConditionClient is a client for the RequestProfileCondition schema.
+type RequestProfileConditionClient struct {
+	config
+}
+
+// NewRequestProfileConditionClient returns a client for the RequestProfileCondition from the given config.
+func NewRequestProfileConditionClient(c config) *RequestProfileConditionClient {
+	return &RequestProfileConditionClient{config: c}
+}
+
+// Use adds a list of mutation hooks to the hooks stack.
+// A call to `Use(f, g, h)` equals to `requestprofilecondition.Hooks(f(g(h())))`.
+func (c *RequestProfileConditionClient) Use(hooks ...Hook) {
+	c.hooks.RequestProfileCondition = append(c.hooks.RequestProfileCondition, hooks...)
+}
+
+// Intercept adds a list of query interceptors to the interceptors stack.
+// A call to `Intercept(f, g, h)` equals to `requestprofilecondition.Intercept(f(g(h())))`.
+func (c *RequestProfileConditionClient) Intercept(interceptors ...Interceptor) {
+	c.inters.RequestProfileCondition = append(c.inters.RequestProfileCondition, interceptors...)
+}
+
+// Create returns a builder for creating a RequestProfileCondition entity.
+func (c *RequestProfileConditionClient) Create() *RequestProfileConditionCreate {
+	mutation := newRequestProfileConditionMutation(c.config, OpCreate)
+	return &RequestProfileConditionCreate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// CreateBulk returns a builder for creating a bulk of RequestProfileCondition entities.
+func (c *RequestProfileConditionClient) CreateBulk(builders ...*RequestProfileConditionCreate) *RequestProfileConditionCreateBulk {
+	return &RequestProfileConditionCreateBulk{config: c.config, builders: builders}
+}
+
+// MapCreateBulk creates a bulk creation builder from the given slice. For each item in the slice, the function creates
+// a builder and applies setFunc on it.
+func (c *RequestProfileConditionClient) MapCreateBulk(slice any, setFunc func(*RequestProfileConditionCreate, int)) *RequestProfileConditionCreateBulk {
+	rv := reflect.ValueOf(slice)
+	if rv.Kind() != reflect.Slice {
+		return &RequestProfileConditionCreateBulk{err: fmt.Errorf("calling to RequestProfileConditionClient.MapCreateBulk with wrong type %T, need slice", slice)}
+	}
+	builders := make([]*RequestProfileConditionCreate, rv.Len())
+	for i := 0; i < rv.Len(); i++ {
+		builders[i] = c.Create()
+		setFunc(builders[i], i)
+	}
+	return &RequestProfileConditionCreateBulk{config: c.config, builders: builders}
+}
+
+// Update returns an update builder for RequestProfileCondition.
+func (c *RequestProfileConditionClient) Update() *RequestProfileConditionUpdate {
+	mutation := newRequestProfileConditionMutation(c.config, OpUpdate)
+	return &RequestProfileConditionUpdate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOne returns an update builder for the given entity.
+func (c *RequestProfileConditionClient) UpdateOne(_m *RequestProfileCondition) *RequestProfileConditionUpdateOne {
+	mutation := newRequestProfileConditionMutation(c.config, OpUpdateOne, withRequestProfileCondition(_m))
+	return &RequestProfileConditionUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOneID returns an update builder for the given id.
+func (c *RequestProfileConditionClient) UpdateOneID(id int64) *RequestProfileConditionUpdateOne {
+	mutation := newRequestProfileConditionMutation(c.config, OpUpdateOne, withRequestProfileConditionID(id))
+	return &RequestProfileConditionUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// Delete returns a delete builder for RequestProfileCondition.
+func (c *RequestProfileConditionClient) Delete() *RequestProfileConditionDelete {
+	mutation := newRequestProfileConditionMutation(c.config, OpDelete)
+	return &RequestProfileConditionDelete{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// DeleteOne returns a builder for deleting the given entity.
+func (c *RequestProfileConditionClient) DeleteOne(_m *RequestProfileCondition) *RequestProfileConditionDeleteOne {
+	return c.DeleteOneID(_m.ID)
+}
+
+// DeleteOneID returns a builder for deleting the given entity by its id.
+func (c *RequestProfileConditionClient) DeleteOneID(id int64) *RequestProfileConditionDeleteOne {
+	builder := c.Delete().Where(requestprofilecondition.ID(id))
+	builder.mutation.id = &id
+	builder.mutation.op = OpDeleteOne
+	return &RequestProfileConditionDeleteOne{builder}
+}
+
+// Query returns a query builder for RequestProfileCondition.
+func (c *RequestProfileConditionClient) Query() *RequestProfileConditionQuery {
+	return &RequestProfileConditionQuery{
+		config: c.config,
+		ctx:    &QueryContext{Type: TypeRequestProfileCondition},
+		inters: c.Interceptors(),
+	}
+}
+
+// Get returns a RequestProfileCondition entity by its id.
+func (c *RequestProfileConditionClient) Get(ctx context.Context, id int64) (*RequestProfileCondition, error) {
+	return c.Query().Where(requestprofilecondition.ID(id)).Only(ctx)
+}
+
+// GetX is like Get, but panics if an error occurs.
+func (c *RequestProfileConditionClient) GetX(ctx context.Context, id int64) *RequestProfileCondition {
+	obj, err := c.Get(ctx, id)
+	if err != nil {
+		panic(err)
+	}
+	return obj
+}
+
+// QueryRequestProfile queries the request_profile edge of a RequestProfileCondition.
+func (c *RequestProfileConditionClient) QueryRequestProfile(_m *RequestProfileCondition) *RequestProfileQuery {
+	query := (&RequestProfileClient{config: c.config}).Query()
+	query.path = func(context.Context) (fromV *sql.Selector, _ error) {
+		id := _m.ID
+		step := sqlgraph.NewStep(
+			sqlgraph.From(requestprofilecondition.Table, requestprofilecondition.FieldID, id),
+			sqlgraph.To(requestprofile.Table, requestprofile.FieldID),
+			sqlgraph.Edge(sqlgraph.M2O, false, requestprofilecondition.RequestProfileTable, requestprofilecondition.RequestProfileColumn),
+		)
+		schemaConfig := _m.schemaConfig
+		step.To.Schema = schemaConfig.RequestProfile
+		step.Edge.Schema = schemaConfig.RequestProfileCondition
+		fromV = sqlgraph.Neighbors(_m.driver.Dialect(), step)
+		return fromV, nil
+	}
+	return query
+}
+
+// Hooks returns the client hooks.
+func (c *RequestProfileConditionClient) Hooks() []Hook {
+	return c.hooks.RequestProfileCondition
+}
+
+// Interceptors returns the client interceptors.
+func (c *RequestProfileConditionClient) Interceptors() []Interceptor {
+	return c.inters.RequestProfileCondition
+}
+
+func (c *RequestProfileConditionClient) mutate(ctx context.Context, m *RequestProfileConditionMutation) (Value, error) {
+	switch m.Op() {
+	case OpCreate:
+		return (&RequestProfileConditionCreate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdate:
+		return (&RequestProfileConditionUpdate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdateOne:
+		return (&RequestProfileConditionUpdateOne{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpDelete, OpDeleteOne:
+		return (&RequestProfileConditionDelete{config: c.config, hooks: c.Hooks(), mutation: m}).Exec(ctx)
+	default:
+		return nil, fmt.Errorf("ent: unknown RequestProfileCondition mutation op: %q", m.Op())
+	}
+}
+
+// RequestProfileConditionObjectClient is a client for the RequestProfileConditionObject schema.
+type RequestProfileConditionObjectClient struct {
+	config
+}
+
+// NewRequestProfileConditionObjectClient returns a client for the RequestProfileConditionObject from the given config.
+func NewRequestProfileConditionObjectClient(c config) *RequestProfileConditionObjectClient {
+	return &RequestProfileConditionObjectClient{config: c}
+}
+
+// Use adds a list of mutation hooks to the hooks stack.
+// A call to `Use(f, g, h)` equals to `requestprofileconditionobject.Hooks(f(g(h())))`.
+func (c *RequestProfileConditionObjectClient) Use(hooks ...Hook) {
+	c.hooks.RequestProfileConditionObject = append(c.hooks.RequestProfileConditionObject, hooks...)
+}
+
+// Intercept adds a list of query interceptors to the interceptors stack.
+// A call to `Intercept(f, g, h)` equals to `requestprofileconditionobject.Intercept(f(g(h())))`.
+func (c *RequestProfileConditionObjectClient) Intercept(interceptors ...Interceptor) {
+	c.inters.RequestProfileConditionObject = append(c.inters.RequestProfileConditionObject, interceptors...)
+}
+
+// Create returns a builder for creating a RequestProfileConditionObject entity.
+func (c *RequestProfileConditionObjectClient) Create() *RequestProfileConditionObjectCreate {
+	mutation := newRequestProfileConditionObjectMutation(c.config, OpCreate)
+	return &RequestProfileConditionObjectCreate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// CreateBulk returns a builder for creating a bulk of RequestProfileConditionObject entities.
+func (c *RequestProfileConditionObjectClient) CreateBulk(builders ...*RequestProfileConditionObjectCreate) *RequestProfileConditionObjectCreateBulk {
+	return &RequestProfileConditionObjectCreateBulk{config: c.config, builders: builders}
+}
+
+// MapCreateBulk creates a bulk creation builder from the given slice. For each item in the slice, the function creates
+// a builder and applies setFunc on it.
+func (c *RequestProfileConditionObjectClient) MapCreateBulk(slice any, setFunc func(*RequestProfileConditionObjectCreate, int)) *RequestProfileConditionObjectCreateBulk {
+	rv := reflect.ValueOf(slice)
+	if rv.Kind() != reflect.Slice {
+		return &RequestProfileConditionObjectCreateBulk{err: fmt.Errorf("calling to RequestProfileConditionObjectClient.MapCreateBulk with wrong type %T, need slice", slice)}
+	}
+	builders := make([]*RequestProfileConditionObjectCreate, rv.Len())
+	for i := 0; i < rv.Len(); i++ {
+		builders[i] = c.Create()
+		setFunc(builders[i], i)
+	}
+	return &RequestProfileConditionObjectCreateBulk{config: c.config, builders: builders}
+}
+
+// Update returns an update builder for RequestProfileConditionObject.
+func (c *RequestProfileConditionObjectClient) Update() *RequestProfileConditionObjectUpdate {
+	mutation := newRequestProfileConditionObjectMutation(c.config, OpUpdate)
+	return &RequestProfileConditionObjectUpdate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOne returns an update builder for the given entity.
+func (c *RequestProfileConditionObjectClient) UpdateOne(_m *RequestProfileConditionObject) *RequestProfileConditionObjectUpdateOne {
+	mutation := newRequestProfileConditionObjectMutation(c.config, OpUpdateOne, withRequestProfileConditionObject(_m))
+	return &RequestProfileConditionObjectUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOneID returns an update builder for the given id.
+func (c *RequestProfileConditionObjectClient) UpdateOneID(id int64) *RequestProfileConditionObjectUpdateOne {
+	mutation := newRequestProfileConditionObjectMutation(c.config, OpUpdateOne, withRequestProfileConditionObjectID(id))
+	return &RequestProfileConditionObjectUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// Delete returns a delete builder for RequestProfileConditionObject.
+func (c *RequestProfileConditionObjectClient) Delete() *RequestProfileConditionObjectDelete {
+	mutation := newRequestProfileConditionObjectMutation(c.config, OpDelete)
+	return &RequestProfileConditionObjectDelete{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// DeleteOne returns a builder for deleting the given entity.
+func (c *RequestProfileConditionObjectClient) DeleteOne(_m *RequestProfileConditionObject) *RequestProfileConditionObjectDeleteOne {
+	return c.DeleteOneID(_m.ID)
+}
+
+// DeleteOneID returns a builder for deleting the given entity by its id.
+func (c *RequestProfileConditionObjectClient) DeleteOneID(id int64) *RequestProfileConditionObjectDeleteOne {
+	builder := c.Delete().Where(requestprofileconditionobject.ID(id))
+	builder.mutation.id = &id
+	builder.mutation.op = OpDeleteOne
+	return &RequestProfileConditionObjectDeleteOne{builder}
+}
+
+// Query returns a query builder for RequestProfileConditionObject.
+func (c *RequestProfileConditionObjectClient) Query() *RequestProfileConditionObjectQuery {
+	return &RequestProfileConditionObjectQuery{
+		config: c.config,
+		ctx:    &QueryContext{Type: TypeRequestProfileConditionObject},
+		inters: c.Interceptors(),
+	}
+}
+
+// Get returns a RequestProfileConditionObject entity by its id.
+func (c *RequestProfileConditionObjectClient) Get(ctx context.Context, id int64) (*RequestProfileConditionObject, error) {
+	return c.Query().Where(requestprofileconditionobject.ID(id)).Only(ctx)
+}
+
+// GetX is like Get, but panics if an error occurs.
+func (c *RequestProfileConditionObjectClient) GetX(ctx context.Context, id int64) *RequestProfileConditionObject {
+	obj, err := c.Get(ctx, id)
+	if err != nil {
+		panic(err)
+	}
+	return obj
+}
+
+// QueryCondition queries the condition edge of a RequestProfileConditionObject.
+func (c *RequestProfileConditionObjectClient) QueryCondition(_m *RequestProfileConditionObject) *RequestProfileConditionQuery {
+	query := (&RequestProfileConditionClient{config: c.config}).Query()
+	query.path = func(context.Context) (fromV *sql.Selector, _ error) {
+		id := _m.ID
+		step := sqlgraph.NewStep(
+			sqlgraph.From(requestprofileconditionobject.Table, requestprofileconditionobject.FieldID, id),
+			sqlgraph.To(requestprofilecondition.Table, requestprofilecondition.FieldID),
+			sqlgraph.Edge(sqlgraph.M2O, false, requestprofileconditionobject.ConditionTable, requestprofileconditionobject.ConditionColumn),
+		)
+		schemaConfig := _m.schemaConfig
+		step.To.Schema = schemaConfig.RequestProfileCondition
+		step.Edge.Schema = schemaConfig.RequestProfileConditionObject
+		fromV = sqlgraph.Neighbors(_m.driver.Dialect(), step)
+		return fromV, nil
+	}
+	return query
+}
+
+// QueryUpstream queries the upstream edge of a RequestProfileConditionObject.
+func (c *RequestProfileConditionObjectClient) QueryUpstream(_m *RequestProfileConditionObject) *UpstreamQuery {
+	query := (&UpstreamClient{config: c.config}).Query()
+	query.path = func(context.Context) (fromV *sql.Selector, _ error) {
+		id := _m.ID
+		step := sqlgraph.NewStep(
+			sqlgraph.From(requestprofileconditionobject.Table, requestprofileconditionobject.FieldID, id),
+			sqlgraph.To(upstream.Table, upstream.FieldID),
+			sqlgraph.Edge(sqlgraph.M2O, false, requestprofileconditionobject.UpstreamTable, requestprofileconditionobject.UpstreamColumn),
+		)
+		schemaConfig := _m.schemaConfig
+		step.To.Schema = schemaConfig.Upstream
+		step.Edge.Schema = schemaConfig.RequestProfileConditionObject
+		fromV = sqlgraph.Neighbors(_m.driver.Dialect(), step)
+		return fromV, nil
+	}
+	return query
+}
+
+// QueryCredential queries the credential edge of a RequestProfileConditionObject.
+func (c *RequestProfileConditionObjectClient) QueryCredential(_m *RequestProfileConditionObject) *UpstreamCredentialQuery {
+	query := (&UpstreamCredentialClient{config: c.config}).Query()
+	query.path = func(context.Context) (fromV *sql.Selector, _ error) {
+		id := _m.ID
+		step := sqlgraph.NewStep(
+			sqlgraph.From(requestprofileconditionobject.Table, requestprofileconditionobject.FieldID, id),
+			sqlgraph.To(upstreamcredential.Table, upstreamcredential.FieldID),
+			sqlgraph.Edge(sqlgraph.M2O, false, requestprofileconditionobject.CredentialTable, requestprofileconditionobject.CredentialColumn),
+		)
+		schemaConfig := _m.schemaConfig
+		step.To.Schema = schemaConfig.UpstreamCredential
+		step.Edge.Schema = schemaConfig.RequestProfileConditionObject
+		fromV = sqlgraph.Neighbors(_m.driver.Dialect(), step)
+		return fromV, nil
+	}
+	return query
+}
+
+// Hooks returns the client hooks.
+func (c *RequestProfileConditionObjectClient) Hooks() []Hook {
+	return c.hooks.RequestProfileConditionObject
+}
+
+// Interceptors returns the client interceptors.
+func (c *RequestProfileConditionObjectClient) Interceptors() []Interceptor {
+	return c.inters.RequestProfileConditionObject
+}
+
+func (c *RequestProfileConditionObjectClient) mutate(ctx context.Context, m *RequestProfileConditionObjectMutation) (Value, error) {
+	switch m.Op() {
+	case OpCreate:
+		return (&RequestProfileConditionObjectCreate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdate:
+		return (&RequestProfileConditionObjectUpdate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdateOne:
+		return (&RequestProfileConditionObjectUpdateOne{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpDelete, OpDeleteOne:
+		return (&RequestProfileConditionObjectDelete{config: c.config, hooks: c.Hooks(), mutation: m}).Exec(ctx)
+	default:
+		return nil, fmt.Errorf("ent: unknown RequestProfileConditionObject mutation op: %q", m.Op())
 	}
 }
 
@@ -1031,6 +1710,310 @@ func (c *UpstreamConnectionClient) mutate(ctx context.Context, m *UpstreamConnec
 	}
 }
 
+// UpstreamCredentialClient is a client for the UpstreamCredential schema.
+type UpstreamCredentialClient struct {
+	config
+}
+
+// NewUpstreamCredentialClient returns a client for the UpstreamCredential from the given config.
+func NewUpstreamCredentialClient(c config) *UpstreamCredentialClient {
+	return &UpstreamCredentialClient{config: c}
+}
+
+// Use adds a list of mutation hooks to the hooks stack.
+// A call to `Use(f, g, h)` equals to `upstreamcredential.Hooks(f(g(h())))`.
+func (c *UpstreamCredentialClient) Use(hooks ...Hook) {
+	c.hooks.UpstreamCredential = append(c.hooks.UpstreamCredential, hooks...)
+}
+
+// Intercept adds a list of query interceptors to the interceptors stack.
+// A call to `Intercept(f, g, h)` equals to `upstreamcredential.Intercept(f(g(h())))`.
+func (c *UpstreamCredentialClient) Intercept(interceptors ...Interceptor) {
+	c.inters.UpstreamCredential = append(c.inters.UpstreamCredential, interceptors...)
+}
+
+// Create returns a builder for creating a UpstreamCredential entity.
+func (c *UpstreamCredentialClient) Create() *UpstreamCredentialCreate {
+	mutation := newUpstreamCredentialMutation(c.config, OpCreate)
+	return &UpstreamCredentialCreate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// CreateBulk returns a builder for creating a bulk of UpstreamCredential entities.
+func (c *UpstreamCredentialClient) CreateBulk(builders ...*UpstreamCredentialCreate) *UpstreamCredentialCreateBulk {
+	return &UpstreamCredentialCreateBulk{config: c.config, builders: builders}
+}
+
+// MapCreateBulk creates a bulk creation builder from the given slice. For each item in the slice, the function creates
+// a builder and applies setFunc on it.
+func (c *UpstreamCredentialClient) MapCreateBulk(slice any, setFunc func(*UpstreamCredentialCreate, int)) *UpstreamCredentialCreateBulk {
+	rv := reflect.ValueOf(slice)
+	if rv.Kind() != reflect.Slice {
+		return &UpstreamCredentialCreateBulk{err: fmt.Errorf("calling to UpstreamCredentialClient.MapCreateBulk with wrong type %T, need slice", slice)}
+	}
+	builders := make([]*UpstreamCredentialCreate, rv.Len())
+	for i := 0; i < rv.Len(); i++ {
+		builders[i] = c.Create()
+		setFunc(builders[i], i)
+	}
+	return &UpstreamCredentialCreateBulk{config: c.config, builders: builders}
+}
+
+// Update returns an update builder for UpstreamCredential.
+func (c *UpstreamCredentialClient) Update() *UpstreamCredentialUpdate {
+	mutation := newUpstreamCredentialMutation(c.config, OpUpdate)
+	return &UpstreamCredentialUpdate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOne returns an update builder for the given entity.
+func (c *UpstreamCredentialClient) UpdateOne(_m *UpstreamCredential) *UpstreamCredentialUpdateOne {
+	mutation := newUpstreamCredentialMutation(c.config, OpUpdateOne, withUpstreamCredential(_m))
+	return &UpstreamCredentialUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOneID returns an update builder for the given id.
+func (c *UpstreamCredentialClient) UpdateOneID(id int64) *UpstreamCredentialUpdateOne {
+	mutation := newUpstreamCredentialMutation(c.config, OpUpdateOne, withUpstreamCredentialID(id))
+	return &UpstreamCredentialUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// Delete returns a delete builder for UpstreamCredential.
+func (c *UpstreamCredentialClient) Delete() *UpstreamCredentialDelete {
+	mutation := newUpstreamCredentialMutation(c.config, OpDelete)
+	return &UpstreamCredentialDelete{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// DeleteOne returns a builder for deleting the given entity.
+func (c *UpstreamCredentialClient) DeleteOne(_m *UpstreamCredential) *UpstreamCredentialDeleteOne {
+	return c.DeleteOneID(_m.ID)
+}
+
+// DeleteOneID returns a builder for deleting the given entity by its id.
+func (c *UpstreamCredentialClient) DeleteOneID(id int64) *UpstreamCredentialDeleteOne {
+	builder := c.Delete().Where(upstreamcredential.ID(id))
+	builder.mutation.id = &id
+	builder.mutation.op = OpDeleteOne
+	return &UpstreamCredentialDeleteOne{builder}
+}
+
+// Query returns a query builder for UpstreamCredential.
+func (c *UpstreamCredentialClient) Query() *UpstreamCredentialQuery {
+	return &UpstreamCredentialQuery{
+		config: c.config,
+		ctx:    &QueryContext{Type: TypeUpstreamCredential},
+		inters: c.Interceptors(),
+	}
+}
+
+// Get returns a UpstreamCredential entity by its id.
+func (c *UpstreamCredentialClient) Get(ctx context.Context, id int64) (*UpstreamCredential, error) {
+	return c.Query().Where(upstreamcredential.ID(id)).Only(ctx)
+}
+
+// GetX is like Get, but panics if an error occurs.
+func (c *UpstreamCredentialClient) GetX(ctx context.Context, id int64) *UpstreamCredential {
+	obj, err := c.Get(ctx, id)
+	if err != nil {
+		panic(err)
+	}
+	return obj
+}
+
+// QueryUpstream queries the upstream edge of a UpstreamCredential.
+func (c *UpstreamCredentialClient) QueryUpstream(_m *UpstreamCredential) *UpstreamQuery {
+	query := (&UpstreamClient{config: c.config}).Query()
+	query.path = func(context.Context) (fromV *sql.Selector, _ error) {
+		id := _m.ID
+		step := sqlgraph.NewStep(
+			sqlgraph.From(upstreamcredential.Table, upstreamcredential.FieldID, id),
+			sqlgraph.To(upstream.Table, upstream.FieldID),
+			sqlgraph.Edge(sqlgraph.M2O, false, upstreamcredential.UpstreamTable, upstreamcredential.UpstreamColumn),
+		)
+		schemaConfig := _m.schemaConfig
+		step.To.Schema = schemaConfig.Upstream
+		step.Edge.Schema = schemaConfig.UpstreamCredential
+		fromV = sqlgraph.Neighbors(_m.driver.Dialect(), step)
+		return fromV, nil
+	}
+	return query
+}
+
+// Hooks returns the client hooks.
+func (c *UpstreamCredentialClient) Hooks() []Hook {
+	return c.hooks.UpstreamCredential
+}
+
+// Interceptors returns the client interceptors.
+func (c *UpstreamCredentialClient) Interceptors() []Interceptor {
+	return c.inters.UpstreamCredential
+}
+
+func (c *UpstreamCredentialClient) mutate(ctx context.Context, m *UpstreamCredentialMutation) (Value, error) {
+	switch m.Op() {
+	case OpCreate:
+		return (&UpstreamCredentialCreate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdate:
+		return (&UpstreamCredentialUpdate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdateOne:
+		return (&UpstreamCredentialUpdateOne{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpDelete, OpDeleteOne:
+		return (&UpstreamCredentialDelete{config: c.config, hooks: c.Hooks(), mutation: m}).Exec(ctx)
+	default:
+		return nil, fmt.Errorf("ent: unknown UpstreamCredential mutation op: %q", m.Op())
+	}
+}
+
+// UpstreamCredentialAuthClient is a client for the UpstreamCredentialAuth schema.
+type UpstreamCredentialAuthClient struct {
+	config
+}
+
+// NewUpstreamCredentialAuthClient returns a client for the UpstreamCredentialAuth from the given config.
+func NewUpstreamCredentialAuthClient(c config) *UpstreamCredentialAuthClient {
+	return &UpstreamCredentialAuthClient{config: c}
+}
+
+// Use adds a list of mutation hooks to the hooks stack.
+// A call to `Use(f, g, h)` equals to `upstreamcredentialauth.Hooks(f(g(h())))`.
+func (c *UpstreamCredentialAuthClient) Use(hooks ...Hook) {
+	c.hooks.UpstreamCredentialAuth = append(c.hooks.UpstreamCredentialAuth, hooks...)
+}
+
+// Intercept adds a list of query interceptors to the interceptors stack.
+// A call to `Intercept(f, g, h)` equals to `upstreamcredentialauth.Intercept(f(g(h())))`.
+func (c *UpstreamCredentialAuthClient) Intercept(interceptors ...Interceptor) {
+	c.inters.UpstreamCredentialAuth = append(c.inters.UpstreamCredentialAuth, interceptors...)
+}
+
+// Create returns a builder for creating a UpstreamCredentialAuth entity.
+func (c *UpstreamCredentialAuthClient) Create() *UpstreamCredentialAuthCreate {
+	mutation := newUpstreamCredentialAuthMutation(c.config, OpCreate)
+	return &UpstreamCredentialAuthCreate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// CreateBulk returns a builder for creating a bulk of UpstreamCredentialAuth entities.
+func (c *UpstreamCredentialAuthClient) CreateBulk(builders ...*UpstreamCredentialAuthCreate) *UpstreamCredentialAuthCreateBulk {
+	return &UpstreamCredentialAuthCreateBulk{config: c.config, builders: builders}
+}
+
+// MapCreateBulk creates a bulk creation builder from the given slice. For each item in the slice, the function creates
+// a builder and applies setFunc on it.
+func (c *UpstreamCredentialAuthClient) MapCreateBulk(slice any, setFunc func(*UpstreamCredentialAuthCreate, int)) *UpstreamCredentialAuthCreateBulk {
+	rv := reflect.ValueOf(slice)
+	if rv.Kind() != reflect.Slice {
+		return &UpstreamCredentialAuthCreateBulk{err: fmt.Errorf("calling to UpstreamCredentialAuthClient.MapCreateBulk with wrong type %T, need slice", slice)}
+	}
+	builders := make([]*UpstreamCredentialAuthCreate, rv.Len())
+	for i := 0; i < rv.Len(); i++ {
+		builders[i] = c.Create()
+		setFunc(builders[i], i)
+	}
+	return &UpstreamCredentialAuthCreateBulk{config: c.config, builders: builders}
+}
+
+// Update returns an update builder for UpstreamCredentialAuth.
+func (c *UpstreamCredentialAuthClient) Update() *UpstreamCredentialAuthUpdate {
+	mutation := newUpstreamCredentialAuthMutation(c.config, OpUpdate)
+	return &UpstreamCredentialAuthUpdate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOne returns an update builder for the given entity.
+func (c *UpstreamCredentialAuthClient) UpdateOne(_m *UpstreamCredentialAuth) *UpstreamCredentialAuthUpdateOne {
+	mutation := newUpstreamCredentialAuthMutation(c.config, OpUpdateOne, withUpstreamCredentialAuth(_m))
+	return &UpstreamCredentialAuthUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOneID returns an update builder for the given id.
+func (c *UpstreamCredentialAuthClient) UpdateOneID(id int64) *UpstreamCredentialAuthUpdateOne {
+	mutation := newUpstreamCredentialAuthMutation(c.config, OpUpdateOne, withUpstreamCredentialAuthID(id))
+	return &UpstreamCredentialAuthUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// Delete returns a delete builder for UpstreamCredentialAuth.
+func (c *UpstreamCredentialAuthClient) Delete() *UpstreamCredentialAuthDelete {
+	mutation := newUpstreamCredentialAuthMutation(c.config, OpDelete)
+	return &UpstreamCredentialAuthDelete{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// DeleteOne returns a builder for deleting the given entity.
+func (c *UpstreamCredentialAuthClient) DeleteOne(_m *UpstreamCredentialAuth) *UpstreamCredentialAuthDeleteOne {
+	return c.DeleteOneID(_m.ID)
+}
+
+// DeleteOneID returns a builder for deleting the given entity by its id.
+func (c *UpstreamCredentialAuthClient) DeleteOneID(id int64) *UpstreamCredentialAuthDeleteOne {
+	builder := c.Delete().Where(upstreamcredentialauth.ID(id))
+	builder.mutation.id = &id
+	builder.mutation.op = OpDeleteOne
+	return &UpstreamCredentialAuthDeleteOne{builder}
+}
+
+// Query returns a query builder for UpstreamCredentialAuth.
+func (c *UpstreamCredentialAuthClient) Query() *UpstreamCredentialAuthQuery {
+	return &UpstreamCredentialAuthQuery{
+		config: c.config,
+		ctx:    &QueryContext{Type: TypeUpstreamCredentialAuth},
+		inters: c.Interceptors(),
+	}
+}
+
+// Get returns a UpstreamCredentialAuth entity by its id.
+func (c *UpstreamCredentialAuthClient) Get(ctx context.Context, id int64) (*UpstreamCredentialAuth, error) {
+	return c.Query().Where(upstreamcredentialauth.ID(id)).Only(ctx)
+}
+
+// GetX is like Get, but panics if an error occurs.
+func (c *UpstreamCredentialAuthClient) GetX(ctx context.Context, id int64) *UpstreamCredentialAuth {
+	obj, err := c.Get(ctx, id)
+	if err != nil {
+		panic(err)
+	}
+	return obj
+}
+
+// QueryCredential queries the credential edge of a UpstreamCredentialAuth.
+func (c *UpstreamCredentialAuthClient) QueryCredential(_m *UpstreamCredentialAuth) *UpstreamCredentialQuery {
+	query := (&UpstreamCredentialClient{config: c.config}).Query()
+	query.path = func(context.Context) (fromV *sql.Selector, _ error) {
+		id := _m.ID
+		step := sqlgraph.NewStep(
+			sqlgraph.From(upstreamcredentialauth.Table, upstreamcredentialauth.FieldID, id),
+			sqlgraph.To(upstreamcredential.Table, upstreamcredential.FieldID),
+			sqlgraph.Edge(sqlgraph.M2O, false, upstreamcredentialauth.CredentialTable, upstreamcredentialauth.CredentialColumn),
+		)
+		schemaConfig := _m.schemaConfig
+		step.To.Schema = schemaConfig.UpstreamCredential
+		step.Edge.Schema = schemaConfig.UpstreamCredentialAuth
+		fromV = sqlgraph.Neighbors(_m.driver.Dialect(), step)
+		return fromV, nil
+	}
+	return query
+}
+
+// Hooks returns the client hooks.
+func (c *UpstreamCredentialAuthClient) Hooks() []Hook {
+	return c.hooks.UpstreamCredentialAuth
+}
+
+// Interceptors returns the client interceptors.
+func (c *UpstreamCredentialAuthClient) Interceptors() []Interceptor {
+	return c.inters.UpstreamCredentialAuth
+}
+
+func (c *UpstreamCredentialAuthClient) mutate(ctx context.Context, m *UpstreamCredentialAuthMutation) (Value, error) {
+	switch m.Op() {
+	case OpCreate:
+		return (&UpstreamCredentialAuthCreate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdate:
+		return (&UpstreamCredentialAuthUpdate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdateOne:
+		return (&UpstreamCredentialAuthUpdateOne{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpDelete, OpDeleteOne:
+		return (&UpstreamCredentialAuthDelete{config: c.config, hooks: c.Hooks(), mutation: m}).Exec(ctx)
+	default:
+		return nil, fmt.Errorf("ent: unknown UpstreamCredentialAuth mutation op: %q", m.Op())
+	}
+}
+
 // UpstreamEndpointClient is a client for the UpstreamEndpoint schema.
 type UpstreamEndpointClient struct {
 	config
@@ -1186,11 +2169,15 @@ func (c *UpstreamEndpointClient) mutate(ctx context.Context, m *UpstreamEndpoint
 // hooks and interceptors per client, for fast access.
 type (
 	hooks struct {
-		AdminAccount, AdminCredential, Initialization, Upstream, UpstreamConnection,
+		AdminAccount, AdminCredential, GatewayKey, Initialization, RequestProfile,
+		RequestProfileCondition, RequestProfileConditionObject, Upstream,
+		UpstreamConnection, UpstreamCredential, UpstreamCredentialAuth,
 		UpstreamEndpoint []ent.Hook
 	}
 	inters struct {
-		AdminAccount, AdminCredential, Initialization, Upstream, UpstreamConnection,
+		AdminAccount, AdminCredential, GatewayKey, Initialization, RequestProfile,
+		RequestProfileCondition, RequestProfileConditionObject, Upstream,
+		UpstreamConnection, UpstreamCredential, UpstreamCredentialAuth,
 		UpstreamEndpoint []ent.Interceptor
 	}
 )
