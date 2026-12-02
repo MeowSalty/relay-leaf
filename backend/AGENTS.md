@@ -2,7 +2,7 @@
 
 - 本目录为独立的 Go 模块。部署命令入口在 `cmd/relay-leaf`，账号输入检查和密码保存格式在 `internal/admin`，数据库连接、初始结构及事务在 `internal/database`。
 - 使用已安装的 Go 1.26 工具链，开发和验证时将 `GOTOOLCHAIN` 设为 `local`。SQLite 驱动采用纯 Go 实现。当前数据库结构定义在 `internal/database/ent/schema`。
-- 在本目录按改动影响选择测试用例和所属包，需要整模块检查时可执行 `go test ./...`。单独验证 PostgreSQL 时，在 `RELAY_LEAF_TEST_POSTGRES_DSN` 提供测试实例的连接 URL，连接角色须具备建库权限。执行 `go test -count=1 ./internal/database -run '^(TestBootstrap|TestUpstream)$/^postgres$'`。测试每轮创建并回收独立随机命名的数据库。SQLite 测试使用 Go 测试临时目录。
+- 在本目录按改动影响选择测试用例和所属包，需要整模块检查时可执行 `go test ./...`。单独验证 PostgreSQL 时，在 `RELAY_LEAF_TEST_POSTGRES_DSN` 提供测试实例的连接 URL，连接角色须具备建库权限。例如执行 `go test -count=1 ./internal/database -run '^TestMinimalAccess$/^postgres$'` 验证最小接入。测试每轮创建并回收独立随机命名的数据库。SQLite 测试使用 Go 测试临时目录。
 
 ## 部署侧首次建号
 
@@ -21,6 +21,14 @@ go run ./cmd/relay-leaf admin status
 ## 上游接入和数据库结构
 
 下游调用方使用 `internal/database` 的 `Open` 打开数据库，再调用 `Store.CreateUpstream` 独立保存接入，按提交成功后返回的编号调用 `Store.GetUpstream`。接入可留空或使用重复显示名。每个原生接口分别提供 base URL，并以版本和 operation 指定所配置的端点。省略的接口和端点保留为缺项。业务配置的建立不需要预先创建上游凭据、请求配置或网关访问 Key。
+
+初始化后可调用 `Store.CreateUpstreamCredential` 为已有上游保存凭据和各原生接口的认证方式，调用 `Store.CreateRequestProfile` 保存带明确目标选择声明的请求配置，调用 `Store.CreateGatewayKey` 为已有请求配置产生独立调用方 Key。各对象的 `Get` 入口按编号读取元信息和已保存的配置。普通查询省略上游凭据材料和网关 Key 材料。
+
+`GetRequestProfile` 读回声明后，调用 `profile.TargetSelection.Matcher()` 可一次校验并固定该声明。返回的 `Matches` 方法检查指定上游及其所属凭据是否落在两个维度的允许范围内，并应用排除条件。发布和转发层另行核验模型、接口及授权。
+
+`Store.CreateMinimalAccess` 在一个事务中新建上游、所属凭据、精确允许这两个对象的请求配置，以及绑定该配置的网关 Key。调用者提供上游和凭据配置及可选显示名。至少一个原生接口须同时配置端点和认证方式。提交成功后返回四个对象编号及生成的网关 Key 材料。错误返回零值，无法确认提交时返回 `ErrCommitOutcomeUnknown`。该入口的完成点为配置持久化。
+
+当前开发库以可回读原文保存上游凭据和网关 Key。新建网关 Key 使用 32 字节密码学随机数，以无填充 base64url 编码，并用 SHA-256 摘要约束唯一性。
 
 首发前开发环境只维护当前 ent Schema。遇到不兼容的已有数据库，程序报错并保留原库。开发时可另选空库并显式执行 `admin init`。首次发布且需要长期保留数据的版本建立正式数据库基线 1，后续正式版本从该基线维护迁移。
 
