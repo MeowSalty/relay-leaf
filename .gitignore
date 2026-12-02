@@ -4,3 +4,9 @@ design/
 # 会话与工具工作数据，不入库
 .codex/
 .zcode/
+
+# 本地 CLI 构建产物和默认 SQLite 数据库
+/backend/relay-leaf
+/backend/relay-leaf.exe
+relay-leaf.db
+relay-leaf.db-*

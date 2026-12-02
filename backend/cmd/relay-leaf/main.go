@@ -1,0 +1,164 @@
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"time"
+
+	"golang.org/x/term"
+	"relay-leaf/backend/internal/admin"
+	"relay-leaf/backend/internal/database"
+)
+
+const usage = "Usage: relay-leaf admin status | relay-leaf admin init --username NAME"
+const databaseTimeout = 30 * time.Second
+
+var errPasswordCanceled = errors.New("password input canceled")
+
+func main() {
+	config := database.Config{
+		Engine:      os.Getenv("RELAY_LEAF_DB_ENGINE"),
+		SQLitePath:  os.Getenv("RELAY_LEAF_SQLITE_PATH"),
+		PostgresURL: os.Getenv("RELAY_LEAF_POSTGRES_DSN"),
+	}
+	readPassword := func() ([]byte, error) {
+		fd := int(os.Stdin.Fd())
+		if !term.IsTerminal(fd) {
+			return readPasswordLine(os.Stdin)
+		}
+		return readTerminalPassword(fd, os.Stdin, os.Stderr)
+	}
+	os.Exit(run(context.Background(), os.Args[1:], config, readPassword, os.Stdout, os.Stderr))
+}
+
+func readTerminalPassword(fd int, input io.Reader, output io.Writer) ([]byte, error) {
+	// Raw mode lets the terminal reader see Ctrl+C as input, return, and restore
+	// the previous terminal mode before the command exits.
+	state, err := term.MakeRaw(fd)
+	if err != nil {
+		return nil, errors.New("could not configure terminal for password input")
+	}
+	terminal := term.NewTerminal(struct {
+		io.Reader
+		io.Writer
+	}{input, output}, "")
+	password, readErr := terminal.ReadPassword("Administrator password: ")
+	restoreErr := term.Restore(fd, state)
+	if restoreErr != nil {
+		return nil, errors.New("could not restore terminal after password input")
+	}
+	if errors.Is(readErr, io.EOF) {
+		fmt.Fprintln(output)
+		return nil, errPasswordCanceled
+	}
+	if readErr != nil && !errors.Is(readErr, term.ErrPasteIndicator) {
+		fmt.Fprintln(output)
+		return nil, errors.New("could not read password from terminal")
+	}
+	return []byte(password), nil
+}
+
+func run(ctx context.Context, args []string, config database.Config, readPassword func() ([]byte, error), stdout, stderr io.Writer) int {
+	if len(args) < 2 || args[0] != "admin" {
+		fmt.Fprintln(stderr, usage)
+		return 2
+	}
+	var err error
+	switch {
+	case args[1] == "status" && len(args) == 2:
+		var state database.InitializationState
+		state, err = status(ctx, config, database.ReadOnly)
+		if err == nil {
+			_, err = fmt.Fprintln(stdout, state)
+		}
+	case args[1] == "init":
+		flags := flag.NewFlagSet("admin init", flag.ContinueOnError)
+		flags.SetOutput(io.Discard)
+		username := flags.String("username", "", "first administrator's username")
+		if flags.Parse(args[2:]) != nil || flags.NArg() != 0 || *username == "" {
+			fmt.Fprintln(stderr, usage)
+			return 2
+		}
+		err = initialize(ctx, config, *username, readPassword)
+		if err == nil {
+			if _, err = fmt.Fprintln(stdout, database.Initialized); err != nil {
+				err = errors.New("initialization committed; could not write result")
+			}
+		}
+	default:
+		fmt.Fprintln(stderr, usage)
+		return 2
+	}
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		if errors.Is(err, errPasswordCanceled) {
+			return 130
+		}
+		return 1
+	}
+	return 0
+}
+
+func status(ctx context.Context, config database.Config, mode database.OpenMode) (database.InitializationState, error) {
+	ctx, cancel := context.WithTimeout(ctx, databaseTimeout)
+	defer cancel()
+	store, err := database.Open(ctx, config, mode)
+	if err != nil {
+		return "", err
+	}
+	defer store.Close()
+	return store.InitializationStatus(ctx)
+}
+
+func initialize(ctx context.Context, config database.Config, username string, readPassword func() ([]byte, error)) error {
+	if err := admin.ValidateUsername(username); err != nil {
+		return err
+	}
+	// Allow SQLite to recover a hot journal on an existing file before inspection.
+	state, err := status(ctx, config, database.ReadWrite)
+	if err != nil && !errors.Is(err, database.ErrDatabaseMissing) {
+		return err
+	}
+	if state == database.Initialized {
+		return database.ErrAlreadyInitialized
+	}
+	password, err := readPassword()
+	defer clear(password)
+	if err != nil {
+		return err
+	}
+	if err := admin.ValidatePassword(password); err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(ctx, databaseTimeout)
+	defer cancel()
+	store, err := database.Open(ctx, config, database.ReadWriteCreate)
+	if err != nil {
+		return err
+	}
+	defer store.Close()
+	return store.Initialize(ctx, username, password)
+}
+
+func readPasswordLine(in io.Reader) ([]byte, error) {
+	reader := bufio.NewReaderSize(in, admin.MaxPasswordBytes+2)
+	line, err := reader.ReadSlice('\n')
+	defer clear(line)
+	if errors.Is(err, bufio.ErrBufferFull) {
+		return nil, errors.New("password line exceeds 1024 bytes")
+	}
+	if err != nil && !errors.Is(err, io.EOF) {
+		return nil, errors.New("could not read password from standard input")
+	}
+	if err == nil {
+		line = bytes.TrimSuffix(line, []byte("\n"))
+		line = bytes.TrimSuffix(line, []byte("\r"))
+	}
+	return bytes.Clone(line), nil
+}
