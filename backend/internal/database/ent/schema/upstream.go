@@ -1,0 +1,85 @@
+package schema
+
+import (
+	"entgo.io/ent"
+	"entgo.io/ent/dialect/entsql"
+	"entgo.io/ent/schema"
+	"entgo.io/ent/schema/edge"
+	"entgo.io/ent/schema/field"
+	"entgo.io/ent/schema/index"
+)
+
+type Upstream struct{ ent.Schema }
+
+func (Upstream) Annotations() []schema.Annotation {
+	return []schema.Annotation{
+		entsql.Table("relay_upstreams"),
+		entsql.Checks(map[string]string{"relay_upstream_id_positive": "id > 0"}),
+	}
+}
+
+func (Upstream) Fields() []ent.Field {
+	return []ent.Field{field.Int64("id").Immutable(), field.Text("display_name").Optional().Nillable()}
+}
+
+func (Upstream) Edges() []ent.Edge {
+	return []ent.Edge{edge.To("connections", UpstreamConnection.Type).Annotations(entsql.OnDelete(entsql.NoAction))}
+}
+
+type UpstreamConnection struct{ ent.Schema }
+
+func (UpstreamConnection) Annotations() []schema.Annotation {
+	return []schema.Annotation{
+		entsql.Table("relay_upstream_connections"),
+		entsql.Checks(map[string]string{"relay_upstream_base_present": "base_url <> ''"}),
+	}
+}
+
+func (UpstreamConnection) Fields() []ent.Field {
+	return []ent.Field{
+		field.Int64("id").Immutable(),
+		field.Int64("upstream_id").Immutable(),
+		field.Text("native_interface").Immutable(),
+		field.Text("base_url"),
+	}
+}
+
+func (UpstreamConnection) Edges() []ent.Edge {
+	return []ent.Edge{
+		edge.From("upstream", Upstream.Type).Ref("connections").Field("upstream_id").Unique().Required().Immutable(),
+		edge.To("endpoints", UpstreamEndpoint.Type).Annotations(entsql.OnDelete(entsql.NoAction)),
+	}
+}
+
+func (UpstreamConnection) Indexes() []ent.Index {
+	return []ent.Index{index.Fields("upstream_id", "native_interface").Unique()}
+}
+
+type UpstreamEndpoint struct{ ent.Schema }
+
+func (UpstreamEndpoint) Annotations() []schema.Annotation {
+	return []schema.Annotation{
+		entsql.Table("relay_upstream_endpoints"),
+		entsql.Checks(map[string]string{"relay_upstream_path_present": "path <> ''"}),
+	}
+}
+
+func (UpstreamEndpoint) Fields() []ent.Field {
+	return []ent.Field{
+		field.Int64("id").Immutable(),
+		field.Int64("connection_id").Immutable(),
+		field.Text("native_version").Immutable(),
+		field.Text("operation").Immutable(),
+		field.Text("path"),
+	}
+}
+
+func (UpstreamEndpoint) Edges() []ent.Edge {
+	return []ent.Edge{
+		edge.From("connection", UpstreamConnection.Type).Ref("endpoints").Field("connection_id").Unique().Required().Immutable(),
+	}
+}
+
+func (UpstreamEndpoint) Indexes() []ent.Index {
+	return []ent.Index{index.Fields("connection_id", "native_version", "operation").Unique()}
+}
