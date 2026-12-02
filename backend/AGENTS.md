@@ -1,0 +1,36 @@
+# 后端工作规则
+
+- 本目录为独立的 Go 模块。部署命令入口在 `cmd/relay-leaf`，账号输入检查和密码保存格式在 `internal/admin`，数据库连接、初始结构及事务在 `internal/database`。
+- 使用已安装的 Go 1.26 工具链，开发和验证时将 `GOTOOLCHAIN` 设为 `local`。SQLite 驱动采用纯 Go 实现。当前数据库结构定义在 `internal/database/ent/schema`。
+- 在本目录按改动影响选择测试用例和所属包，需要整模块检查时可执行 `go test ./...`。单独验证 PostgreSQL 时，在 `RELAY_LEAF_TEST_POSTGRES_DSN` 提供测试实例的连接 URL，连接角色须具备建库权限。执行 `go test -count=1 ./internal/database -run '^(TestBootstrap|TestUpstream)$/^postgres$'`。测试每轮创建并回收独立随机命名的数据库。SQLite 测试使用 Go 测试临时目录。
+
+## 部署侧首次建号
+
+```powershell
+$env:GOTOOLCHAIN = 'local'
+go run ./cmd/relay-leaf admin init --username admin
+go run ./cmd/relay-leaf admin status
+```
+
+默认使用当前工作目录的 `relay-leaf.db`。部署可通过 `RELAY_LEAF_SQLITE_PATH` 指定文件路径，父目录须已存在。PostgreSQL 部署设置 `RELAY_LEAF_DB_ENGINE=postgres`，并从部署环境通过 `RELAY_LEAF_POSTGRES_DSN` 提供含单一主机及库名的 PostgreSQL URL，使用专用空数据库，连接角色须具备 `public` 中的建表及读写权限。
+
+交互运行时，命令从终端读取不回显的密码。可按 Ctrl+C 取消密码输入，退出码为 130。自动化可将一行 UTF-8 密码经受控管道交给标准输入。用户名长度为 1 至 128 个 UTF-8 字节，密码长度为 1 至 1024 个 UTF-8 字节。
+
+`admin status` 以退出码 0 和 `uninitialized` 或 `initialized` 表示可核实的当前状态。缺少 SQLite 文件、连接失败、状态无法核实、重复建号和写入错误以退出码 1 报告。用法错误退出码为 2。提交结果未知时，先使用同一部署连接运行 `admin status`。
+
+## 上游接入和数据库结构
+
+下游调用方使用 `internal/database` 的 `Open` 打开数据库，再调用 `Store.CreateUpstream` 独立保存接入，按提交成功后返回的编号调用 `Store.GetUpstream`。接入可留空或使用重复显示名。每个原生接口分别提供 base URL，并以版本和 operation 指定所配置的端点。省略的接口和端点保留为缺项。业务配置的建立不需要预先创建上游凭据、请求配置或网关访问 Key。
+
+首发前开发环境只维护当前 ent Schema。遇到不兼容的已有数据库，程序报错并保留原库。开发时可另选空库并显式执行 `admin init`。首次发布且需要长期保留数据的版本建立正式数据库基线 1，后续正式版本从该基线维护迁移。
+
+## 生成 ent 代码
+
+修改 ent Schema 后，在本目录运行以下命令并一并维护生成文件。Go 从模块依赖调用锁定版本的 ent 命令。
+
+```powershell
+$env:GOTOOLCHAIN = 'local'
+go generate ./internal/database/ent
+```
+
+建号和业务维护通过生成的客户端执行，由 `internal/database/transaction.go` 统一管理事务。空库建表依据生成的表描述，由 Atlas 规划并在建号事务中执行。现有库的表和列核验也使用生成的表描述。
