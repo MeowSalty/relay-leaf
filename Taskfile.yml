@@ -1,0 +1,98 @@
+version: '3'
+
+tasks:
+  default:
+    desc: 显示常用任务
+    cmds:
+      - '"{{.TASK_EXE}}" --list'
+    silent: true
+
+  deps:
+    desc: 恢复后端和前端项目依赖
+    cmds:
+      - task: backend:deps
+      - task: frontend:deps
+
+  backend:deps:
+    desc: 下载 go.mod / go.sum 中的后端依赖
+    dir: backend
+    cmds:
+      # Inline assignment also overrides an inherited GOTOOLCHAIN=auto.
+      - GOTOOLCHAIN=local go mod download
+
+  frontend:deps:
+    desc: 按 pnpm-lock.yaml 恢复前端依赖
+    dir: frontend
+    cmds:
+      - pnpm install --frozen-lockfile
+
+  backend:dev:
+    desc: 从源码启动后端 API（可在 '--' 后传 serve 参数）
+    dir: backend
+    cmds:
+      - GOTOOLCHAIN=local go run ./cmd/relay-leaf serve {{.CLI_ARGS}}
+
+  frontend:dev:
+    desc: 启动管理界面开发服务器（可在 '--' 后传 Vite 参数）
+    dir: frontend
+    cmds:
+      - pnpm run dev {{.CLI_ARGS}}
+
+  build:
+    desc: 构建内嵌管理界面的二进制（可在 '--' 后传构建脚本参数）
+    dir: backend
+    cmds:
+      - pwsh -NoProfile -File ./build-admin.ps1 {{.CLI_ARGS}}
+
+  frontend:build:
+    desc: 检查前端类型并构建 frontend/dist
+    dir: frontend
+    cmds:
+      - pnpm run build {{.CLI_ARGS}}
+
+  run:
+    desc: 启动已构建的服务（可在 '--' 后传 serve 参数）
+    dir: backend
+    preconditions:
+      - sh: test -f ./relay-leaf{{exeExt}}
+        msg: 请先运行 task build，生成 backend/relay-leaf 二进制。
+    cmds:
+      - ./relay-leaf{{exeExt}} serve {{.CLI_ARGS}}
+
+  admin:
+    desc: 从源码执行管理命令（如 task admin '--' init --username admin）
+    dir: backend
+    interactive: true
+    cmds:
+      - GOTOOLCHAIN=local go run ./cmd/relay-leaf admin {{.CLI_ARGS}}
+
+  test:
+    desc: 测试后端（默认 ./...；'--' 后可传完整 go test 参数和包路径）
+    dir: backend
+    cmds:
+      - GOTOOLCHAIN=local go test {{.CLI_ARGS | default "./..."}}
+
+  vet:
+    desc: 静态检查后端（默认 ./...；'--' 后可传 go vet 参数和包路径）
+    dir: backend
+    cmds:
+      - GOTOOLCHAIN=local go vet {{.CLI_ARGS | default "./..."}}
+
+  frontend:check:
+    desc: 检查前端 TypeScript 类型
+    dir: frontend
+    cmds:
+      - pnpm exec tsc --noEmit
+
+  check:
+    desc: 依次执行后端测试、go vet 和前端类型检查
+    cmds:
+      - task: test
+      - task: vet
+      - task: frontend:check
+
+  generate:
+    desc: 从当前 ent Schema 重新生成后端代码
+    dir: backend
+    cmds:
+      - GOTOOLCHAIN=local go generate ./internal/database/ent
