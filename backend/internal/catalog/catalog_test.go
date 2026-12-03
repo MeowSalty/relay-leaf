@@ -1,0 +1,143 @@
+package catalog
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"reflect"
+	"strings"
+	"testing"
+)
+
+const modelsDevFixture = `{
+	"models":{
+		"lab/Family/model":{"id":"lab/Family/model","name":"My Model"},
+		"empty/base":{"id":"empty/base","name":"Empty"}
+	},
+	"providers":{
+		"lab":{"id":"lab","models":{"Family/model":{"id":"Family/model","name":"Same"}}},
+		"alias":{"id":"alias","models":{
+			"FAMILY/model":{"id":"FAMILY/model","name":"Different","canonical_model_id":"lab/Family/model"},
+			"raw/model@v1":{"id":"raw/model@v1","canonical_model_id":"lab/Family/model"},
+			"another":{"id":"another","name":"My Model"}
+		}}
+	}
+}`
+
+func TestModelsDevKeepsCanonicalAndExactProviderIDs(t *testing.T) {
+	snapshot, err := ParseModelsDev([]byte(modelsDevFixture))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if found := snapshot.Find("my model", 1); len(found) != 1 || found[0].ID != "lab/Family/model" {
+		t.Fatalf("unexpected search result: %+v", found)
+	}
+	ids, exists := snapshot.Members("lab/Family/model")
+	if !exists || !reflect.DeepEqual(ids, []string{"FAMILY/model", "Family/model", "raw/model@v1"}) {
+		t.Fatalf("unexpected IDs: %v, %v", ids, exists)
+	}
+	if ids, exists := snapshot.Members("empty/base"); !exists || len(ids) != 0 {
+		t.Fatalf("known empty base: %v, %v", ids, exists)
+	}
+	if _, exists := snapshot.Members("lab/family/model"); exists {
+		t.Fatal("canonical membership must use the exact identifier")
+	}
+	for _, text := range []string{
+		modelsDevFixture + "{}",
+		strings.Replace(modelsDevFixture, `"id":"FAMILY/model"`, `"id":"wrong"`, 1),
+		strings.Replace(modelsDevFixture, `"canonical_model_id":"lab/Family/model"`, `"canonical_model_id":3`, 1),
+		strings.Replace(modelsDevFixture, `"providers":{`, `"providers":{},"providers":{`, 1),
+	} {
+		if _, err := ParseModelsDev([]byte(text)); err == nil {
+			t.Errorf("malformed source was accepted: %q", text)
+		}
+	}
+}
+
+func TestAnthropicFetchRequiresEveryPageAndKeepsExactIDs(t *testing.T) {
+	pageTwo := `{"data":[{"id":"Other@x"}],"has_more":false}`
+	calls := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
+		calls++
+		if request.Method != "GET" || request.URL.Path != "/prefix/v1/models" || request.Header.Get("X-Api-Key") != "test" {
+			t.Errorf("unexpected authorized request: %s %s", request.Method, request.URL.Path)
+		}
+		switch request.URL.Query().Get("after_id") {
+		case "":
+			_, _ = io.WriteString(w, `{"data":[{"id":"Family/m+"}],"last_id":"Family/m+","has_more":true}`)
+		case "Family/m+":
+			_, _ = io.WriteString(w, pageTwo)
+		default:
+			w.WriteHeader(http.StatusBadRequest)
+		}
+	}))
+	defer server.Close()
+	request := Request{BaseURL: server.URL + "/prefix", Format: Anthropic, Header: http.Header{"X-Api-Key": {"test"}}}
+	values, err := FetchUpstream(context.Background(), server.Client(), request)
+	if err != nil || calls != 2 || !reflect.DeepEqual(values, []string{"Family/m+", "Other@x"}) {
+		t.Fatalf("values=%v calls=%d error=%v", values, calls, err)
+	}
+	truncated := []string{
+		`{"data":[{"id":"Earlier"}],"has_more":true}`,
+		`{"data":[{"id":"Family/m+"}],"last_id":"Family/m+","has_more":true}`,
+		`{"data":[{"id":"Earlier"}]`,
+	}
+	for _, malformed := range truncated {
+		pageTwo = malformed
+		values, err = FetchUpstream(context.Background(), server.Client(), request)
+		if err == nil || values != nil {
+			t.Fatalf("an incomplete catalog returned values=%v error=%v", values, err)
+		}
+	}
+}
+
+func TestGeminiPaginationTreatsTokenOnlyAsQueryValue(t *testing.T) {
+	const cursor = "https://unrelated.example/list?x=1&y=2"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
+		if request.URL.Path != "/v1beta/models" {
+			t.Error("wrong listing route")
+		}
+		switch request.URL.Query().Get("pageToken") {
+		case "":
+			fmt.Fprintf(w, `{"models":[{"name":"models/Exact/Model"}],"nextPageToken":%q}`, cursor)
+		case cursor:
+			_, _ = io.WriteString(w, `{"models":[{"name":"models/other"}]}`)
+		default:
+			t.Error("pagination token changed")
+		}
+	}))
+	defer server.Close()
+	values, err := FetchUpstream(context.Background(), nil, Request{BaseURL: server.URL, Format: Gemini})
+	if err != nil || !reflect.DeepEqual(values, []string{"Exact/Model", "other"}) {
+		t.Fatalf("catalog values %v, error %v", values, err)
+	}
+}
+
+func TestRejectRedirectAndExplicitlyIncompleteOpenAIList(t *testing.T) {
+	destination := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
+		t.Error("catalog redirect was followed")
+		w.WriteHeader(http.StatusBadRequest)
+	}))
+	defer destination.Close()
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
+		http.Redirect(w, request, destination.URL+"/models", http.StatusTemporaryRedirect)
+	}))
+	defer origin.Close()
+	if values, err := FetchUpstream(context.Background(), nil, Request{
+		BaseURL: origin.URL, Format: OpenAI, Header: http.Header{"Authorization": {"Bearer fixture"}},
+	}); err == nil || values != nil {
+		t.Fatalf("redirect returned values %v, error %v", values, err)
+	}
+	for _, invalid := range []string{
+		`{"data":[{"id":"m"}],"has_more":true}`,
+		`{"data":[{"id":"m"}],"links":{"next":"/unknown"}}`,
+		`{"data":[{"id":"m"}],"total_count":2}`,
+		`{"data":[{"id":"\ud800"}]}`,
+	} {
+		if _, _, err := parsePage(OpenAI, []byte(invalid)); err == nil {
+			t.Errorf("unsupported response was accepted: %s", invalid)
+		}
+	}
+}
