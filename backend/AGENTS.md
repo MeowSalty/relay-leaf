@@ -1,7 +1,7 @@
 # 后端工作规则
 
 - 本目录为独立的 Go 模块。部署命令入口在 `cmd/relay-leaf`，账号输入检查和密码保存格式在 `internal/admin`，数据库连接、初始结构及事务在 `internal/database`。
-- 使用已安装的 Go 1.26 工具链，开发和验证时将 `GOTOOLCHAIN` 设为 `local`。SQLite 驱动采用纯 Go 实现。当前数据库结构定义在 `internal/database/ent/schema`。
+- 使用已安装的 Go 1.26 工具链，开发和验证时将 `GOTOOLCHAIN` 设为 `local`。SQLite 驱动采用纯 Go 实现（`modernc.org/sqlite`）。当前数据库结构定义在 `internal/database/ent/schema`。
 - 本文件记录目录工作约定和实现层用法。对外行为、业务契约与数据语义的权威在 `design/` 设计专题；本文件与设计冲突时以设计为准，并把冲突交用户裁决。
 - 在本目录按改动影响选择测试用例和所属包，需要整模块检查时可执行 `go test ./...`。单独验证 PostgreSQL 时，在 `RELAY_LEAF_TEST_POSTGRES_DSN` 提供测试实例的连接 URL，连接角色须具备建库权限。例如执行 `go test -count=1 ./internal/database -run '^TestMinimalAccess$/^postgres$'` 验证最小接入。测试每轮创建并回收独立随机命名的数据库。SQLite 测试使用 Go 测试临时目录。
 
