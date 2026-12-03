@@ -15,8 +15,11 @@ var (
 )
 
 type NewRequestProfile struct {
-	DisplayName     *string
-	TargetSelection *NewTargetSelection
+	Routing                Routing
+	PolicyID               *string
+	DisplayName            *string
+	TargetSelection        *NewTargetSelection
+	AllowNativePassthrough bool
 }
 
 type NewTargetSelection struct {
@@ -30,19 +33,23 @@ type NewTargetRange struct {
 }
 
 type RequestProfile struct {
-	ID              int64
-	DisplayName     *string
-	TargetSelection TargetSelection
+	Routing                Routing         `json:"routing"`
+	PolicyID               *string         `json:"policy_id"`
+	ID                     int64           `json:"id,string"`
+	DisplayName            *string         `json:"display_name"`
+	TargetSelection        TargetSelection `json:"target_selection"`
+	AllowNativePassthrough bool            `json:"allow_native_passthrough"`
 }
 
 type TargetSelection struct {
-	Upstream   TargetRange
-	Credential TargetRange
+	Upstream   TargetRange `json:"upstream"`
+	Credential TargetRange `json:"credential"`
 }
 
 type TargetRange struct {
-	AllowMode      TargetAllowMode
-	Allow, Exclude []TargetCondition
+	AllowMode TargetAllowMode   `json:"allow_mode"`
+	Allow     []TargetCondition `json:"allow"`
+	Exclude   []TargetCondition `json:"exclude"`
 }
 
 type TargetAllowMode string
@@ -53,7 +60,7 @@ const (
 )
 
 type TargetCondition struct {
-	ID int64
+	ID int64 `json:"id,string"`
 	TargetConditionInput
 }
 
@@ -76,8 +83,8 @@ const (
 )
 
 type TargetLabelInput struct {
-	Mode   TargetLabelMode
-	Values []string
+	Mode   TargetLabelMode `json:"mode"`
+	Values []string        `json:"values"`
 }
 
 type TargetLabelMode string

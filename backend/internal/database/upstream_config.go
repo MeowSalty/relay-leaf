@@ -38,6 +38,19 @@ type NativeEndpoint struct {
 	Operation NativeOperation
 }
 
+func (endpoint NativeEndpoint) MarshalText() ([]byte, error) {
+	return []byte(endpoint.Version + "/" + string(endpoint.Operation)), nil
+}
+
+func (endpoint *NativeEndpoint) UnmarshalText(value []byte) error {
+	version, operation, ok := strings.Cut(string(value), "/")
+	if !ok || version == "" || operation == "" {
+		return ErrInvalidUpstream
+	}
+	*endpoint = NativeEndpoint{Version: version, Operation: NativeOperation(operation)}
+	return nil
+}
+
 func validateUpstream(input UpstreamConfig) error {
 	if !validDisplayName(input.DisplayName) {
 		return fmt.Errorf("%w: display name must be valid UTF-8 without NUL bytes", ErrInvalidUpstream)

@@ -48,6 +48,7 @@ func testUpstreamCredential(t *testing.T, config Config) {
 			NativeMessages:  {Mode: UpstreamAuthHeader, HeaderName: "X-Api-Key", Prefix: "Fixed "},
 			NativeGemini:    {Mode: UpstreamAuthHeader, HeaderName: "x-goog-api-key"},
 		},
+		ModelAccess: map[NativeInterface]ModelAccess{NativeResponses: {Mode: ModelAccessRange, Source: "manual", Models: []string{"fixture-model"}}},
 	}
 	if id, err := store.CreateUpstreamCredential(ctx, input); id != 0 || !errors.Is(err, ErrDatabaseUninitialized) {
 		t.Fatalf("create credential in empty database = %d, %v", id, err)
@@ -84,6 +85,7 @@ func testUpstreamCredential(t *testing.T, config Config) {
 	siblingInput.Material = secondMaterial
 	siblingInput.Labels = nil
 	siblingInput.Authentication = map[NativeInterface]UpstreamAuth{NativeChatCompletions: {Mode: UpstreamAuthBearer}}
+	siblingInput.ModelAccess = nil
 	sibling := createCredential(siblingInput)
 	otherInput := input
 	otherInput.UpstreamID = otherOwner
@@ -105,6 +107,7 @@ func testUpstreamCredential(t *testing.T, config Config) {
 		expected := UpstreamCredential{
 			ID: want.id, UpstreamID: want.input.UpstreamID, DisplayName: want.input.DisplayName,
 			Labels: want.labels, Authentication: want.input.Authentication,
+			Enabled: true, ModelAccess: want.input.ModelAccess,
 		}
 		if err != nil || !reflect.DeepEqual(saved, expected) {
 			t.Fatalf("verify saved credential ID %d = %+v, %v", want.id, saved, err)

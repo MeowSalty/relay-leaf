@@ -68,9 +68,18 @@ func (s *Store) transact(ctx context.Context, opts sql.TxOptions, commit string,
 		Upstream: namespace, UpstreamConnection: namespace, UpstreamEndpoint: namespace,
 		UpstreamCredential: namespace, UpstreamCredentialAuth: namespace,
 		RequestProfile: namespace, RequestProfileCondition: namespace, RequestProfileConditionObject: namespace,
-		GatewayKey: namespace,
+		GatewayKey:  namespace,
+		PublicModel: namespace, ModelRule: namespace, PolicySource: namespace,
+		ResponseBinding: namespace, RequestObservation: namespace, ObservationRetention: namespace,
+		DirectorySnapshot: namespace,
 	}))
-	if err := action(transaction{Client: client, transactionDriver: driver}); err != nil {
+	current := transaction{Client: client, transactionDriver: driver}
+	if auth, ok := ctx.Value(adminAuthorizationKey{}).(AdminAuthorization); ok {
+		if _, err := verifyAdmin(ctx, current, auth); err != nil {
+			return err
+		}
+	}
+	if err := action(current); err != nil {
 		return err
 	}
 	if !opts.ReadOnly {

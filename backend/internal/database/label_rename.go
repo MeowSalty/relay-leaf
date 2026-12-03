@@ -39,6 +39,7 @@ type LabelRenamePreview struct {
 type LabelUse struct {
 	Dimension TargetDimension
 	ID        int64
+	ProfileID int64
 	Condition bool
 }
 
@@ -88,9 +89,14 @@ func (s *Store) PreviewLabelRename(ctx context.Context, rename LabelRename) (Lab
 }
 
 func (s *Store) RenameTargetLabel(ctx context.Context, rename LabelRename, baseline EditMark) error {
+	_, err := s.RenameTargetLabelWithUses(ctx, rename, baseline)
+	return err
+}
+
+func (s *Store) RenameTargetLabelWithUses(ctx context.Context, rename LabelRename, baseline EditMark) ([]LabelUse, error) {
 	rename, err := normalizeLabelRename(rename)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	tables := []string{requestprofilecondition.Table}
 	if rename.Scope&RenameUpstreamLabels != 0 {
@@ -99,7 +105,8 @@ func (s *Store) RenameTargetLabel(ctx context.Context, rename LabelRename, basel
 	if rename.Scope&RenameCredentialLabels != 0 {
 		tables = append(tables, upstreamcredential.Table)
 	}
-	return s.maintainConfig(ctx, "commit target label rename", tables, func(tx transaction) error {
+	var uses []LabelUse
+	err = s.maintainConfig(ctx, "commit target label rename", tables, func(tx transaction) error {
 		sources, targetUsed, err := readLabelRenameScope(ctx, tx, rename)
 		if err != nil {
 			return err
@@ -117,9 +124,14 @@ func (s *Store) RenameTargetLabel(ctx context.Context, rename LabelRename, basel
 			if err := renameLabelInSet(ctx, tx, rename, set); err != nil {
 				return err
 			}
+			uses = append(uses, set.LabelUse)
 		}
 		return nil
 	})
+	if err != nil {
+		return nil, err
+	}
+	return uses, nil
 }
 
 func labelRenameMark(rename LabelRename, sources []labelSet) EditMark {
@@ -139,13 +151,13 @@ func readLabelRenameScope(ctx context.Context, tx transaction, rename LabelRenam
 	var selects []string
 	if rename.Scope&RenameUpstreamLabels != 0 {
 		selects = append(selects,
-			"SELECT id, 'upstream' AS dimension, '' AS label_mode, labels, FALSE AS is_condition FROM "+prefix+upstream.Table,
-			"SELECT id, dimension, label_mode, labels, TRUE FROM "+prefix+requestprofilecondition.Table+" WHERE dimension = 'upstream'")
+			"SELECT id, 'upstream' AS dimension, '' AS label_mode, labels, FALSE AS is_condition, 0 AS profile_id FROM "+prefix+upstream.Table,
+			"SELECT id, dimension, label_mode, labels, TRUE, request_profile_id FROM "+prefix+requestprofilecondition.Table+" WHERE dimension = 'upstream'")
 	}
 	if rename.Scope&RenameCredentialLabels != 0 {
 		selects = append(selects,
-			"SELECT id, 'credential' AS dimension, '' AS label_mode, labels, FALSE AS is_condition FROM "+prefix+upstreamcredential.Table,
-			"SELECT id, dimension, label_mode, labels, TRUE FROM "+prefix+requestprofilecondition.Table+" WHERE dimension = 'credential'")
+			"SELECT id, 'credential' AS dimension, '' AS label_mode, labels, FALSE AS is_condition, 0 AS profile_id FROM "+prefix+upstreamcredential.Table,
+			"SELECT id, dimension, label_mode, labels, TRUE, request_profile_id FROM "+prefix+requestprofilecondition.Table+" WHERE dimension = 'credential'")
 	}
 	var rows entsql.Rows
 	query := strings.Join(selects, " UNION ALL ") + " ORDER BY is_condition, dimension, id"
@@ -158,7 +170,7 @@ func readLabelRenameScope(ctx context.Context, tx transaction, rename LabelRenam
 	for rows.Next() {
 		var set labelSet
 		var data []byte
-		if err := rows.Scan(&set.ID, &set.Dimension, &set.Mode, &data, &set.Condition); err != nil {
+		if err := rows.Scan(&set.ID, &set.Dimension, &set.Mode, &data, &set.Condition, &set.ProfileID); err != nil {
 			return nil, false, dbError("read target label set", err)
 		}
 		labels, err := decodeTargetLabels(data)

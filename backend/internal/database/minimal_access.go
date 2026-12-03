@@ -13,13 +13,18 @@ type NewMinimalAccess struct {
 	Credential                NewMinimalAccessCredential
 	RequestProfileDisplayName *string
 	GatewayKeyDisplayName     *string
+	AllowNativePassthrough    bool
 }
 
 type NewMinimalAccessCredential struct {
-	DisplayName    *string
-	Labels         []string
-	Authentication map[NativeInterface]UpstreamAuth
-	Material       string `json:"-"`
+	RecoveryMemory   bool
+	PolicyID         *string
+	ConcurrencyLimit int
+	DisplayName      *string
+	Labels           []string
+	Authentication   map[NativeInterface]UpstreamAuth
+	ModelAccess      map[NativeInterface]ModelAccess
+	Material         string `json:"-"`
 }
 
 type MinimalAccessIDs struct {
@@ -55,17 +60,22 @@ func (s *Store) CreateMinimalAccess(ctx context.Context, input NewMinimalAccess)
 			return err
 		}
 		ids.UpstreamCredentialID, err = createUpstreamCredential(ctx, tx, NewUpstreamCredential{
-			UpstreamID:     ids.UpstreamID,
-			DisplayName:    input.Credential.DisplayName,
-			Labels:         input.Credential.Labels,
-			Authentication: input.Credential.Authentication,
-			Material:       input.Credential.Material,
+			UpstreamID:       ids.UpstreamID,
+			DisplayName:      input.Credential.DisplayName,
+			Labels:           input.Credential.Labels,
+			Authentication:   input.Credential.Authentication,
+			ModelAccess:      input.Credential.ModelAccess,
+			PolicyID:         input.Credential.PolicyID,
+			ConcurrencyLimit: input.Credential.ConcurrencyLimit,
+			RecoveryMemory:   input.Credential.RecoveryMemory,
+			Material:         input.Credential.Material,
 		})
 		if err != nil {
 			return err
 		}
 		ids.RequestProfileID, err = createRequestProfile(ctx, tx, NewRequestProfile{
-			DisplayName: input.RequestProfileDisplayName,
+			DisplayName:            input.RequestProfileDisplayName,
+			AllowNativePassthrough: input.AllowNativePassthrough,
 			TargetSelection: &NewTargetSelection{
 				Upstream:   allowOnlyTarget(ids.UpstreamID),
 				Credential: allowOnlyTarget(ids.UpstreamCredentialID),

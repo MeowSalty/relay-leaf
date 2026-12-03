@@ -22,14 +22,16 @@ var (
 
 // GatewayKey describes the saved key. ID identifies its independent caller scope.
 type GatewayKey struct {
-	ID               int64
-	RequestProfileID int64
-	DisplayName      *string
+	ID               int64   `json:"id,string"`
+	RequestProfileID int64   `json:"request_profile_id,string"`
+	DisplayName      *string `json:"display_name"`
+	Enabled          bool    `json:"enabled"`
+	Generation       int64   `json:"-"`
 }
 
 type NewGatewayKey struct {
-	RequestProfileID int64
-	DisplayName      *string
+	RequestProfileID int64   `json:"request_profile_id,string"`
+	DisplayName      *string `json:"display_name"`
 }
 
 // CreateGatewayKey binds a new key to an existing request profile. It returns
@@ -96,11 +98,13 @@ func readGatewayKey(ctx context.Context, tx transaction, id int64) (GatewayKey, 
 		var rows []struct {
 			DisplayName *string `sql:"display_name"`
 			ProfileID   *int64  `sql:"profile_id"`
+			Enabled     bool    `sql:"enabled"`
+			Generation  int64   `sql:"restriction_generation"`
 		}
 		err := tx.GatewayKey.Query().Where(gatewaykey.IDEQ(id)).Modify(func(root *entsql.Selector) {
 			profile := entsql.Table(requestprofile.Table).Schema(strings.TrimSuffix(schemaPrefix(tx.Dialect()), "."))
 			root.LeftJoin(profile).On(profile.C(requestprofile.FieldID), root.C(gatewaykey.FieldRequestProfileID)).
-				Select(root.C(gatewaykey.FieldDisplayName)).
+				Select(root.C(gatewaykey.FieldDisplayName), root.C(gatewaykey.FieldEnabled), root.C(gatewaykey.FieldRestrictionGeneration)).
 				AppendSelectAs(profile.C(requestprofile.FieldID), "profile_id")
 		}).Scan(ctx, &rows)
 		if err != nil {
@@ -113,7 +117,7 @@ func readGatewayKey(ctx context.Context, tx transaction, id int64) (GatewayKey, 
 		if id <= 0 || key.ProfileID == nil || *key.ProfileID <= 0 || !validDisplayName(key.DisplayName) {
 			return fmt.Errorf("%w: stored gateway key metadata is invalid", ErrUnverifiedDatabase)
 		}
-		result = GatewayKey{ID: id, RequestProfileID: *key.ProfileID, DisplayName: key.DisplayName}
+		result = GatewayKey{ID: id, RequestProfileID: *key.ProfileID, DisplayName: key.DisplayName, Enabled: key.Enabled, Generation: key.Generation}
 		return nil
 	}()
 	if err != nil {

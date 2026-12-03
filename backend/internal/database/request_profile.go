@@ -53,7 +53,17 @@ func createRequestProfile(ctx context.Context, tx transaction, input NewRequestP
 	if err != nil {
 		return 0, fmt.Errorf("credential range: %w", err)
 	}
-	root, err := tx.RequestProfile.Create().SetNillableDisplayName(input.DisplayName).
+	policyID, err := checkedPolicyID(ctx, tx, input.PolicyID)
+	if err != nil {
+		return 0, err
+	}
+	routing, err := encodeRouting(input.Routing)
+	if err != nil {
+		return 0, err
+	}
+	root, err := tx.RequestProfile.Create().SetNillableDisplayName(input.DisplayName).SetNillablePolicyID(policyID).
+		SetRouting(routing).
+		SetAllowNativePassthrough(input.AllowNativePassthrough).
 		SetUpstreamAllowMode(requestprofile.UpstreamAllowMode(upstream.AllowMode)).
 		SetCredentialAllowMode(requestprofile.CredentialAllowMode(credential.AllowMode)).Save(ctx)
 	if err != nil {
@@ -146,20 +156,23 @@ func (s *Store) GetRequestProfile(ctx context.Context, id int64) (RequestProfile
 }
 
 type requestProfileRow struct {
-	DisplayName         *string `sql:"display_name"`
-	UpstreamAllowMode   string  `sql:"upstream_allow_mode"`
-	CredentialAllowMode string  `sql:"credential_allow_mode"`
-	ConditionID         *int64  `sql:"condition_id"`
-	Dimension           *string `sql:"dimension"`
-	Effect              *string `sql:"effect"`
-	ObjectMode          *string `sql:"object_mode"`
-	LabelMode           *string `sql:"label_mode"`
-	Labels              []byte  `sql:"labels"`
-	MemberID            *int64  `sql:"member_id"`
-	UpstreamID          *int64  `sql:"upstream_id"`
-	CredentialID        *int64  `sql:"credential_id"`
-	FoundUpstreamID     *int64  `sql:"found_upstream_id"`
-	CredentialOwnerID   *int64  `sql:"credential_owner_id"`
+	Routing                []byte  `sql:"routing"`
+	PolicyID               *int64  `sql:"policy_id"`
+	DisplayName            *string `sql:"display_name"`
+	AllowNativePassthrough bool    `sql:"allow_native_passthrough"`
+	UpstreamAllowMode      string  `sql:"upstream_allow_mode"`
+	CredentialAllowMode    string  `sql:"credential_allow_mode"`
+	ConditionID            *int64  `sql:"condition_id"`
+	Dimension              *string `sql:"dimension"`
+	Effect                 *string `sql:"effect"`
+	ObjectMode             *string `sql:"object_mode"`
+	LabelMode              *string `sql:"label_mode"`
+	Labels                 []byte  `sql:"labels"`
+	MemberID               *int64  `sql:"member_id"`
+	UpstreamID             *int64  `sql:"upstream_id"`
+	CredentialID           *int64  `sql:"credential_id"`
+	FoundUpstreamID        *int64  `sql:"found_upstream_id"`
+	CredentialOwnerID      *int64  `sql:"credential_owner_id"`
 }
 
 func readRequestProfile(ctx context.Context, tx transaction, id int64) (RequestProfile, error) {
@@ -176,7 +189,7 @@ func readRequestProfile(ctx context.Context, tx transaction, id int64) (RequestP
 			LeftJoin(upstreamTarget).On(upstreamTarget.C(upstream.FieldID), object.C(requestprofileconditionobject.FieldUpstreamID)).
 			LeftJoin(credentialTarget).On(credentialTarget.C(upstreamcredential.FieldID), object.C(requestprofileconditionobject.FieldCredentialID)).
 			LeftJoin(credentialOwner).On(credentialOwner.C(upstream.FieldID), credentialTarget.C(upstreamcredential.FieldUpstreamID)).
-			Select(root.C(requestprofile.FieldDisplayName), root.C(requestprofile.FieldUpstreamAllowMode),
+			Select(root.C(requestprofile.FieldDisplayName), root.C(requestprofile.FieldRouting), root.C(requestprofile.FieldPolicyID), root.C(requestprofile.FieldAllowNativePassthrough), root.C(requestprofile.FieldUpstreamAllowMode),
 				root.C(requestprofile.FieldCredentialAllowMode), condition.C(requestprofilecondition.FieldDimension),
 				condition.C(requestprofilecondition.FieldEffect), condition.C(requestprofilecondition.FieldObjectMode),
 				condition.C(requestprofilecondition.FieldLabelMode), condition.C(requestprofilecondition.FieldLabels),
@@ -198,8 +211,14 @@ func readRequestProfile(ctx context.Context, tx transaction, id int64) (RequestP
 	if !validTargetAllowMode(upstreamMode) || !validTargetAllowMode(credentialMode) || !validDisplayName(rows[0].DisplayName) {
 		return RequestProfile{}, fmt.Errorf("%w: stored request profile is invalid", ErrUnverifiedDatabase)
 	}
+	routing, err := decodeRouting(rows[0].Routing)
+	if err != nil {
+		return RequestProfile{}, err
+	}
 	result := RequestProfile{
-		ID: id, DisplayName: rows[0].DisplayName,
+		Routing:  routing,
+		PolicyID: stringID(rows[0].PolicyID),
+		ID:       id, DisplayName: rows[0].DisplayName, AllowNativePassthrough: rows[0].AllowNativePassthrough,
 		TargetSelection: TargetSelection{
 			Upstream: TargetRange{AllowMode: upstreamMode}, Credential: TargetRange{AllowMode: credentialMode},
 		},

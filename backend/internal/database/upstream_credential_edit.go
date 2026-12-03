@@ -11,16 +11,26 @@ import (
 )
 
 type UpstreamCredentialEditMarks struct {
-	DisplayName, Labels, Material EditMark
-	Authentication                map[NativeInterface]EditMark
+	RecoveryMemory   EditMark                     `json:"recovery_memory"`
+	ConcurrencyLimit EditMark                     `json:"concurrency_limit"`
+	PolicyID         EditMark                     `json:"policy_id"`
+	DisplayName      EditMark                     `json:"display_name"`
+	Labels           EditMark                     `json:"labels"`
+	Material         EditMark                     `json:"material"`
+	ModelAccess      EditMark                     `json:"model_access"`
+	Authentication   map[NativeInterface]EditMark `json:"authentication"`
 }
 
 // A nil authentication Value removes the configuration for that interface.
 type UpstreamCredentialEdit struct {
-	DisplayName    *FieldEdit[*string]
-	Labels         *FieldEdit[[]string]
-	Material       *FieldEdit[string] `json:"-"`
-	Authentication map[NativeInterface]FieldEdit[*UpstreamAuth]
+	RecoveryMemory   *FieldEdit[bool]                             `json:"recovery_memory"`
+	ConcurrencyLimit *FieldEdit[int]                              `json:"concurrency_limit"`
+	PolicyID         *FieldEdit[*string]                          `json:"policy_id"`
+	DisplayName      *FieldEdit[*string]                          `json:"display_name"`
+	Labels           *FieldEdit[[]string]                         `json:"labels"`
+	Material         *FieldEdit[string]                           `json:"-"`
+	Authentication   map[NativeInterface]FieldEdit[*UpstreamAuth] `json:"authentication"`
+	ModelAccess      *FieldEdit[map[NativeInterface]ModelAccess]  `json:"model_access"`
 }
 
 func (s *Store) GetUpstreamCredentialForEdit(ctx context.Context, id int64) (UpstreamCredential, UpstreamCredentialEditMarks, error) {
@@ -35,10 +45,14 @@ func (s *Store) GetUpstreamCredentialForEdit(ctx context.Context, id int64) (Ups
 		return UpstreamCredential{}, UpstreamCredentialEditMarks{}, err
 	}
 	marks := UpstreamCredentialEditMarks{
-		DisplayName:    editSigningKey.mark("credential", id, "display_name", current.DisplayName),
-		Labels:         editSigningKey.mark("credential", id, "labels", current.Labels),
-		Material:       editSigningKey.mark("credential", id, "material", material),
-		Authentication: make(map[NativeInterface]EditMark, len(nativeInterfaces)),
+		RecoveryMemory:   editSigningKey.mark("credential", id, "recovery_memory", current.RecoveryMemory),
+		ConcurrencyLimit: editSigningKey.mark("credential", id, "concurrency_limit", current.ConcurrencyLimit),
+		PolicyID:         editSigningKey.mark("credential", id, "policy_id", current.PolicyID),
+		DisplayName:      editSigningKey.mark("credential", id, "display_name", current.DisplayName),
+		Labels:           editSigningKey.mark("credential", id, "labels", current.Labels),
+		Material:         editSigningKey.mark("credential", id, "material", material),
+		ModelAccess:      editSigningKey.mark("credential", id, "model_access", current.ModelAccess),
+		Authentication:   make(map[NativeInterface]EditMark, len(nativeInterfaces)),
 	}
 	for _, native := range nativeInterfaces {
 		auth, present := current.Authentication[native]
@@ -59,8 +73,37 @@ func (s *Store) UpdateUpstreamCredential(ctx context.Context, id int64, edit Ups
 		if err != nil {
 			return err
 		}
-		if edit.DisplayName != nil || edit.Labels != nil || edit.Material != nil {
+		if err := checkEdit(edit.PolicyID, "credential", id, "policy_id", current.PolicyID); err != nil {
+			return err
+		}
+		if err := checkEdit(edit.ConcurrencyLimit, "credential", id, "concurrency_limit", current.ConcurrencyLimit); err != nil {
+			return err
+		}
+		if err := checkEdit(edit.RecoveryMemory, "credential", id, "recovery_memory", current.RecoveryMemory); err != nil {
+			return err
+		}
+		if edit.DisplayName != nil || edit.Labels != nil || edit.Material != nil || edit.ModelAccess != nil || edit.PolicyID != nil || edit.ConcurrencyLimit != nil || edit.RecoveryMemory != nil {
 			update := tx.UpstreamCredential.UpdateOneID(id)
+			if edit.RecoveryMemory != nil {
+				update.SetRecoveryMemory(edit.RecoveryMemory.Value)
+			}
+			if edit.ConcurrencyLimit != nil {
+				if !validConcurrencyLimit(edit.ConcurrencyLimit.Value) {
+					return ErrInvalidUpstreamCredential
+				}
+				update.SetConcurrencyLimit(edit.ConcurrencyLimit.Value)
+			}
+			if edit.PolicyID != nil {
+				policyID, err := checkedPolicyID(ctx, tx, edit.PolicyID.Value)
+				if err != nil {
+					return err
+				}
+				if policyID == nil {
+					update.ClearPolicyID()
+				} else {
+					update.SetPolicyID(*policyID)
+				}
+			}
 			if edit.DisplayName != nil {
 				if after.DisplayName == nil {
 					update.ClearDisplayName()
@@ -73,6 +116,17 @@ func (s *Store) UpdateUpstreamCredential(ctx context.Context, id int64, edit Ups
 			}
 			if edit.Material != nil {
 				update.SetMaterial(after.Material)
+			}
+			if edit.ModelAccess != nil {
+				access, err := encodeModelAccess(after.ModelAccess)
+				if err != nil {
+					return err
+				}
+				if access == nil {
+					update.ClearModelAccess()
+				} else {
+					update.SetModelAccess(access)
+				}
 			}
 			if err := update.Exec(ctx); err != nil {
 				return dbError("edit upstream credential fields", err)
@@ -98,9 +152,13 @@ func applyCredentialEdit(current UpstreamCredential, material string, edit Upstr
 	if err := checkEdit(edit.Material, "credential", id, "material", material); err != nil {
 		return NewUpstreamCredential{}, err
 	}
+	if err := checkEdit(edit.ModelAccess, "credential", id, "model_access", current.ModelAccess); err != nil {
+		return NewUpstreamCredential{}, err
+	}
 	after := NewUpstreamCredential{
 		UpstreamID: current.UpstreamID, DisplayName: current.DisplayName, Labels: current.Labels, Material: material,
 		Authentication: make(map[NativeInterface]UpstreamAuth, len(current.Authentication)),
+		ModelAccess:    current.ModelAccess,
 	}
 	maps.Copy(after.Authentication, current.Authentication)
 	if edit.DisplayName != nil {
@@ -115,6 +173,9 @@ func applyCredentialEdit(current UpstreamCredential, material string, edit Upstr
 	}
 	if edit.Material != nil {
 		after.Material = edit.Material.Value
+	}
+	if edit.ModelAccess != nil {
+		after.ModelAccess = edit.ModelAccess.Value
 	}
 	for native, field := range edit.Authentication {
 		if !supportsNativeInterface(native) {

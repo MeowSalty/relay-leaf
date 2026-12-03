@@ -24,8 +24,8 @@ type EditMark string
 // FieldEdit requests a new value conditional on the mark from a prior read.
 // An absent *FieldEdit leaves the field alone.
 type FieldEdit[T any] struct {
-	Baseline EditMark
-	Value    T
+	Baseline EditMark `json:"baseline"`
+	Value    T        `json:"value"`
 }
 
 var editSigningKey = newEditSigningKey()

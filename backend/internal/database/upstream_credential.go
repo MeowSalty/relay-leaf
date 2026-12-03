@@ -22,19 +22,29 @@ var (
 // UpstreamCredential describes the saved credential without its secret material.
 // An interface absent from Authentication has no configured mode.
 type UpstreamCredential struct {
-	ID             int64
-	UpstreamID     int64
-	DisplayName    *string
-	Labels         []string
-	Authentication map[NativeInterface]UpstreamAuth
+	RecoveryMemory   bool                             `json:"recovery_memory"`
+	ConcurrencyLimit int                              `json:"concurrency_limit"`
+	PolicyID         *string                          `json:"policy_id"`
+	ID               int64                            `json:"id,string"`
+	UpstreamID       int64                            `json:"upstream_id,string"`
+	DisplayName      *string                          `json:"display_name"`
+	Labels           []string                         `json:"labels"`
+	Authentication   map[NativeInterface]UpstreamAuth `json:"authentication"`
+	ModelAccess      map[NativeInterface]ModelAccess  `json:"model_access"`
+	Enabled          bool                             `json:"enabled"`
+	Generation       int64                            `json:"-"`
 }
 
 type NewUpstreamCredential struct {
-	UpstreamID     int64
-	DisplayName    *string
-	Labels         []string
-	Authentication map[NativeInterface]UpstreamAuth
-	Material       string `json:"-"`
+	RecoveryMemory   bool                             `json:"recovery_memory"`
+	ConcurrencyLimit int                              `json:"concurrency_limit"`
+	PolicyID         *string                          `json:"policy_id"`
+	UpstreamID       int64                            `json:"upstream_id,string"`
+	DisplayName      *string                          `json:"display_name"`
+	Labels           []string                         `json:"labels"`
+	Authentication   map[NativeInterface]UpstreamAuth `json:"authentication"`
+	ModelAccess      map[NativeInterface]ModelAccess  `json:"model_access"`
+	Material         string                           `json:"-"`
 }
 
 type UpstreamAuthMode string
@@ -45,9 +55,9 @@ const (
 )
 
 type UpstreamAuth struct {
-	Mode       UpstreamAuthMode
-	HeaderName string
-	Prefix     string
+	Mode       UpstreamAuthMode `json:"mode"`
+	HeaderName string           `json:"header_name,omitempty"`
+	Prefix     string           `json:"prefix,omitempty"`
 }
 
 // CreateUpstreamCredential saves the material and the explicit interface modes
@@ -88,8 +98,20 @@ func createUpstreamCredential(ctx context.Context, tx transaction, input NewUpst
 	if !exists {
 		return 0, ErrUpstreamNotFound
 	}
+	policyID, err := checkedPolicyID(ctx, tx, input.PolicyID)
+	if err != nil {
+		return 0, err
+	}
 	builder := tx.UpstreamCredential.Create().SetUpstreamID(input.UpstreamID).
-		SetNillableDisplayName(input.DisplayName).SetMaterial(input.Material)
+		SetNillableDisplayName(input.DisplayName).SetMaterial(input.Material).SetNillablePolicyID(policyID).
+		SetConcurrencyLimit(input.ConcurrencyLimit).SetRecoveryMemory(input.RecoveryMemory)
+	access, err := encodeModelAccess(input.ModelAccess)
+	if err != nil {
+		return 0, err
+	}
+	if access != nil {
+		builder.SetModelAccess(access)
+	}
 	if len(labels) > 0 {
 		builder.SetLabels(labels)
 	}
@@ -122,14 +144,20 @@ func readUpstreamCredential(ctx context.Context, tx transaction, id int64, mater
 	var result UpstreamCredential
 	err := func() error {
 		var rows []struct {
-			UpstreamID      *int64  `sql:"upstream_id"`
-			DisplayName     *string `sql:"display_name"`
-			Labels          []byte  `sql:"labels"`
-			NativeInterface *string `sql:"native_interface"`
-			Mode            *string `sql:"mode"`
-			HeaderName      *string `sql:"header_name"`
-			Prefix          *string `sql:"prefix"`
-			Material        *string `sql:"material"`
+			UpstreamID       *int64  `sql:"upstream_id"`
+			DisplayName      *string `sql:"display_name"`
+			Labels           []byte  `sql:"labels"`
+			ModelAccess      []byte  `sql:"model_access"`
+			Enabled          bool    `sql:"enabled"`
+			Generation       int64   `sql:"restriction_generation"`
+			PolicyID         *int64  `sql:"policy_id"`
+			ConcurrencyLimit int     `sql:"concurrency_limit"`
+			RecoveryMemory   bool    `sql:"recovery_memory"`
+			NativeInterface  *string `sql:"native_interface"`
+			Mode             *string `sql:"mode"`
+			HeaderName       *string `sql:"header_name"`
+			Prefix           *string `sql:"prefix"`
+			Material         *string `sql:"material"`
 		}
 		err := tx.UpstreamCredential.Query().Where(upstreamcredential.IDEQ(id)).Modify(func(root *entsql.Selector) {
 			namespace := strings.TrimSuffix(schemaPrefix(tx.Dialect()), ".")
@@ -138,6 +166,7 @@ func readUpstreamCredential(ctx context.Context, tx transaction, id int64, mater
 			root.LeftJoin(auth).On(auth.C(upstreamcredentialauth.FieldCredentialID), root.C(upstreamcredential.FieldID)).
 				LeftJoin(owner).On(owner.C(upstream.FieldID), root.C(upstreamcredential.FieldUpstreamID)).
 				Select(root.C(upstreamcredential.FieldDisplayName), root.C(upstreamcredential.FieldLabels),
+					root.C(upstreamcredential.FieldModelAccess), root.C(upstreamcredential.FieldEnabled), root.C(upstreamcredential.FieldRestrictionGeneration), root.C(upstreamcredential.FieldPolicyID), root.C(upstreamcredential.FieldConcurrencyLimit), root.C(upstreamcredential.FieldRecoveryMemory),
 					auth.C(upstreamcredentialauth.FieldNativeInterface), auth.C(upstreamcredentialauth.FieldMode),
 					auth.C(upstreamcredentialauth.FieldHeaderName), auth.C(upstreamcredentialauth.FieldPrefix)).
 				AppendSelectAs(owner.C(upstream.FieldID), "upstream_id")
@@ -158,6 +187,10 @@ func readUpstreamCredential(ctx context.Context, tx transaction, id int64, mater
 		if rows[0].UpstreamID == nil {
 			return fmt.Errorf("%w: stored credential has no upstream", ErrUnverifiedDatabase)
 		}
+		access, err := decodeModelAccess(rows[0].ModelAccess)
+		if err != nil {
+			return err
+		}
 		if material != nil {
 			if rows[0].Material == nil || !utf8.ValidString(*rows[0].Material) {
 				return fmt.Errorf("%w: stored credential material cannot be read", ErrUnverifiedDatabase)
@@ -165,10 +198,16 @@ func readUpstreamCredential(ctx context.Context, tx transaction, id int64, mater
 			*material = *rows[0].Material
 		}
 		result = UpstreamCredential{
-			ID:          id,
-			UpstreamID:  *rows[0].UpstreamID,
-			DisplayName: rows[0].DisplayName,
-			Labels:      labels,
+			RecoveryMemory:   rows[0].RecoveryMemory,
+			ConcurrencyLimit: rows[0].ConcurrencyLimit,
+			ID:               id,
+			UpstreamID:       *rows[0].UpstreamID,
+			DisplayName:      rows[0].DisplayName,
+			Labels:           labels,
+			ModelAccess:      access,
+			Enabled:          rows[0].Enabled,
+			Generation:       rows[0].Generation,
+			PolicyID:         stringID(rows[0].PolicyID),
 		}
 		if result.ID <= 0 || result.UpstreamID <= 0 || !validDisplayName(result.DisplayName) {
 			return fmt.Errorf("%w: stored upstream credential metadata is invalid", ErrUnverifiedDatabase)

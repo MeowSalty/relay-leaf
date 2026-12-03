@@ -23,18 +23,22 @@ var (
 // A nil DisplayName leaves the name unset. Missing interfaces and endpoints
 // express missing configuration.
 type UpstreamConfig struct {
-	DisplayName *string
-	Labels      []string
-	Connections map[NativeInterface]UpstreamConnection
+	RuntimeSettings UpstreamRuntime                        `json:"runtime_settings"`
+	PolicyID        *string                                `json:"policy_id"`
+	DisplayName     *string                                `json:"display_name"`
+	Labels          []string                               `json:"labels"`
+	Connections     map[NativeInterface]UpstreamConnection `json:"connections"`
 }
 
 type UpstreamConnection struct {
-	BaseURL   string
-	Endpoints map[NativeEndpoint]string
+	BaseURL   string                    `json:"base_url"`
+	Endpoints map[NativeEndpoint]string `json:"endpoints"`
 }
 
 type Upstream struct {
-	ID int64
+	ID         int64 `json:"id,string"`
+	Enabled    bool  `json:"enabled"`
+	Generation int64 `json:"-"`
 	UpstreamConfig
 }
 
@@ -68,7 +72,15 @@ func createUpstream(ctx context.Context, tx transaction, input UpstreamConfig) (
 	if err != nil {
 		return 0, fmt.Errorf("%w: invalid labels", ErrInvalidUpstream)
 	}
-	builder := tx.Upstream.Create().SetNillableDisplayName(input.DisplayName)
+	policyID, err := checkedPolicyID(ctx, tx, input.PolicyID)
+	if err != nil {
+		return 0, err
+	}
+	settings, err := encodeUpstreamRuntime(input.RuntimeSettings)
+	if err != nil {
+		return 0, err
+	}
+	builder := tx.Upstream.Create().SetNillableDisplayName(input.DisplayName).SetNillablePolicyID(policyID).SetRuntimeSettings(settings)
 	if len(labels) > 0 {
 		builder.SetLabels(labels)
 	}
@@ -109,6 +121,10 @@ func readUpstream(ctx context.Context, tx transaction, id int64) (Upstream, erro
 		var rows []struct {
 			DisplayName     *string `sql:"display_name"`
 			Labels          []byte  `sql:"labels"`
+			Enabled         bool    `sql:"enabled"`
+			Generation      int64   `sql:"restriction_generation"`
+			PolicyID        *int64  `sql:"policy_id"`
+			RuntimeSettings []byte  `sql:"runtime_settings"`
 			NativeInterface *string `sql:"native_interface"`
 			BaseURL         *string `sql:"base_url"`
 			Version         *string `sql:"native_version"`
@@ -122,7 +138,8 @@ func readUpstream(ctx context.Context, tx transaction, id int64) (Upstream, erro
 			endpoint := entsql.Table(upstreamendpoint.Table).Schema(namespace)
 			root.LeftJoin(conn).On(conn.C(upstreamconnection.FieldUpstreamID), root.C(entupstream.FieldID)).
 				LeftJoin(endpoint).On(endpoint.C(upstreamendpoint.FieldConnectionID), conn.C(upstreamconnection.FieldID)).
-				Select(root.C(entupstream.FieldDisplayName), root.C(entupstream.FieldLabels), conn.C(upstreamconnection.FieldNativeInterface),
+				Select(root.C(entupstream.FieldDisplayName), root.C(entupstream.FieldLabels), root.C(entupstream.FieldEnabled),
+					root.C(entupstream.FieldRestrictionGeneration), root.C(entupstream.FieldPolicyID), root.C(entupstream.FieldRuntimeSettings), conn.C(upstreamconnection.FieldNativeInterface),
 					conn.C(upstreamconnection.FieldBaseURL), endpoint.C(upstreamendpoint.FieldNativeVersion),
 					endpoint.C(upstreamendpoint.FieldOperation), endpoint.C(upstreamendpoint.FieldPath))
 		}).Scan(ctx, &rows)
@@ -136,9 +153,15 @@ func readUpstream(ctx context.Context, tx transaction, id int64) (Upstream, erro
 		if err != nil {
 			return err
 		}
-		result = Upstream{ID: id, UpstreamConfig: UpstreamConfig{
-			DisplayName: rows[0].DisplayName,
-			Labels:      labels,
+		settings, err := decodeUpstreamRuntime(rows[0].RuntimeSettings)
+		if err != nil {
+			return err
+		}
+		result = Upstream{ID: id, Enabled: rows[0].Enabled, Generation: rows[0].Generation, UpstreamConfig: UpstreamConfig{
+			RuntimeSettings: settings,
+			PolicyID:        stringID(rows[0].PolicyID),
+			DisplayName:     rows[0].DisplayName,
+			Labels:          labels,
 		}}
 		for _, row := range rows {
 			if (row.NativeInterface == nil) != (row.BaseURL == nil) ||

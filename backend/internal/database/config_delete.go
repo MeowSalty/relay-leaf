@@ -67,6 +67,10 @@ func (s *Store) DeleteRequestProfile(ctx context.Context, id int64) error {
 // DeleteUpstreamCredential saves deletion and explicit member cleanup together.
 // The caller coordinates the separate current request-permission boundary.
 func (s *Store) DeleteUpstreamCredential(ctx context.Context, id int64) error {
+	return s.DeleteCredentialRestricted(ctx, id, nil)
+}
+
+func (s *Store) DeleteCredentialRestricted(ctx context.Context, id int64, guard func()) error {
 	tables := []string{upstreamcredential.Table, upstreamcredentialauth.Table, requestprofileconditionobject.Table}
 	return s.maintainConfig(ctx, "commit upstream credential deletion", tables, func(tx transaction) error {
 		exists, err := tx.UpstreamCredential.Query().Where(upstreamcredential.IDEQ(id)).Exist(ctx)
@@ -76,6 +80,9 @@ func (s *Store) DeleteUpstreamCredential(ctx context.Context, id int64) error {
 		if !exists {
 			return ErrUpstreamCredentialNotFound
 		}
+		if guard != nil {
+			guard()
+		}
 		return deleteCredentials(ctx, tx, upstreamcredential.IDEQ(id))
 	})
 }
@@ -84,6 +91,10 @@ func (s *Store) DeleteUpstreamCredential(ctx context.Context, id int64) error {
 // explicit references to those identities. Current request permission is a
 // separate boundary coordinated by the caller.
 func (s *Store) DeleteUpstream(ctx context.Context, id int64) error {
+	return s.DeleteUpstreamRestricted(ctx, id, nil)
+}
+
+func (s *Store) DeleteUpstreamRestricted(ctx context.Context, id int64, guard func()) error {
 	tables := []string{upstream.Table, upstreamconnection.Table, upstreamendpoint.Table,
 		upstreamcredential.Table, upstreamcredentialauth.Table, requestprofileconditionobject.Table}
 	return s.maintainConfig(ctx, "commit upstream deletion", tables, func(tx transaction) error {
@@ -93,6 +104,9 @@ func (s *Store) DeleteUpstream(ctx context.Context, id int64) error {
 		}
 		if !exists {
 			return ErrUpstreamNotFound
+		}
+		if guard != nil {
+			guard()
 		}
 		if err := deleteCredentials(ctx, tx, upstreamcredential.UpstreamIDEQ(id)); err != nil {
 			return err

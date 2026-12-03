@@ -1,0 +1,100 @@
+package database
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"relay-leaf/backend/internal/sessionkey"
+)
+
+// Routing contains optional policy decisions attached to a request profile.
+type Routing struct {
+	SessionSources                   []sessionkey.Source `json:"session_sources,omitempty"`
+	SavePolicyErrorText              bool                `json:"save_policy_error_text,omitempty"`
+	RecoveryMemory                   bool                `json:"recovery_memory,omitempty"`
+	Selection                        string              `json:"selection,omitempty"`
+	UpstreamWeights                  map[int64]int       `json:"upstream_weights,omitempty"`
+	UpstreamPriorities               map[int64]int       `json:"upstream_priorities,omitempty"`
+	CredentialWeights                map[int64]int       `json:"credential_weights,omitempty"`
+	TrackResponses                   bool                `json:"track_responses,omitempty"`
+	SessionHeader                    string              `json:"session_header,omitempty"`
+	AllowModelIndependent            bool                `json:"allow_model_independent,omitempty"`
+	MaxAttempts                      int                 `json:"max_attempts,omitempty"`
+	AllowRetries                     bool                `json:"allow_retries,omitempty"`
+	AllowPossibleDuplicate           bool                `json:"allow_possible_duplicate,omitempty"`
+	AllowUnchangedReplay             bool                `json:"allow_unchanged_replay,omitempty"`
+	FailoverStatuses                 []int               `json:"failover_statuses,omitempty"`
+	FailoverTransportFailure         bool                `json:"failover_transport_failure,omitempty"`
+	FailoverTransportErrors          []string            `json:"failover_transport_errors,omitempty"`
+	FailoverDuplicateStatuses        []int               `json:"failover_duplicate_statuses,omitempty"`
+	FailoverDuplicateTransportErrors []string            `json:"failover_duplicate_transport_errors,omitempty"`
+}
+
+func (routing Routing) AttemptLimit() int {
+	if routing.MaxAttempts == 0 {
+		return 3
+	}
+	return routing.MaxAttempts
+}
+
+func encodeRouting(routing Routing) (json.RawMessage, error) {
+	if err := sessionkey.Validate(routing.SessionSources); err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrInvalidRequestProfile, err)
+	}
+	if routing.MaxAttempts < 0 || routing.MaxAttempts > 32 {
+		return nil, fmt.Errorf("%w: invalid total attempt limit", ErrInvalidRequestProfile)
+	}
+	for _, statuses := range [][]int{routing.FailoverStatuses, routing.FailoverDuplicateStatuses} {
+		for _, status := range statuses {
+			if status < 400 || status > 599 {
+				return nil, fmt.Errorf("%w: invalid failover status", ErrInvalidRequestProfile)
+			}
+		}
+	}
+	for _, categories := range [][]string{routing.FailoverTransportErrors, routing.FailoverDuplicateTransportErrors} {
+		for _, category := range categories {
+			switch category {
+			case "connect", "write", "timeout", "response", "other":
+			default:
+				return nil, fmt.Errorf("%w: invalid transport failure category", ErrInvalidRequestProfile)
+			}
+		}
+	}
+	if routing.Selection != "" && routing.Selection != "weighted" && routing.Selection != "priority" {
+		return nil, fmt.Errorf("%w: unknown selection policy", ErrInvalidRequestProfile)
+	}
+	for _, weights := range []map[int64]int{routing.UpstreamWeights, routing.CredentialWeights} {
+		for id, weight := range weights {
+			if id <= 0 || weight <= 0 || weight > 1_000_000 {
+				return nil, fmt.Errorf("%w: invalid selection weight", ErrInvalidRequestProfile)
+			}
+		}
+	}
+	for id, value := range routing.UpstreamPriorities {
+		if id <= 0 || value < 0 {
+			return nil, fmt.Errorf("%w: invalid upstream priority", ErrInvalidRequestProfile)
+		}
+	}
+	if routing.SessionHeader != "" {
+		canonical := http.CanonicalHeaderKey(routing.SessionHeader)
+		if !validAuthHeaderName(canonical) || canonical == "Authorization" || canonical == "Cookie" || canonical == "X-Api-Key" || canonical == "X-Goog-Api-Key" {
+			return nil, fmt.Errorf("%w: invalid customer session header", ErrInvalidRequestProfile)
+		}
+		routing.SessionHeader = canonical
+	}
+	return json.Marshal(routing)
+}
+
+func decodeRouting(encoded []byte) (Routing, error) {
+	if encoded == nil {
+		return Routing{}, nil
+	}
+	var routing Routing
+	if err := json.Unmarshal(encoded, &routing); err != nil {
+		return Routing{}, ErrUnverifiedDatabase
+	}
+	if _, err := encodeRouting(routing); err != nil {
+		return Routing{}, ErrUnverifiedDatabase
+	}
+	return routing, nil
+}

@@ -14,7 +14,8 @@ import (
 )
 
 type GatewayKeyEditMarks struct {
-	DisplayName, RequestProfileID EditMark
+	DisplayName      EditMark `json:"display_name"`
+	RequestProfileID EditMark `json:"request_profile_id"`
 }
 
 type GatewayKeyEdit struct {
@@ -81,7 +82,21 @@ func (s *Store) UpdateGatewayKey(ctx context.Context, id int64, edit GatewayKeyE
 
 // DeleteGatewayKey removes the persisted binding and key by their stable ID.
 func (s *Store) DeleteGatewayKey(ctx context.Context, id int64) error {
+	return s.DeleteKeyRestricted(ctx, id, nil)
+}
+
+func (s *Store) DeleteKeyRestricted(ctx context.Context, id int64, guard func()) error {
 	return s.maintainConfig(ctx, "commit gateway key deletion", []string{gatewaykey.Table}, func(tx transaction) error {
+		if guard != nil {
+			exists, err := tx.GatewayKey.Query().Where(gatewaykey.IDEQ(id)).Exist(ctx)
+			if err != nil {
+				return dbError("check key identity", err)
+			}
+			if !exists {
+				return ErrGatewayKeyNotFound
+			}
+			guard()
+		}
 		err := tx.GatewayKey.DeleteOneID(id).Exec(ctx)
 		if ent.IsNotFound(err) {
 			return ErrGatewayKeyNotFound

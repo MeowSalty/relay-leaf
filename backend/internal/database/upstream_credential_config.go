@@ -7,6 +7,9 @@ import (
 )
 
 func validateUpstreamCredential(input NewUpstreamCredential) error {
+	if !validConcurrencyLimit(input.ConcurrencyLimit) {
+		return fmt.Errorf("%w: invalid concurrency limit", ErrInvalidUpstreamCredential)
+	}
 	if input.UpstreamID <= 0 {
 		return fmt.Errorf("%w: upstream ID must be positive", ErrInvalidUpstreamCredential)
 	}

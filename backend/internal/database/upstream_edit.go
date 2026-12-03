@@ -12,26 +12,31 @@ import (
 )
 
 type UpstreamEditMarks struct {
-	DisplayName, Labels EditMark
-	Connections         map[NativeInterface]UpstreamConnectionMarks
+	RuntimeSettings EditMark                                    `json:"runtime_settings"`
+	PolicyID        EditMark                                    `json:"policy_id"`
+	DisplayName     EditMark                                    `json:"display_name"`
+	Labels          EditMark                                    `json:"labels"`
+	Connections     map[NativeInterface]UpstreamConnectionMarks `json:"connections"`
 }
 
 type UpstreamConnectionMarks struct {
-	BaseURL   EditMark
-	Endpoints map[NativeEndpoint]EditMark
+	BaseURL   EditMark                    `json:"base_url"`
+	Endpoints map[NativeEndpoint]EditMark `json:"endpoints"`
 }
 
 type UpstreamEdit struct {
-	DisplayName *FieldEdit[*string]
-	Labels      *FieldEdit[[]string]
-	Connections map[NativeInterface]UpstreamConnectionEdit
+	RuntimeSettings *FieldEdit[UpstreamRuntime]                `json:"runtime_settings"`
+	PolicyID        *FieldEdit[*string]                        `json:"policy_id"`
+	DisplayName     *FieldEdit[*string]                        `json:"display_name"`
+	Labels          *FieldEdit[[]string]                       `json:"labels"`
+	Connections     map[NativeInterface]UpstreamConnectionEdit `json:"connections"`
 }
 
 // A nil Value clears an address or endpoint. Clearing an address requires
 // clearing its remaining endpoint paths in the same edit.
 type UpstreamConnectionEdit struct {
-	BaseURL   *FieldEdit[*string]
-	Endpoints map[NativeEndpoint]FieldEdit[*string]
+	BaseURL   *FieldEdit[*string]                   `json:"base_url"`
+	Endpoints map[NativeEndpoint]FieldEdit[*string] `json:"endpoints"`
 }
 
 var nativeInterfaces = [...]NativeInterface{NativeResponses, NativeChatCompletions, NativeMessages, NativeGemini}
@@ -51,9 +56,11 @@ func (s *Store) GetUpstreamForEdit(ctx context.Context, id int64) (Upstream, Ups
 		return Upstream{}, UpstreamEditMarks{}, err
 	}
 	marks := UpstreamEditMarks{
-		DisplayName: editSigningKey.mark("upstream", id, "display_name", current.DisplayName),
-		Labels:      editSigningKey.mark("upstream", id, "labels", current.Labels),
-		Connections: make(map[NativeInterface]UpstreamConnectionMarks, len(nativeInterfaces)),
+		RuntimeSettings: editSigningKey.mark("upstream", id, "runtime_settings", current.RuntimeSettings),
+		PolicyID:        editSigningKey.mark("upstream", id, "policy_id", current.PolicyID),
+		DisplayName:     editSigningKey.mark("upstream", id, "display_name", current.DisplayName),
+		Labels:          editSigningKey.mark("upstream", id, "labels", current.Labels),
+		Connections:     make(map[NativeInterface]UpstreamConnectionMarks, len(nativeInterfaces)),
 	}
 	for _, native := range nativeInterfaces {
 		conn, present := current.Connections[native]
@@ -86,8 +93,32 @@ func (s *Store) UpdateUpstream(ctx context.Context, id int64, edit UpstreamEdit)
 		if err != nil {
 			return err
 		}
-		if edit.DisplayName != nil || edit.Labels != nil {
+		if err := checkEdit(edit.PolicyID, "upstream", id, "policy_id", current.PolicyID); err != nil {
+			return err
+		}
+		if err := checkEdit(edit.RuntimeSettings, "upstream", id, "runtime_settings", current.RuntimeSettings); err != nil {
+			return err
+		}
+		if edit.DisplayName != nil || edit.Labels != nil || edit.PolicyID != nil || edit.RuntimeSettings != nil {
 			update := tx.Upstream.UpdateOneID(id)
+			if edit.RuntimeSettings != nil {
+				settings, err := encodeUpstreamRuntime(edit.RuntimeSettings.Value)
+				if err != nil {
+					return err
+				}
+				update.SetRuntimeSettings(settings)
+			}
+			if edit.PolicyID != nil {
+				policyID, err := checkedPolicyID(ctx, tx, edit.PolicyID.Value)
+				if err != nil {
+					return err
+				}
+				if policyID == nil {
+					update.ClearPolicyID()
+				} else {
+					update.SetPolicyID(*policyID)
+				}
+			}
 			if edit.DisplayName != nil {
 				if after.DisplayName == nil {
 					update.ClearDisplayName()
