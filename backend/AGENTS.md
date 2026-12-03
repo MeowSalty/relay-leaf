@@ -11,7 +11,19 @@
 $env:GOTOOLCHAIN = 'local'
 go run ./cmd/relay-leaf admin init --username admin
 go run ./cmd/relay-leaf admin status
+go run ./cmd/relay-leaf admin recover --username admin
+go run ./cmd/relay-leaf serve --listen 127.0.0.1:8080
 ```
+
+`admin recover` 重置指定已有账号的密码，`--enable` 显式启用已停用账号。恢复提交与已有会话的授权交付共同排序，在线恢复可用。普通管理账号可在有会话时自行改密，并可管理其他账号的启用状态。会话有效期为 12 小时，服务重启后要求重新登录。
+
+`serve` 监听地址缺省为 `127.0.0.1:8080`。可用 `RELAY_LEAF_LISTEN` 覆盖缺省值，`--listen` 指定本次地址。开发运行提供 `/api/admin/v1/` 和原生数据面。通过 `./build-admin.ps1` 生成带 `/admin/` 静态资源的本地二进制。已有 `frontend/dist` 时可用 `-UseExistingAssets`。在项目规定环境恢复前端依赖后运行构建。
+
+可通过 `RELAY_LEAF_CATALOG_CACHE_DIR` 指定 Models.dev 导入的临时文件目录。省略时使用系统临时目录，目录版本及已采纳模型范围由数据库持久保存。显式刷新走管理 API，上游凭据的周期跟随按保存声明执行。
+
+请求观测主记录默认保留 `168h`，显式诊断文本默认保留 `24h`，默认容量为 100000 组。部署侧用 `RELAY_LEAF_OBSERVATION_TTL`、`RELAY_LEAF_DIAGNOSTIC_TTL` 和 `RELAY_LEAF_OBSERVATION_MAX_GROUPS` 调整。前两个值采用 Go duration 格式。文本范围需由请求配置显式启用。严格 Responses 关系有效期为 24 小时，软粘性空闲 30 分钟后失效。管理 JSON 入口上限 2 MiB，需解析的原生请求体缓冲上限 16 MiB。
+
+Starlark 默认每次回调的输入与输出额度各为 256 KiB。显式申请的响应预读与严格 Responses 的首个 ID 必要观察各有 5 秒等待上限。续试按请求配置的总尝试数和合计 5 秒等待上限执行。总尝试数含首次，缺省 3 次，可设为 1 到 32。回调约定和配置字段见[管理 API](../api/management.md#starlark-回调输入与预提交窗口)。
 
 默认使用当前工作目录的 `relay-leaf.db`。部署可通过 `RELAY_LEAF_SQLITE_PATH` 指定文件路径，父目录须已存在。PostgreSQL 部署设置 `RELAY_LEAF_DB_ENGINE=postgres`，并从部署环境通过 `RELAY_LEAF_POSTGRES_DSN` 提供含单一主机及库名的 PostgreSQL URL，使用专用空数据库，连接角色须具备 `public` 中的建表及读写权限。
 
