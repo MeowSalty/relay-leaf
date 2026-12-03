@@ -552,8 +552,10 @@ func (r *Runtime) SetRestriction(ctx context.Context, target database.Restrictio
 	}
 	r.update.Lock()
 	defer r.update.Unlock()
+	persistedTarget := target
+	target.Baseline = ""
 	guard, rollback := r.protectRestriction(target)
-	err := r.store.SetRestriction(ctx, target, enabled, func() {
+	err := r.store.SetRestriction(ctx, persistedTarget, enabled, func() {
 		if !enabled {
 			guard()
 		}

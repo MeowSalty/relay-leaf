@@ -107,6 +107,7 @@ func testAdminToNativeForwarding(t *testing.T, databaseConfig database.Config) {
 		t.Fatalf("minimal access returned %d: %s", created.Code, created.Body)
 	}
 	var config struct {
+		UpstreamID   string `json:"upstream_id"`
 		KeyID        string `json:"gateway_key_id"`
 		CredentialID string `json:"credential_id"`
 		Material     string `json:"material"`
@@ -114,6 +115,13 @@ func testAdminToNativeForwarding(t *testing.T, databaseConfig database.Config) {
 	if err := json.Unmarshal(created.Body.Bytes(), &config); err != nil || config.Material == "" {
 		t.Fatalf("missing generated material: %v", err)
 	}
+	for _, path := range []string{"/gateway-keys/" + config.KeyID, "/credentials/" + config.CredentialID, "/upstreams/" + config.UpstreamID} {
+		missingBaseline := adminCall(admin, http.MethodPost, path+"/state", `{"enabled":false}`, cookie)
+		if missingBaseline.Code != http.StatusBadRequest {
+			t.Fatalf("missing baseline %s: %d", path, missingBaseline.Code)
+		}
+	}
+
 	ordinary := adminCall(admin, http.MethodGet, "/credentials/"+config.CredentialID, "", cookie)
 	if ordinary.Code != http.StatusOK || strings.Contains(ordinary.Body.String(), "upstream-secret") {
 		t.Fatal("ordinary read leaked or failed")
@@ -164,7 +172,20 @@ findObservation:
 		case <-probe.C:
 		}
 	}
-	stop := adminCall(admin, http.MethodPost, "/gateway-keys/"+config.KeyID+"/state", `{"enabled":false}`, cookie)
+	keyRead := adminCall(admin, http.MethodGet, "/gateway-keys/"+config.KeyID, "", cookie)
+	var keyBaseline struct {
+		Marks struct {
+			Enabled string `json:"enabled"`
+		} `json:"marks"`
+	}
+	if err := json.Unmarshal(keyRead.Body.Bytes(), &keyBaseline); err != nil {
+		t.Fatal(err)
+	}
+	stop := adminCall(admin, http.MethodPost, "/gateway-keys/"+config.KeyID+"/state", `{"enabled":false,"baseline":"`+keyBaseline.Marks.Enabled+`"}`, cookie)
+	stale := adminCall(admin, http.MethodPost, "/gateway-keys/"+config.KeyID+"/state", `{"enabled":true,"baseline":"`+keyBaseline.Marks.Enabled+`"}`, cookie)
+	if stale.Code != http.StatusConflict {
+		t.Fatalf("stale state baseline returned %d: %s", stale.Code, stale.Body)
+	}
 	if stop.Code != http.StatusOK {
 		t.Fatalf("disable returned %d: %s", stop.Code, stop.Body)
 	}

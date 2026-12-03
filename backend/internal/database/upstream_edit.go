@@ -12,6 +12,7 @@ import (
 )
 
 type UpstreamEditMarks struct {
+	Enabled         EditMark                                    `json:"enabled"`
 	RuntimeSettings EditMark                                    `json:"runtime_settings"`
 	PolicyID        EditMark                                    `json:"policy_id"`
 	DisplayName     EditMark                                    `json:"display_name"`
@@ -56,6 +57,7 @@ func (s *Store) GetUpstreamForEdit(ctx context.Context, id int64) (Upstream, Ups
 		return Upstream{}, UpstreamEditMarks{}, err
 	}
 	marks := UpstreamEditMarks{
+		Enabled:         editSigningKey.mark("upstream", id, "enabled", current.Enabled),
 		RuntimeSettings: editSigningKey.mark("upstream", id, "runtime_settings", current.RuntimeSettings),
 		PolicyID:        editSigningKey.mark("upstream", id, "policy_id", current.PolicyID),
 		DisplayName:     editSigningKey.mark("upstream", id, "display_name", current.DisplayName),

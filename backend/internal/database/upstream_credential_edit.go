@@ -11,6 +11,7 @@ import (
 )
 
 type UpstreamCredentialEditMarks struct {
+	Enabled          EditMark                     `json:"enabled"`
 	RecoveryMemory   EditMark                     `json:"recovery_memory"`
 	ConcurrencyLimit EditMark                     `json:"concurrency_limit"`
 	PolicyID         EditMark                     `json:"policy_id"`
@@ -45,6 +46,7 @@ func (s *Store) GetUpstreamCredentialForEdit(ctx context.Context, id int64) (Ups
 		return UpstreamCredential{}, UpstreamCredentialEditMarks{}, err
 	}
 	marks := UpstreamCredentialEditMarks{
+		Enabled:          editSigningKey.mark("credential", id, "enabled", current.Enabled),
 		RecoveryMemory:   editSigningKey.mark("credential", id, "recovery_memory", current.RecoveryMemory),
 		ConcurrencyLimit: editSigningKey.mark("credential", id, "concurrency_limit", current.ConcurrencyLimit),
 		PolicyID:         editSigningKey.mark("credential", id, "policy_id", current.PolicyID),

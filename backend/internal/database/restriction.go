@@ -20,8 +20,9 @@ const (
 )
 
 type Restriction struct {
-	Kind RestrictionKind
-	ID   int64
+	Kind     RestrictionKind
+	ID       int64
+	Baseline EditMark
 }
 
 var ErrInvalidRestriction = errors.New("invalid security restriction")
@@ -63,6 +64,11 @@ func setRestriction(ctx context.Context, tx transaction, target Restriction, ena
 		if readErr != nil {
 			return dbError("check key restriction", readErr)
 		}
+		if target.Baseline != "" {
+			if err := checkEdit(&FieldEdit[bool]{Baseline: target.Baseline, Value: enabled}, "gateway_key", target.ID, "enabled", current.Enabled); err != nil {
+				return err
+			}
+		}
 		if current.Enabled != enabled {
 			update := tx.GatewayKey.UpdateOneID(target.ID).SetEnabled(enabled)
 			if !enabled {
@@ -78,6 +84,11 @@ func setRestriction(ctx context.Context, tx transaction, target Restriction, ena
 		if readErr != nil {
 			return dbError("check upstream restriction", readErr)
 		}
+		if target.Baseline != "" {
+			if err := checkEdit(&FieldEdit[bool]{Baseline: target.Baseline, Value: enabled}, "upstream", target.ID, "enabled", current.Enabled); err != nil {
+				return err
+			}
+		}
 		if current.Enabled != enabled {
 			update := tx.Upstream.UpdateOneID(target.ID).SetEnabled(enabled)
 			if !enabled {
@@ -92,6 +103,11 @@ func setRestriction(ctx context.Context, tx transaction, target Restriction, ena
 		}
 		if readErr != nil {
 			return dbError("check credential restriction", readErr)
+		}
+		if target.Baseline != "" {
+			if err := checkEdit(&FieldEdit[bool]{Baseline: target.Baseline, Value: enabled}, "credential", target.ID, "enabled", current.Enabled); err != nil {
+				return err
+			}
 		}
 		if current.Enabled != enabled {
 			update := tx.UpstreamCredential.UpdateOneID(target.ID).SetEnabled(enabled)

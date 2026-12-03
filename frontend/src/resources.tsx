@@ -227,7 +227,7 @@ function ResourceForm<T extends Item>({ resource, original, marks, reload }: {
   }
 
   function setEnabled(value: boolean, abort = false) {
-    void operation.run(() => api<MutationResult>(path + "/state", { method: "POST", body: { enabled: value, abort } }), async () => {
+    void operation.run(() => api<MutationResult>(path + "/state", { method: "POST", body: { enabled: value, abort, baseline: baseline.marks?.enabled } }), async () => {
       await updateBaseline(true);
       await refreshResources(client);
     });

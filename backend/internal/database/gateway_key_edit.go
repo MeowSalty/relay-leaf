@@ -14,6 +14,7 @@ import (
 )
 
 type GatewayKeyEditMarks struct {
+	Enabled          EditMark `json:"enabled"`
 	DisplayName      EditMark `json:"display_name"`
 	RequestProfileID EditMark `json:"request_profile_id"`
 }
@@ -29,6 +30,7 @@ func (s *Store) GetGatewayKeyForEdit(ctx context.Context, id int64) (GatewayKey,
 		return GatewayKey{}, GatewayKeyEditMarks{}, err
 	}
 	return current, GatewayKeyEditMarks{
+		Enabled:          editSigningKey.mark("gateway_key", id, "enabled", current.Enabled),
 		DisplayName:      editSigningKey.mark("gateway_key", id, "display_name", current.DisplayName),
 		RequestProfileID: editSigningKey.mark("gateway_key", id, "request_profile_id", current.RequestProfileID),
 	}, nil

@@ -152,16 +152,17 @@ func stringsOfIDs(ids []int64) []string {
 
 func (s *Server) setRestriction(w http.ResponseWriter, req *http.Request, kind database.RestrictionKind, id int64) response {
 	var input struct {
-		Enabled *bool `json:"enabled"`
-		Abort   bool  `json:"abort"`
+		Baseline database.EditMark `json:"baseline"`
+		Enabled  *bool             `json:"enabled"`
+		Abort    bool              `json:"abort"`
 	}
 	if err := decode(w, req, &input); err != nil {
 		return response{err: err}
 	}
-	if input.Enabled == nil {
+	if input.Enabled == nil || input.Baseline == "" {
 		return response{err: errInvalidInput}
 	}
-	state, restriction, err := s.runtime.SetRestriction(req.Context(), database.Restriction{Kind: kind, ID: id}, *input.Enabled, input.Abort)
+	state, restriction, err := s.runtime.SetRestriction(req.Context(), database.Restriction{Kind: kind, ID: id, Baseline: input.Baseline}, *input.Enabled, input.Abort)
 	return writeResult(http.StatusOK, map[string]any{"result": saved(state), "restriction": restriction}, err)
 }
 
