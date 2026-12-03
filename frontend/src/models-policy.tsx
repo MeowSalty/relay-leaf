@@ -65,6 +65,7 @@ function ModelFields({ value, onChange }: { value: Model; onChange: (value: Mode
 }
 
 function CatalogPicker({ onPick }: { onPick: (id: string) => void }) {
+  const client = useQueryClient();
   const [search, setSearch] = useState("");
   const [term, setTerm] = useState<string>();
   const operation = useOperation<MutationResult>();
@@ -88,6 +89,7 @@ function CatalogPicker({ onPick }: { onPick: (id: string) => void }) {
           onConfirm={() => void operation.run(() => api("/catalog/refresh", { method: "POST", body: {} }), async () => {
             setTerm(search);
             await query.refetch();
+            await client.invalidateQueries({ queryKey: ["catalog-candidates"] });
           })} />
       </div>
       <MutationNotice data={operation.data} />
@@ -171,6 +173,7 @@ function ModelRules({ item, marks, reload }: { item: Model; marks: Marks; reload
     <div className="form">
       <MutationNotice data={operation.data} />
       {operation.error && <ErrorNotice error={operation.error} reload={operation.blocked ? () => void refresh() : undefined} />}
+      <CatalogCandidates baseID={item.catalog_id} onPick={(wireID) => { setDraft({ ...initialRule, pattern: wireID }); setEditBase(undefined); }} />
       <div className="form-actions"><Button onClick={() => select()} disabled={operation.busy || operation.blocked}>添加规则</Button></div>
       {draft && <form className="grid gap-3" onSubmit={(event) => { event.preventDefault(); submit(); }}>
         <RuleFields value={draft} onChange={setDraft} />
@@ -234,3 +237,28 @@ export const policyResource: Resource<Policy> = {
   }).filter(([, value]) => value)),
   Columns: [],
 };
+
+function CatalogCandidates({ baseID, onPick }: { baseID: string | null; onPick: (id: string) => void }) {
+  const query = useQuery({
+    queryKey: ["catalog-candidates", baseID], enabled: !!baseID,
+    queryFn: ({ signal }) => api<{ base_found: boolean; fetched_at?: string; candidates: { wire_id: string; matches: { credential_id: string; upstream_id: string; native_interface: string }[] }[] }>(
+      "/catalog?" + new URLSearchParams({ base_id: baseID ?? "" }), { signal }),
+  });
+  if (!baseID) return <p className="text-muted-foreground">关联 Models.dev 基准后可查询实际调用 ID；也可直接手工添加规则。</p>;
+  return <section aria-label="目录实际调用 ID" className="grid gap-2">
+    {query.isLoading && <Loading />}
+    {query.error && <ErrorNotice error={query.error} reload={() => void query.refetch()} />}
+    {query.data && !query.data.base_found && <p role="status" className="text-warning">当前目录未找到关联基准 {baseID}，原关联与已保存规则保留。</p>}
+    {!!query.data?.candidates.length && <>
+      <p className="text-muted-foreground">按完整 ID 与凭据当前名单精确对照。选择后请保存规则；命中不保证上游实时可用。</p>
+      <div className="table-scroll"><table className="data-table">
+        <thead><tr><th scope="col">实际调用 ID</th><th scope="col">名单精确命中</th><th scope="col">操作</th></tr></thead>
+        <tbody>{query.data.candidates.map((candidate) => <tr key={candidate.wire_id}>
+          <td><code>{candidate.wire_id}</code></td>
+          <td>{candidate.matches.length ? candidate.matches.map((match) => <div key={match.credential_id + match.native_interface}>上游 #{match.upstream_id} · 凭据 #{match.credential_id} · {match.native_interface}</div>) : "当前无命中"}</td>
+          <td><Button variant="outline" onClick={() => onPick(candidate.wire_id)}>采纳为精确规则</Button></td>
+        </tr>)}</tbody>
+      </table></div>
+    </>}
+  </section>;
+}

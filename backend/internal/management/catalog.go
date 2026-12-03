@@ -20,7 +20,19 @@ func (s *Server) catalog(w http.ResponseWriter, req *http.Request, path string, 
 			limit = value
 		}
 		snapshot, err := s.store.Catalog(ctx)
+		if err != nil {
+			return response{err: err}
+		}
 		result := map[string]any{"items": snapshot.Find(query.Get("q"), limit)}
+		if base := query.Get("base_id"); base != "" {
+			members, found := snapshot.Members(base)
+			candidates, err := s.store.CatalogCandidates(ctx, members)
+			if err != nil {
+				return response{err: err}
+			}
+			result["base_found"] = found
+			result["candidates"] = candidates
+		}
 		if !snapshot.FetchedAt.IsZero() {
 			result["fetched_at"] = snapshot.FetchedAt
 		}

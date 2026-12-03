@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"relay-leaf/backend/internal/catalog"
 	"relay-leaf/backend/internal/database"
 	"relay-leaf/backend/internal/gateway"
 	"strings"
@@ -114,6 +115,31 @@ func testAdminToNativeForwarding(t *testing.T, databaseConfig database.Config) {
 	}
 	if err := json.Unmarshal(created.Body.Bytes(), &config); err != nil || config.Material == "" {
 		t.Fatalf("missing generated material: %v", err)
+	}
+	snapshot, err := catalog.ParseModelsDev([]byte(`{"models":{"lab/base":{"id":"lab/base","name":"Base"}},"providers":{"provider":{"id":"provider","models":{"wire":{"id":"wire","canonical_model_id":"lab/base"},"Wire":{"id":"Wire","canonical_model_id":"lab/base"}}}}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot.FetchedAt = time.Now().UTC()
+	if err := store.SaveCatalog(ctx, snapshot); err != nil {
+		t.Fatal(err)
+	}
+	candidates := adminCall(admin, http.MethodGet, "/catalog?base_id=lab%2Fbase", "", cookie)
+	var candidateBody struct {
+		Found      bool                        `json:"base_found"`
+		Candidates []database.CatalogCandidate `json:"candidates"`
+	}
+	if err := json.Unmarshal(candidates.Body.Bytes(), &candidateBody); err != nil || candidates.Code != 200 || !candidateBody.Found || len(candidateBody.Candidates) != 2 {
+		t.Fatalf("candidate query: %d %s", candidates.Code, candidates.Body)
+	}
+	for _, candidate := range candidateBody.Candidates {
+		if (candidate.WireID == "wire" && len(candidate.Matches) != 1) || (candidate.WireID == "Wire" && len(candidate.Matches) != 0) {
+			t.Fatalf("exact candidate scope: %+v", candidate)
+		}
+	}
+	missingBase := adminCall(admin, http.MethodGet, "/catalog?base_id=missing", "", cookie)
+	if err := json.Unmarshal(missingBase.Body.Bytes(), &candidateBody); err != nil || candidateBody.Found {
+		t.Fatal("missing base was not distinguished")
 	}
 	for _, path := range []string{"/gateway-keys/" + config.KeyID, "/credentials/" + config.CredentialID, "/upstreams/" + config.UpstreamID} {
 		missingBaseline := adminCall(admin, http.MethodPost, path+"/state", `{"enabled":false}`, cookie)

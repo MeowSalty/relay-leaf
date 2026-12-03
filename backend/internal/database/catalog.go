@@ -2,6 +2,7 @@ package database
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"reflect"
 	"relay-leaf/backend/internal/catalog"
@@ -9,6 +10,7 @@ import (
 	"relay-leaf/backend/internal/database/ent/directorysnapshot"
 	"relay-leaf/backend/internal/database/ent/publicmodel"
 	"relay-leaf/backend/internal/database/ent/upstreamcredential"
+	"slices"
 )
 
 const modelsDev = "models.dev"
@@ -155,4 +157,48 @@ func (s *Store) SaveUpstreamCatalog(ctx context.Context, source UpstreamCatalogS
 		}
 		return nil
 	})
+}
+
+// CatalogCandidate is a directory wire ID with exact current range matches.
+// Matching is discovery evidence, not a promise that an upstream call succeeds.
+type CatalogCandidate struct {
+	WireID  string         `json:"wire_id"`
+	Matches []CatalogMatch `json:"matches"`
+}
+type CatalogMatch struct {
+	CredentialID int64           `json:"credential_id,string"`
+	UpstreamID   int64           `json:"upstream_id,string"`
+	Native       NativeInterface `json:"native_interface"`
+}
+
+func (s *Store) CatalogCandidates(ctx context.Context, members []string) ([]CatalogCandidate, error) {
+	result := make([]CatalogCandidate, 0, len(members))
+	err := s.readConfig(ctx, func(tx transaction) error {
+		rows, err := tx.UpstreamCredential.Query().All(ctx)
+		if err != nil {
+			return dbError("read credential catalog ranges", err)
+		}
+		for _, member := range members {
+			candidate := CatalogCandidate{WireID: member, Matches: []CatalogMatch{}}
+			for _, row := range rows {
+				encoded, err := json.Marshal(row.ModelAccess)
+				if err != nil {
+					return err
+				}
+				access, err := decodeModelAccess(encoded)
+				if err != nil {
+					return err
+				}
+				for _, native := range nativeInterfaces {
+					declaration, found := access[native]
+					if found && slices.Contains(declaration.Effective(row.ModelSnapshot[string(native)]).Models, member) {
+						candidate.Matches = append(candidate.Matches, CatalogMatch{CredentialID: row.ID, UpstreamID: row.UpstreamID, Native: native})
+					}
+				}
+			}
+			result = append(result, candidate)
+		}
+		return nil
+	})
+	return result, err
 }
