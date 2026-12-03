@@ -4,7 +4,10 @@ package ent
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"relay-leaf/backend/internal/database/ent/policysource"
 	"relay-leaf/backend/internal/database/ent/upstream"
 	"relay-leaf/backend/internal/database/ent/upstreamconnection"
 
@@ -39,6 +42,54 @@ func (_c *UpstreamCreate) SetLabels(v []string) *UpstreamCreate {
 	return _c
 }
 
+// SetEnabled sets the "enabled" field.
+func (_c *UpstreamCreate) SetEnabled(v bool) *UpstreamCreate {
+	_c.mutation.SetEnabled(v)
+	return _c
+}
+
+// SetNillableEnabled sets the "enabled" field if the given value is not nil.
+func (_c *UpstreamCreate) SetNillableEnabled(v *bool) *UpstreamCreate {
+	if v != nil {
+		_c.SetEnabled(*v)
+	}
+	return _c
+}
+
+// SetRestrictionGeneration sets the "restriction_generation" field.
+func (_c *UpstreamCreate) SetRestrictionGeneration(v int64) *UpstreamCreate {
+	_c.mutation.SetRestrictionGeneration(v)
+	return _c
+}
+
+// SetNillableRestrictionGeneration sets the "restriction_generation" field if the given value is not nil.
+func (_c *UpstreamCreate) SetNillableRestrictionGeneration(v *int64) *UpstreamCreate {
+	if v != nil {
+		_c.SetRestrictionGeneration(*v)
+	}
+	return _c
+}
+
+// SetPolicyID sets the "policy_id" field.
+func (_c *UpstreamCreate) SetPolicyID(v int64) *UpstreamCreate {
+	_c.mutation.SetPolicyID(v)
+	return _c
+}
+
+// SetNillablePolicyID sets the "policy_id" field if the given value is not nil.
+func (_c *UpstreamCreate) SetNillablePolicyID(v *int64) *UpstreamCreate {
+	if v != nil {
+		_c.SetPolicyID(*v)
+	}
+	return _c
+}
+
+// SetRuntimeSettings sets the "runtime_settings" field.
+func (_c *UpstreamCreate) SetRuntimeSettings(v json.RawMessage) *UpstreamCreate {
+	_c.mutation.SetRuntimeSettings(v)
+	return _c
+}
+
 // SetID sets the "id" field.
 func (_c *UpstreamCreate) SetID(v int64) *UpstreamCreate {
 	_c.mutation.SetID(v)
@@ -60,6 +111,11 @@ func (_c *UpstreamCreate) AddConnections(v ...*UpstreamConnection) *UpstreamCrea
 	return _c.AddConnectionIDs(ids...)
 }
 
+// SetPolicy sets the "policy" edge to the PolicySource entity.
+func (_c *UpstreamCreate) SetPolicy(v *PolicySource) *UpstreamCreate {
+	return _c.SetPolicyID(v.ID)
+}
+
 // Mutation returns the UpstreamMutation object of the builder.
 func (_c *UpstreamCreate) Mutation() *UpstreamMutation {
 	return _c.mutation
@@ -67,6 +123,7 @@ func (_c *UpstreamCreate) Mutation() *UpstreamMutation {
 
 // Save creates the Upstream in the database.
 func (_c *UpstreamCreate) Save(ctx context.Context) (*Upstream, error) {
+	_c.defaults()
 	return withHooks(ctx, _c.sqlSave, _c.mutation, _c.hooks)
 }
 
@@ -92,8 +149,26 @@ func (_c *UpstreamCreate) ExecX(ctx context.Context) {
 	}
 }
 
+// defaults sets the default values of the builder before save.
+func (_c *UpstreamCreate) defaults() {
+	if _, ok := _c.mutation.Enabled(); !ok {
+		v := upstream.DefaultEnabled
+		_c.mutation.SetEnabled(v)
+	}
+	if _, ok := _c.mutation.RestrictionGeneration(); !ok {
+		v := upstream.DefaultRestrictionGeneration
+		_c.mutation.SetRestrictionGeneration(v)
+	}
+}
+
 // check runs all checks and user-defined validators on the builder.
 func (_c *UpstreamCreate) check() error {
+	if _, ok := _c.mutation.Enabled(); !ok {
+		return &ValidationError{Name: "enabled", err: errors.New(`ent: missing required field "Upstream.enabled"`)}
+	}
+	if _, ok := _c.mutation.RestrictionGeneration(); !ok {
+		return &ValidationError{Name: "restriction_generation", err: errors.New(`ent: missing required field "Upstream.restriction_generation"`)}
+	}
 	return nil
 }
 
@@ -135,6 +210,18 @@ func (_c *UpstreamCreate) createSpec() (*Upstream, *sqlgraph.CreateSpec) {
 		_spec.SetField(upstream.FieldLabels, field.TypeJSON, value)
 		_node.Labels = value
 	}
+	if value, ok := _c.mutation.Enabled(); ok {
+		_spec.SetField(upstream.FieldEnabled, field.TypeBool, value)
+		_node.Enabled = value
+	}
+	if value, ok := _c.mutation.RestrictionGeneration(); ok {
+		_spec.SetField(upstream.FieldRestrictionGeneration, field.TypeInt64, value)
+		_node.RestrictionGeneration = value
+	}
+	if value, ok := _c.mutation.RuntimeSettings(); ok {
+		_spec.SetField(upstream.FieldRuntimeSettings, field.TypeJSON, value)
+		_node.RuntimeSettings = value
+	}
 	if nodes := _c.mutation.ConnectionsIDs(); len(nodes) > 0 {
 		edge := &sqlgraph.EdgeSpec{
 			Rel:     sqlgraph.O2M,
@@ -150,6 +237,24 @@ func (_c *UpstreamCreate) createSpec() (*Upstream, *sqlgraph.CreateSpec) {
 		for _, k := range nodes {
 			edge.Target.Nodes = append(edge.Target.Nodes, k)
 		}
+		_spec.Edges = append(_spec.Edges, edge)
+	}
+	if nodes := _c.mutation.PolicyIDs(); len(nodes) > 0 {
+		edge := &sqlgraph.EdgeSpec{
+			Rel:     sqlgraph.M2O,
+			Inverse: false,
+			Table:   upstream.PolicyTable,
+			Columns: []string{upstream.PolicyColumn},
+			Bidi:    false,
+			Target: &sqlgraph.EdgeTarget{
+				IDSpec: sqlgraph.NewFieldSpec(policysource.FieldID, field.TypeInt64),
+			},
+		}
+		edge.Schema = _c.schemaConfig.Upstream
+		for _, k := range nodes {
+			edge.Target.Nodes = append(edge.Target.Nodes, k)
+		}
+		_node.PolicyID = &nodes[0]
 		_spec.Edges = append(_spec.Edges, edge)
 	}
 	return _node, _spec
@@ -173,6 +278,7 @@ func (_c *UpstreamCreateBulk) Save(ctx context.Context) ([]*Upstream, error) {
 	for i := range _c.builders {
 		func(i int, root context.Context) {
 			builder := _c.builders[i]
+			builder.defaults()
 			var mut Mutator = MutateFunc(func(ctx context.Context, m Mutation) (Value, error) {
 				mutation, ok := m.(*UpstreamMutation)
 				if !ok {

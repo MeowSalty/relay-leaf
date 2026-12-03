@@ -75,6 +75,16 @@ func MaterialDigest(v []byte) predicate.GatewayKey {
 	return predicate.GatewayKey(sql.FieldEQ(FieldMaterialDigest, v))
 }
 
+// Enabled applies equality check predicate on the "enabled" field. It's identical to EnabledEQ.
+func Enabled(v bool) predicate.GatewayKey {
+	return predicate.GatewayKey(sql.FieldEQ(FieldEnabled, v))
+}
+
+// RestrictionGeneration applies equality check predicate on the "restriction_generation" field. It's identical to RestrictionGenerationEQ.
+func RestrictionGeneration(v int64) predicate.GatewayKey {
+	return predicate.GatewayKey(sql.FieldEQ(FieldRestrictionGeneration, v))
+}
+
 // RequestProfileIDEQ applies the EQ predicate on the "request_profile_id" field.
 func RequestProfileIDEQ(v int64) predicate.GatewayKey {
 	return predicate.GatewayKey(sql.FieldEQ(FieldRequestProfileID, v))
@@ -273,6 +283,56 @@ func MaterialDigestLT(v []byte) predicate.GatewayKey {
 // MaterialDigestLTE applies the LTE predicate on the "material_digest" field.
 func MaterialDigestLTE(v []byte) predicate.GatewayKey {
 	return predicate.GatewayKey(sql.FieldLTE(FieldMaterialDigest, v))
+}
+
+// EnabledEQ applies the EQ predicate on the "enabled" field.
+func EnabledEQ(v bool) predicate.GatewayKey {
+	return predicate.GatewayKey(sql.FieldEQ(FieldEnabled, v))
+}
+
+// EnabledNEQ applies the NEQ predicate on the "enabled" field.
+func EnabledNEQ(v bool) predicate.GatewayKey {
+	return predicate.GatewayKey(sql.FieldNEQ(FieldEnabled, v))
+}
+
+// RestrictionGenerationEQ applies the EQ predicate on the "restriction_generation" field.
+func RestrictionGenerationEQ(v int64) predicate.GatewayKey {
+	return predicate.GatewayKey(sql.FieldEQ(FieldRestrictionGeneration, v))
+}
+
+// RestrictionGenerationNEQ applies the NEQ predicate on the "restriction_generation" field.
+func RestrictionGenerationNEQ(v int64) predicate.GatewayKey {
+	return predicate.GatewayKey(sql.FieldNEQ(FieldRestrictionGeneration, v))
+}
+
+// RestrictionGenerationIn applies the In predicate on the "restriction_generation" field.
+func RestrictionGenerationIn(vs ...int64) predicate.GatewayKey {
+	return predicate.GatewayKey(sql.FieldIn(FieldRestrictionGeneration, vs...))
+}
+
+// RestrictionGenerationNotIn applies the NotIn predicate on the "restriction_generation" field.
+func RestrictionGenerationNotIn(vs ...int64) predicate.GatewayKey {
+	return predicate.GatewayKey(sql.FieldNotIn(FieldRestrictionGeneration, vs...))
+}
+
+// RestrictionGenerationGT applies the GT predicate on the "restriction_generation" field.
+func RestrictionGenerationGT(v int64) predicate.GatewayKey {
+	return predicate.GatewayKey(sql.FieldGT(FieldRestrictionGeneration, v))
+}
+
+// RestrictionGenerationGTE applies the GTE predicate on the "restriction_generation" field.
+func RestrictionGenerationGTE(v int64) predicate.GatewayKey {
+	return predicate.GatewayKey(sql.FieldGTE(FieldRestrictionGeneration, v))
+}
+
+// RestrictionGenerationLT applies the LT predicate on the "restriction_generation" field.
+func RestrictionGenerationLT(v int64) predicate.GatewayKey {
+	return predicate.GatewayKey(sql.FieldLT(FieldRestrictionGeneration, v))
+}
+
+// RestrictionGenerationLTE applies the LTE predicate on the "restriction_generation" field.
+func RestrictionGenerationLTE(v int64) predicate.GatewayKey {
+	return predicate.GatewayKey(sql.FieldLTE(FieldRestrictionGeneration, v))
 }
 
 // HasRequestProfile applies the HasEdge predicate on the "request_profile" edge.

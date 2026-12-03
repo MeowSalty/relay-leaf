@@ -21,6 +21,8 @@ type AdminAccount struct {
 	Username string `json:"username,omitempty"`
 	// Enabled holds the value of the "enabled" field.
 	Enabled bool `json:"enabled,omitempty"`
+	// AuthGeneration holds the value of the "auth_generation" field.
+	AuthGeneration int64 `json:"auth_generation,omitempty"`
 	// Edges holds the relations/edges for other nodes in the graph.
 	// The values are being populated by the AdminAccountQuery when eager-loading is set.
 	Edges        AdminAccountEdges `json:"edges"`
@@ -54,6 +56,8 @@ func (*AdminAccount) scanValues(columns []string) ([]any, error) {
 		switch columns[i] {
 		case adminaccount.FieldEnabled:
 			values[i] = new(sql.NullBool)
+		case adminaccount.FieldAuthGeneration:
+			values[i] = new(sql.NullInt64)
 		case adminaccount.FieldID, adminaccount.FieldUsername:
 			values[i] = new(sql.NullString)
 		default:
@@ -88,6 +92,12 @@ func (_m *AdminAccount) assignValues(columns []string, values []any) error {
 				return fmt.Errorf("unexpected type %T for field enabled", values[i])
 			} else if value.Valid {
 				_m.Enabled = value.Bool
+			}
+		case adminaccount.FieldAuthGeneration:
+			if value, ok := values[i].(*sql.NullInt64); !ok {
+				return fmt.Errorf("unexpected type %T for field auth_generation", values[i])
+			} else if value.Valid {
+				_m.AuthGeneration = value.Int64
 			}
 		default:
 			_m.selectValues.Set(columns[i], values[i])
@@ -135,6 +145,9 @@ func (_m *AdminAccount) String() string {
 	builder.WriteString(", ")
 	builder.WriteString("enabled=")
 	builder.WriteString(fmt.Sprintf("%v", _m.Enabled))
+	builder.WriteString(", ")
+	builder.WriteString("auth_generation=")
+	builder.WriteString(fmt.Sprintf("%v", _m.AuthGeneration))
 	builder.WriteByte(')')
 	return builder.String()
 }

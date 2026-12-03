@@ -32,6 +32,18 @@ func (f AdminCredentialFunc) Mutate(ctx context.Context, m ent.Mutation) (ent.Va
 	return nil, fmt.Errorf("unexpected mutation type %T. expect *ent.AdminCredentialMutation", m)
 }
 
+// The DirectorySnapshotFunc type is an adapter to allow the use of ordinary
+// function as DirectorySnapshot mutator.
+type DirectorySnapshotFunc func(context.Context, *ent.DirectorySnapshotMutation) (ent.Value, error)
+
+// Mutate calls f(ctx, m).
+func (f DirectorySnapshotFunc) Mutate(ctx context.Context, m ent.Mutation) (ent.Value, error) {
+	if mv, ok := m.(*ent.DirectorySnapshotMutation); ok {
+		return f(ctx, mv)
+	}
+	return nil, fmt.Errorf("unexpected mutation type %T. expect *ent.DirectorySnapshotMutation", m)
+}
+
 // The GatewayKeyFunc type is an adapter to allow the use of ordinary
 // function as GatewayKey mutator.
 type GatewayKeyFunc func(context.Context, *ent.GatewayKeyMutation) (ent.Value, error)
@@ -54,6 +66,66 @@ func (f InitializationFunc) Mutate(ctx context.Context, m ent.Mutation) (ent.Val
 		return f(ctx, mv)
 	}
 	return nil, fmt.Errorf("unexpected mutation type %T. expect *ent.InitializationMutation", m)
+}
+
+// The ModelRuleFunc type is an adapter to allow the use of ordinary
+// function as ModelRule mutator.
+type ModelRuleFunc func(context.Context, *ent.ModelRuleMutation) (ent.Value, error)
+
+// Mutate calls f(ctx, m).
+func (f ModelRuleFunc) Mutate(ctx context.Context, m ent.Mutation) (ent.Value, error) {
+	if mv, ok := m.(*ent.ModelRuleMutation); ok {
+		return f(ctx, mv)
+	}
+	return nil, fmt.Errorf("unexpected mutation type %T. expect *ent.ModelRuleMutation", m)
+}
+
+// The ObservationRetentionFunc type is an adapter to allow the use of ordinary
+// function as ObservationRetention mutator.
+type ObservationRetentionFunc func(context.Context, *ent.ObservationRetentionMutation) (ent.Value, error)
+
+// Mutate calls f(ctx, m).
+func (f ObservationRetentionFunc) Mutate(ctx context.Context, m ent.Mutation) (ent.Value, error) {
+	if mv, ok := m.(*ent.ObservationRetentionMutation); ok {
+		return f(ctx, mv)
+	}
+	return nil, fmt.Errorf("unexpected mutation type %T. expect *ent.ObservationRetentionMutation", m)
+}
+
+// The PolicySourceFunc type is an adapter to allow the use of ordinary
+// function as PolicySource mutator.
+type PolicySourceFunc func(context.Context, *ent.PolicySourceMutation) (ent.Value, error)
+
+// Mutate calls f(ctx, m).
+func (f PolicySourceFunc) Mutate(ctx context.Context, m ent.Mutation) (ent.Value, error) {
+	if mv, ok := m.(*ent.PolicySourceMutation); ok {
+		return f(ctx, mv)
+	}
+	return nil, fmt.Errorf("unexpected mutation type %T. expect *ent.PolicySourceMutation", m)
+}
+
+// The PublicModelFunc type is an adapter to allow the use of ordinary
+// function as PublicModel mutator.
+type PublicModelFunc func(context.Context, *ent.PublicModelMutation) (ent.Value, error)
+
+// Mutate calls f(ctx, m).
+func (f PublicModelFunc) Mutate(ctx context.Context, m ent.Mutation) (ent.Value, error) {
+	if mv, ok := m.(*ent.PublicModelMutation); ok {
+		return f(ctx, mv)
+	}
+	return nil, fmt.Errorf("unexpected mutation type %T. expect *ent.PublicModelMutation", m)
+}
+
+// The RequestObservationFunc type is an adapter to allow the use of ordinary
+// function as RequestObservation mutator.
+type RequestObservationFunc func(context.Context, *ent.RequestObservationMutation) (ent.Value, error)
+
+// Mutate calls f(ctx, m).
+func (f RequestObservationFunc) Mutate(ctx context.Context, m ent.Mutation) (ent.Value, error) {
+	if mv, ok := m.(*ent.RequestObservationMutation); ok {
+		return f(ctx, mv)
+	}
+	return nil, fmt.Errorf("unexpected mutation type %T. expect *ent.RequestObservationMutation", m)
 }
 
 // The RequestProfileFunc type is an adapter to allow the use of ordinary
@@ -90,6 +162,18 @@ func (f RequestProfileConditionObjectFunc) Mutate(ctx context.Context, m ent.Mut
 		return f(ctx, mv)
 	}
 	return nil, fmt.Errorf("unexpected mutation type %T. expect *ent.RequestProfileConditionObjectMutation", m)
+}
+
+// The ResponseBindingFunc type is an adapter to allow the use of ordinary
+// function as ResponseBinding mutator.
+type ResponseBindingFunc func(context.Context, *ent.ResponseBindingMutation) (ent.Value, error)
+
+// Mutate calls f(ctx, m).
+func (f ResponseBindingFunc) Mutate(ctx context.Context, m ent.Mutation) (ent.Value, error) {
+	if mv, ok := m.(*ent.ResponseBindingMutation); ok {
+		return f(ctx, mv)
+	}
+	return nil, fmt.Errorf("unexpected mutation type %T. expect *ent.ResponseBindingMutation", m)
 }
 
 // The UpstreamFunc type is an adapter to allow the use of ordinary

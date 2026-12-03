@@ -16,8 +16,18 @@ const (
 	FieldDisplayName = "display_name"
 	// FieldLabels holds the string denoting the labels field in the database.
 	FieldLabels = "labels"
+	// FieldEnabled holds the string denoting the enabled field in the database.
+	FieldEnabled = "enabled"
+	// FieldRestrictionGeneration holds the string denoting the restriction_generation field in the database.
+	FieldRestrictionGeneration = "restriction_generation"
+	// FieldPolicyID holds the string denoting the policy_id field in the database.
+	FieldPolicyID = "policy_id"
+	// FieldRuntimeSettings holds the string denoting the runtime_settings field in the database.
+	FieldRuntimeSettings = "runtime_settings"
 	// EdgeConnections holds the string denoting the connections edge name in mutations.
 	EdgeConnections = "connections"
+	// EdgePolicy holds the string denoting the policy edge name in mutations.
+	EdgePolicy = "policy"
 	// Table holds the table name of the upstream in the database.
 	Table = "relay_upstreams"
 	// ConnectionsTable is the table that holds the connections relation/edge.
@@ -27,6 +37,13 @@ const (
 	ConnectionsInverseTable = "relay_upstream_connections"
 	// ConnectionsColumn is the table column denoting the connections relation/edge.
 	ConnectionsColumn = "upstream_id"
+	// PolicyTable is the table that holds the policy relation/edge.
+	PolicyTable = "relay_upstreams"
+	// PolicyInverseTable is the table name for the PolicySource entity.
+	// It exists in this package in order to avoid circular dependency with the "policysource" package.
+	PolicyInverseTable = "relay_policy_sources"
+	// PolicyColumn is the table column denoting the policy relation/edge.
+	PolicyColumn = "policy_id"
 )
 
 // Columns holds all SQL columns for upstream fields.
@@ -34,6 +51,10 @@ var Columns = []string{
 	FieldID,
 	FieldDisplayName,
 	FieldLabels,
+	FieldEnabled,
+	FieldRestrictionGeneration,
+	FieldPolicyID,
+	FieldRuntimeSettings,
 }
 
 // ValidColumn reports if the column name is valid (part of the table columns).
@@ -46,6 +67,13 @@ func ValidColumn(column string) bool {
 	return false
 }
 
+var (
+	// DefaultEnabled holds the default value on creation for the "enabled" field.
+	DefaultEnabled bool
+	// DefaultRestrictionGeneration holds the default value on creation for the "restriction_generation" field.
+	DefaultRestrictionGeneration int64
+)
+
 // OrderOption defines the ordering options for the Upstream queries.
 type OrderOption func(*sql.Selector)
 
@@ -57,6 +85,21 @@ func ByID(opts ...sql.OrderTermOption) OrderOption {
 // ByDisplayName orders the results by the display_name field.
 func ByDisplayName(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldDisplayName, opts...).ToFunc()
+}
+
+// ByEnabled orders the results by the enabled field.
+func ByEnabled(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldEnabled, opts...).ToFunc()
+}
+
+// ByRestrictionGeneration orders the results by the restriction_generation field.
+func ByRestrictionGeneration(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldRestrictionGeneration, opts...).ToFunc()
+}
+
+// ByPolicyID orders the results by the policy_id field.
+func ByPolicyID(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldPolicyID, opts...).ToFunc()
 }
 
 // ByConnectionsCount orders the results by connections count.
@@ -72,10 +115,24 @@ func ByConnections(term sql.OrderTerm, terms ...sql.OrderTerm) OrderOption {
 		sqlgraph.OrderByNeighborTerms(s, newConnectionsStep(), append([]sql.OrderTerm{term}, terms...)...)
 	}
 }
+
+// ByPolicyField orders the results by policy field.
+func ByPolicyField(field string, opts ...sql.OrderTermOption) OrderOption {
+	return func(s *sql.Selector) {
+		sqlgraph.OrderByNeighborTerms(s, newPolicyStep(), sql.OrderByField(field, opts...))
+	}
+}
 func newConnectionsStep() *sqlgraph.Step {
 	return sqlgraph.NewStep(
 		sqlgraph.From(Table, FieldID),
 		sqlgraph.To(ConnectionsInverseTable, FieldID),
 		sqlgraph.Edge(sqlgraph.O2M, false, ConnectionsTable, ConnectionsColumn),
+	)
+}
+func newPolicyStep() *sqlgraph.Step {
+	return sqlgraph.NewStep(
+		sqlgraph.From(Table, FieldID),
+		sqlgraph.To(PolicyInverseTable, FieldID),
+		sqlgraph.Edge(sqlgraph.M2O, false, PolicyTable, PolicyColumn),
 	)
 }

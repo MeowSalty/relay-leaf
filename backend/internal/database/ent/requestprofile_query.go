@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 	"relay-leaf/backend/internal/database/ent/internal"
+	"relay-leaf/backend/internal/database/ent/policysource"
 	"relay-leaf/backend/internal/database/ent/predicate"
 	"relay-leaf/backend/internal/database/ent/requestprofile"
 
@@ -23,6 +24,7 @@ type RequestProfileQuery struct {
 	order      []requestprofile.OrderOption
 	inters     []Interceptor
 	predicates []predicate.RequestProfile
+	withPolicy *PolicySourceQuery
 	modifiers  []func(*sql.Selector)
 	// intermediate query (i.e. traversal path).
 	sql  *sql.Selector
@@ -58,6 +60,31 @@ func (_q *RequestProfileQuery) Unique(unique bool) *RequestProfileQuery {
 func (_q *RequestProfileQuery) Order(o ...requestprofile.OrderOption) *RequestProfileQuery {
 	_q.order = append(_q.order, o...)
 	return _q
+}
+
+// QueryPolicy chains the current query on the "policy" edge.
+func (_q *RequestProfileQuery) QueryPolicy() *PolicySourceQuery {
+	query := (&PolicySourceClient{config: _q.config}).Query()
+	query.path = func(ctx context.Context) (fromU *sql.Selector, err error) {
+		if err := _q.prepareQuery(ctx); err != nil {
+			return nil, err
+		}
+		selector := _q.sqlQuery(ctx)
+		if err := selector.Err(); err != nil {
+			return nil, err
+		}
+		step := sqlgraph.NewStep(
+			sqlgraph.From(requestprofile.Table, requestprofile.FieldID, selector),
+			sqlgraph.To(policysource.Table, policysource.FieldID),
+			sqlgraph.Edge(sqlgraph.M2O, false, requestprofile.PolicyTable, requestprofile.PolicyColumn),
+		)
+		schemaConfig := _q.schemaConfig
+		step.To.Schema = schemaConfig.PolicySource
+		step.Edge.Schema = schemaConfig.RequestProfile
+		fromU = sqlgraph.SetNeighbors(_q.driver.Dialect(), step)
+		return fromU, nil
+	}
+	return query
 }
 
 // First returns the first RequestProfile entity from the query.
@@ -252,11 +279,23 @@ func (_q *RequestProfileQuery) Clone() *RequestProfileQuery {
 		order:      append([]requestprofile.OrderOption{}, _q.order...),
 		inters:     append([]Interceptor{}, _q.inters...),
 		predicates: append([]predicate.RequestProfile{}, _q.predicates...),
+		withPolicy: _q.withPolicy.Clone(),
 		// clone intermediate query.
 		sql:       _q.sql.Clone(),
 		path:      _q.path,
 		modifiers: append([]func(*sql.Selector){}, _q.modifiers...),
 	}
+}
+
+// WithPolicy tells the query-builder to eager-load the nodes that are connected to
+// the "policy" edge. The optional arguments are used to configure the query builder of the edge.
+func (_q *RequestProfileQuery) WithPolicy(opts ...func(*PolicySourceQuery)) *RequestProfileQuery {
+	query := (&PolicySourceClient{config: _q.config}).Query()
+	for _, opt := range opts {
+		opt(query)
+	}
+	_q.withPolicy = query
+	return _q
 }
 
 // GroupBy is used to group vertices by one or more fields/columns.
@@ -335,8 +374,11 @@ func (_q *RequestProfileQuery) prepareQuery(ctx context.Context) error {
 
 func (_q *RequestProfileQuery) sqlAll(ctx context.Context, hooks ...queryHook) ([]*RequestProfile, error) {
 	var (
-		nodes = []*RequestProfile{}
-		_spec = _q.querySpec()
+		nodes       = []*RequestProfile{}
+		_spec       = _q.querySpec()
+		loadedTypes = [1]bool{
+			_q.withPolicy != nil,
+		}
 	)
 	_spec.ScanValues = func(columns []string) ([]any, error) {
 		return (*RequestProfile).scanValues(nil, columns)
@@ -344,6 +386,7 @@ func (_q *RequestProfileQuery) sqlAll(ctx context.Context, hooks ...queryHook) (
 	_spec.Assign = func(columns []string, values []any) error {
 		node := &RequestProfile{config: _q.config}
 		nodes = append(nodes, node)
+		node.Edges.loadedTypes = loadedTypes
 		return node.assignValues(columns, values)
 	}
 	_spec.Node.Schema = _q.schemaConfig.RequestProfile
@@ -360,7 +403,46 @@ func (_q *RequestProfileQuery) sqlAll(ctx context.Context, hooks ...queryHook) (
 	if len(nodes) == 0 {
 		return nodes, nil
 	}
+	if query := _q.withPolicy; query != nil {
+		if err := _q.loadPolicy(ctx, query, nodes, nil,
+			func(n *RequestProfile, e *PolicySource) { n.Edges.Policy = e }); err != nil {
+			return nil, err
+		}
+	}
 	return nodes, nil
+}
+
+func (_q *RequestProfileQuery) loadPolicy(ctx context.Context, query *PolicySourceQuery, nodes []*RequestProfile, init func(*RequestProfile), assign func(*RequestProfile, *PolicySource)) error {
+	ids := make([]int64, 0, len(nodes))
+	nodeids := make(map[int64][]*RequestProfile)
+	for i := range nodes {
+		if nodes[i].PolicyID == nil {
+			continue
+		}
+		fk := *nodes[i].PolicyID
+		if _, ok := nodeids[fk]; !ok {
+			ids = append(ids, fk)
+		}
+		nodeids[fk] = append(nodeids[fk], nodes[i])
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	query.Where(policysource.IDIn(ids...))
+	neighbors, err := query.All(ctx)
+	if err != nil {
+		return err
+	}
+	for _, n := range neighbors {
+		nodes, ok := nodeids[n.ID]
+		if !ok {
+			return fmt.Errorf(`unexpected foreign-key "policy_id" returned %v`, n.ID)
+		}
+		for i := range nodes {
+			assign(nodes[i], n)
+		}
+	}
+	return nil
 }
 
 func (_q *RequestProfileQuery) sqlCount(ctx context.Context) (int, error) {
@@ -392,6 +474,9 @@ func (_q *RequestProfileQuery) querySpec() *sqlgraph.QuerySpec {
 			if fields[i] != requestprofile.FieldID {
 				_spec.Node.Columns = append(_spec.Node.Columns, fields[i])
 			}
+		}
+		if _q.withPolicy != nil {
+			_spec.Node.AddColumnOnce(requestprofile.FieldPolicyID)
 		}
 	}
 	if ps := _q.predicates; len(ps) > 0 {

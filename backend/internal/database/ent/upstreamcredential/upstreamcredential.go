@@ -20,8 +20,24 @@ const (
 	FieldLabels = "labels"
 	// FieldMaterial holds the string denoting the material field in the database.
 	FieldMaterial = "material"
+	// FieldEnabled holds the string denoting the enabled field in the database.
+	FieldEnabled = "enabled"
+	// FieldRestrictionGeneration holds the string denoting the restriction_generation field in the database.
+	FieldRestrictionGeneration = "restriction_generation"
+	// FieldModelAccess holds the string denoting the model_access field in the database.
+	FieldModelAccess = "model_access"
+	// FieldPolicyID holds the string denoting the policy_id field in the database.
+	FieldPolicyID = "policy_id"
+	// FieldRecoveryMemory holds the string denoting the recovery_memory field in the database.
+	FieldRecoveryMemory = "recovery_memory"
+	// FieldConcurrencyLimit holds the string denoting the concurrency_limit field in the database.
+	FieldConcurrencyLimit = "concurrency_limit"
+	// FieldModelSnapshot holds the string denoting the model_snapshot field in the database.
+	FieldModelSnapshot = "model_snapshot"
 	// EdgeUpstream holds the string denoting the upstream edge name in mutations.
 	EdgeUpstream = "upstream"
+	// EdgePolicy holds the string denoting the policy edge name in mutations.
+	EdgePolicy = "policy"
 	// Table holds the table name of the upstreamcredential in the database.
 	Table = "relay_upstream_credentials"
 	// UpstreamTable is the table that holds the upstream relation/edge.
@@ -31,6 +47,13 @@ const (
 	UpstreamInverseTable = "relay_upstreams"
 	// UpstreamColumn is the table column denoting the upstream relation/edge.
 	UpstreamColumn = "upstream_id"
+	// PolicyTable is the table that holds the policy relation/edge.
+	PolicyTable = "relay_upstream_credentials"
+	// PolicyInverseTable is the table name for the PolicySource entity.
+	// It exists in this package in order to avoid circular dependency with the "policysource" package.
+	PolicyInverseTable = "relay_policy_sources"
+	// PolicyColumn is the table column denoting the policy relation/edge.
+	PolicyColumn = "policy_id"
 )
 
 // Columns holds all SQL columns for upstreamcredential fields.
@@ -40,6 +63,13 @@ var Columns = []string{
 	FieldDisplayName,
 	FieldLabels,
 	FieldMaterial,
+	FieldEnabled,
+	FieldRestrictionGeneration,
+	FieldModelAccess,
+	FieldPolicyID,
+	FieldRecoveryMemory,
+	FieldConcurrencyLimit,
+	FieldModelSnapshot,
 }
 
 // ValidColumn reports if the column name is valid (part of the table columns).
@@ -51,6 +81,17 @@ func ValidColumn(column string) bool {
 	}
 	return false
 }
+
+var (
+	// DefaultEnabled holds the default value on creation for the "enabled" field.
+	DefaultEnabled bool
+	// DefaultRestrictionGeneration holds the default value on creation for the "restriction_generation" field.
+	DefaultRestrictionGeneration int64
+	// DefaultRecoveryMemory holds the default value on creation for the "recovery_memory" field.
+	DefaultRecoveryMemory bool
+	// DefaultConcurrencyLimit holds the default value on creation for the "concurrency_limit" field.
+	DefaultConcurrencyLimit int
+)
 
 // OrderOption defines the ordering options for the UpstreamCredential queries.
 type OrderOption func(*sql.Selector)
@@ -75,10 +116,42 @@ func ByMaterial(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldMaterial, opts...).ToFunc()
 }
 
+// ByEnabled orders the results by the enabled field.
+func ByEnabled(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldEnabled, opts...).ToFunc()
+}
+
+// ByRestrictionGeneration orders the results by the restriction_generation field.
+func ByRestrictionGeneration(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldRestrictionGeneration, opts...).ToFunc()
+}
+
+// ByPolicyID orders the results by the policy_id field.
+func ByPolicyID(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldPolicyID, opts...).ToFunc()
+}
+
+// ByRecoveryMemory orders the results by the recovery_memory field.
+func ByRecoveryMemory(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldRecoveryMemory, opts...).ToFunc()
+}
+
+// ByConcurrencyLimit orders the results by the concurrency_limit field.
+func ByConcurrencyLimit(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldConcurrencyLimit, opts...).ToFunc()
+}
+
 // ByUpstreamField orders the results by upstream field.
 func ByUpstreamField(field string, opts ...sql.OrderTermOption) OrderOption {
 	return func(s *sql.Selector) {
 		sqlgraph.OrderByNeighborTerms(s, newUpstreamStep(), sql.OrderByField(field, opts...))
+	}
+}
+
+// ByPolicyField orders the results by policy field.
+func ByPolicyField(field string, opts ...sql.OrderTermOption) OrderOption {
+	return func(s *sql.Selector) {
+		sqlgraph.OrderByNeighborTerms(s, newPolicyStep(), sql.OrderByField(field, opts...))
 	}
 }
 func newUpstreamStep() *sqlgraph.Step {
@@ -86,5 +159,12 @@ func newUpstreamStep() *sqlgraph.Step {
 		sqlgraph.From(Table, FieldID),
 		sqlgraph.To(UpstreamInverseTable, FieldID),
 		sqlgraph.Edge(sqlgraph.M2O, false, UpstreamTable, UpstreamColumn),
+	)
+}
+func newPolicyStep() *sqlgraph.Step {
+	return sqlgraph.NewStep(
+		sqlgraph.From(Table, FieldID),
+		sqlgraph.To(PolicyInverseTable, FieldID),
+		sqlgraph.Edge(sqlgraph.M2O, false, PolicyTable, PolicyColumn),
 	)
 }

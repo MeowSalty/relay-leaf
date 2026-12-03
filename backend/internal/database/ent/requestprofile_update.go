@@ -4,14 +4,17 @@ package ent
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"relay-leaf/backend/internal/database/ent/internal"
+	"relay-leaf/backend/internal/database/ent/policysource"
 	"relay-leaf/backend/internal/database/ent/predicate"
 	"relay-leaf/backend/internal/database/ent/requestprofile"
 
 	"entgo.io/ent/dialect/sql"
 	"entgo.io/ent/dialect/sql/sqlgraph"
+	"entgo.io/ent/dialect/sql/sqljson"
 	"entgo.io/ent/schema/field"
 )
 
@@ -77,9 +80,72 @@ func (_u *RequestProfileUpdate) SetNillableCredentialAllowMode(v *requestprofile
 	return _u
 }
 
+// SetAllowNativePassthrough sets the "allow_native_passthrough" field.
+func (_u *RequestProfileUpdate) SetAllowNativePassthrough(v bool) *RequestProfileUpdate {
+	_u.mutation.SetAllowNativePassthrough(v)
+	return _u
+}
+
+// SetNillableAllowNativePassthrough sets the "allow_native_passthrough" field if the given value is not nil.
+func (_u *RequestProfileUpdate) SetNillableAllowNativePassthrough(v *bool) *RequestProfileUpdate {
+	if v != nil {
+		_u.SetAllowNativePassthrough(*v)
+	}
+	return _u
+}
+
+// SetRouting sets the "routing" field.
+func (_u *RequestProfileUpdate) SetRouting(v json.RawMessage) *RequestProfileUpdate {
+	_u.mutation.SetRouting(v)
+	return _u
+}
+
+// AppendRouting appends value to the "routing" field.
+func (_u *RequestProfileUpdate) AppendRouting(v json.RawMessage) *RequestProfileUpdate {
+	_u.mutation.AppendRouting(v)
+	return _u
+}
+
+// ClearRouting clears the value of the "routing" field.
+func (_u *RequestProfileUpdate) ClearRouting() *RequestProfileUpdate {
+	_u.mutation.ClearRouting()
+	return _u
+}
+
+// SetPolicyID sets the "policy_id" field.
+func (_u *RequestProfileUpdate) SetPolicyID(v int64) *RequestProfileUpdate {
+	_u.mutation.SetPolicyID(v)
+	return _u
+}
+
+// SetNillablePolicyID sets the "policy_id" field if the given value is not nil.
+func (_u *RequestProfileUpdate) SetNillablePolicyID(v *int64) *RequestProfileUpdate {
+	if v != nil {
+		_u.SetPolicyID(*v)
+	}
+	return _u
+}
+
+// ClearPolicyID clears the value of the "policy_id" field.
+func (_u *RequestProfileUpdate) ClearPolicyID() *RequestProfileUpdate {
+	_u.mutation.ClearPolicyID()
+	return _u
+}
+
+// SetPolicy sets the "policy" edge to the PolicySource entity.
+func (_u *RequestProfileUpdate) SetPolicy(v *PolicySource) *RequestProfileUpdate {
+	return _u.SetPolicyID(v.ID)
+}
+
 // Mutation returns the RequestProfileMutation object of the builder.
 func (_u *RequestProfileUpdate) Mutation() *RequestProfileMutation {
 	return _u.mutation
+}
+
+// ClearPolicy clears the "policy" edge to the PolicySource entity.
+func (_u *RequestProfileUpdate) ClearPolicy() *RequestProfileUpdate {
+	_u.mutation.ClearPolicy()
+	return _u
 }
 
 // Save executes the query and returns the number of nodes affected by the update operation.
@@ -154,6 +220,51 @@ func (_u *RequestProfileUpdate) sqlSave(ctx context.Context) (_node int, err err
 	if value, ok := _u.mutation.CredentialAllowMode(); ok {
 		_spec.SetField(requestprofile.FieldCredentialAllowMode, field.TypeEnum, value)
 	}
+	if value, ok := _u.mutation.AllowNativePassthrough(); ok {
+		_spec.SetField(requestprofile.FieldAllowNativePassthrough, field.TypeBool, value)
+	}
+	if value, ok := _u.mutation.Routing(); ok {
+		_spec.SetField(requestprofile.FieldRouting, field.TypeJSON, value)
+	}
+	if value, ok := _u.mutation.AppendedRouting(); ok {
+		_spec.AddModifier(func(u *sql.UpdateBuilder) {
+			sqljson.Append(u, requestprofile.FieldRouting, value)
+		})
+	}
+	if _u.mutation.RoutingCleared() {
+		_spec.ClearField(requestprofile.FieldRouting, field.TypeJSON)
+	}
+	if _u.mutation.PolicyCleared() {
+		edge := &sqlgraph.EdgeSpec{
+			Rel:     sqlgraph.M2O,
+			Inverse: false,
+			Table:   requestprofile.PolicyTable,
+			Columns: []string{requestprofile.PolicyColumn},
+			Bidi:    false,
+			Target: &sqlgraph.EdgeTarget{
+				IDSpec: sqlgraph.NewFieldSpec(policysource.FieldID, field.TypeInt64),
+			},
+		}
+		edge.Schema = _u.schemaConfig.RequestProfile
+		_spec.Edges.Clear = append(_spec.Edges.Clear, edge)
+	}
+	if nodes := _u.mutation.PolicyIDs(); len(nodes) > 0 {
+		edge := &sqlgraph.EdgeSpec{
+			Rel:     sqlgraph.M2O,
+			Inverse: false,
+			Table:   requestprofile.PolicyTable,
+			Columns: []string{requestprofile.PolicyColumn},
+			Bidi:    false,
+			Target: &sqlgraph.EdgeTarget{
+				IDSpec: sqlgraph.NewFieldSpec(policysource.FieldID, field.TypeInt64),
+			},
+		}
+		edge.Schema = _u.schemaConfig.RequestProfile
+		for _, k := range nodes {
+			edge.Target.Nodes = append(edge.Target.Nodes, k)
+		}
+		_spec.Edges.Add = append(_spec.Edges.Add, edge)
+	}
 	_spec.Node.Schema = _u.schemaConfig.RequestProfile
 	ctx = internal.NewSchemaConfigContext(ctx, _u.schemaConfig)
 	_spec.AddModifiers(_u.modifiers...)
@@ -226,9 +337,72 @@ func (_u *RequestProfileUpdateOne) SetNillableCredentialAllowMode(v *requestprof
 	return _u
 }
 
+// SetAllowNativePassthrough sets the "allow_native_passthrough" field.
+func (_u *RequestProfileUpdateOne) SetAllowNativePassthrough(v bool) *RequestProfileUpdateOne {
+	_u.mutation.SetAllowNativePassthrough(v)
+	return _u
+}
+
+// SetNillableAllowNativePassthrough sets the "allow_native_passthrough" field if the given value is not nil.
+func (_u *RequestProfileUpdateOne) SetNillableAllowNativePassthrough(v *bool) *RequestProfileUpdateOne {
+	if v != nil {
+		_u.SetAllowNativePassthrough(*v)
+	}
+	return _u
+}
+
+// SetRouting sets the "routing" field.
+func (_u *RequestProfileUpdateOne) SetRouting(v json.RawMessage) *RequestProfileUpdateOne {
+	_u.mutation.SetRouting(v)
+	return _u
+}
+
+// AppendRouting appends value to the "routing" field.
+func (_u *RequestProfileUpdateOne) AppendRouting(v json.RawMessage) *RequestProfileUpdateOne {
+	_u.mutation.AppendRouting(v)
+	return _u
+}
+
+// ClearRouting clears the value of the "routing" field.
+func (_u *RequestProfileUpdateOne) ClearRouting() *RequestProfileUpdateOne {
+	_u.mutation.ClearRouting()
+	return _u
+}
+
+// SetPolicyID sets the "policy_id" field.
+func (_u *RequestProfileUpdateOne) SetPolicyID(v int64) *RequestProfileUpdateOne {
+	_u.mutation.SetPolicyID(v)
+	return _u
+}
+
+// SetNillablePolicyID sets the "policy_id" field if the given value is not nil.
+func (_u *RequestProfileUpdateOne) SetNillablePolicyID(v *int64) *RequestProfileUpdateOne {
+	if v != nil {
+		_u.SetPolicyID(*v)
+	}
+	return _u
+}
+
+// ClearPolicyID clears the value of the "policy_id" field.
+func (_u *RequestProfileUpdateOne) ClearPolicyID() *RequestProfileUpdateOne {
+	_u.mutation.ClearPolicyID()
+	return _u
+}
+
+// SetPolicy sets the "policy" edge to the PolicySource entity.
+func (_u *RequestProfileUpdateOne) SetPolicy(v *PolicySource) *RequestProfileUpdateOne {
+	return _u.SetPolicyID(v.ID)
+}
+
 // Mutation returns the RequestProfileMutation object of the builder.
 func (_u *RequestProfileUpdateOne) Mutation() *RequestProfileMutation {
 	return _u.mutation
+}
+
+// ClearPolicy clears the "policy" edge to the PolicySource entity.
+func (_u *RequestProfileUpdateOne) ClearPolicy() *RequestProfileUpdateOne {
+	_u.mutation.ClearPolicy()
+	return _u
 }
 
 // Where appends a list predicates to the RequestProfileUpdate builder.
@@ -332,6 +506,51 @@ func (_u *RequestProfileUpdateOne) sqlSave(ctx context.Context) (_node *RequestP
 	}
 	if value, ok := _u.mutation.CredentialAllowMode(); ok {
 		_spec.SetField(requestprofile.FieldCredentialAllowMode, field.TypeEnum, value)
+	}
+	if value, ok := _u.mutation.AllowNativePassthrough(); ok {
+		_spec.SetField(requestprofile.FieldAllowNativePassthrough, field.TypeBool, value)
+	}
+	if value, ok := _u.mutation.Routing(); ok {
+		_spec.SetField(requestprofile.FieldRouting, field.TypeJSON, value)
+	}
+	if value, ok := _u.mutation.AppendedRouting(); ok {
+		_spec.AddModifier(func(u *sql.UpdateBuilder) {
+			sqljson.Append(u, requestprofile.FieldRouting, value)
+		})
+	}
+	if _u.mutation.RoutingCleared() {
+		_spec.ClearField(requestprofile.FieldRouting, field.TypeJSON)
+	}
+	if _u.mutation.PolicyCleared() {
+		edge := &sqlgraph.EdgeSpec{
+			Rel:     sqlgraph.M2O,
+			Inverse: false,
+			Table:   requestprofile.PolicyTable,
+			Columns: []string{requestprofile.PolicyColumn},
+			Bidi:    false,
+			Target: &sqlgraph.EdgeTarget{
+				IDSpec: sqlgraph.NewFieldSpec(policysource.FieldID, field.TypeInt64),
+			},
+		}
+		edge.Schema = _u.schemaConfig.RequestProfile
+		_spec.Edges.Clear = append(_spec.Edges.Clear, edge)
+	}
+	if nodes := _u.mutation.PolicyIDs(); len(nodes) > 0 {
+		edge := &sqlgraph.EdgeSpec{
+			Rel:     sqlgraph.M2O,
+			Inverse: false,
+			Table:   requestprofile.PolicyTable,
+			Columns: []string{requestprofile.PolicyColumn},
+			Bidi:    false,
+			Target: &sqlgraph.EdgeTarget{
+				IDSpec: sqlgraph.NewFieldSpec(policysource.FieldID, field.TypeInt64),
+			},
+		}
+		edge.Schema = _u.schemaConfig.RequestProfile
+		for _, k := range nodes {
+			edge.Target.Nodes = append(edge.Target.Nodes, k)
+		}
+		_spec.Edges.Add = append(_spec.Edges.Add, edge)
 	}
 	_spec.Node.Schema = _u.schemaConfig.RequestProfile
 	ctx = internal.NewSchemaConfigContext(ctx, _u.schemaConfig)

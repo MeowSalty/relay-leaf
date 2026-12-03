@@ -12,11 +12,29 @@ type AdminAccount func(*sql.Selector)
 // AdminCredential is the predicate function for admincredential builders.
 type AdminCredential func(*sql.Selector)
 
+// DirectorySnapshot is the predicate function for directorysnapshot builders.
+type DirectorySnapshot func(*sql.Selector)
+
 // GatewayKey is the predicate function for gatewaykey builders.
 type GatewayKey func(*sql.Selector)
 
 // Initialization is the predicate function for initialization builders.
 type Initialization func(*sql.Selector)
+
+// ModelRule is the predicate function for modelrule builders.
+type ModelRule func(*sql.Selector)
+
+// ObservationRetention is the predicate function for observationretention builders.
+type ObservationRetention func(*sql.Selector)
+
+// PolicySource is the predicate function for policysource builders.
+type PolicySource func(*sql.Selector)
+
+// PublicModel is the predicate function for publicmodel builders.
+type PublicModel func(*sql.Selector)
+
+// RequestObservation is the predicate function for requestobservation builders.
+type RequestObservation func(*sql.Selector)
 
 // RequestProfile is the predicate function for requestprofile builders.
 type RequestProfile func(*sql.Selector)
@@ -26,6 +44,9 @@ type RequestProfileCondition func(*sql.Selector)
 
 // RequestProfileConditionObject is the predicate function for requestprofileconditionobject builders.
 type RequestProfileConditionObject func(*sql.Selector)
+
+// ResponseBinding is the predicate function for responsebinding builders.
+type ResponseBinding func(*sql.Selector)
 
 // Upstream is the predicate function for upstream builders.
 type Upstream func(*sql.Selector)

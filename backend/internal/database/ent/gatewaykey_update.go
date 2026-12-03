@@ -84,6 +84,41 @@ func (_u *GatewayKeyUpdate) SetMaterialDigest(v []byte) *GatewayKeyUpdate {
 	return _u
 }
 
+// SetEnabled sets the "enabled" field.
+func (_u *GatewayKeyUpdate) SetEnabled(v bool) *GatewayKeyUpdate {
+	_u.mutation.SetEnabled(v)
+	return _u
+}
+
+// SetNillableEnabled sets the "enabled" field if the given value is not nil.
+func (_u *GatewayKeyUpdate) SetNillableEnabled(v *bool) *GatewayKeyUpdate {
+	if v != nil {
+		_u.SetEnabled(*v)
+	}
+	return _u
+}
+
+// SetRestrictionGeneration sets the "restriction_generation" field.
+func (_u *GatewayKeyUpdate) SetRestrictionGeneration(v int64) *GatewayKeyUpdate {
+	_u.mutation.ResetRestrictionGeneration()
+	_u.mutation.SetRestrictionGeneration(v)
+	return _u
+}
+
+// SetNillableRestrictionGeneration sets the "restriction_generation" field if the given value is not nil.
+func (_u *GatewayKeyUpdate) SetNillableRestrictionGeneration(v *int64) *GatewayKeyUpdate {
+	if v != nil {
+		_u.SetRestrictionGeneration(*v)
+	}
+	return _u
+}
+
+// AddRestrictionGeneration adds value to the "restriction_generation" field.
+func (_u *GatewayKeyUpdate) AddRestrictionGeneration(v int64) *GatewayKeyUpdate {
+	_u.mutation.AddRestrictionGeneration(v)
+	return _u
+}
+
 // SetRequestProfile sets the "request_profile" edge to the RequestProfile entity.
 func (_u *GatewayKeyUpdate) SetRequestProfile(v *RequestProfile) *GatewayKeyUpdate {
 	return _u.SetRequestProfileID(v.ID)
@@ -164,6 +199,15 @@ func (_u *GatewayKeyUpdate) sqlSave(ctx context.Context) (_node int, err error) 
 	}
 	if value, ok := _u.mutation.MaterialDigest(); ok {
 		_spec.SetField(gatewaykey.FieldMaterialDigest, field.TypeBytes, value)
+	}
+	if value, ok := _u.mutation.Enabled(); ok {
+		_spec.SetField(gatewaykey.FieldEnabled, field.TypeBool, value)
+	}
+	if value, ok := _u.mutation.RestrictionGeneration(); ok {
+		_spec.SetField(gatewaykey.FieldRestrictionGeneration, field.TypeInt64, value)
+	}
+	if value, ok := _u.mutation.AddedRestrictionGeneration(); ok {
+		_spec.AddField(gatewaykey.FieldRestrictionGeneration, field.TypeInt64, value)
 	}
 	if _u.mutation.RequestProfileCleared() {
 		edge := &sqlgraph.EdgeSpec{
@@ -271,6 +315,41 @@ func (_u *GatewayKeyUpdateOne) SetNillableMaterial(v *string) *GatewayKeyUpdateO
 // SetMaterialDigest sets the "material_digest" field.
 func (_u *GatewayKeyUpdateOne) SetMaterialDigest(v []byte) *GatewayKeyUpdateOne {
 	_u.mutation.SetMaterialDigest(v)
+	return _u
+}
+
+// SetEnabled sets the "enabled" field.
+func (_u *GatewayKeyUpdateOne) SetEnabled(v bool) *GatewayKeyUpdateOne {
+	_u.mutation.SetEnabled(v)
+	return _u
+}
+
+// SetNillableEnabled sets the "enabled" field if the given value is not nil.
+func (_u *GatewayKeyUpdateOne) SetNillableEnabled(v *bool) *GatewayKeyUpdateOne {
+	if v != nil {
+		_u.SetEnabled(*v)
+	}
+	return _u
+}
+
+// SetRestrictionGeneration sets the "restriction_generation" field.
+func (_u *GatewayKeyUpdateOne) SetRestrictionGeneration(v int64) *GatewayKeyUpdateOne {
+	_u.mutation.ResetRestrictionGeneration()
+	_u.mutation.SetRestrictionGeneration(v)
+	return _u
+}
+
+// SetNillableRestrictionGeneration sets the "restriction_generation" field if the given value is not nil.
+func (_u *GatewayKeyUpdateOne) SetNillableRestrictionGeneration(v *int64) *GatewayKeyUpdateOne {
+	if v != nil {
+		_u.SetRestrictionGeneration(*v)
+	}
+	return _u
+}
+
+// AddRestrictionGeneration adds value to the "restriction_generation" field.
+func (_u *GatewayKeyUpdateOne) AddRestrictionGeneration(v int64) *GatewayKeyUpdateOne {
+	_u.mutation.AddRestrictionGeneration(v)
 	return _u
 }
 
@@ -384,6 +463,15 @@ func (_u *GatewayKeyUpdateOne) sqlSave(ctx context.Context) (_node *GatewayKey, 
 	}
 	if value, ok := _u.mutation.MaterialDigest(); ok {
 		_spec.SetField(gatewaykey.FieldMaterialDigest, field.TypeBytes, value)
+	}
+	if value, ok := _u.mutation.Enabled(); ok {
+		_spec.SetField(gatewaykey.FieldEnabled, field.TypeBool, value)
+	}
+	if value, ok := _u.mutation.RestrictionGeneration(); ok {
+		_spec.SetField(gatewaykey.FieldRestrictionGeneration, field.TypeInt64, value)
+	}
+	if value, ok := _u.mutation.AddedRestrictionGeneration(); ok {
+		_spec.AddField(gatewaykey.FieldRestrictionGeneration, field.TypeInt64, value)
 	}
 	if _u.mutation.RequestProfileCleared() {
 		edge := &sqlgraph.EdgeSpec{

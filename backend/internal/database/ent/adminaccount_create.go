@@ -32,6 +32,20 @@ func (_c *AdminAccountCreate) SetEnabled(v bool) *AdminAccountCreate {
 	return _c
 }
 
+// SetAuthGeneration sets the "auth_generation" field.
+func (_c *AdminAccountCreate) SetAuthGeneration(v int64) *AdminAccountCreate {
+	_c.mutation.SetAuthGeneration(v)
+	return _c
+}
+
+// SetNillableAuthGeneration sets the "auth_generation" field if the given value is not nil.
+func (_c *AdminAccountCreate) SetNillableAuthGeneration(v *int64) *AdminAccountCreate {
+	if v != nil {
+		_c.SetAuthGeneration(*v)
+	}
+	return _c
+}
+
 // SetID sets the "id" field.
 func (_c *AdminAccountCreate) SetID(v string) *AdminAccountCreate {
 	_c.mutation.SetID(v)
@@ -64,6 +78,7 @@ func (_c *AdminAccountCreate) Mutation() *AdminAccountMutation {
 
 // Save creates the AdminAccount in the database.
 func (_c *AdminAccountCreate) Save(ctx context.Context) (*AdminAccount, error) {
+	_c.defaults()
 	return withHooks(ctx, _c.sqlSave, _c.mutation, _c.hooks)
 }
 
@@ -89,6 +104,14 @@ func (_c *AdminAccountCreate) ExecX(ctx context.Context) {
 	}
 }
 
+// defaults sets the default values of the builder before save.
+func (_c *AdminAccountCreate) defaults() {
+	if _, ok := _c.mutation.AuthGeneration(); !ok {
+		v := adminaccount.DefaultAuthGeneration
+		_c.mutation.SetAuthGeneration(v)
+	}
+}
+
 // check runs all checks and user-defined validators on the builder.
 func (_c *AdminAccountCreate) check() error {
 	if _, ok := _c.mutation.Username(); !ok {
@@ -96,6 +119,9 @@ func (_c *AdminAccountCreate) check() error {
 	}
 	if _, ok := _c.mutation.Enabled(); !ok {
 		return &ValidationError{Name: "enabled", err: errors.New(`ent: missing required field "AdminAccount.enabled"`)}
+	}
+	if _, ok := _c.mutation.AuthGeneration(); !ok {
+		return &ValidationError{Name: "auth_generation", err: errors.New(`ent: missing required field "AdminAccount.auth_generation"`)}
 	}
 	return nil
 }
@@ -141,6 +167,10 @@ func (_c *AdminAccountCreate) createSpec() (*AdminAccount, *sqlgraph.CreateSpec)
 		_spec.SetField(adminaccount.FieldEnabled, field.TypeBool, value)
 		_node.Enabled = value
 	}
+	if value, ok := _c.mutation.AuthGeneration(); ok {
+		_spec.SetField(adminaccount.FieldAuthGeneration, field.TypeInt64, value)
+		_node.AuthGeneration = value
+	}
 	if nodes := _c.mutation.CredentialIDs(); len(nodes) > 0 {
 		edge := &sqlgraph.EdgeSpec{
 			Rel:     sqlgraph.O2O,
@@ -179,6 +209,7 @@ func (_c *AdminAccountCreateBulk) Save(ctx context.Context) ([]*AdminAccount, er
 	for i := range _c.builders {
 		func(i int, root context.Context) {
 			builder := _c.builders[i]
+			builder.defaults()
 			var mut Mutator = MutateFunc(func(ctx context.Context, m Mutation) (Value, error) {
 				mutation, ok := m.(*AdminAccountMutation)
 				if !ok {

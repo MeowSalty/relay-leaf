@@ -25,6 +25,10 @@ type GatewayKey struct {
 	Material string `json:"-"`
 	// MaterialDigest holds the value of the "material_digest" field.
 	MaterialDigest []byte `json:"-"`
+	// Enabled holds the value of the "enabled" field.
+	Enabled bool `json:"enabled,omitempty"`
+	// RestrictionGeneration holds the value of the "restriction_generation" field.
+	RestrictionGeneration int64 `json:"restriction_generation,omitempty"`
 	// Edges holds the relations/edges for other nodes in the graph.
 	// The values are being populated by the GatewayKeyQuery when eager-loading is set.
 	Edges        GatewayKeyEdges `json:"edges"`
@@ -58,7 +62,9 @@ func (*GatewayKey) scanValues(columns []string) ([]any, error) {
 		switch columns[i] {
 		case gatewaykey.FieldMaterialDigest:
 			values[i] = new([]byte)
-		case gatewaykey.FieldID, gatewaykey.FieldRequestProfileID:
+		case gatewaykey.FieldEnabled:
+			values[i] = new(sql.NullBool)
+		case gatewaykey.FieldID, gatewaykey.FieldRequestProfileID, gatewaykey.FieldRestrictionGeneration:
 			values[i] = new(sql.NullInt64)
 		case gatewaykey.FieldDisplayName, gatewaykey.FieldMaterial:
 			values[i] = new(sql.NullString)
@@ -107,6 +113,18 @@ func (_m *GatewayKey) assignValues(columns []string, values []any) error {
 				return fmt.Errorf("unexpected type %T for field material_digest", values[i])
 			} else if value != nil {
 				_m.MaterialDigest = *value
+			}
+		case gatewaykey.FieldEnabled:
+			if value, ok := values[i].(*sql.NullBool); !ok {
+				return fmt.Errorf("unexpected type %T for field enabled", values[i])
+			} else if value.Valid {
+				_m.Enabled = value.Bool
+			}
+		case gatewaykey.FieldRestrictionGeneration:
+			if value, ok := values[i].(*sql.NullInt64); !ok {
+				return fmt.Errorf("unexpected type %T for field restriction_generation", values[i])
+			} else if value.Valid {
+				_m.RestrictionGeneration = value.Int64
 			}
 		default:
 			_m.selectValues.Set(columns[i], values[i])
@@ -160,6 +178,12 @@ func (_m *GatewayKey) String() string {
 	builder.WriteString("material=<sensitive>")
 	builder.WriteString(", ")
 	builder.WriteString("material_digest=<sensitive>")
+	builder.WriteString(", ")
+	builder.WriteString("enabled=")
+	builder.WriteString(fmt.Sprintf("%v", _m.Enabled))
+	builder.WriteString(", ")
+	builder.WriteString("restriction_generation=")
+	builder.WriteString(fmt.Sprintf("%v", _m.RestrictionGeneration))
 	builder.WriteByte(')')
 	return builder.String()
 }

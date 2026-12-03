@@ -9,11 +9,18 @@ import "context"
 type SchemaConfig struct {
 	AdminAccount                  string // AdminAccount table.
 	AdminCredential               string // AdminCredential table.
+	DirectorySnapshot             string // DirectorySnapshot table.
 	GatewayKey                    string // GatewayKey table.
 	Initialization                string // Initialization table.
+	ModelRule                     string // ModelRule table.
+	ObservationRetention          string // ObservationRetention table.
+	PolicySource                  string // PolicySource table.
+	PublicModel                   string // PublicModel table.
+	RequestObservation            string // RequestObservation table.
 	RequestProfile                string // RequestProfile table.
 	RequestProfileCondition       string // RequestProfileCondition table.
 	RequestProfileConditionObject string // RequestProfileConditionObject table.
+	ResponseBinding               string // ResponseBinding table.
 	Upstream                      string // Upstream table.
 	UpstreamConnection            string // UpstreamConnection table.
 	UpstreamCredential            string // UpstreamCredential table.

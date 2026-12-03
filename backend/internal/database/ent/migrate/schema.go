@@ -14,6 +14,7 @@ var (
 		{Name: "id", Type: field.TypeString, Size: 2147483647},
 		{Name: "username", Type: field.TypeString, Unique: true, Size: 2147483647},
 		{Name: "enabled", Type: field.TypeBool},
+		{Name: "auth_generation", Type: field.TypeInt64, Default: 0},
 	}
 	// RelayAdminAccountsTable holds the schema information for the "relay_admin_accounts" table.
 	RelayAdminAccountsTable = &schema.Table{
@@ -41,12 +42,26 @@ var (
 			},
 		},
 	}
+	// RelayDirectorySnapshotsColumns holds the columns for the "relay_directory_snapshots" table.
+	RelayDirectorySnapshotsColumns = []*schema.Column{
+		{Name: "id", Type: field.TypeString, Size: 2147483647},
+		{Name: "fetched_at", Type: field.TypeTime},
+		{Name: "payload", Type: field.TypeBytes},
+	}
+	// RelayDirectorySnapshotsTable holds the schema information for the "relay_directory_snapshots" table.
+	RelayDirectorySnapshotsTable = &schema.Table{
+		Name:       "relay_directory_snapshots",
+		Columns:    RelayDirectorySnapshotsColumns,
+		PrimaryKey: []*schema.Column{RelayDirectorySnapshotsColumns[0]},
+	}
 	// RelayGatewayKeysColumns holds the columns for the "relay_gateway_keys" table.
 	RelayGatewayKeysColumns = []*schema.Column{
 		{Name: "id", Type: field.TypeInt64, Increment: true},
 		{Name: "display_name", Type: field.TypeString, Nullable: true, Size: 2147483647},
 		{Name: "material", Type: field.TypeString, Size: 2147483647},
 		{Name: "material_digest", Type: field.TypeBytes, Unique: true},
+		{Name: "enabled", Type: field.TypeBool, Default: true},
+		{Name: "restriction_generation", Type: field.TypeInt64, Default: 0},
 		{Name: "request_profile_id", Type: field.TypeInt64},
 	}
 	// RelayGatewayKeysTable holds the schema information for the "relay_gateway_keys" table.
@@ -57,7 +72,7 @@ var (
 		ForeignKeys: []*schema.ForeignKey{
 			{
 				Symbol:     "relay_gateway_keys_relay_request_profiles_request_profile",
-				Columns:    []*schema.Column{RelayGatewayKeysColumns[4]},
+				Columns:    []*schema.Column{RelayGatewayKeysColumns[6]},
 				RefColumns: []*schema.Column{RelayRequestProfilesColumns[0]},
 				OnDelete:   schema.NoAction,
 			},
@@ -66,7 +81,7 @@ var (
 			{
 				Name:    "gatewaykey_request_profile_id",
 				Unique:  false,
-				Columns: []*schema.Column{RelayGatewayKeysColumns[4]},
+				Columns: []*schema.Column{RelayGatewayKeysColumns[6]},
 			},
 		},
 	}
@@ -89,18 +104,128 @@ var (
 			},
 		},
 	}
+	// RelayModelRulesColumns holds the columns for the "relay_model_rules" table.
+	RelayModelRulesColumns = []*schema.Column{
+		{Name: "id", Type: field.TypeInt64, Increment: true},
+		{Name: "mode", Type: field.TypeEnum, Enums: []string{"exact", "contains", "regex"}},
+		{Name: "pattern", Type: field.TypeString, Size: 2147483647},
+		{Name: "ignore_case", Type: field.TypeBool, Default: false},
+		{Name: "enabled", Type: field.TypeBool, Default: true},
+		{Name: "public_model_id", Type: field.TypeInt64},
+	}
+	// RelayModelRulesTable holds the schema information for the "relay_model_rules" table.
+	RelayModelRulesTable = &schema.Table{
+		Name:       "relay_model_rules",
+		Columns:    RelayModelRulesColumns,
+		PrimaryKey: []*schema.Column{RelayModelRulesColumns[0]},
+		ForeignKeys: []*schema.ForeignKey{
+			{
+				Symbol:     "relay_model_rules_relay_public_models_public_model",
+				Columns:    []*schema.Column{RelayModelRulesColumns[5]},
+				RefColumns: []*schema.Column{RelayPublicModelsColumns[0]},
+				OnDelete:   schema.NoAction,
+			},
+		},
+		Indexes: []*schema.Index{
+			{
+				Name:    "modelrule_public_model_id",
+				Unique:  false,
+				Columns: []*schema.Column{RelayModelRulesColumns[5]},
+			},
+		},
+	}
+	// RelayObservationRetentionColumns holds the columns for the "relay_observation_retention" table.
+	RelayObservationRetentionColumns = []*schema.Column{
+		{Name: "id", Type: field.TypeInt, Increment: true},
+		{Name: "main_until", Type: field.TypeTime},
+		{Name: "text_until", Type: field.TypeTime},
+		{Name: "text_formed_until", Type: field.TypeTime},
+		{Name: "main_seconds", Type: field.TypeInt, Default: 604800},
+		{Name: "text_seconds", Type: field.TypeInt, Default: 86400},
+		{Name: "max_groups", Type: field.TypeInt, Default: 100000},
+	}
+	// RelayObservationRetentionTable holds the schema information for the "relay_observation_retention" table.
+	RelayObservationRetentionTable = &schema.Table{
+		Name:       "relay_observation_retention",
+		Columns:    RelayObservationRetentionColumns,
+		PrimaryKey: []*schema.Column{RelayObservationRetentionColumns[0]},
+	}
+	// RelayPolicySourcesColumns holds the columns for the "relay_policy_sources" table.
+	RelayPolicySourcesColumns = []*schema.Column{
+		{Name: "id", Type: field.TypeInt64, Increment: true},
+		{Name: "display_name", Type: field.TypeString, Nullable: true, Size: 2147483647},
+		{Name: "source", Type: field.TypeString, Size: 2147483647},
+	}
+	// RelayPolicySourcesTable holds the schema information for the "relay_policy_sources" table.
+	RelayPolicySourcesTable = &schema.Table{
+		Name:       "relay_policy_sources",
+		Columns:    RelayPolicySourcesColumns,
+		PrimaryKey: []*schema.Column{RelayPolicySourcesColumns[0]},
+	}
+	// RelayPublicModelsColumns holds the columns for the "relay_public_models" table.
+	RelayPublicModelsColumns = []*schema.Column{
+		{Name: "id", Type: field.TypeInt64, Increment: true},
+		{Name: "request_name", Type: field.TypeString, Unique: true, Size: 2147483647},
+		{Name: "display_name", Type: field.TypeString, Nullable: true, Size: 2147483647},
+		{Name: "catalog_id", Type: field.TypeString, Nullable: true, Size: 2147483647},
+		{Name: "follow_catalog", Type: field.TypeBool, Default: false},
+		{Name: "catalog_members", Type: field.TypeJSON, Nullable: true},
+	}
+	// RelayPublicModelsTable holds the schema information for the "relay_public_models" table.
+	RelayPublicModelsTable = &schema.Table{
+		Name:       "relay_public_models",
+		Columns:    RelayPublicModelsColumns,
+		PrimaryKey: []*schema.Column{RelayPublicModelsColumns[0]},
+	}
+	// RelayRequestObservationsColumns holds the columns for the "relay_request_observations" table.
+	RelayRequestObservationsColumns = []*schema.Column{
+		{Name: "id", Type: field.TypeString, Size: 2147483647},
+		{Name: "started_at", Type: field.TypeTime},
+		{Name: "caller_id", Type: field.TypeInt64, Nullable: true},
+		{Name: "facts", Type: field.TypeJSON},
+		{Name: "diagnostic_text", Type: field.TypeJSON, Nullable: true},
+	}
+	// RelayRequestObservationsTable holds the schema information for the "relay_request_observations" table.
+	RelayRequestObservationsTable = &schema.Table{
+		Name:       "relay_request_observations",
+		Columns:    RelayRequestObservationsColumns,
+		PrimaryKey: []*schema.Column{RelayRequestObservationsColumns[0]},
+		Indexes: []*schema.Index{
+			{
+				Name:    "requestobservation_started_at",
+				Unique:  false,
+				Columns: []*schema.Column{RelayRequestObservationsColumns[1]},
+			},
+			{
+				Name:    "requestobservation_caller_id_started_at",
+				Unique:  false,
+				Columns: []*schema.Column{RelayRequestObservationsColumns[2], RelayRequestObservationsColumns[1]},
+			},
+		},
+	}
 	// RelayRequestProfilesColumns holds the columns for the "relay_request_profiles" table.
 	RelayRequestProfilesColumns = []*schema.Column{
 		{Name: "id", Type: field.TypeInt64, Increment: true},
 		{Name: "display_name", Type: field.TypeString, Nullable: true, Size: 2147483647},
 		{Name: "upstream_allow_mode", Type: field.TypeEnum, Enums: []string{"all", "matching"}},
 		{Name: "credential_allow_mode", Type: field.TypeEnum, Enums: []string{"all", "matching"}},
+		{Name: "allow_native_passthrough", Type: field.TypeBool, Default: false},
+		{Name: "routing", Type: field.TypeJSON, Nullable: true},
+		{Name: "policy_id", Type: field.TypeInt64, Nullable: true},
 	}
 	// RelayRequestProfilesTable holds the schema information for the "relay_request_profiles" table.
 	RelayRequestProfilesTable = &schema.Table{
 		Name:       "relay_request_profiles",
 		Columns:    RelayRequestProfilesColumns,
 		PrimaryKey: []*schema.Column{RelayRequestProfilesColumns[0]},
+		ForeignKeys: []*schema.ForeignKey{
+			{
+				Symbol:     "relay_request_profiles_relay_policy_sources_policy",
+				Columns:    []*schema.Column{RelayRequestProfilesColumns[6]},
+				RefColumns: []*schema.Column{RelayPolicySourcesColumns[0]},
+				OnDelete:   schema.NoAction,
+			},
+		},
 	}
 	// RelayRequestProfileConditionsColumns holds the columns for the "relay_request_profile_conditions" table.
 	RelayRequestProfileConditionsColumns = []*schema.Column{
@@ -188,17 +313,57 @@ var (
 			},
 		},
 	}
+	// RelayResponseBindingsColumns holds the columns for the "relay_response_bindings" table.
+	RelayResponseBindingsColumns = []*schema.Column{
+		{Name: "id", Type: field.TypeInt64, Increment: true},
+		{Name: "caller_id", Type: field.TypeInt64},
+		{Name: "response_id", Type: field.TypeString, Size: 2147483647},
+		{Name: "upstream_id", Type: field.TypeInt64},
+		{Name: "credential_id", Type: field.TypeInt64},
+		{Name: "source", Type: field.TypeString, Size: 2147483647},
+		{Name: "expires_at", Type: field.TypeTime},
+	}
+	// RelayResponseBindingsTable holds the schema information for the "relay_response_bindings" table.
+	RelayResponseBindingsTable = &schema.Table{
+		Name:       "relay_response_bindings",
+		Columns:    RelayResponseBindingsColumns,
+		PrimaryKey: []*schema.Column{RelayResponseBindingsColumns[0]},
+		Indexes: []*schema.Index{
+			{
+				Name:    "responsebinding_caller_id_response_id_upstream_id_credential_id_source",
+				Unique:  true,
+				Columns: []*schema.Column{RelayResponseBindingsColumns[1], RelayResponseBindingsColumns[2], RelayResponseBindingsColumns[3], RelayResponseBindingsColumns[4], RelayResponseBindingsColumns[5]},
+			},
+			{
+				Name:    "responsebinding_expires_at",
+				Unique:  false,
+				Columns: []*schema.Column{RelayResponseBindingsColumns[6]},
+			},
+		},
+	}
 	// RelayUpstreamsColumns holds the columns for the "relay_upstreams" table.
 	RelayUpstreamsColumns = []*schema.Column{
 		{Name: "id", Type: field.TypeInt64, Increment: true},
 		{Name: "display_name", Type: field.TypeString, Nullable: true, Size: 2147483647},
 		{Name: "labels", Type: field.TypeJSON, Nullable: true},
+		{Name: "enabled", Type: field.TypeBool, Default: true},
+		{Name: "restriction_generation", Type: field.TypeInt64, Default: 0},
+		{Name: "runtime_settings", Type: field.TypeJSON, Nullable: true},
+		{Name: "policy_id", Type: field.TypeInt64, Nullable: true},
 	}
 	// RelayUpstreamsTable holds the schema information for the "relay_upstreams" table.
 	RelayUpstreamsTable = &schema.Table{
 		Name:       "relay_upstreams",
 		Columns:    RelayUpstreamsColumns,
 		PrimaryKey: []*schema.Column{RelayUpstreamsColumns[0]},
+		ForeignKeys: []*schema.ForeignKey{
+			{
+				Symbol:     "relay_upstreams_relay_policy_sources_policy",
+				Columns:    []*schema.Column{RelayUpstreamsColumns[6]},
+				RefColumns: []*schema.Column{RelayPolicySourcesColumns[0]},
+				OnDelete:   schema.NoAction,
+			},
+		},
 	}
 	// RelayUpstreamConnectionsColumns holds the columns for the "relay_upstream_connections" table.
 	RelayUpstreamConnectionsColumns = []*schema.Column{
@@ -234,7 +399,14 @@ var (
 		{Name: "display_name", Type: field.TypeString, Nullable: true, Size: 2147483647},
 		{Name: "labels", Type: field.TypeJSON, Nullable: true},
 		{Name: "material", Type: field.TypeString, Size: 2147483647},
+		{Name: "enabled", Type: field.TypeBool, Default: true},
+		{Name: "restriction_generation", Type: field.TypeInt64, Default: 0},
+		{Name: "model_access", Type: field.TypeJSON, Nullable: true},
+		{Name: "recovery_memory", Type: field.TypeBool, Default: false},
+		{Name: "concurrency_limit", Type: field.TypeInt, Default: 0},
+		{Name: "model_snapshot", Type: field.TypeJSON, Nullable: true},
 		{Name: "upstream_id", Type: field.TypeInt64},
+		{Name: "policy_id", Type: field.TypeInt64, Nullable: true},
 	}
 	// RelayUpstreamCredentialsTable holds the schema information for the "relay_upstream_credentials" table.
 	RelayUpstreamCredentialsTable = &schema.Table{
@@ -244,8 +416,14 @@ var (
 		ForeignKeys: []*schema.ForeignKey{
 			{
 				Symbol:     "relay_upstream_credentials_relay_upstreams_upstream",
-				Columns:    []*schema.Column{RelayUpstreamCredentialsColumns[4]},
+				Columns:    []*schema.Column{RelayUpstreamCredentialsColumns[10]},
 				RefColumns: []*schema.Column{RelayUpstreamsColumns[0]},
+				OnDelete:   schema.NoAction,
+			},
+			{
+				Symbol:     "relay_upstream_credentials_relay_policy_sources_policy",
+				Columns:    []*schema.Column{RelayUpstreamCredentialsColumns[11]},
+				RefColumns: []*schema.Column{RelayPolicySourcesColumns[0]},
 				OnDelete:   schema.NoAction,
 			},
 		},
@@ -253,7 +431,7 @@ var (
 			{
 				Name:    "upstreamcredential_upstream_id",
 				Unique:  false,
-				Columns: []*schema.Column{RelayUpstreamCredentialsColumns[4]},
+				Columns: []*schema.Column{RelayUpstreamCredentialsColumns[10]},
 			},
 		},
 	}
@@ -320,11 +498,18 @@ var (
 	Tables = []*schema.Table{
 		RelayAdminAccountsTable,
 		RelayAdminCredentialsTable,
+		RelayDirectorySnapshotsTable,
 		RelayGatewayKeysTable,
 		RelayInitializationTable,
+		RelayModelRulesTable,
+		RelayObservationRetentionTable,
+		RelayPolicySourcesTable,
+		RelayPublicModelsTable,
+		RelayRequestObservationsTable,
 		RelayRequestProfilesTable,
 		RelayRequestProfileConditionsTable,
 		RelayRequestProfileConditionObjectsTable,
+		RelayResponseBindingsTable,
 		RelayUpstreamsTable,
 		RelayUpstreamConnectionsTable,
 		RelayUpstreamCredentialsTable,
@@ -349,6 +534,9 @@ func init() {
 	RelayAdminCredentialsTable.Annotation.Checks = map[string]string{
 		"relay_admin_password_hash_format": "password_hash LIKE '$argon2id$%'",
 	}
+	RelayDirectorySnapshotsTable.Annotation = &entsql.Annotation{
+		Table: "relay_directory_snapshots",
+	}
 	RelayGatewayKeysTable.ForeignKeys[0].RefTable = RelayRequestProfilesTable
 	RelayGatewayKeysTable.Annotation = &entsql.Annotation{
 		Table: "relay_gateway_keys",
@@ -365,6 +553,23 @@ func init() {
 	RelayInitializationTable.Annotation.Checks = map[string]string{
 		"relay_initialization_singleton": "singleton = 1",
 	}
+	RelayModelRulesTable.ForeignKeys[0].RefTable = RelayPublicModelsTable
+	RelayModelRulesTable.Annotation = &entsql.Annotation{
+		Table: "relay_model_rules",
+	}
+	RelayObservationRetentionTable.Annotation = &entsql.Annotation{
+		Table: "relay_observation_retention",
+	}
+	RelayPolicySourcesTable.Annotation = &entsql.Annotation{
+		Table: "relay_policy_sources",
+	}
+	RelayPublicModelsTable.Annotation = &entsql.Annotation{
+		Table: "relay_public_models",
+	}
+	RelayRequestObservationsTable.Annotation = &entsql.Annotation{
+		Table: "relay_request_observations",
+	}
+	RelayRequestProfilesTable.ForeignKeys[0].RefTable = RelayPolicySourcesTable
 	RelayRequestProfilesTable.Annotation = &entsql.Annotation{
 		Table: "relay_request_profiles",
 	}
@@ -389,6 +594,10 @@ func init() {
 	RelayRequestProfileConditionObjectsTable.Annotation.Checks = map[string]string{
 		"relay_request_profile_condition_object_has_target": "((upstream_id IS NULL) <> (credential_id IS NULL))",
 	}
+	RelayResponseBindingsTable.Annotation = &entsql.Annotation{
+		Table: "relay_response_bindings",
+	}
+	RelayUpstreamsTable.ForeignKeys[0].RefTable = RelayPolicySourcesTable
 	RelayUpstreamsTable.Annotation = &entsql.Annotation{
 		Table: "relay_upstreams",
 	}
@@ -403,6 +612,7 @@ func init() {
 		"relay_upstream_base_present": "base_url <> ''",
 	}
 	RelayUpstreamCredentialsTable.ForeignKeys[0].RefTable = RelayUpstreamsTable
+	RelayUpstreamCredentialsTable.ForeignKeys[1].RefTable = RelayPolicySourcesTable
 	RelayUpstreamCredentialsTable.Annotation = &entsql.Annotation{
 		Table: "relay_upstream_credentials",
 	}

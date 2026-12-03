@@ -4,8 +4,10 @@ package ent
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"relay-leaf/backend/internal/database/ent/policysource"
 	"relay-leaf/backend/internal/database/ent/requestprofile"
 
 	"entgo.io/ent/dialect/sql/sqlgraph"
@@ -45,10 +47,49 @@ func (_c *RequestProfileCreate) SetCredentialAllowMode(v requestprofile.Credenti
 	return _c
 }
 
+// SetAllowNativePassthrough sets the "allow_native_passthrough" field.
+func (_c *RequestProfileCreate) SetAllowNativePassthrough(v bool) *RequestProfileCreate {
+	_c.mutation.SetAllowNativePassthrough(v)
+	return _c
+}
+
+// SetNillableAllowNativePassthrough sets the "allow_native_passthrough" field if the given value is not nil.
+func (_c *RequestProfileCreate) SetNillableAllowNativePassthrough(v *bool) *RequestProfileCreate {
+	if v != nil {
+		_c.SetAllowNativePassthrough(*v)
+	}
+	return _c
+}
+
+// SetRouting sets the "routing" field.
+func (_c *RequestProfileCreate) SetRouting(v json.RawMessage) *RequestProfileCreate {
+	_c.mutation.SetRouting(v)
+	return _c
+}
+
+// SetPolicyID sets the "policy_id" field.
+func (_c *RequestProfileCreate) SetPolicyID(v int64) *RequestProfileCreate {
+	_c.mutation.SetPolicyID(v)
+	return _c
+}
+
+// SetNillablePolicyID sets the "policy_id" field if the given value is not nil.
+func (_c *RequestProfileCreate) SetNillablePolicyID(v *int64) *RequestProfileCreate {
+	if v != nil {
+		_c.SetPolicyID(*v)
+	}
+	return _c
+}
+
 // SetID sets the "id" field.
 func (_c *RequestProfileCreate) SetID(v int64) *RequestProfileCreate {
 	_c.mutation.SetID(v)
 	return _c
+}
+
+// SetPolicy sets the "policy" edge to the PolicySource entity.
+func (_c *RequestProfileCreate) SetPolicy(v *PolicySource) *RequestProfileCreate {
+	return _c.SetPolicyID(v.ID)
 }
 
 // Mutation returns the RequestProfileMutation object of the builder.
@@ -58,6 +99,7 @@ func (_c *RequestProfileCreate) Mutation() *RequestProfileMutation {
 
 // Save creates the RequestProfile in the database.
 func (_c *RequestProfileCreate) Save(ctx context.Context) (*RequestProfile, error) {
+	_c.defaults()
 	return withHooks(ctx, _c.sqlSave, _c.mutation, _c.hooks)
 }
 
@@ -83,6 +125,14 @@ func (_c *RequestProfileCreate) ExecX(ctx context.Context) {
 	}
 }
 
+// defaults sets the default values of the builder before save.
+func (_c *RequestProfileCreate) defaults() {
+	if _, ok := _c.mutation.AllowNativePassthrough(); !ok {
+		v := requestprofile.DefaultAllowNativePassthrough
+		_c.mutation.SetAllowNativePassthrough(v)
+	}
+}
+
 // check runs all checks and user-defined validators on the builder.
 func (_c *RequestProfileCreate) check() error {
 	if _, ok := _c.mutation.UpstreamAllowMode(); !ok {
@@ -100,6 +150,9 @@ func (_c *RequestProfileCreate) check() error {
 		if err := requestprofile.CredentialAllowModeValidator(v); err != nil {
 			return &ValidationError{Name: "credential_allow_mode", err: fmt.Errorf(`ent: validator failed for field "RequestProfile.credential_allow_mode": %w`, err)}
 		}
+	}
+	if _, ok := _c.mutation.AllowNativePassthrough(); !ok {
+		return &ValidationError{Name: "allow_native_passthrough", err: errors.New(`ent: missing required field "RequestProfile.allow_native_passthrough"`)}
 	}
 	return nil
 }
@@ -146,6 +199,32 @@ func (_c *RequestProfileCreate) createSpec() (*RequestProfile, *sqlgraph.CreateS
 		_spec.SetField(requestprofile.FieldCredentialAllowMode, field.TypeEnum, value)
 		_node.CredentialAllowMode = value
 	}
+	if value, ok := _c.mutation.AllowNativePassthrough(); ok {
+		_spec.SetField(requestprofile.FieldAllowNativePassthrough, field.TypeBool, value)
+		_node.AllowNativePassthrough = value
+	}
+	if value, ok := _c.mutation.Routing(); ok {
+		_spec.SetField(requestprofile.FieldRouting, field.TypeJSON, value)
+		_node.Routing = value
+	}
+	if nodes := _c.mutation.PolicyIDs(); len(nodes) > 0 {
+		edge := &sqlgraph.EdgeSpec{
+			Rel:     sqlgraph.M2O,
+			Inverse: false,
+			Table:   requestprofile.PolicyTable,
+			Columns: []string{requestprofile.PolicyColumn},
+			Bidi:    false,
+			Target: &sqlgraph.EdgeTarget{
+				IDSpec: sqlgraph.NewFieldSpec(policysource.FieldID, field.TypeInt64),
+			},
+		}
+		edge.Schema = _c.schemaConfig.RequestProfile
+		for _, k := range nodes {
+			edge.Target.Nodes = append(edge.Target.Nodes, k)
+		}
+		_node.PolicyID = &nodes[0]
+		_spec.Edges = append(_spec.Edges, edge)
+	}
 	return _node, _spec
 }
 
@@ -167,6 +246,7 @@ func (_c *RequestProfileCreateBulk) Save(ctx context.Context) ([]*RequestProfile
 	for i := range _c.builders {
 		func(i int, root context.Context) {
 			builder := _c.builders[i]
+			builder.defaults()
 			var mut Mutator = MutateFunc(func(ctx context.Context, m Mutation) (Value, error) {
 				mutation, ok := m.(*RequestProfileMutation)
 				if !ok {

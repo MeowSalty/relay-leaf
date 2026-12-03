@@ -20,6 +20,10 @@ const (
 	FieldMaterial = "material"
 	// FieldMaterialDigest holds the string denoting the material_digest field in the database.
 	FieldMaterialDigest = "material_digest"
+	// FieldEnabled holds the string denoting the enabled field in the database.
+	FieldEnabled = "enabled"
+	// FieldRestrictionGeneration holds the string denoting the restriction_generation field in the database.
+	FieldRestrictionGeneration = "restriction_generation"
 	// EdgeRequestProfile holds the string denoting the request_profile edge name in mutations.
 	EdgeRequestProfile = "request_profile"
 	// Table holds the table name of the gatewaykey in the database.
@@ -40,6 +44,8 @@ var Columns = []string{
 	FieldDisplayName,
 	FieldMaterial,
 	FieldMaterialDigest,
+	FieldEnabled,
+	FieldRestrictionGeneration,
 }
 
 // ValidColumn reports if the column name is valid (part of the table columns).
@@ -51,6 +57,13 @@ func ValidColumn(column string) bool {
 	}
 	return false
 }
+
+var (
+	// DefaultEnabled holds the default value on creation for the "enabled" field.
+	DefaultEnabled bool
+	// DefaultRestrictionGeneration holds the default value on creation for the "restriction_generation" field.
+	DefaultRestrictionGeneration int64
+)
 
 // OrderOption defines the ordering options for the GatewayKey queries.
 type OrderOption func(*sql.Selector)
@@ -73,6 +86,16 @@ func ByDisplayName(opts ...sql.OrderTermOption) OrderOption {
 // ByMaterial orders the results by the material field.
 func ByMaterial(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldMaterial, opts...).ToFunc()
+}
+
+// ByEnabled orders the results by the enabled field.
+func ByEnabled(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldEnabled, opts...).ToFunc()
+}
+
+// ByRestrictionGeneration orders the results by the restriction_generation field.
+func ByRestrictionGeneration(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldRestrictionGeneration, opts...).ToFunc()
 }
 
 // ByRequestProfileField orders the results by request_profile field.

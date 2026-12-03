@@ -75,6 +75,11 @@ func Enabled(v bool) predicate.AdminAccount {
 	return predicate.AdminAccount(sql.FieldEQ(FieldEnabled, v))
 }
 
+// AuthGeneration applies equality check predicate on the "auth_generation" field. It's identical to AuthGenerationEQ.
+func AuthGeneration(v int64) predicate.AdminAccount {
+	return predicate.AdminAccount(sql.FieldEQ(FieldAuthGeneration, v))
+}
+
 // UsernameEQ applies the EQ predicate on the "username" field.
 func UsernameEQ(v string) predicate.AdminAccount {
 	return predicate.AdminAccount(sql.FieldEQ(FieldUsername, v))
@@ -148,6 +153,46 @@ func EnabledEQ(v bool) predicate.AdminAccount {
 // EnabledNEQ applies the NEQ predicate on the "enabled" field.
 func EnabledNEQ(v bool) predicate.AdminAccount {
 	return predicate.AdminAccount(sql.FieldNEQ(FieldEnabled, v))
+}
+
+// AuthGenerationEQ applies the EQ predicate on the "auth_generation" field.
+func AuthGenerationEQ(v int64) predicate.AdminAccount {
+	return predicate.AdminAccount(sql.FieldEQ(FieldAuthGeneration, v))
+}
+
+// AuthGenerationNEQ applies the NEQ predicate on the "auth_generation" field.
+func AuthGenerationNEQ(v int64) predicate.AdminAccount {
+	return predicate.AdminAccount(sql.FieldNEQ(FieldAuthGeneration, v))
+}
+
+// AuthGenerationIn applies the In predicate on the "auth_generation" field.
+func AuthGenerationIn(vs ...int64) predicate.AdminAccount {
+	return predicate.AdminAccount(sql.FieldIn(FieldAuthGeneration, vs...))
+}
+
+// AuthGenerationNotIn applies the NotIn predicate on the "auth_generation" field.
+func AuthGenerationNotIn(vs ...int64) predicate.AdminAccount {
+	return predicate.AdminAccount(sql.FieldNotIn(FieldAuthGeneration, vs...))
+}
+
+// AuthGenerationGT applies the GT predicate on the "auth_generation" field.
+func AuthGenerationGT(v int64) predicate.AdminAccount {
+	return predicate.AdminAccount(sql.FieldGT(FieldAuthGeneration, v))
+}
+
+// AuthGenerationGTE applies the GTE predicate on the "auth_generation" field.
+func AuthGenerationGTE(v int64) predicate.AdminAccount {
+	return predicate.AdminAccount(sql.FieldGTE(FieldAuthGeneration, v))
+}
+
+// AuthGenerationLT applies the LT predicate on the "auth_generation" field.
+func AuthGenerationLT(v int64) predicate.AdminAccount {
+	return predicate.AdminAccount(sql.FieldLT(FieldAuthGeneration, v))
+}
+
+// AuthGenerationLTE applies the LTE predicate on the "auth_generation" field.
+func AuthGenerationLTE(v int64) predicate.AdminAccount {
+	return predicate.AdminAccount(sql.FieldLTE(FieldAuthGeneration, v))
 }
 
 // HasCredential applies the HasEdge predicate on the "credential" edge.

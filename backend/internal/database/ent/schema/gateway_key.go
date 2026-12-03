@@ -29,6 +29,8 @@ func (GatewayKey) Fields() []ent.Field {
 		field.Text("display_name").Optional().Nillable(),
 		field.Text("material").Sensitive(),
 		field.Bytes("material_digest").Unique().Sensitive(),
+		field.Bool("enabled").Default(true),
+		field.Int64("restriction_generation").Default(0),
 	}
 }
 

@@ -2,8 +2,113 @@
 
 package ent
 
+import (
+	"relay-leaf/backend/internal/database/ent/adminaccount"
+	"relay-leaf/backend/internal/database/ent/gatewaykey"
+	"relay-leaf/backend/internal/database/ent/modelrule"
+	"relay-leaf/backend/internal/database/ent/observationretention"
+	"relay-leaf/backend/internal/database/ent/publicmodel"
+	"relay-leaf/backend/internal/database/ent/requestprofile"
+	"relay-leaf/backend/internal/database/ent/schema"
+	"relay-leaf/backend/internal/database/ent/upstream"
+	"relay-leaf/backend/internal/database/ent/upstreamcredential"
+	"time"
+)
+
 // The init function reads all schema descriptors with runtime code
 // (default values, validators, hooks and policies) and stitches it
 // to their package variables.
 func init() {
+	adminaccountFields := schema.AdminAccount{}.Fields()
+	_ = adminaccountFields
+	// adminaccountDescAuthGeneration is the schema descriptor for auth_generation field.
+	adminaccountDescAuthGeneration := adminaccountFields[3].Descriptor()
+	// adminaccount.DefaultAuthGeneration holds the default value on creation for the auth_generation field.
+	adminaccount.DefaultAuthGeneration = adminaccountDescAuthGeneration.Default.(int64)
+	gatewaykeyFields := schema.GatewayKey{}.Fields()
+	_ = gatewaykeyFields
+	// gatewaykeyDescEnabled is the schema descriptor for enabled field.
+	gatewaykeyDescEnabled := gatewaykeyFields[5].Descriptor()
+	// gatewaykey.DefaultEnabled holds the default value on creation for the enabled field.
+	gatewaykey.DefaultEnabled = gatewaykeyDescEnabled.Default.(bool)
+	// gatewaykeyDescRestrictionGeneration is the schema descriptor for restriction_generation field.
+	gatewaykeyDescRestrictionGeneration := gatewaykeyFields[6].Descriptor()
+	// gatewaykey.DefaultRestrictionGeneration holds the default value on creation for the restriction_generation field.
+	gatewaykey.DefaultRestrictionGeneration = gatewaykeyDescRestrictionGeneration.Default.(int64)
+	modelruleFields := schema.ModelRule{}.Fields()
+	_ = modelruleFields
+	// modelruleDescIgnoreCase is the schema descriptor for ignore_case field.
+	modelruleDescIgnoreCase := modelruleFields[4].Descriptor()
+	// modelrule.DefaultIgnoreCase holds the default value on creation for the ignore_case field.
+	modelrule.DefaultIgnoreCase = modelruleDescIgnoreCase.Default.(bool)
+	// modelruleDescEnabled is the schema descriptor for enabled field.
+	modelruleDescEnabled := modelruleFields[5].Descriptor()
+	// modelrule.DefaultEnabled holds the default value on creation for the enabled field.
+	modelrule.DefaultEnabled = modelruleDescEnabled.Default.(bool)
+	observationretentionFields := schema.ObservationRetention{}.Fields()
+	_ = observationretentionFields
+	// observationretentionDescMainUntil is the schema descriptor for main_until field.
+	observationretentionDescMainUntil := observationretentionFields[1].Descriptor()
+	// observationretention.DefaultMainUntil holds the default value on creation for the main_until field.
+	observationretention.DefaultMainUntil = observationretentionDescMainUntil.Default.(func() time.Time)
+	// observationretentionDescTextUntil is the schema descriptor for text_until field.
+	observationretentionDescTextUntil := observationretentionFields[2].Descriptor()
+	// observationretention.DefaultTextUntil holds the default value on creation for the text_until field.
+	observationretention.DefaultTextUntil = observationretentionDescTextUntil.Default.(func() time.Time)
+	// observationretentionDescTextFormedUntil is the schema descriptor for text_formed_until field.
+	observationretentionDescTextFormedUntil := observationretentionFields[3].Descriptor()
+	// observationretention.DefaultTextFormedUntil holds the default value on creation for the text_formed_until field.
+	observationretention.DefaultTextFormedUntil = observationretentionDescTextFormedUntil.Default.(func() time.Time)
+	// observationretentionDescMainSeconds is the schema descriptor for main_seconds field.
+	observationretentionDescMainSeconds := observationretentionFields[4].Descriptor()
+	// observationretention.DefaultMainSeconds holds the default value on creation for the main_seconds field.
+	observationretention.DefaultMainSeconds = observationretentionDescMainSeconds.Default.(int)
+	// observationretentionDescTextSeconds is the schema descriptor for text_seconds field.
+	observationretentionDescTextSeconds := observationretentionFields[5].Descriptor()
+	// observationretention.DefaultTextSeconds holds the default value on creation for the text_seconds field.
+	observationretention.DefaultTextSeconds = observationretentionDescTextSeconds.Default.(int)
+	// observationretentionDescMaxGroups is the schema descriptor for max_groups field.
+	observationretentionDescMaxGroups := observationretentionFields[6].Descriptor()
+	// observationretention.DefaultMaxGroups holds the default value on creation for the max_groups field.
+	observationretention.DefaultMaxGroups = observationretentionDescMaxGroups.Default.(int)
+	publicmodelFields := schema.PublicModel{}.Fields()
+	_ = publicmodelFields
+	// publicmodelDescFollowCatalog is the schema descriptor for follow_catalog field.
+	publicmodelDescFollowCatalog := publicmodelFields[4].Descriptor()
+	// publicmodel.DefaultFollowCatalog holds the default value on creation for the follow_catalog field.
+	publicmodel.DefaultFollowCatalog = publicmodelDescFollowCatalog.Default.(bool)
+	requestprofileFields := schema.RequestProfile{}.Fields()
+	_ = requestprofileFields
+	// requestprofileDescAllowNativePassthrough is the schema descriptor for allow_native_passthrough field.
+	requestprofileDescAllowNativePassthrough := requestprofileFields[4].Descriptor()
+	// requestprofile.DefaultAllowNativePassthrough holds the default value on creation for the allow_native_passthrough field.
+	requestprofile.DefaultAllowNativePassthrough = requestprofileDescAllowNativePassthrough.Default.(bool)
+	upstreamFields := schema.Upstream{}.Fields()
+	_ = upstreamFields
+	// upstreamDescEnabled is the schema descriptor for enabled field.
+	upstreamDescEnabled := upstreamFields[3].Descriptor()
+	// upstream.DefaultEnabled holds the default value on creation for the enabled field.
+	upstream.DefaultEnabled = upstreamDescEnabled.Default.(bool)
+	// upstreamDescRestrictionGeneration is the schema descriptor for restriction_generation field.
+	upstreamDescRestrictionGeneration := upstreamFields[4].Descriptor()
+	// upstream.DefaultRestrictionGeneration holds the default value on creation for the restriction_generation field.
+	upstream.DefaultRestrictionGeneration = upstreamDescRestrictionGeneration.Default.(int64)
+	upstreamcredentialFields := schema.UpstreamCredential{}.Fields()
+	_ = upstreamcredentialFields
+	// upstreamcredentialDescEnabled is the schema descriptor for enabled field.
+	upstreamcredentialDescEnabled := upstreamcredentialFields[5].Descriptor()
+	// upstreamcredential.DefaultEnabled holds the default value on creation for the enabled field.
+	upstreamcredential.DefaultEnabled = upstreamcredentialDescEnabled.Default.(bool)
+	// upstreamcredentialDescRestrictionGeneration is the schema descriptor for restriction_generation field.
+	upstreamcredentialDescRestrictionGeneration := upstreamcredentialFields[6].Descriptor()
+	// upstreamcredential.DefaultRestrictionGeneration holds the default value on creation for the restriction_generation field.
+	upstreamcredential.DefaultRestrictionGeneration = upstreamcredentialDescRestrictionGeneration.Default.(int64)
+	// upstreamcredentialDescRecoveryMemory is the schema descriptor for recovery_memory field.
+	upstreamcredentialDescRecoveryMemory := upstreamcredentialFields[9].Descriptor()
+	// upstreamcredential.DefaultRecoveryMemory holds the default value on creation for the recovery_memory field.
+	upstreamcredential.DefaultRecoveryMemory = upstreamcredentialDescRecoveryMemory.Default.(bool)
+	// upstreamcredentialDescConcurrencyLimit is the schema descriptor for concurrency_limit field.
+	upstreamcredentialDescConcurrencyLimit := upstreamcredentialFields[10].Descriptor()
+	// upstreamcredential.DefaultConcurrencyLimit holds the default value on creation for the concurrency_limit field.
+	upstreamcredential.DefaultConcurrencyLimit = upstreamcredentialDescConcurrencyLimit.Default.(int)
 }

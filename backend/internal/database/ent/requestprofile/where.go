@@ -3,9 +3,11 @@
 package requestprofile
 
 import (
+	"relay-leaf/backend/internal/database/ent/internal"
 	"relay-leaf/backend/internal/database/ent/predicate"
 
 	"entgo.io/ent/dialect/sql"
+	"entgo.io/ent/dialect/sql/sqlgraph"
 )
 
 // ID filters vertices based on their ID field.
@@ -56,6 +58,16 @@ func IDLTE(id int64) predicate.RequestProfile {
 // DisplayName applies equality check predicate on the "display_name" field. It's identical to DisplayNameEQ.
 func DisplayName(v string) predicate.RequestProfile {
 	return predicate.RequestProfile(sql.FieldEQ(FieldDisplayName, v))
+}
+
+// AllowNativePassthrough applies equality check predicate on the "allow_native_passthrough" field. It's identical to AllowNativePassthroughEQ.
+func AllowNativePassthrough(v bool) predicate.RequestProfile {
+	return predicate.RequestProfile(sql.FieldEQ(FieldAllowNativePassthrough, v))
+}
+
+// PolicyID applies equality check predicate on the "policy_id" field. It's identical to PolicyIDEQ.
+func PolicyID(v int64) predicate.RequestProfile {
+	return predicate.RequestProfile(sql.FieldEQ(FieldPolicyID, v))
 }
 
 // DisplayNameEQ applies the EQ predicate on the "display_name" field.
@@ -171,6 +183,85 @@ func CredentialAllowModeIn(vs ...CredentialAllowMode) predicate.RequestProfile {
 // CredentialAllowModeNotIn applies the NotIn predicate on the "credential_allow_mode" field.
 func CredentialAllowModeNotIn(vs ...CredentialAllowMode) predicate.RequestProfile {
 	return predicate.RequestProfile(sql.FieldNotIn(FieldCredentialAllowMode, vs...))
+}
+
+// AllowNativePassthroughEQ applies the EQ predicate on the "allow_native_passthrough" field.
+func AllowNativePassthroughEQ(v bool) predicate.RequestProfile {
+	return predicate.RequestProfile(sql.FieldEQ(FieldAllowNativePassthrough, v))
+}
+
+// AllowNativePassthroughNEQ applies the NEQ predicate on the "allow_native_passthrough" field.
+func AllowNativePassthroughNEQ(v bool) predicate.RequestProfile {
+	return predicate.RequestProfile(sql.FieldNEQ(FieldAllowNativePassthrough, v))
+}
+
+// RoutingIsNil applies the IsNil predicate on the "routing" field.
+func RoutingIsNil() predicate.RequestProfile {
+	return predicate.RequestProfile(sql.FieldIsNull(FieldRouting))
+}
+
+// RoutingNotNil applies the NotNil predicate on the "routing" field.
+func RoutingNotNil() predicate.RequestProfile {
+	return predicate.RequestProfile(sql.FieldNotNull(FieldRouting))
+}
+
+// PolicyIDEQ applies the EQ predicate on the "policy_id" field.
+func PolicyIDEQ(v int64) predicate.RequestProfile {
+	return predicate.RequestProfile(sql.FieldEQ(FieldPolicyID, v))
+}
+
+// PolicyIDNEQ applies the NEQ predicate on the "policy_id" field.
+func PolicyIDNEQ(v int64) predicate.RequestProfile {
+	return predicate.RequestProfile(sql.FieldNEQ(FieldPolicyID, v))
+}
+
+// PolicyIDIn applies the In predicate on the "policy_id" field.
+func PolicyIDIn(vs ...int64) predicate.RequestProfile {
+	return predicate.RequestProfile(sql.FieldIn(FieldPolicyID, vs...))
+}
+
+// PolicyIDNotIn applies the NotIn predicate on the "policy_id" field.
+func PolicyIDNotIn(vs ...int64) predicate.RequestProfile {
+	return predicate.RequestProfile(sql.FieldNotIn(FieldPolicyID, vs...))
+}
+
+// PolicyIDIsNil applies the IsNil predicate on the "policy_id" field.
+func PolicyIDIsNil() predicate.RequestProfile {
+	return predicate.RequestProfile(sql.FieldIsNull(FieldPolicyID))
+}
+
+// PolicyIDNotNil applies the NotNil predicate on the "policy_id" field.
+func PolicyIDNotNil() predicate.RequestProfile {
+	return predicate.RequestProfile(sql.FieldNotNull(FieldPolicyID))
+}
+
+// HasPolicy applies the HasEdge predicate on the "policy" edge.
+func HasPolicy() predicate.RequestProfile {
+	return predicate.RequestProfile(func(s *sql.Selector) {
+		step := sqlgraph.NewStep(
+			sqlgraph.From(Table, FieldID),
+			sqlgraph.Edge(sqlgraph.M2O, false, PolicyTable, PolicyColumn),
+		)
+		schemaConfig := internal.SchemaConfigFromContext(s.Context())
+		step.To.Schema = schemaConfig.PolicySource
+		step.Edge.Schema = schemaConfig.RequestProfile
+		sqlgraph.HasNeighbors(s, step)
+	})
+}
+
+// HasPolicyWith applies the HasEdge predicate on the "policy" edge with a given conditions (other predicates).
+func HasPolicyWith(preds ...predicate.PolicySource) predicate.RequestProfile {
+	return predicate.RequestProfile(func(s *sql.Selector) {
+		step := newPolicyStep()
+		schemaConfig := internal.SchemaConfigFromContext(s.Context())
+		step.To.Schema = schemaConfig.PolicySource
+		step.Edge.Schema = schemaConfig.RequestProfile
+		sqlgraph.HasNeighborsWith(s, step, func(s *sql.Selector) {
+			for _, p := range preds {
+				p(s)
+			}
+		})
+	})
 }
 
 // And groups predicates with the AND operator between them.

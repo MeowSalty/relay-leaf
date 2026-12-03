@@ -27,6 +27,7 @@ func (AdminAccount) Fields() []ent.Field {
 		field.Text("id").Immutable(),
 		field.Text("username").Unique(),
 		field.Bool("enabled"),
+		field.Int64("auth_generation").Default(0),
 	}
 }
 

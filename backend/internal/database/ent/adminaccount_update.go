@@ -58,6 +58,27 @@ func (_u *AdminAccountUpdate) SetNillableEnabled(v *bool) *AdminAccountUpdate {
 	return _u
 }
 
+// SetAuthGeneration sets the "auth_generation" field.
+func (_u *AdminAccountUpdate) SetAuthGeneration(v int64) *AdminAccountUpdate {
+	_u.mutation.ResetAuthGeneration()
+	_u.mutation.SetAuthGeneration(v)
+	return _u
+}
+
+// SetNillableAuthGeneration sets the "auth_generation" field if the given value is not nil.
+func (_u *AdminAccountUpdate) SetNillableAuthGeneration(v *int64) *AdminAccountUpdate {
+	if v != nil {
+		_u.SetAuthGeneration(*v)
+	}
+	return _u
+}
+
+// AddAuthGeneration adds value to the "auth_generation" field.
+func (_u *AdminAccountUpdate) AddAuthGeneration(v int64) *AdminAccountUpdate {
+	_u.mutation.AddAuthGeneration(v)
+	return _u
+}
+
 // SetCredentialID sets the "credential" edge to the AdminCredential entity by ID.
 func (_u *AdminAccountUpdate) SetCredentialID(id int64) *AdminAccountUpdate {
 	_u.mutation.SetCredentialID(id)
@@ -135,6 +156,12 @@ func (_u *AdminAccountUpdate) sqlSave(ctx context.Context) (_node int, err error
 	}
 	if value, ok := _u.mutation.Enabled(); ok {
 		_spec.SetField(adminaccount.FieldEnabled, field.TypeBool, value)
+	}
+	if value, ok := _u.mutation.AuthGeneration(); ok {
+		_spec.SetField(adminaccount.FieldAuthGeneration, field.TypeInt64, value)
+	}
+	if value, ok := _u.mutation.AddedAuthGeneration(); ok {
+		_spec.AddField(adminaccount.FieldAuthGeneration, field.TypeInt64, value)
 	}
 	if _u.mutation.CredentialCleared() {
 		edge := &sqlgraph.EdgeSpec{
@@ -216,6 +243,27 @@ func (_u *AdminAccountUpdateOne) SetNillableEnabled(v *bool) *AdminAccountUpdate
 	if v != nil {
 		_u.SetEnabled(*v)
 	}
+	return _u
+}
+
+// SetAuthGeneration sets the "auth_generation" field.
+func (_u *AdminAccountUpdateOne) SetAuthGeneration(v int64) *AdminAccountUpdateOne {
+	_u.mutation.ResetAuthGeneration()
+	_u.mutation.SetAuthGeneration(v)
+	return _u
+}
+
+// SetNillableAuthGeneration sets the "auth_generation" field if the given value is not nil.
+func (_u *AdminAccountUpdateOne) SetNillableAuthGeneration(v *int64) *AdminAccountUpdateOne {
+	if v != nil {
+		_u.SetAuthGeneration(*v)
+	}
+	return _u
+}
+
+// AddAuthGeneration adds value to the "auth_generation" field.
+func (_u *AdminAccountUpdateOne) AddAuthGeneration(v int64) *AdminAccountUpdateOne {
+	_u.mutation.AddAuthGeneration(v)
 	return _u
 }
 
@@ -326,6 +374,12 @@ func (_u *AdminAccountUpdateOne) sqlSave(ctx context.Context) (_node *AdminAccou
 	}
 	if value, ok := _u.mutation.Enabled(); ok {
 		_spec.SetField(adminaccount.FieldEnabled, field.TypeBool, value)
+	}
+	if value, ok := _u.mutation.AuthGeneration(); ok {
+		_spec.SetField(adminaccount.FieldAuthGeneration, field.TypeInt64, value)
+	}
+	if value, ok := _u.mutation.AddedAuthGeneration(); ok {
+		_spec.AddField(adminaccount.FieldAuthGeneration, field.TypeInt64, value)
 	}
 	if _u.mutation.CredentialCleared() {
 		edge := &sqlgraph.EdgeSpec{

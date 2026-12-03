@@ -16,16 +16,30 @@ type Tx struct {
 	AdminAccount *AdminAccountClient
 	// AdminCredential is the client for interacting with the AdminCredential builders.
 	AdminCredential *AdminCredentialClient
+	// DirectorySnapshot is the client for interacting with the DirectorySnapshot builders.
+	DirectorySnapshot *DirectorySnapshotClient
 	// GatewayKey is the client for interacting with the GatewayKey builders.
 	GatewayKey *GatewayKeyClient
 	// Initialization is the client for interacting with the Initialization builders.
 	Initialization *InitializationClient
+	// ModelRule is the client for interacting with the ModelRule builders.
+	ModelRule *ModelRuleClient
+	// ObservationRetention is the client for interacting with the ObservationRetention builders.
+	ObservationRetention *ObservationRetentionClient
+	// PolicySource is the client for interacting with the PolicySource builders.
+	PolicySource *PolicySourceClient
+	// PublicModel is the client for interacting with the PublicModel builders.
+	PublicModel *PublicModelClient
+	// RequestObservation is the client for interacting with the RequestObservation builders.
+	RequestObservation *RequestObservationClient
 	// RequestProfile is the client for interacting with the RequestProfile builders.
 	RequestProfile *RequestProfileClient
 	// RequestProfileCondition is the client for interacting with the RequestProfileCondition builders.
 	RequestProfileCondition *RequestProfileConditionClient
 	// RequestProfileConditionObject is the client for interacting with the RequestProfileConditionObject builders.
 	RequestProfileConditionObject *RequestProfileConditionObjectClient
+	// ResponseBinding is the client for interacting with the ResponseBinding builders.
+	ResponseBinding *ResponseBindingClient
 	// Upstream is the client for interacting with the Upstream builders.
 	Upstream *UpstreamClient
 	// UpstreamConnection is the client for interacting with the UpstreamConnection builders.
@@ -169,11 +183,18 @@ func (tx *Tx) Client() *Client {
 func (tx *Tx) init() {
 	tx.AdminAccount = NewAdminAccountClient(tx.config)
 	tx.AdminCredential = NewAdminCredentialClient(tx.config)
+	tx.DirectorySnapshot = NewDirectorySnapshotClient(tx.config)
 	tx.GatewayKey = NewGatewayKeyClient(tx.config)
 	tx.Initialization = NewInitializationClient(tx.config)
+	tx.ModelRule = NewModelRuleClient(tx.config)
+	tx.ObservationRetention = NewObservationRetentionClient(tx.config)
+	tx.PolicySource = NewPolicySourceClient(tx.config)
+	tx.PublicModel = NewPublicModelClient(tx.config)
+	tx.RequestObservation = NewRequestObservationClient(tx.config)
 	tx.RequestProfile = NewRequestProfileClient(tx.config)
 	tx.RequestProfileCondition = NewRequestProfileConditionClient(tx.config)
 	tx.RequestProfileConditionObject = NewRequestProfileConditionObjectClient(tx.config)
+	tx.ResponseBinding = NewResponseBindingClient(tx.config)
 	tx.Upstream = NewUpstreamClient(tx.config)
 	tx.UpstreamConnection = NewUpstreamConnectionClient(tx.config)
 	tx.UpstreamCredential = NewUpstreamCredentialClient(tx.config)

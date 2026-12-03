@@ -52,6 +52,34 @@ func (_c *GatewayKeyCreate) SetMaterialDigest(v []byte) *GatewayKeyCreate {
 	return _c
 }
 
+// SetEnabled sets the "enabled" field.
+func (_c *GatewayKeyCreate) SetEnabled(v bool) *GatewayKeyCreate {
+	_c.mutation.SetEnabled(v)
+	return _c
+}
+
+// SetNillableEnabled sets the "enabled" field if the given value is not nil.
+func (_c *GatewayKeyCreate) SetNillableEnabled(v *bool) *GatewayKeyCreate {
+	if v != nil {
+		_c.SetEnabled(*v)
+	}
+	return _c
+}
+
+// SetRestrictionGeneration sets the "restriction_generation" field.
+func (_c *GatewayKeyCreate) SetRestrictionGeneration(v int64) *GatewayKeyCreate {
+	_c.mutation.SetRestrictionGeneration(v)
+	return _c
+}
+
+// SetNillableRestrictionGeneration sets the "restriction_generation" field if the given value is not nil.
+func (_c *GatewayKeyCreate) SetNillableRestrictionGeneration(v *int64) *GatewayKeyCreate {
+	if v != nil {
+		_c.SetRestrictionGeneration(*v)
+	}
+	return _c
+}
+
 // SetID sets the "id" field.
 func (_c *GatewayKeyCreate) SetID(v int64) *GatewayKeyCreate {
 	_c.mutation.SetID(v)
@@ -70,6 +98,7 @@ func (_c *GatewayKeyCreate) Mutation() *GatewayKeyMutation {
 
 // Save creates the GatewayKey in the database.
 func (_c *GatewayKeyCreate) Save(ctx context.Context) (*GatewayKey, error) {
+	_c.defaults()
 	return withHooks(ctx, _c.sqlSave, _c.mutation, _c.hooks)
 }
 
@@ -95,6 +124,18 @@ func (_c *GatewayKeyCreate) ExecX(ctx context.Context) {
 	}
 }
 
+// defaults sets the default values of the builder before save.
+func (_c *GatewayKeyCreate) defaults() {
+	if _, ok := _c.mutation.Enabled(); !ok {
+		v := gatewaykey.DefaultEnabled
+		_c.mutation.SetEnabled(v)
+	}
+	if _, ok := _c.mutation.RestrictionGeneration(); !ok {
+		v := gatewaykey.DefaultRestrictionGeneration
+		_c.mutation.SetRestrictionGeneration(v)
+	}
+}
+
 // check runs all checks and user-defined validators on the builder.
 func (_c *GatewayKeyCreate) check() error {
 	if _, ok := _c.mutation.RequestProfileID(); !ok {
@@ -105,6 +146,12 @@ func (_c *GatewayKeyCreate) check() error {
 	}
 	if _, ok := _c.mutation.MaterialDigest(); !ok {
 		return &ValidationError{Name: "material_digest", err: errors.New(`ent: missing required field "GatewayKey.material_digest"`)}
+	}
+	if _, ok := _c.mutation.Enabled(); !ok {
+		return &ValidationError{Name: "enabled", err: errors.New(`ent: missing required field "GatewayKey.enabled"`)}
+	}
+	if _, ok := _c.mutation.RestrictionGeneration(); !ok {
+		return &ValidationError{Name: "restriction_generation", err: errors.New(`ent: missing required field "GatewayKey.restriction_generation"`)}
 	}
 	if len(_c.mutation.RequestProfileIDs()) == 0 {
 		return &ValidationError{Name: "request_profile", err: errors.New(`ent: missing required edge "GatewayKey.request_profile"`)}
@@ -154,6 +201,14 @@ func (_c *GatewayKeyCreate) createSpec() (*GatewayKey, *sqlgraph.CreateSpec) {
 		_spec.SetField(gatewaykey.FieldMaterialDigest, field.TypeBytes, value)
 		_node.MaterialDigest = value
 	}
+	if value, ok := _c.mutation.Enabled(); ok {
+		_spec.SetField(gatewaykey.FieldEnabled, field.TypeBool, value)
+		_node.Enabled = value
+	}
+	if value, ok := _c.mutation.RestrictionGeneration(); ok {
+		_spec.SetField(gatewaykey.FieldRestrictionGeneration, field.TypeInt64, value)
+		_node.RestrictionGeneration = value
+	}
 	if nodes := _c.mutation.RequestProfileIDs(); len(nodes) > 0 {
 		edge := &sqlgraph.EdgeSpec{
 			Rel:     sqlgraph.M2O,
@@ -193,6 +248,7 @@ func (_c *GatewayKeyCreateBulk) Save(ctx context.Context) ([]*GatewayKey, error)
 	for i := range _c.builders {
 		func(i int, root context.Context) {
 			builder := _c.builders[i]
+			builder.defaults()
 			var mut Mutator = MutateFunc(func(ctx context.Context, m Mutation) (Value, error) {
 				mutation, ok := m.(*GatewayKeyMutation)
 				if !ok {

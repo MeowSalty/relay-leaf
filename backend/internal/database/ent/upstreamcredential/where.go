@@ -70,6 +70,31 @@ func Material(v string) predicate.UpstreamCredential {
 	return predicate.UpstreamCredential(sql.FieldEQ(FieldMaterial, v))
 }
 
+// Enabled applies equality check predicate on the "enabled" field. It's identical to EnabledEQ.
+func Enabled(v bool) predicate.UpstreamCredential {
+	return predicate.UpstreamCredential(sql.FieldEQ(FieldEnabled, v))
+}
+
+// RestrictionGeneration applies equality check predicate on the "restriction_generation" field. It's identical to RestrictionGenerationEQ.
+func RestrictionGeneration(v int64) predicate.UpstreamCredential {
+	return predicate.UpstreamCredential(sql.FieldEQ(FieldRestrictionGeneration, v))
+}
+
+// PolicyID applies equality check predicate on the "policy_id" field. It's identical to PolicyIDEQ.
+func PolicyID(v int64) predicate.UpstreamCredential {
+	return predicate.UpstreamCredential(sql.FieldEQ(FieldPolicyID, v))
+}
+
+// RecoveryMemory applies equality check predicate on the "recovery_memory" field. It's identical to RecoveryMemoryEQ.
+func RecoveryMemory(v bool) predicate.UpstreamCredential {
+	return predicate.UpstreamCredential(sql.FieldEQ(FieldRecoveryMemory, v))
+}
+
+// ConcurrencyLimit applies equality check predicate on the "concurrency_limit" field. It's identical to ConcurrencyLimitEQ.
+func ConcurrencyLimit(v int) predicate.UpstreamCredential {
+	return predicate.UpstreamCredential(sql.FieldEQ(FieldConcurrencyLimit, v))
+}
+
 // UpstreamIDEQ applies the EQ predicate on the "upstream_id" field.
 func UpstreamIDEQ(v int64) predicate.UpstreamCredential {
 	return predicate.UpstreamCredential(sql.FieldEQ(FieldUpstreamID, v))
@@ -240,6 +265,156 @@ func MaterialContainsFold(v string) predicate.UpstreamCredential {
 	return predicate.UpstreamCredential(sql.FieldContainsFold(FieldMaterial, v))
 }
 
+// EnabledEQ applies the EQ predicate on the "enabled" field.
+func EnabledEQ(v bool) predicate.UpstreamCredential {
+	return predicate.UpstreamCredential(sql.FieldEQ(FieldEnabled, v))
+}
+
+// EnabledNEQ applies the NEQ predicate on the "enabled" field.
+func EnabledNEQ(v bool) predicate.UpstreamCredential {
+	return predicate.UpstreamCredential(sql.FieldNEQ(FieldEnabled, v))
+}
+
+// RestrictionGenerationEQ applies the EQ predicate on the "restriction_generation" field.
+func RestrictionGenerationEQ(v int64) predicate.UpstreamCredential {
+	return predicate.UpstreamCredential(sql.FieldEQ(FieldRestrictionGeneration, v))
+}
+
+// RestrictionGenerationNEQ applies the NEQ predicate on the "restriction_generation" field.
+func RestrictionGenerationNEQ(v int64) predicate.UpstreamCredential {
+	return predicate.UpstreamCredential(sql.FieldNEQ(FieldRestrictionGeneration, v))
+}
+
+// RestrictionGenerationIn applies the In predicate on the "restriction_generation" field.
+func RestrictionGenerationIn(vs ...int64) predicate.UpstreamCredential {
+	return predicate.UpstreamCredential(sql.FieldIn(FieldRestrictionGeneration, vs...))
+}
+
+// RestrictionGenerationNotIn applies the NotIn predicate on the "restriction_generation" field.
+func RestrictionGenerationNotIn(vs ...int64) predicate.UpstreamCredential {
+	return predicate.UpstreamCredential(sql.FieldNotIn(FieldRestrictionGeneration, vs...))
+}
+
+// RestrictionGenerationGT applies the GT predicate on the "restriction_generation" field.
+func RestrictionGenerationGT(v int64) predicate.UpstreamCredential {
+	return predicate.UpstreamCredential(sql.FieldGT(FieldRestrictionGeneration, v))
+}
+
+// RestrictionGenerationGTE applies the GTE predicate on the "restriction_generation" field.
+func RestrictionGenerationGTE(v int64) predicate.UpstreamCredential {
+	return predicate.UpstreamCredential(sql.FieldGTE(FieldRestrictionGeneration, v))
+}
+
+// RestrictionGenerationLT applies the LT predicate on the "restriction_generation" field.
+func RestrictionGenerationLT(v int64) predicate.UpstreamCredential {
+	return predicate.UpstreamCredential(sql.FieldLT(FieldRestrictionGeneration, v))
+}
+
+// RestrictionGenerationLTE applies the LTE predicate on the "restriction_generation" field.
+func RestrictionGenerationLTE(v int64) predicate.UpstreamCredential {
+	return predicate.UpstreamCredential(sql.FieldLTE(FieldRestrictionGeneration, v))
+}
+
+// ModelAccessIsNil applies the IsNil predicate on the "model_access" field.
+func ModelAccessIsNil() predicate.UpstreamCredential {
+	return predicate.UpstreamCredential(sql.FieldIsNull(FieldModelAccess))
+}
+
+// ModelAccessNotNil applies the NotNil predicate on the "model_access" field.
+func ModelAccessNotNil() predicate.UpstreamCredential {
+	return predicate.UpstreamCredential(sql.FieldNotNull(FieldModelAccess))
+}
+
+// PolicyIDEQ applies the EQ predicate on the "policy_id" field.
+func PolicyIDEQ(v int64) predicate.UpstreamCredential {
+	return predicate.UpstreamCredential(sql.FieldEQ(FieldPolicyID, v))
+}
+
+// PolicyIDNEQ applies the NEQ predicate on the "policy_id" field.
+func PolicyIDNEQ(v int64) predicate.UpstreamCredential {
+	return predicate.UpstreamCredential(sql.FieldNEQ(FieldPolicyID, v))
+}
+
+// PolicyIDIn applies the In predicate on the "policy_id" field.
+func PolicyIDIn(vs ...int64) predicate.UpstreamCredential {
+	return predicate.UpstreamCredential(sql.FieldIn(FieldPolicyID, vs...))
+}
+
+// PolicyIDNotIn applies the NotIn predicate on the "policy_id" field.
+func PolicyIDNotIn(vs ...int64) predicate.UpstreamCredential {
+	return predicate.UpstreamCredential(sql.FieldNotIn(FieldPolicyID, vs...))
+}
+
+// PolicyIDIsNil applies the IsNil predicate on the "policy_id" field.
+func PolicyIDIsNil() predicate.UpstreamCredential {
+	return predicate.UpstreamCredential(sql.FieldIsNull(FieldPolicyID))
+}
+
+// PolicyIDNotNil applies the NotNil predicate on the "policy_id" field.
+func PolicyIDNotNil() predicate.UpstreamCredential {
+	return predicate.UpstreamCredential(sql.FieldNotNull(FieldPolicyID))
+}
+
+// RecoveryMemoryEQ applies the EQ predicate on the "recovery_memory" field.
+func RecoveryMemoryEQ(v bool) predicate.UpstreamCredential {
+	return predicate.UpstreamCredential(sql.FieldEQ(FieldRecoveryMemory, v))
+}
+
+// RecoveryMemoryNEQ applies the NEQ predicate on the "recovery_memory" field.
+func RecoveryMemoryNEQ(v bool) predicate.UpstreamCredential {
+	return predicate.UpstreamCredential(sql.FieldNEQ(FieldRecoveryMemory, v))
+}
+
+// ConcurrencyLimitEQ applies the EQ predicate on the "concurrency_limit" field.
+func ConcurrencyLimitEQ(v int) predicate.UpstreamCredential {
+	return predicate.UpstreamCredential(sql.FieldEQ(FieldConcurrencyLimit, v))
+}
+
+// ConcurrencyLimitNEQ applies the NEQ predicate on the "concurrency_limit" field.
+func ConcurrencyLimitNEQ(v int) predicate.UpstreamCredential {
+	return predicate.UpstreamCredential(sql.FieldNEQ(FieldConcurrencyLimit, v))
+}
+
+// ConcurrencyLimitIn applies the In predicate on the "concurrency_limit" field.
+func ConcurrencyLimitIn(vs ...int) predicate.UpstreamCredential {
+	return predicate.UpstreamCredential(sql.FieldIn(FieldConcurrencyLimit, vs...))
+}
+
+// ConcurrencyLimitNotIn applies the NotIn predicate on the "concurrency_limit" field.
+func ConcurrencyLimitNotIn(vs ...int) predicate.UpstreamCredential {
+	return predicate.UpstreamCredential(sql.FieldNotIn(FieldConcurrencyLimit, vs...))
+}
+
+// ConcurrencyLimitGT applies the GT predicate on the "concurrency_limit" field.
+func ConcurrencyLimitGT(v int) predicate.UpstreamCredential {
+	return predicate.UpstreamCredential(sql.FieldGT(FieldConcurrencyLimit, v))
+}
+
+// ConcurrencyLimitGTE applies the GTE predicate on the "concurrency_limit" field.
+func ConcurrencyLimitGTE(v int) predicate.UpstreamCredential {
+	return predicate.UpstreamCredential(sql.FieldGTE(FieldConcurrencyLimit, v))
+}
+
+// ConcurrencyLimitLT applies the LT predicate on the "concurrency_limit" field.
+func ConcurrencyLimitLT(v int) predicate.UpstreamCredential {
+	return predicate.UpstreamCredential(sql.FieldLT(FieldConcurrencyLimit, v))
+}
+
+// ConcurrencyLimitLTE applies the LTE predicate on the "concurrency_limit" field.
+func ConcurrencyLimitLTE(v int) predicate.UpstreamCredential {
+	return predicate.UpstreamCredential(sql.FieldLTE(FieldConcurrencyLimit, v))
+}
+
+// ModelSnapshotIsNil applies the IsNil predicate on the "model_snapshot" field.
+func ModelSnapshotIsNil() predicate.UpstreamCredential {
+	return predicate.UpstreamCredential(sql.FieldIsNull(FieldModelSnapshot))
+}
+
+// ModelSnapshotNotNil applies the NotNil predicate on the "model_snapshot" field.
+func ModelSnapshotNotNil() predicate.UpstreamCredential {
+	return predicate.UpstreamCredential(sql.FieldNotNull(FieldModelSnapshot))
+}
+
 // HasUpstream applies the HasEdge predicate on the "upstream" edge.
 func HasUpstream() predicate.UpstreamCredential {
 	return predicate.UpstreamCredential(func(s *sql.Selector) {
@@ -260,6 +435,35 @@ func HasUpstreamWith(preds ...predicate.Upstream) predicate.UpstreamCredential {
 		step := newUpstreamStep()
 		schemaConfig := internal.SchemaConfigFromContext(s.Context())
 		step.To.Schema = schemaConfig.Upstream
+		step.Edge.Schema = schemaConfig.UpstreamCredential
+		sqlgraph.HasNeighborsWith(s, step, func(s *sql.Selector) {
+			for _, p := range preds {
+				p(s)
+			}
+		})
+	})
+}
+
+// HasPolicy applies the HasEdge predicate on the "policy" edge.
+func HasPolicy() predicate.UpstreamCredential {
+	return predicate.UpstreamCredential(func(s *sql.Selector) {
+		step := sqlgraph.NewStep(
+			sqlgraph.From(Table, FieldID),
+			sqlgraph.Edge(sqlgraph.M2O, false, PolicyTable, PolicyColumn),
+		)
+		schemaConfig := internal.SchemaConfigFromContext(s.Context())
+		step.To.Schema = schemaConfig.PolicySource
+		step.Edge.Schema = schemaConfig.UpstreamCredential
+		sqlgraph.HasNeighbors(s, step)
+	})
+}
+
+// HasPolicyWith applies the HasEdge predicate on the "policy" edge with a given conditions (other predicates).
+func HasPolicyWith(preds ...predicate.PolicySource) predicate.UpstreamCredential {
+	return predicate.UpstreamCredential(func(s *sql.Selector) {
+		step := newPolicyStep()
+		schemaConfig := internal.SchemaConfigFromContext(s.Context())
+		step.To.Schema = schemaConfig.PolicySource
 		step.Edge.Schema = schemaConfig.UpstreamCredential
 		sqlgraph.HasNeighborsWith(s, step, func(s *sql.Selector) {
 			for _, p := range preds {

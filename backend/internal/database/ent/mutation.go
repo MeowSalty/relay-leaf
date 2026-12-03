@@ -4,22 +4,31 @@ package ent
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"relay-leaf/backend/internal/database/ent/adminaccount"
 	"relay-leaf/backend/internal/database/ent/admincredential"
+	"relay-leaf/backend/internal/database/ent/directorysnapshot"
 	"relay-leaf/backend/internal/database/ent/gatewaykey"
 	"relay-leaf/backend/internal/database/ent/initialization"
+	"relay-leaf/backend/internal/database/ent/modelrule"
+	"relay-leaf/backend/internal/database/ent/observationretention"
+	"relay-leaf/backend/internal/database/ent/policysource"
 	"relay-leaf/backend/internal/database/ent/predicate"
+	"relay-leaf/backend/internal/database/ent/publicmodel"
+	"relay-leaf/backend/internal/database/ent/requestobservation"
 	"relay-leaf/backend/internal/database/ent/requestprofile"
 	"relay-leaf/backend/internal/database/ent/requestprofilecondition"
 	"relay-leaf/backend/internal/database/ent/requestprofileconditionobject"
+	"relay-leaf/backend/internal/database/ent/responsebinding"
 	"relay-leaf/backend/internal/database/ent/upstream"
 	"relay-leaf/backend/internal/database/ent/upstreamconnection"
 	"relay-leaf/backend/internal/database/ent/upstreamcredential"
 	"relay-leaf/backend/internal/database/ent/upstreamcredentialauth"
 	"relay-leaf/backend/internal/database/ent/upstreamendpoint"
 	"sync"
+	"time"
 
 	"entgo.io/ent"
 	"entgo.io/ent/dialect/sql"
@@ -36,11 +45,18 @@ const (
 	// Node types.
 	TypeAdminAccount                  = "AdminAccount"
 	TypeAdminCredential               = "AdminCredential"
+	TypeDirectorySnapshot             = "DirectorySnapshot"
 	TypeGatewayKey                    = "GatewayKey"
 	TypeInitialization                = "Initialization"
+	TypeModelRule                     = "ModelRule"
+	TypeObservationRetention          = "ObservationRetention"
+	TypePolicySource                  = "PolicySource"
+	TypePublicModel                   = "PublicModel"
+	TypeRequestObservation            = "RequestObservation"
 	TypeRequestProfile                = "RequestProfile"
 	TypeRequestProfileCondition       = "RequestProfileCondition"
 	TypeRequestProfileConditionObject = "RequestProfileConditionObject"
+	TypeResponseBinding               = "ResponseBinding"
 	TypeUpstream                      = "Upstream"
 	TypeUpstreamConnection            = "UpstreamConnection"
 	TypeUpstreamCredential            = "UpstreamCredential"
@@ -51,17 +67,19 @@ const (
 // AdminAccountMutation represents an operation that mutates the AdminAccount nodes in the graph.
 type AdminAccountMutation struct {
 	config
-	op                Op
-	typ               string
-	id                *string
-	username          *string
-	enabled           *bool
-	clearedFields     map[string]struct{}
-	credential        *int64
-	clearedcredential bool
-	done              bool
-	oldValue          func(context.Context) (*AdminAccount, error)
-	predicates        []predicate.AdminAccount
+	op                 Op
+	typ                string
+	id                 *string
+	username           *string
+	enabled            *bool
+	auth_generation    *int64
+	addauth_generation *int64
+	clearedFields      map[string]struct{}
+	credential         *int64
+	clearedcredential  bool
+	done               bool
+	oldValue           func(context.Context) (*AdminAccount, error)
+	predicates         []predicate.AdminAccount
 }
 
 var _ ent.Mutation = (*AdminAccountMutation)(nil)
@@ -240,6 +258,62 @@ func (m *AdminAccountMutation) ResetEnabled() {
 	m.enabled = nil
 }
 
+// SetAuthGeneration sets the "auth_generation" field.
+func (m *AdminAccountMutation) SetAuthGeneration(i int64) {
+	m.auth_generation = &i
+	m.addauth_generation = nil
+}
+
+// AuthGeneration returns the value of the "auth_generation" field in the mutation.
+func (m *AdminAccountMutation) AuthGeneration() (r int64, exists bool) {
+	v := m.auth_generation
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldAuthGeneration returns the old "auth_generation" field's value of the AdminAccount entity.
+// If the AdminAccount object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *AdminAccountMutation) OldAuthGeneration(ctx context.Context) (v int64, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldAuthGeneration is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldAuthGeneration requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldAuthGeneration: %w", err)
+	}
+	return oldValue.AuthGeneration, nil
+}
+
+// AddAuthGeneration adds i to the "auth_generation" field.
+func (m *AdminAccountMutation) AddAuthGeneration(i int64) {
+	if m.addauth_generation != nil {
+		*m.addauth_generation += i
+	} else {
+		m.addauth_generation = &i
+	}
+}
+
+// AddedAuthGeneration returns the value that was added to the "auth_generation" field in this mutation.
+func (m *AdminAccountMutation) AddedAuthGeneration() (r int64, exists bool) {
+	v := m.addauth_generation
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetAuthGeneration resets all changes to the "auth_generation" field.
+func (m *AdminAccountMutation) ResetAuthGeneration() {
+	m.auth_generation = nil
+	m.addauth_generation = nil
+}
+
 // SetCredentialID sets the "credential" edge to the AdminCredential entity by id.
 func (m *AdminAccountMutation) SetCredentialID(id int64) {
 	m.credential = &id
@@ -313,12 +387,15 @@ func (m *AdminAccountMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *AdminAccountMutation) Fields() []string {
-	fields := make([]string, 0, 2)
+	fields := make([]string, 0, 3)
 	if m.username != nil {
 		fields = append(fields, adminaccount.FieldUsername)
 	}
 	if m.enabled != nil {
 		fields = append(fields, adminaccount.FieldEnabled)
+	}
+	if m.auth_generation != nil {
+		fields = append(fields, adminaccount.FieldAuthGeneration)
 	}
 	return fields
 }
@@ -332,6 +409,8 @@ func (m *AdminAccountMutation) Field(name string) (ent.Value, bool) {
 		return m.Username()
 	case adminaccount.FieldEnabled:
 		return m.Enabled()
+	case adminaccount.FieldAuthGeneration:
+		return m.AuthGeneration()
 	}
 	return nil, false
 }
@@ -345,6 +424,8 @@ func (m *AdminAccountMutation) OldField(ctx context.Context, name string) (ent.V
 		return m.OldUsername(ctx)
 	case adminaccount.FieldEnabled:
 		return m.OldEnabled(ctx)
+	case adminaccount.FieldAuthGeneration:
+		return m.OldAuthGeneration(ctx)
 	}
 	return nil, fmt.Errorf("unknown AdminAccount field %s", name)
 }
@@ -368,6 +449,13 @@ func (m *AdminAccountMutation) SetField(name string, value ent.Value) error {
 		}
 		m.SetEnabled(v)
 		return nil
+	case adminaccount.FieldAuthGeneration:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetAuthGeneration(v)
+		return nil
 	}
 	return fmt.Errorf("unknown AdminAccount field %s", name)
 }
@@ -375,13 +463,21 @@ func (m *AdminAccountMutation) SetField(name string, value ent.Value) error {
 // AddedFields returns all numeric fields that were incremented/decremented during
 // this mutation.
 func (m *AdminAccountMutation) AddedFields() []string {
-	return nil
+	var fields []string
+	if m.addauth_generation != nil {
+		fields = append(fields, adminaccount.FieldAuthGeneration)
+	}
+	return fields
 }
 
 // AddedField returns the numeric value that was incremented/decremented on a field
 // with the given name. The second boolean return value indicates that this field
 // was not set, or was not defined in the schema.
 func (m *AdminAccountMutation) AddedField(name string) (ent.Value, bool) {
+	switch name {
+	case adminaccount.FieldAuthGeneration:
+		return m.AddedAuthGeneration()
+	}
 	return nil, false
 }
 
@@ -390,6 +486,13 @@ func (m *AdminAccountMutation) AddedField(name string) (ent.Value, bool) {
 // type.
 func (m *AdminAccountMutation) AddField(name string, value ent.Value) error {
 	switch name {
+	case adminaccount.FieldAuthGeneration:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddAuthGeneration(v)
+		return nil
 	}
 	return fmt.Errorf("unknown AdminAccount numeric field %s", name)
 }
@@ -422,6 +525,9 @@ func (m *AdminAccountMutation) ResetField(name string) error {
 		return nil
 	case adminaccount.FieldEnabled:
 		m.ResetEnabled()
+		return nil
+	case adminaccount.FieldAuthGeneration:
+		m.ResetAuthGeneration()
 		return nil
 	}
 	return fmt.Errorf("unknown AdminAccount field %s", name)
@@ -941,21 +1047,410 @@ func (m *AdminCredentialMutation) ResetEdge(name string) error {
 	return fmt.Errorf("unknown AdminCredential edge %s", name)
 }
 
+// DirectorySnapshotMutation represents an operation that mutates the DirectorySnapshot nodes in the graph.
+type DirectorySnapshotMutation struct {
+	config
+	op            Op
+	typ           string
+	id            *string
+	fetched_at    *time.Time
+	payload       *[]byte
+	clearedFields map[string]struct{}
+	done          bool
+	oldValue      func(context.Context) (*DirectorySnapshot, error)
+	predicates    []predicate.DirectorySnapshot
+}
+
+var _ ent.Mutation = (*DirectorySnapshotMutation)(nil)
+
+// directorysnapshotOption allows management of the mutation configuration using functional options.
+type directorysnapshotOption func(*DirectorySnapshotMutation)
+
+// newDirectorySnapshotMutation creates new mutation for the DirectorySnapshot entity.
+func newDirectorySnapshotMutation(c config, op Op, opts ...directorysnapshotOption) *DirectorySnapshotMutation {
+	m := &DirectorySnapshotMutation{
+		config:        c,
+		op:            op,
+		typ:           TypeDirectorySnapshot,
+		clearedFields: make(map[string]struct{}),
+	}
+	for _, opt := range opts {
+		opt(m)
+	}
+	return m
+}
+
+// withDirectorySnapshotID sets the ID field of the mutation.
+func withDirectorySnapshotID(id string) directorysnapshotOption {
+	return func(m *DirectorySnapshotMutation) {
+		var (
+			err   error
+			once  sync.Once
+			value *DirectorySnapshot
+		)
+		m.oldValue = func(ctx context.Context) (*DirectorySnapshot, error) {
+			once.Do(func() {
+				if m.done {
+					err = errors.New("querying old values post mutation is not allowed")
+				} else {
+					value, err = m.Client().DirectorySnapshot.Get(ctx, id)
+				}
+			})
+			return value, err
+		}
+		m.id = &id
+	}
+}
+
+// withDirectorySnapshot sets the old DirectorySnapshot of the mutation.
+func withDirectorySnapshot(node *DirectorySnapshot) directorysnapshotOption {
+	return func(m *DirectorySnapshotMutation) {
+		m.oldValue = func(context.Context) (*DirectorySnapshot, error) {
+			return node, nil
+		}
+		m.id = &node.ID
+	}
+}
+
+// Client returns a new `ent.Client` from the mutation. If the mutation was
+// executed in a transaction (ent.Tx), a transactional client is returned.
+func (m DirectorySnapshotMutation) Client() *Client {
+	client := &Client{config: m.config}
+	client.init()
+	return client
+}
+
+// Tx returns an `ent.Tx` for mutations that were executed in transactions;
+// it returns an error otherwise.
+func (m DirectorySnapshotMutation) Tx() (*Tx, error) {
+	if _, ok := m.driver.(*txDriver); !ok {
+		return nil, errors.New("ent: mutation is not running in a transaction")
+	}
+	tx := &Tx{config: m.config}
+	tx.init()
+	return tx, nil
+}
+
+// SetID sets the value of the id field. Note that this
+// operation is only accepted on creation of DirectorySnapshot entities.
+func (m *DirectorySnapshotMutation) SetID(id string) {
+	m.id = &id
+}
+
+// ID returns the ID value in the mutation. Note that the ID is only available
+// if it was provided to the builder or after it was returned from the database.
+func (m *DirectorySnapshotMutation) ID() (id string, exists bool) {
+	if m.id == nil {
+		return
+	}
+	return *m.id, true
+}
+
+// IDs queries the database and returns the entity ids that match the mutation's predicate.
+// That means, if the mutation is applied within a transaction with an isolation level such
+// as sql.LevelSerializable, the returned ids match the ids of the rows that will be updated
+// or updated by the mutation.
+func (m *DirectorySnapshotMutation) IDs(ctx context.Context) ([]string, error) {
+	switch {
+	case m.op.Is(OpUpdateOne | OpDeleteOne):
+		id, exists := m.ID()
+		if exists {
+			return []string{id}, nil
+		}
+		fallthrough
+	case m.op.Is(OpUpdate | OpDelete):
+		return m.Client().DirectorySnapshot.Query().Where(m.predicates...).IDs(ctx)
+	default:
+		return nil, fmt.Errorf("IDs is not allowed on %s operations", m.op)
+	}
+}
+
+// SetFetchedAt sets the "fetched_at" field.
+func (m *DirectorySnapshotMutation) SetFetchedAt(t time.Time) {
+	m.fetched_at = &t
+}
+
+// FetchedAt returns the value of the "fetched_at" field in the mutation.
+func (m *DirectorySnapshotMutation) FetchedAt() (r time.Time, exists bool) {
+	v := m.fetched_at
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldFetchedAt returns the old "fetched_at" field's value of the DirectorySnapshot entity.
+// If the DirectorySnapshot object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *DirectorySnapshotMutation) OldFetchedAt(ctx context.Context) (v time.Time, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldFetchedAt is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldFetchedAt requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldFetchedAt: %w", err)
+	}
+	return oldValue.FetchedAt, nil
+}
+
+// ResetFetchedAt resets all changes to the "fetched_at" field.
+func (m *DirectorySnapshotMutation) ResetFetchedAt() {
+	m.fetched_at = nil
+}
+
+// SetPayload sets the "payload" field.
+func (m *DirectorySnapshotMutation) SetPayload(b []byte) {
+	m.payload = &b
+}
+
+// Payload returns the value of the "payload" field in the mutation.
+func (m *DirectorySnapshotMutation) Payload() (r []byte, exists bool) {
+	v := m.payload
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldPayload returns the old "payload" field's value of the DirectorySnapshot entity.
+// If the DirectorySnapshot object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *DirectorySnapshotMutation) OldPayload(ctx context.Context) (v []byte, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldPayload is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldPayload requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldPayload: %w", err)
+	}
+	return oldValue.Payload, nil
+}
+
+// ResetPayload resets all changes to the "payload" field.
+func (m *DirectorySnapshotMutation) ResetPayload() {
+	m.payload = nil
+}
+
+// Where appends a list predicates to the DirectorySnapshotMutation builder.
+func (m *DirectorySnapshotMutation) Where(ps ...predicate.DirectorySnapshot) {
+	m.predicates = append(m.predicates, ps...)
+}
+
+// WhereP appends storage-level predicates to the DirectorySnapshotMutation builder. Using this method,
+// users can use type-assertion to append predicates that do not depend on any generated package.
+func (m *DirectorySnapshotMutation) WhereP(ps ...func(*sql.Selector)) {
+	p := make([]predicate.DirectorySnapshot, len(ps))
+	for i := range ps {
+		p[i] = ps[i]
+	}
+	m.Where(p...)
+}
+
+// Op returns the operation name.
+func (m *DirectorySnapshotMutation) Op() Op {
+	return m.op
+}
+
+// SetOp allows setting the mutation operation.
+func (m *DirectorySnapshotMutation) SetOp(op Op) {
+	m.op = op
+}
+
+// Type returns the node type of this mutation (DirectorySnapshot).
+func (m *DirectorySnapshotMutation) Type() string {
+	return m.typ
+}
+
+// Fields returns all fields that were changed during this mutation. Note that in
+// order to get all numeric fields that were incremented/decremented, call
+// AddedFields().
+func (m *DirectorySnapshotMutation) Fields() []string {
+	fields := make([]string, 0, 2)
+	if m.fetched_at != nil {
+		fields = append(fields, directorysnapshot.FieldFetchedAt)
+	}
+	if m.payload != nil {
+		fields = append(fields, directorysnapshot.FieldPayload)
+	}
+	return fields
+}
+
+// Field returns the value of a field with the given name. The second boolean
+// return value indicates that this field was not set, or was not defined in the
+// schema.
+func (m *DirectorySnapshotMutation) Field(name string) (ent.Value, bool) {
+	switch name {
+	case directorysnapshot.FieldFetchedAt:
+		return m.FetchedAt()
+	case directorysnapshot.FieldPayload:
+		return m.Payload()
+	}
+	return nil, false
+}
+
+// OldField returns the old value of the field from the database. An error is
+// returned if the mutation operation is not UpdateOne, or the query to the
+// database failed.
+func (m *DirectorySnapshotMutation) OldField(ctx context.Context, name string) (ent.Value, error) {
+	switch name {
+	case directorysnapshot.FieldFetchedAt:
+		return m.OldFetchedAt(ctx)
+	case directorysnapshot.FieldPayload:
+		return m.OldPayload(ctx)
+	}
+	return nil, fmt.Errorf("unknown DirectorySnapshot field %s", name)
+}
+
+// SetField sets the value of a field with the given name. It returns an error if
+// the field is not defined in the schema, or if the type mismatched the field
+// type.
+func (m *DirectorySnapshotMutation) SetField(name string, value ent.Value) error {
+	switch name {
+	case directorysnapshot.FieldFetchedAt:
+		v, ok := value.(time.Time)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetFetchedAt(v)
+		return nil
+	case directorysnapshot.FieldPayload:
+		v, ok := value.([]byte)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetPayload(v)
+		return nil
+	}
+	return fmt.Errorf("unknown DirectorySnapshot field %s", name)
+}
+
+// AddedFields returns all numeric fields that were incremented/decremented during
+// this mutation.
+func (m *DirectorySnapshotMutation) AddedFields() []string {
+	return nil
+}
+
+// AddedField returns the numeric value that was incremented/decremented on a field
+// with the given name. The second boolean return value indicates that this field
+// was not set, or was not defined in the schema.
+func (m *DirectorySnapshotMutation) AddedField(name string) (ent.Value, bool) {
+	return nil, false
+}
+
+// AddField adds the value to the field with the given name. It returns an error if
+// the field is not defined in the schema, or if the type mismatched the field
+// type.
+func (m *DirectorySnapshotMutation) AddField(name string, value ent.Value) error {
+	switch name {
+	}
+	return fmt.Errorf("unknown DirectorySnapshot numeric field %s", name)
+}
+
+// ClearedFields returns all nullable fields that were cleared during this
+// mutation.
+func (m *DirectorySnapshotMutation) ClearedFields() []string {
+	return nil
+}
+
+// FieldCleared returns a boolean indicating if a field with the given name was
+// cleared in this mutation.
+func (m *DirectorySnapshotMutation) FieldCleared(name string) bool {
+	_, ok := m.clearedFields[name]
+	return ok
+}
+
+// ClearField clears the value of the field with the given name. It returns an
+// error if the field is not defined in the schema.
+func (m *DirectorySnapshotMutation) ClearField(name string) error {
+	return fmt.Errorf("unknown DirectorySnapshot nullable field %s", name)
+}
+
+// ResetField resets all changes in the mutation for the field with the given name.
+// It returns an error if the field is not defined in the schema.
+func (m *DirectorySnapshotMutation) ResetField(name string) error {
+	switch name {
+	case directorysnapshot.FieldFetchedAt:
+		m.ResetFetchedAt()
+		return nil
+	case directorysnapshot.FieldPayload:
+		m.ResetPayload()
+		return nil
+	}
+	return fmt.Errorf("unknown DirectorySnapshot field %s", name)
+}
+
+// AddedEdges returns all edge names that were set/added in this mutation.
+func (m *DirectorySnapshotMutation) AddedEdges() []string {
+	edges := make([]string, 0, 0)
+	return edges
+}
+
+// AddedIDs returns all IDs (to other nodes) that were added for the given edge
+// name in this mutation.
+func (m *DirectorySnapshotMutation) AddedIDs(name string) []ent.Value {
+	return nil
+}
+
+// RemovedEdges returns all edge names that were removed in this mutation.
+func (m *DirectorySnapshotMutation) RemovedEdges() []string {
+	edges := make([]string, 0, 0)
+	return edges
+}
+
+// RemovedIDs returns all IDs (to other nodes) that were removed for the edge with
+// the given name in this mutation.
+func (m *DirectorySnapshotMutation) RemovedIDs(name string) []ent.Value {
+	return nil
+}
+
+// ClearedEdges returns all edge names that were cleared in this mutation.
+func (m *DirectorySnapshotMutation) ClearedEdges() []string {
+	edges := make([]string, 0, 0)
+	return edges
+}
+
+// EdgeCleared returns a boolean which indicates if the edge with the given name
+// was cleared in this mutation.
+func (m *DirectorySnapshotMutation) EdgeCleared(name string) bool {
+	return false
+}
+
+// ClearEdge clears the value of the edge with the given name. It returns an error
+// if that edge is not defined in the schema.
+func (m *DirectorySnapshotMutation) ClearEdge(name string) error {
+	return fmt.Errorf("unknown DirectorySnapshot unique edge %s", name)
+}
+
+// ResetEdge resets all changes to the edge with the given name in this mutation.
+// It returns an error if the edge is not defined in the schema.
+func (m *DirectorySnapshotMutation) ResetEdge(name string) error {
+	return fmt.Errorf("unknown DirectorySnapshot edge %s", name)
+}
+
 // GatewayKeyMutation represents an operation that mutates the GatewayKey nodes in the graph.
 type GatewayKeyMutation struct {
 	config
-	op                     Op
-	typ                    string
-	id                     *int64
-	display_name           *string
-	material               *string
-	material_digest        *[]byte
-	clearedFields          map[string]struct{}
-	request_profile        *int64
-	clearedrequest_profile bool
-	done                   bool
-	oldValue               func(context.Context) (*GatewayKey, error)
-	predicates             []predicate.GatewayKey
+	op                        Op
+	typ                       string
+	id                        *int64
+	display_name              *string
+	material                  *string
+	material_digest           *[]byte
+	enabled                   *bool
+	restriction_generation    *int64
+	addrestriction_generation *int64
+	clearedFields             map[string]struct{}
+	request_profile           *int64
+	clearedrequest_profile    bool
+	done                      bool
+	oldValue                  func(context.Context) (*GatewayKey, error)
+	predicates                []predicate.GatewayKey
 }
 
 var _ ent.Mutation = (*GatewayKeyMutation)(nil)
@@ -1219,6 +1714,98 @@ func (m *GatewayKeyMutation) ResetMaterialDigest() {
 	m.material_digest = nil
 }
 
+// SetEnabled sets the "enabled" field.
+func (m *GatewayKeyMutation) SetEnabled(b bool) {
+	m.enabled = &b
+}
+
+// Enabled returns the value of the "enabled" field in the mutation.
+func (m *GatewayKeyMutation) Enabled() (r bool, exists bool) {
+	v := m.enabled
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldEnabled returns the old "enabled" field's value of the GatewayKey entity.
+// If the GatewayKey object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *GatewayKeyMutation) OldEnabled(ctx context.Context) (v bool, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldEnabled is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldEnabled requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldEnabled: %w", err)
+	}
+	return oldValue.Enabled, nil
+}
+
+// ResetEnabled resets all changes to the "enabled" field.
+func (m *GatewayKeyMutation) ResetEnabled() {
+	m.enabled = nil
+}
+
+// SetRestrictionGeneration sets the "restriction_generation" field.
+func (m *GatewayKeyMutation) SetRestrictionGeneration(i int64) {
+	m.restriction_generation = &i
+	m.addrestriction_generation = nil
+}
+
+// RestrictionGeneration returns the value of the "restriction_generation" field in the mutation.
+func (m *GatewayKeyMutation) RestrictionGeneration() (r int64, exists bool) {
+	v := m.restriction_generation
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldRestrictionGeneration returns the old "restriction_generation" field's value of the GatewayKey entity.
+// If the GatewayKey object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *GatewayKeyMutation) OldRestrictionGeneration(ctx context.Context) (v int64, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldRestrictionGeneration is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldRestrictionGeneration requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldRestrictionGeneration: %w", err)
+	}
+	return oldValue.RestrictionGeneration, nil
+}
+
+// AddRestrictionGeneration adds i to the "restriction_generation" field.
+func (m *GatewayKeyMutation) AddRestrictionGeneration(i int64) {
+	if m.addrestriction_generation != nil {
+		*m.addrestriction_generation += i
+	} else {
+		m.addrestriction_generation = &i
+	}
+}
+
+// AddedRestrictionGeneration returns the value that was added to the "restriction_generation" field in this mutation.
+func (m *GatewayKeyMutation) AddedRestrictionGeneration() (r int64, exists bool) {
+	v := m.addrestriction_generation
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetRestrictionGeneration resets all changes to the "restriction_generation" field.
+func (m *GatewayKeyMutation) ResetRestrictionGeneration() {
+	m.restriction_generation = nil
+	m.addrestriction_generation = nil
+}
+
 // ClearRequestProfile clears the "request_profile" edge to the RequestProfile entity.
 func (m *GatewayKeyMutation) ClearRequestProfile() {
 	m.clearedrequest_profile = true
@@ -1280,7 +1867,7 @@ func (m *GatewayKeyMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *GatewayKeyMutation) Fields() []string {
-	fields := make([]string, 0, 4)
+	fields := make([]string, 0, 6)
 	if m.request_profile != nil {
 		fields = append(fields, gatewaykey.FieldRequestProfileID)
 	}
@@ -1292,6 +1879,12 @@ func (m *GatewayKeyMutation) Fields() []string {
 	}
 	if m.material_digest != nil {
 		fields = append(fields, gatewaykey.FieldMaterialDigest)
+	}
+	if m.enabled != nil {
+		fields = append(fields, gatewaykey.FieldEnabled)
+	}
+	if m.restriction_generation != nil {
+		fields = append(fields, gatewaykey.FieldRestrictionGeneration)
 	}
 	return fields
 }
@@ -1309,6 +1902,10 @@ func (m *GatewayKeyMutation) Field(name string) (ent.Value, bool) {
 		return m.Material()
 	case gatewaykey.FieldMaterialDigest:
 		return m.MaterialDigest()
+	case gatewaykey.FieldEnabled:
+		return m.Enabled()
+	case gatewaykey.FieldRestrictionGeneration:
+		return m.RestrictionGeneration()
 	}
 	return nil, false
 }
@@ -1326,6 +1923,10 @@ func (m *GatewayKeyMutation) OldField(ctx context.Context, name string) (ent.Val
 		return m.OldMaterial(ctx)
 	case gatewaykey.FieldMaterialDigest:
 		return m.OldMaterialDigest(ctx)
+	case gatewaykey.FieldEnabled:
+		return m.OldEnabled(ctx)
+	case gatewaykey.FieldRestrictionGeneration:
+		return m.OldRestrictionGeneration(ctx)
 	}
 	return nil, fmt.Errorf("unknown GatewayKey field %s", name)
 }
@@ -1363,6 +1964,20 @@ func (m *GatewayKeyMutation) SetField(name string, value ent.Value) error {
 		}
 		m.SetMaterialDigest(v)
 		return nil
+	case gatewaykey.FieldEnabled:
+		v, ok := value.(bool)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetEnabled(v)
+		return nil
+	case gatewaykey.FieldRestrictionGeneration:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetRestrictionGeneration(v)
+		return nil
 	}
 	return fmt.Errorf("unknown GatewayKey field %s", name)
 }
@@ -1371,6 +1986,9 @@ func (m *GatewayKeyMutation) SetField(name string, value ent.Value) error {
 // this mutation.
 func (m *GatewayKeyMutation) AddedFields() []string {
 	var fields []string
+	if m.addrestriction_generation != nil {
+		fields = append(fields, gatewaykey.FieldRestrictionGeneration)
+	}
 	return fields
 }
 
@@ -1379,6 +1997,8 @@ func (m *GatewayKeyMutation) AddedFields() []string {
 // was not set, or was not defined in the schema.
 func (m *GatewayKeyMutation) AddedField(name string) (ent.Value, bool) {
 	switch name {
+	case gatewaykey.FieldRestrictionGeneration:
+		return m.AddedRestrictionGeneration()
 	}
 	return nil, false
 }
@@ -1388,6 +2008,13 @@ func (m *GatewayKeyMutation) AddedField(name string) (ent.Value, bool) {
 // type.
 func (m *GatewayKeyMutation) AddField(name string, value ent.Value) error {
 	switch name {
+	case gatewaykey.FieldRestrictionGeneration:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddRestrictionGeneration(v)
+		return nil
 	}
 	return fmt.Errorf("unknown GatewayKey numeric field %s", name)
 }
@@ -1435,6 +2062,12 @@ func (m *GatewayKeyMutation) ResetField(name string) error {
 		return nil
 	case gatewaykey.FieldMaterialDigest:
 		m.ResetMaterialDigest()
+		return nil
+	case gatewaykey.FieldEnabled:
+		m.ResetEnabled()
+		return nil
+	case gatewaykey.FieldRestrictionGeneration:
+		m.ResetRestrictionGeneration()
 		return nil
 	}
 	return fmt.Errorf("unknown GatewayKey field %s", name)
@@ -1900,19 +2533,2971 @@ func (m *InitializationMutation) ResetEdge(name string) error {
 	return fmt.Errorf("unknown Initialization edge %s", name)
 }
 
-// RequestProfileMutation represents an operation that mutates the RequestProfile nodes in the graph.
-type RequestProfileMutation struct {
+// ModelRuleMutation represents an operation that mutates the ModelRule nodes in the graph.
+type ModelRuleMutation struct {
+	config
+	op                  Op
+	typ                 string
+	id                  *int64
+	mode                *modelrule.Mode
+	pattern             *string
+	ignore_case         *bool
+	enabled             *bool
+	clearedFields       map[string]struct{}
+	public_model        *int64
+	clearedpublic_model bool
+	done                bool
+	oldValue            func(context.Context) (*ModelRule, error)
+	predicates          []predicate.ModelRule
+}
+
+var _ ent.Mutation = (*ModelRuleMutation)(nil)
+
+// modelruleOption allows management of the mutation configuration using functional options.
+type modelruleOption func(*ModelRuleMutation)
+
+// newModelRuleMutation creates new mutation for the ModelRule entity.
+func newModelRuleMutation(c config, op Op, opts ...modelruleOption) *ModelRuleMutation {
+	m := &ModelRuleMutation{
+		config:        c,
+		op:            op,
+		typ:           TypeModelRule,
+		clearedFields: make(map[string]struct{}),
+	}
+	for _, opt := range opts {
+		opt(m)
+	}
+	return m
+}
+
+// withModelRuleID sets the ID field of the mutation.
+func withModelRuleID(id int64) modelruleOption {
+	return func(m *ModelRuleMutation) {
+		var (
+			err   error
+			once  sync.Once
+			value *ModelRule
+		)
+		m.oldValue = func(ctx context.Context) (*ModelRule, error) {
+			once.Do(func() {
+				if m.done {
+					err = errors.New("querying old values post mutation is not allowed")
+				} else {
+					value, err = m.Client().ModelRule.Get(ctx, id)
+				}
+			})
+			return value, err
+		}
+		m.id = &id
+	}
+}
+
+// withModelRule sets the old ModelRule of the mutation.
+func withModelRule(node *ModelRule) modelruleOption {
+	return func(m *ModelRuleMutation) {
+		m.oldValue = func(context.Context) (*ModelRule, error) {
+			return node, nil
+		}
+		m.id = &node.ID
+	}
+}
+
+// Client returns a new `ent.Client` from the mutation. If the mutation was
+// executed in a transaction (ent.Tx), a transactional client is returned.
+func (m ModelRuleMutation) Client() *Client {
+	client := &Client{config: m.config}
+	client.init()
+	return client
+}
+
+// Tx returns an `ent.Tx` for mutations that were executed in transactions;
+// it returns an error otherwise.
+func (m ModelRuleMutation) Tx() (*Tx, error) {
+	if _, ok := m.driver.(*txDriver); !ok {
+		return nil, errors.New("ent: mutation is not running in a transaction")
+	}
+	tx := &Tx{config: m.config}
+	tx.init()
+	return tx, nil
+}
+
+// SetID sets the value of the id field. Note that this
+// operation is only accepted on creation of ModelRule entities.
+func (m *ModelRuleMutation) SetID(id int64) {
+	m.id = &id
+}
+
+// ID returns the ID value in the mutation. Note that the ID is only available
+// if it was provided to the builder or after it was returned from the database.
+func (m *ModelRuleMutation) ID() (id int64, exists bool) {
+	if m.id == nil {
+		return
+	}
+	return *m.id, true
+}
+
+// IDs queries the database and returns the entity ids that match the mutation's predicate.
+// That means, if the mutation is applied within a transaction with an isolation level such
+// as sql.LevelSerializable, the returned ids match the ids of the rows that will be updated
+// or updated by the mutation.
+func (m *ModelRuleMutation) IDs(ctx context.Context) ([]int64, error) {
+	switch {
+	case m.op.Is(OpUpdateOne | OpDeleteOne):
+		id, exists := m.ID()
+		if exists {
+			return []int64{id}, nil
+		}
+		fallthrough
+	case m.op.Is(OpUpdate | OpDelete):
+		return m.Client().ModelRule.Query().Where(m.predicates...).IDs(ctx)
+	default:
+		return nil, fmt.Errorf("IDs is not allowed on %s operations", m.op)
+	}
+}
+
+// SetPublicModelID sets the "public_model_id" field.
+func (m *ModelRuleMutation) SetPublicModelID(i int64) {
+	m.public_model = &i
+}
+
+// PublicModelID returns the value of the "public_model_id" field in the mutation.
+func (m *ModelRuleMutation) PublicModelID() (r int64, exists bool) {
+	v := m.public_model
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldPublicModelID returns the old "public_model_id" field's value of the ModelRule entity.
+// If the ModelRule object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *ModelRuleMutation) OldPublicModelID(ctx context.Context) (v int64, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldPublicModelID is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldPublicModelID requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldPublicModelID: %w", err)
+	}
+	return oldValue.PublicModelID, nil
+}
+
+// ResetPublicModelID resets all changes to the "public_model_id" field.
+func (m *ModelRuleMutation) ResetPublicModelID() {
+	m.public_model = nil
+}
+
+// SetMode sets the "mode" field.
+func (m *ModelRuleMutation) SetMode(value modelrule.Mode) {
+	m.mode = &value
+}
+
+// Mode returns the value of the "mode" field in the mutation.
+func (m *ModelRuleMutation) Mode() (r modelrule.Mode, exists bool) {
+	v := m.mode
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldMode returns the old "mode" field's value of the ModelRule entity.
+// If the ModelRule object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *ModelRuleMutation) OldMode(ctx context.Context) (v modelrule.Mode, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldMode is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldMode requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldMode: %w", err)
+	}
+	return oldValue.Mode, nil
+}
+
+// ResetMode resets all changes to the "mode" field.
+func (m *ModelRuleMutation) ResetMode() {
+	m.mode = nil
+}
+
+// SetPattern sets the "pattern" field.
+func (m *ModelRuleMutation) SetPattern(s string) {
+	m.pattern = &s
+}
+
+// Pattern returns the value of the "pattern" field in the mutation.
+func (m *ModelRuleMutation) Pattern() (r string, exists bool) {
+	v := m.pattern
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldPattern returns the old "pattern" field's value of the ModelRule entity.
+// If the ModelRule object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *ModelRuleMutation) OldPattern(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldPattern is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldPattern requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldPattern: %w", err)
+	}
+	return oldValue.Pattern, nil
+}
+
+// ResetPattern resets all changes to the "pattern" field.
+func (m *ModelRuleMutation) ResetPattern() {
+	m.pattern = nil
+}
+
+// SetIgnoreCase sets the "ignore_case" field.
+func (m *ModelRuleMutation) SetIgnoreCase(b bool) {
+	m.ignore_case = &b
+}
+
+// IgnoreCase returns the value of the "ignore_case" field in the mutation.
+func (m *ModelRuleMutation) IgnoreCase() (r bool, exists bool) {
+	v := m.ignore_case
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldIgnoreCase returns the old "ignore_case" field's value of the ModelRule entity.
+// If the ModelRule object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *ModelRuleMutation) OldIgnoreCase(ctx context.Context) (v bool, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldIgnoreCase is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldIgnoreCase requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldIgnoreCase: %w", err)
+	}
+	return oldValue.IgnoreCase, nil
+}
+
+// ResetIgnoreCase resets all changes to the "ignore_case" field.
+func (m *ModelRuleMutation) ResetIgnoreCase() {
+	m.ignore_case = nil
+}
+
+// SetEnabled sets the "enabled" field.
+func (m *ModelRuleMutation) SetEnabled(b bool) {
+	m.enabled = &b
+}
+
+// Enabled returns the value of the "enabled" field in the mutation.
+func (m *ModelRuleMutation) Enabled() (r bool, exists bool) {
+	v := m.enabled
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldEnabled returns the old "enabled" field's value of the ModelRule entity.
+// If the ModelRule object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *ModelRuleMutation) OldEnabled(ctx context.Context) (v bool, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldEnabled is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldEnabled requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldEnabled: %w", err)
+	}
+	return oldValue.Enabled, nil
+}
+
+// ResetEnabled resets all changes to the "enabled" field.
+func (m *ModelRuleMutation) ResetEnabled() {
+	m.enabled = nil
+}
+
+// ClearPublicModel clears the "public_model" edge to the PublicModel entity.
+func (m *ModelRuleMutation) ClearPublicModel() {
+	m.clearedpublic_model = true
+	m.clearedFields[modelrule.FieldPublicModelID] = struct{}{}
+}
+
+// PublicModelCleared reports if the "public_model" edge to the PublicModel entity was cleared.
+func (m *ModelRuleMutation) PublicModelCleared() bool {
+	return m.clearedpublic_model
+}
+
+// PublicModelIDs returns the "public_model" edge IDs in the mutation.
+// Note that IDs always returns len(IDs) <= 1 for unique edges, and you should use
+// PublicModelID instead. It exists only for internal usage by the builders.
+func (m *ModelRuleMutation) PublicModelIDs() (ids []int64) {
+	if id := m.public_model; id != nil {
+		ids = append(ids, *id)
+	}
+	return
+}
+
+// ResetPublicModel resets all changes to the "public_model" edge.
+func (m *ModelRuleMutation) ResetPublicModel() {
+	m.public_model = nil
+	m.clearedpublic_model = false
+}
+
+// Where appends a list predicates to the ModelRuleMutation builder.
+func (m *ModelRuleMutation) Where(ps ...predicate.ModelRule) {
+	m.predicates = append(m.predicates, ps...)
+}
+
+// WhereP appends storage-level predicates to the ModelRuleMutation builder. Using this method,
+// users can use type-assertion to append predicates that do not depend on any generated package.
+func (m *ModelRuleMutation) WhereP(ps ...func(*sql.Selector)) {
+	p := make([]predicate.ModelRule, len(ps))
+	for i := range ps {
+		p[i] = ps[i]
+	}
+	m.Where(p...)
+}
+
+// Op returns the operation name.
+func (m *ModelRuleMutation) Op() Op {
+	return m.op
+}
+
+// SetOp allows setting the mutation operation.
+func (m *ModelRuleMutation) SetOp(op Op) {
+	m.op = op
+}
+
+// Type returns the node type of this mutation (ModelRule).
+func (m *ModelRuleMutation) Type() string {
+	return m.typ
+}
+
+// Fields returns all fields that were changed during this mutation. Note that in
+// order to get all numeric fields that were incremented/decremented, call
+// AddedFields().
+func (m *ModelRuleMutation) Fields() []string {
+	fields := make([]string, 0, 5)
+	if m.public_model != nil {
+		fields = append(fields, modelrule.FieldPublicModelID)
+	}
+	if m.mode != nil {
+		fields = append(fields, modelrule.FieldMode)
+	}
+	if m.pattern != nil {
+		fields = append(fields, modelrule.FieldPattern)
+	}
+	if m.ignore_case != nil {
+		fields = append(fields, modelrule.FieldIgnoreCase)
+	}
+	if m.enabled != nil {
+		fields = append(fields, modelrule.FieldEnabled)
+	}
+	return fields
+}
+
+// Field returns the value of a field with the given name. The second boolean
+// return value indicates that this field was not set, or was not defined in the
+// schema.
+func (m *ModelRuleMutation) Field(name string) (ent.Value, bool) {
+	switch name {
+	case modelrule.FieldPublicModelID:
+		return m.PublicModelID()
+	case modelrule.FieldMode:
+		return m.Mode()
+	case modelrule.FieldPattern:
+		return m.Pattern()
+	case modelrule.FieldIgnoreCase:
+		return m.IgnoreCase()
+	case modelrule.FieldEnabled:
+		return m.Enabled()
+	}
+	return nil, false
+}
+
+// OldField returns the old value of the field from the database. An error is
+// returned if the mutation operation is not UpdateOne, or the query to the
+// database failed.
+func (m *ModelRuleMutation) OldField(ctx context.Context, name string) (ent.Value, error) {
+	switch name {
+	case modelrule.FieldPublicModelID:
+		return m.OldPublicModelID(ctx)
+	case modelrule.FieldMode:
+		return m.OldMode(ctx)
+	case modelrule.FieldPattern:
+		return m.OldPattern(ctx)
+	case modelrule.FieldIgnoreCase:
+		return m.OldIgnoreCase(ctx)
+	case modelrule.FieldEnabled:
+		return m.OldEnabled(ctx)
+	}
+	return nil, fmt.Errorf("unknown ModelRule field %s", name)
+}
+
+// SetField sets the value of a field with the given name. It returns an error if
+// the field is not defined in the schema, or if the type mismatched the field
+// type.
+func (m *ModelRuleMutation) SetField(name string, value ent.Value) error {
+	switch name {
+	case modelrule.FieldPublicModelID:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetPublicModelID(v)
+		return nil
+	case modelrule.FieldMode:
+		v, ok := value.(modelrule.Mode)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetMode(v)
+		return nil
+	case modelrule.FieldPattern:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetPattern(v)
+		return nil
+	case modelrule.FieldIgnoreCase:
+		v, ok := value.(bool)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetIgnoreCase(v)
+		return nil
+	case modelrule.FieldEnabled:
+		v, ok := value.(bool)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetEnabled(v)
+		return nil
+	}
+	return fmt.Errorf("unknown ModelRule field %s", name)
+}
+
+// AddedFields returns all numeric fields that were incremented/decremented during
+// this mutation.
+func (m *ModelRuleMutation) AddedFields() []string {
+	var fields []string
+	return fields
+}
+
+// AddedField returns the numeric value that was incremented/decremented on a field
+// with the given name. The second boolean return value indicates that this field
+// was not set, or was not defined in the schema.
+func (m *ModelRuleMutation) AddedField(name string) (ent.Value, bool) {
+	switch name {
+	}
+	return nil, false
+}
+
+// AddField adds the value to the field with the given name. It returns an error if
+// the field is not defined in the schema, or if the type mismatched the field
+// type.
+func (m *ModelRuleMutation) AddField(name string, value ent.Value) error {
+	switch name {
+	}
+	return fmt.Errorf("unknown ModelRule numeric field %s", name)
+}
+
+// ClearedFields returns all nullable fields that were cleared during this
+// mutation.
+func (m *ModelRuleMutation) ClearedFields() []string {
+	return nil
+}
+
+// FieldCleared returns a boolean indicating if a field with the given name was
+// cleared in this mutation.
+func (m *ModelRuleMutation) FieldCleared(name string) bool {
+	_, ok := m.clearedFields[name]
+	return ok
+}
+
+// ClearField clears the value of the field with the given name. It returns an
+// error if the field is not defined in the schema.
+func (m *ModelRuleMutation) ClearField(name string) error {
+	return fmt.Errorf("unknown ModelRule nullable field %s", name)
+}
+
+// ResetField resets all changes in the mutation for the field with the given name.
+// It returns an error if the field is not defined in the schema.
+func (m *ModelRuleMutation) ResetField(name string) error {
+	switch name {
+	case modelrule.FieldPublicModelID:
+		m.ResetPublicModelID()
+		return nil
+	case modelrule.FieldMode:
+		m.ResetMode()
+		return nil
+	case modelrule.FieldPattern:
+		m.ResetPattern()
+		return nil
+	case modelrule.FieldIgnoreCase:
+		m.ResetIgnoreCase()
+		return nil
+	case modelrule.FieldEnabled:
+		m.ResetEnabled()
+		return nil
+	}
+	return fmt.Errorf("unknown ModelRule field %s", name)
+}
+
+// AddedEdges returns all edge names that were set/added in this mutation.
+func (m *ModelRuleMutation) AddedEdges() []string {
+	edges := make([]string, 0, 1)
+	if m.public_model != nil {
+		edges = append(edges, modelrule.EdgePublicModel)
+	}
+	return edges
+}
+
+// AddedIDs returns all IDs (to other nodes) that were added for the given edge
+// name in this mutation.
+func (m *ModelRuleMutation) AddedIDs(name string) []ent.Value {
+	switch name {
+	case modelrule.EdgePublicModel:
+		if id := m.public_model; id != nil {
+			return []ent.Value{*id}
+		}
+	}
+	return nil
+}
+
+// RemovedEdges returns all edge names that were removed in this mutation.
+func (m *ModelRuleMutation) RemovedEdges() []string {
+	edges := make([]string, 0, 1)
+	return edges
+}
+
+// RemovedIDs returns all IDs (to other nodes) that were removed for the edge with
+// the given name in this mutation.
+func (m *ModelRuleMutation) RemovedIDs(name string) []ent.Value {
+	return nil
+}
+
+// ClearedEdges returns all edge names that were cleared in this mutation.
+func (m *ModelRuleMutation) ClearedEdges() []string {
+	edges := make([]string, 0, 1)
+	if m.clearedpublic_model {
+		edges = append(edges, modelrule.EdgePublicModel)
+	}
+	return edges
+}
+
+// EdgeCleared returns a boolean which indicates if the edge with the given name
+// was cleared in this mutation.
+func (m *ModelRuleMutation) EdgeCleared(name string) bool {
+	switch name {
+	case modelrule.EdgePublicModel:
+		return m.clearedpublic_model
+	}
+	return false
+}
+
+// ClearEdge clears the value of the edge with the given name. It returns an error
+// if that edge is not defined in the schema.
+func (m *ModelRuleMutation) ClearEdge(name string) error {
+	switch name {
+	case modelrule.EdgePublicModel:
+		m.ClearPublicModel()
+		return nil
+	}
+	return fmt.Errorf("unknown ModelRule unique edge %s", name)
+}
+
+// ResetEdge resets all changes to the edge with the given name in this mutation.
+// It returns an error if the edge is not defined in the schema.
+func (m *ModelRuleMutation) ResetEdge(name string) error {
+	switch name {
+	case modelrule.EdgePublicModel:
+		m.ResetPublicModel()
+		return nil
+	}
+	return fmt.Errorf("unknown ModelRule edge %s", name)
+}
+
+// ObservationRetentionMutation represents an operation that mutates the ObservationRetention nodes in the graph.
+type ObservationRetentionMutation struct {
+	config
+	op                Op
+	typ               string
+	id                *int
+	main_until        *time.Time
+	text_until        *time.Time
+	text_formed_until *time.Time
+	main_seconds      *int
+	addmain_seconds   *int
+	text_seconds      *int
+	addtext_seconds   *int
+	max_groups        *int
+	addmax_groups     *int
+	clearedFields     map[string]struct{}
+	done              bool
+	oldValue          func(context.Context) (*ObservationRetention, error)
+	predicates        []predicate.ObservationRetention
+}
+
+var _ ent.Mutation = (*ObservationRetentionMutation)(nil)
+
+// observationretentionOption allows management of the mutation configuration using functional options.
+type observationretentionOption func(*ObservationRetentionMutation)
+
+// newObservationRetentionMutation creates new mutation for the ObservationRetention entity.
+func newObservationRetentionMutation(c config, op Op, opts ...observationretentionOption) *ObservationRetentionMutation {
+	m := &ObservationRetentionMutation{
+		config:        c,
+		op:            op,
+		typ:           TypeObservationRetention,
+		clearedFields: make(map[string]struct{}),
+	}
+	for _, opt := range opts {
+		opt(m)
+	}
+	return m
+}
+
+// withObservationRetentionID sets the ID field of the mutation.
+func withObservationRetentionID(id int) observationretentionOption {
+	return func(m *ObservationRetentionMutation) {
+		var (
+			err   error
+			once  sync.Once
+			value *ObservationRetention
+		)
+		m.oldValue = func(ctx context.Context) (*ObservationRetention, error) {
+			once.Do(func() {
+				if m.done {
+					err = errors.New("querying old values post mutation is not allowed")
+				} else {
+					value, err = m.Client().ObservationRetention.Get(ctx, id)
+				}
+			})
+			return value, err
+		}
+		m.id = &id
+	}
+}
+
+// withObservationRetention sets the old ObservationRetention of the mutation.
+func withObservationRetention(node *ObservationRetention) observationretentionOption {
+	return func(m *ObservationRetentionMutation) {
+		m.oldValue = func(context.Context) (*ObservationRetention, error) {
+			return node, nil
+		}
+		m.id = &node.ID
+	}
+}
+
+// Client returns a new `ent.Client` from the mutation. If the mutation was
+// executed in a transaction (ent.Tx), a transactional client is returned.
+func (m ObservationRetentionMutation) Client() *Client {
+	client := &Client{config: m.config}
+	client.init()
+	return client
+}
+
+// Tx returns an `ent.Tx` for mutations that were executed in transactions;
+// it returns an error otherwise.
+func (m ObservationRetentionMutation) Tx() (*Tx, error) {
+	if _, ok := m.driver.(*txDriver); !ok {
+		return nil, errors.New("ent: mutation is not running in a transaction")
+	}
+	tx := &Tx{config: m.config}
+	tx.init()
+	return tx, nil
+}
+
+// SetID sets the value of the id field. Note that this
+// operation is only accepted on creation of ObservationRetention entities.
+func (m *ObservationRetentionMutation) SetID(id int) {
+	m.id = &id
+}
+
+// ID returns the ID value in the mutation. Note that the ID is only available
+// if it was provided to the builder or after it was returned from the database.
+func (m *ObservationRetentionMutation) ID() (id int, exists bool) {
+	if m.id == nil {
+		return
+	}
+	return *m.id, true
+}
+
+// IDs queries the database and returns the entity ids that match the mutation's predicate.
+// That means, if the mutation is applied within a transaction with an isolation level such
+// as sql.LevelSerializable, the returned ids match the ids of the rows that will be updated
+// or updated by the mutation.
+func (m *ObservationRetentionMutation) IDs(ctx context.Context) ([]int, error) {
+	switch {
+	case m.op.Is(OpUpdateOne | OpDeleteOne):
+		id, exists := m.ID()
+		if exists {
+			return []int{id}, nil
+		}
+		fallthrough
+	case m.op.Is(OpUpdate | OpDelete):
+		return m.Client().ObservationRetention.Query().Where(m.predicates...).IDs(ctx)
+	default:
+		return nil, fmt.Errorf("IDs is not allowed on %s operations", m.op)
+	}
+}
+
+// SetMainUntil sets the "main_until" field.
+func (m *ObservationRetentionMutation) SetMainUntil(t time.Time) {
+	m.main_until = &t
+}
+
+// MainUntil returns the value of the "main_until" field in the mutation.
+func (m *ObservationRetentionMutation) MainUntil() (r time.Time, exists bool) {
+	v := m.main_until
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldMainUntil returns the old "main_until" field's value of the ObservationRetention entity.
+// If the ObservationRetention object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *ObservationRetentionMutation) OldMainUntil(ctx context.Context) (v time.Time, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldMainUntil is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldMainUntil requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldMainUntil: %w", err)
+	}
+	return oldValue.MainUntil, nil
+}
+
+// ResetMainUntil resets all changes to the "main_until" field.
+func (m *ObservationRetentionMutation) ResetMainUntil() {
+	m.main_until = nil
+}
+
+// SetTextUntil sets the "text_until" field.
+func (m *ObservationRetentionMutation) SetTextUntil(t time.Time) {
+	m.text_until = &t
+}
+
+// TextUntil returns the value of the "text_until" field in the mutation.
+func (m *ObservationRetentionMutation) TextUntil() (r time.Time, exists bool) {
+	v := m.text_until
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldTextUntil returns the old "text_until" field's value of the ObservationRetention entity.
+// If the ObservationRetention object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *ObservationRetentionMutation) OldTextUntil(ctx context.Context) (v time.Time, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldTextUntil is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldTextUntil requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldTextUntil: %w", err)
+	}
+	return oldValue.TextUntil, nil
+}
+
+// ResetTextUntil resets all changes to the "text_until" field.
+func (m *ObservationRetentionMutation) ResetTextUntil() {
+	m.text_until = nil
+}
+
+// SetTextFormedUntil sets the "text_formed_until" field.
+func (m *ObservationRetentionMutation) SetTextFormedUntil(t time.Time) {
+	m.text_formed_until = &t
+}
+
+// TextFormedUntil returns the value of the "text_formed_until" field in the mutation.
+func (m *ObservationRetentionMutation) TextFormedUntil() (r time.Time, exists bool) {
+	v := m.text_formed_until
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldTextFormedUntil returns the old "text_formed_until" field's value of the ObservationRetention entity.
+// If the ObservationRetention object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *ObservationRetentionMutation) OldTextFormedUntil(ctx context.Context) (v time.Time, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldTextFormedUntil is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldTextFormedUntil requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldTextFormedUntil: %w", err)
+	}
+	return oldValue.TextFormedUntil, nil
+}
+
+// ResetTextFormedUntil resets all changes to the "text_formed_until" field.
+func (m *ObservationRetentionMutation) ResetTextFormedUntil() {
+	m.text_formed_until = nil
+}
+
+// SetMainSeconds sets the "main_seconds" field.
+func (m *ObservationRetentionMutation) SetMainSeconds(i int) {
+	m.main_seconds = &i
+	m.addmain_seconds = nil
+}
+
+// MainSeconds returns the value of the "main_seconds" field in the mutation.
+func (m *ObservationRetentionMutation) MainSeconds() (r int, exists bool) {
+	v := m.main_seconds
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldMainSeconds returns the old "main_seconds" field's value of the ObservationRetention entity.
+// If the ObservationRetention object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *ObservationRetentionMutation) OldMainSeconds(ctx context.Context) (v int, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldMainSeconds is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldMainSeconds requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldMainSeconds: %w", err)
+	}
+	return oldValue.MainSeconds, nil
+}
+
+// AddMainSeconds adds i to the "main_seconds" field.
+func (m *ObservationRetentionMutation) AddMainSeconds(i int) {
+	if m.addmain_seconds != nil {
+		*m.addmain_seconds += i
+	} else {
+		m.addmain_seconds = &i
+	}
+}
+
+// AddedMainSeconds returns the value that was added to the "main_seconds" field in this mutation.
+func (m *ObservationRetentionMutation) AddedMainSeconds() (r int, exists bool) {
+	v := m.addmain_seconds
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetMainSeconds resets all changes to the "main_seconds" field.
+func (m *ObservationRetentionMutation) ResetMainSeconds() {
+	m.main_seconds = nil
+	m.addmain_seconds = nil
+}
+
+// SetTextSeconds sets the "text_seconds" field.
+func (m *ObservationRetentionMutation) SetTextSeconds(i int) {
+	m.text_seconds = &i
+	m.addtext_seconds = nil
+}
+
+// TextSeconds returns the value of the "text_seconds" field in the mutation.
+func (m *ObservationRetentionMutation) TextSeconds() (r int, exists bool) {
+	v := m.text_seconds
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldTextSeconds returns the old "text_seconds" field's value of the ObservationRetention entity.
+// If the ObservationRetention object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *ObservationRetentionMutation) OldTextSeconds(ctx context.Context) (v int, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldTextSeconds is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldTextSeconds requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldTextSeconds: %w", err)
+	}
+	return oldValue.TextSeconds, nil
+}
+
+// AddTextSeconds adds i to the "text_seconds" field.
+func (m *ObservationRetentionMutation) AddTextSeconds(i int) {
+	if m.addtext_seconds != nil {
+		*m.addtext_seconds += i
+	} else {
+		m.addtext_seconds = &i
+	}
+}
+
+// AddedTextSeconds returns the value that was added to the "text_seconds" field in this mutation.
+func (m *ObservationRetentionMutation) AddedTextSeconds() (r int, exists bool) {
+	v := m.addtext_seconds
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetTextSeconds resets all changes to the "text_seconds" field.
+func (m *ObservationRetentionMutation) ResetTextSeconds() {
+	m.text_seconds = nil
+	m.addtext_seconds = nil
+}
+
+// SetMaxGroups sets the "max_groups" field.
+func (m *ObservationRetentionMutation) SetMaxGroups(i int) {
+	m.max_groups = &i
+	m.addmax_groups = nil
+}
+
+// MaxGroups returns the value of the "max_groups" field in the mutation.
+func (m *ObservationRetentionMutation) MaxGroups() (r int, exists bool) {
+	v := m.max_groups
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldMaxGroups returns the old "max_groups" field's value of the ObservationRetention entity.
+// If the ObservationRetention object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *ObservationRetentionMutation) OldMaxGroups(ctx context.Context) (v int, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldMaxGroups is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldMaxGroups requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldMaxGroups: %w", err)
+	}
+	return oldValue.MaxGroups, nil
+}
+
+// AddMaxGroups adds i to the "max_groups" field.
+func (m *ObservationRetentionMutation) AddMaxGroups(i int) {
+	if m.addmax_groups != nil {
+		*m.addmax_groups += i
+	} else {
+		m.addmax_groups = &i
+	}
+}
+
+// AddedMaxGroups returns the value that was added to the "max_groups" field in this mutation.
+func (m *ObservationRetentionMutation) AddedMaxGroups() (r int, exists bool) {
+	v := m.addmax_groups
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetMaxGroups resets all changes to the "max_groups" field.
+func (m *ObservationRetentionMutation) ResetMaxGroups() {
+	m.max_groups = nil
+	m.addmax_groups = nil
+}
+
+// Where appends a list predicates to the ObservationRetentionMutation builder.
+func (m *ObservationRetentionMutation) Where(ps ...predicate.ObservationRetention) {
+	m.predicates = append(m.predicates, ps...)
+}
+
+// WhereP appends storage-level predicates to the ObservationRetentionMutation builder. Using this method,
+// users can use type-assertion to append predicates that do not depend on any generated package.
+func (m *ObservationRetentionMutation) WhereP(ps ...func(*sql.Selector)) {
+	p := make([]predicate.ObservationRetention, len(ps))
+	for i := range ps {
+		p[i] = ps[i]
+	}
+	m.Where(p...)
+}
+
+// Op returns the operation name.
+func (m *ObservationRetentionMutation) Op() Op {
+	return m.op
+}
+
+// SetOp allows setting the mutation operation.
+func (m *ObservationRetentionMutation) SetOp(op Op) {
+	m.op = op
+}
+
+// Type returns the node type of this mutation (ObservationRetention).
+func (m *ObservationRetentionMutation) Type() string {
+	return m.typ
+}
+
+// Fields returns all fields that were changed during this mutation. Note that in
+// order to get all numeric fields that were incremented/decremented, call
+// AddedFields().
+func (m *ObservationRetentionMutation) Fields() []string {
+	fields := make([]string, 0, 6)
+	if m.main_until != nil {
+		fields = append(fields, observationretention.FieldMainUntil)
+	}
+	if m.text_until != nil {
+		fields = append(fields, observationretention.FieldTextUntil)
+	}
+	if m.text_formed_until != nil {
+		fields = append(fields, observationretention.FieldTextFormedUntil)
+	}
+	if m.main_seconds != nil {
+		fields = append(fields, observationretention.FieldMainSeconds)
+	}
+	if m.text_seconds != nil {
+		fields = append(fields, observationretention.FieldTextSeconds)
+	}
+	if m.max_groups != nil {
+		fields = append(fields, observationretention.FieldMaxGroups)
+	}
+	return fields
+}
+
+// Field returns the value of a field with the given name. The second boolean
+// return value indicates that this field was not set, or was not defined in the
+// schema.
+func (m *ObservationRetentionMutation) Field(name string) (ent.Value, bool) {
+	switch name {
+	case observationretention.FieldMainUntil:
+		return m.MainUntil()
+	case observationretention.FieldTextUntil:
+		return m.TextUntil()
+	case observationretention.FieldTextFormedUntil:
+		return m.TextFormedUntil()
+	case observationretention.FieldMainSeconds:
+		return m.MainSeconds()
+	case observationretention.FieldTextSeconds:
+		return m.TextSeconds()
+	case observationretention.FieldMaxGroups:
+		return m.MaxGroups()
+	}
+	return nil, false
+}
+
+// OldField returns the old value of the field from the database. An error is
+// returned if the mutation operation is not UpdateOne, or the query to the
+// database failed.
+func (m *ObservationRetentionMutation) OldField(ctx context.Context, name string) (ent.Value, error) {
+	switch name {
+	case observationretention.FieldMainUntil:
+		return m.OldMainUntil(ctx)
+	case observationretention.FieldTextUntil:
+		return m.OldTextUntil(ctx)
+	case observationretention.FieldTextFormedUntil:
+		return m.OldTextFormedUntil(ctx)
+	case observationretention.FieldMainSeconds:
+		return m.OldMainSeconds(ctx)
+	case observationretention.FieldTextSeconds:
+		return m.OldTextSeconds(ctx)
+	case observationretention.FieldMaxGroups:
+		return m.OldMaxGroups(ctx)
+	}
+	return nil, fmt.Errorf("unknown ObservationRetention field %s", name)
+}
+
+// SetField sets the value of a field with the given name. It returns an error if
+// the field is not defined in the schema, or if the type mismatched the field
+// type.
+func (m *ObservationRetentionMutation) SetField(name string, value ent.Value) error {
+	switch name {
+	case observationretention.FieldMainUntil:
+		v, ok := value.(time.Time)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetMainUntil(v)
+		return nil
+	case observationretention.FieldTextUntil:
+		v, ok := value.(time.Time)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetTextUntil(v)
+		return nil
+	case observationretention.FieldTextFormedUntil:
+		v, ok := value.(time.Time)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetTextFormedUntil(v)
+		return nil
+	case observationretention.FieldMainSeconds:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetMainSeconds(v)
+		return nil
+	case observationretention.FieldTextSeconds:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetTextSeconds(v)
+		return nil
+	case observationretention.FieldMaxGroups:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetMaxGroups(v)
+		return nil
+	}
+	return fmt.Errorf("unknown ObservationRetention field %s", name)
+}
+
+// AddedFields returns all numeric fields that were incremented/decremented during
+// this mutation.
+func (m *ObservationRetentionMutation) AddedFields() []string {
+	var fields []string
+	if m.addmain_seconds != nil {
+		fields = append(fields, observationretention.FieldMainSeconds)
+	}
+	if m.addtext_seconds != nil {
+		fields = append(fields, observationretention.FieldTextSeconds)
+	}
+	if m.addmax_groups != nil {
+		fields = append(fields, observationretention.FieldMaxGroups)
+	}
+	return fields
+}
+
+// AddedField returns the numeric value that was incremented/decremented on a field
+// with the given name. The second boolean return value indicates that this field
+// was not set, or was not defined in the schema.
+func (m *ObservationRetentionMutation) AddedField(name string) (ent.Value, bool) {
+	switch name {
+	case observationretention.FieldMainSeconds:
+		return m.AddedMainSeconds()
+	case observationretention.FieldTextSeconds:
+		return m.AddedTextSeconds()
+	case observationretention.FieldMaxGroups:
+		return m.AddedMaxGroups()
+	}
+	return nil, false
+}
+
+// AddField adds the value to the field with the given name. It returns an error if
+// the field is not defined in the schema, or if the type mismatched the field
+// type.
+func (m *ObservationRetentionMutation) AddField(name string, value ent.Value) error {
+	switch name {
+	case observationretention.FieldMainSeconds:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddMainSeconds(v)
+		return nil
+	case observationretention.FieldTextSeconds:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddTextSeconds(v)
+		return nil
+	case observationretention.FieldMaxGroups:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddMaxGroups(v)
+		return nil
+	}
+	return fmt.Errorf("unknown ObservationRetention numeric field %s", name)
+}
+
+// ClearedFields returns all nullable fields that were cleared during this
+// mutation.
+func (m *ObservationRetentionMutation) ClearedFields() []string {
+	return nil
+}
+
+// FieldCleared returns a boolean indicating if a field with the given name was
+// cleared in this mutation.
+func (m *ObservationRetentionMutation) FieldCleared(name string) bool {
+	_, ok := m.clearedFields[name]
+	return ok
+}
+
+// ClearField clears the value of the field with the given name. It returns an
+// error if the field is not defined in the schema.
+func (m *ObservationRetentionMutation) ClearField(name string) error {
+	return fmt.Errorf("unknown ObservationRetention nullable field %s", name)
+}
+
+// ResetField resets all changes in the mutation for the field with the given name.
+// It returns an error if the field is not defined in the schema.
+func (m *ObservationRetentionMutation) ResetField(name string) error {
+	switch name {
+	case observationretention.FieldMainUntil:
+		m.ResetMainUntil()
+		return nil
+	case observationretention.FieldTextUntil:
+		m.ResetTextUntil()
+		return nil
+	case observationretention.FieldTextFormedUntil:
+		m.ResetTextFormedUntil()
+		return nil
+	case observationretention.FieldMainSeconds:
+		m.ResetMainSeconds()
+		return nil
+	case observationretention.FieldTextSeconds:
+		m.ResetTextSeconds()
+		return nil
+	case observationretention.FieldMaxGroups:
+		m.ResetMaxGroups()
+		return nil
+	}
+	return fmt.Errorf("unknown ObservationRetention field %s", name)
+}
+
+// AddedEdges returns all edge names that were set/added in this mutation.
+func (m *ObservationRetentionMutation) AddedEdges() []string {
+	edges := make([]string, 0, 0)
+	return edges
+}
+
+// AddedIDs returns all IDs (to other nodes) that were added for the given edge
+// name in this mutation.
+func (m *ObservationRetentionMutation) AddedIDs(name string) []ent.Value {
+	return nil
+}
+
+// RemovedEdges returns all edge names that were removed in this mutation.
+func (m *ObservationRetentionMutation) RemovedEdges() []string {
+	edges := make([]string, 0, 0)
+	return edges
+}
+
+// RemovedIDs returns all IDs (to other nodes) that were removed for the edge with
+// the given name in this mutation.
+func (m *ObservationRetentionMutation) RemovedIDs(name string) []ent.Value {
+	return nil
+}
+
+// ClearedEdges returns all edge names that were cleared in this mutation.
+func (m *ObservationRetentionMutation) ClearedEdges() []string {
+	edges := make([]string, 0, 0)
+	return edges
+}
+
+// EdgeCleared returns a boolean which indicates if the edge with the given name
+// was cleared in this mutation.
+func (m *ObservationRetentionMutation) EdgeCleared(name string) bool {
+	return false
+}
+
+// ClearEdge clears the value of the edge with the given name. It returns an error
+// if that edge is not defined in the schema.
+func (m *ObservationRetentionMutation) ClearEdge(name string) error {
+	return fmt.Errorf("unknown ObservationRetention unique edge %s", name)
+}
+
+// ResetEdge resets all changes to the edge with the given name in this mutation.
+// It returns an error if the edge is not defined in the schema.
+func (m *ObservationRetentionMutation) ResetEdge(name string) error {
+	return fmt.Errorf("unknown ObservationRetention edge %s", name)
+}
+
+// PolicySourceMutation represents an operation that mutates the PolicySource nodes in the graph.
+type PolicySourceMutation struct {
+	config
+	op            Op
+	typ           string
+	id            *int64
+	display_name  *string
+	source        *string
+	clearedFields map[string]struct{}
+	done          bool
+	oldValue      func(context.Context) (*PolicySource, error)
+	predicates    []predicate.PolicySource
+}
+
+var _ ent.Mutation = (*PolicySourceMutation)(nil)
+
+// policysourceOption allows management of the mutation configuration using functional options.
+type policysourceOption func(*PolicySourceMutation)
+
+// newPolicySourceMutation creates new mutation for the PolicySource entity.
+func newPolicySourceMutation(c config, op Op, opts ...policysourceOption) *PolicySourceMutation {
+	m := &PolicySourceMutation{
+		config:        c,
+		op:            op,
+		typ:           TypePolicySource,
+		clearedFields: make(map[string]struct{}),
+	}
+	for _, opt := range opts {
+		opt(m)
+	}
+	return m
+}
+
+// withPolicySourceID sets the ID field of the mutation.
+func withPolicySourceID(id int64) policysourceOption {
+	return func(m *PolicySourceMutation) {
+		var (
+			err   error
+			once  sync.Once
+			value *PolicySource
+		)
+		m.oldValue = func(ctx context.Context) (*PolicySource, error) {
+			once.Do(func() {
+				if m.done {
+					err = errors.New("querying old values post mutation is not allowed")
+				} else {
+					value, err = m.Client().PolicySource.Get(ctx, id)
+				}
+			})
+			return value, err
+		}
+		m.id = &id
+	}
+}
+
+// withPolicySource sets the old PolicySource of the mutation.
+func withPolicySource(node *PolicySource) policysourceOption {
+	return func(m *PolicySourceMutation) {
+		m.oldValue = func(context.Context) (*PolicySource, error) {
+			return node, nil
+		}
+		m.id = &node.ID
+	}
+}
+
+// Client returns a new `ent.Client` from the mutation. If the mutation was
+// executed in a transaction (ent.Tx), a transactional client is returned.
+func (m PolicySourceMutation) Client() *Client {
+	client := &Client{config: m.config}
+	client.init()
+	return client
+}
+
+// Tx returns an `ent.Tx` for mutations that were executed in transactions;
+// it returns an error otherwise.
+func (m PolicySourceMutation) Tx() (*Tx, error) {
+	if _, ok := m.driver.(*txDriver); !ok {
+		return nil, errors.New("ent: mutation is not running in a transaction")
+	}
+	tx := &Tx{config: m.config}
+	tx.init()
+	return tx, nil
+}
+
+// SetID sets the value of the id field. Note that this
+// operation is only accepted on creation of PolicySource entities.
+func (m *PolicySourceMutation) SetID(id int64) {
+	m.id = &id
+}
+
+// ID returns the ID value in the mutation. Note that the ID is only available
+// if it was provided to the builder or after it was returned from the database.
+func (m *PolicySourceMutation) ID() (id int64, exists bool) {
+	if m.id == nil {
+		return
+	}
+	return *m.id, true
+}
+
+// IDs queries the database and returns the entity ids that match the mutation's predicate.
+// That means, if the mutation is applied within a transaction with an isolation level such
+// as sql.LevelSerializable, the returned ids match the ids of the rows that will be updated
+// or updated by the mutation.
+func (m *PolicySourceMutation) IDs(ctx context.Context) ([]int64, error) {
+	switch {
+	case m.op.Is(OpUpdateOne | OpDeleteOne):
+		id, exists := m.ID()
+		if exists {
+			return []int64{id}, nil
+		}
+		fallthrough
+	case m.op.Is(OpUpdate | OpDelete):
+		return m.Client().PolicySource.Query().Where(m.predicates...).IDs(ctx)
+	default:
+		return nil, fmt.Errorf("IDs is not allowed on %s operations", m.op)
+	}
+}
+
+// SetDisplayName sets the "display_name" field.
+func (m *PolicySourceMutation) SetDisplayName(s string) {
+	m.display_name = &s
+}
+
+// DisplayName returns the value of the "display_name" field in the mutation.
+func (m *PolicySourceMutation) DisplayName() (r string, exists bool) {
+	v := m.display_name
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldDisplayName returns the old "display_name" field's value of the PolicySource entity.
+// If the PolicySource object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *PolicySourceMutation) OldDisplayName(ctx context.Context) (v *string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldDisplayName is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldDisplayName requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldDisplayName: %w", err)
+	}
+	return oldValue.DisplayName, nil
+}
+
+// ClearDisplayName clears the value of the "display_name" field.
+func (m *PolicySourceMutation) ClearDisplayName() {
+	m.display_name = nil
+	m.clearedFields[policysource.FieldDisplayName] = struct{}{}
+}
+
+// DisplayNameCleared returns if the "display_name" field was cleared in this mutation.
+func (m *PolicySourceMutation) DisplayNameCleared() bool {
+	_, ok := m.clearedFields[policysource.FieldDisplayName]
+	return ok
+}
+
+// ResetDisplayName resets all changes to the "display_name" field.
+func (m *PolicySourceMutation) ResetDisplayName() {
+	m.display_name = nil
+	delete(m.clearedFields, policysource.FieldDisplayName)
+}
+
+// SetSource sets the "source" field.
+func (m *PolicySourceMutation) SetSource(s string) {
+	m.source = &s
+}
+
+// Source returns the value of the "source" field in the mutation.
+func (m *PolicySourceMutation) Source() (r string, exists bool) {
+	v := m.source
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldSource returns the old "source" field's value of the PolicySource entity.
+// If the PolicySource object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *PolicySourceMutation) OldSource(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldSource is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldSource requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldSource: %w", err)
+	}
+	return oldValue.Source, nil
+}
+
+// ResetSource resets all changes to the "source" field.
+func (m *PolicySourceMutation) ResetSource() {
+	m.source = nil
+}
+
+// Where appends a list predicates to the PolicySourceMutation builder.
+func (m *PolicySourceMutation) Where(ps ...predicate.PolicySource) {
+	m.predicates = append(m.predicates, ps...)
+}
+
+// WhereP appends storage-level predicates to the PolicySourceMutation builder. Using this method,
+// users can use type-assertion to append predicates that do not depend on any generated package.
+func (m *PolicySourceMutation) WhereP(ps ...func(*sql.Selector)) {
+	p := make([]predicate.PolicySource, len(ps))
+	for i := range ps {
+		p[i] = ps[i]
+	}
+	m.Where(p...)
+}
+
+// Op returns the operation name.
+func (m *PolicySourceMutation) Op() Op {
+	return m.op
+}
+
+// SetOp allows setting the mutation operation.
+func (m *PolicySourceMutation) SetOp(op Op) {
+	m.op = op
+}
+
+// Type returns the node type of this mutation (PolicySource).
+func (m *PolicySourceMutation) Type() string {
+	return m.typ
+}
+
+// Fields returns all fields that were changed during this mutation. Note that in
+// order to get all numeric fields that were incremented/decremented, call
+// AddedFields().
+func (m *PolicySourceMutation) Fields() []string {
+	fields := make([]string, 0, 2)
+	if m.display_name != nil {
+		fields = append(fields, policysource.FieldDisplayName)
+	}
+	if m.source != nil {
+		fields = append(fields, policysource.FieldSource)
+	}
+	return fields
+}
+
+// Field returns the value of a field with the given name. The second boolean
+// return value indicates that this field was not set, or was not defined in the
+// schema.
+func (m *PolicySourceMutation) Field(name string) (ent.Value, bool) {
+	switch name {
+	case policysource.FieldDisplayName:
+		return m.DisplayName()
+	case policysource.FieldSource:
+		return m.Source()
+	}
+	return nil, false
+}
+
+// OldField returns the old value of the field from the database. An error is
+// returned if the mutation operation is not UpdateOne, or the query to the
+// database failed.
+func (m *PolicySourceMutation) OldField(ctx context.Context, name string) (ent.Value, error) {
+	switch name {
+	case policysource.FieldDisplayName:
+		return m.OldDisplayName(ctx)
+	case policysource.FieldSource:
+		return m.OldSource(ctx)
+	}
+	return nil, fmt.Errorf("unknown PolicySource field %s", name)
+}
+
+// SetField sets the value of a field with the given name. It returns an error if
+// the field is not defined in the schema, or if the type mismatched the field
+// type.
+func (m *PolicySourceMutation) SetField(name string, value ent.Value) error {
+	switch name {
+	case policysource.FieldDisplayName:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetDisplayName(v)
+		return nil
+	case policysource.FieldSource:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetSource(v)
+		return nil
+	}
+	return fmt.Errorf("unknown PolicySource field %s", name)
+}
+
+// AddedFields returns all numeric fields that were incremented/decremented during
+// this mutation.
+func (m *PolicySourceMutation) AddedFields() []string {
+	return nil
+}
+
+// AddedField returns the numeric value that was incremented/decremented on a field
+// with the given name. The second boolean return value indicates that this field
+// was not set, or was not defined in the schema.
+func (m *PolicySourceMutation) AddedField(name string) (ent.Value, bool) {
+	return nil, false
+}
+
+// AddField adds the value to the field with the given name. It returns an error if
+// the field is not defined in the schema, or if the type mismatched the field
+// type.
+func (m *PolicySourceMutation) AddField(name string, value ent.Value) error {
+	switch name {
+	}
+	return fmt.Errorf("unknown PolicySource numeric field %s", name)
+}
+
+// ClearedFields returns all nullable fields that were cleared during this
+// mutation.
+func (m *PolicySourceMutation) ClearedFields() []string {
+	var fields []string
+	if m.FieldCleared(policysource.FieldDisplayName) {
+		fields = append(fields, policysource.FieldDisplayName)
+	}
+	return fields
+}
+
+// FieldCleared returns a boolean indicating if a field with the given name was
+// cleared in this mutation.
+func (m *PolicySourceMutation) FieldCleared(name string) bool {
+	_, ok := m.clearedFields[name]
+	return ok
+}
+
+// ClearField clears the value of the field with the given name. It returns an
+// error if the field is not defined in the schema.
+func (m *PolicySourceMutation) ClearField(name string) error {
+	switch name {
+	case policysource.FieldDisplayName:
+		m.ClearDisplayName()
+		return nil
+	}
+	return fmt.Errorf("unknown PolicySource nullable field %s", name)
+}
+
+// ResetField resets all changes in the mutation for the field with the given name.
+// It returns an error if the field is not defined in the schema.
+func (m *PolicySourceMutation) ResetField(name string) error {
+	switch name {
+	case policysource.FieldDisplayName:
+		m.ResetDisplayName()
+		return nil
+	case policysource.FieldSource:
+		m.ResetSource()
+		return nil
+	}
+	return fmt.Errorf("unknown PolicySource field %s", name)
+}
+
+// AddedEdges returns all edge names that were set/added in this mutation.
+func (m *PolicySourceMutation) AddedEdges() []string {
+	edges := make([]string, 0, 0)
+	return edges
+}
+
+// AddedIDs returns all IDs (to other nodes) that were added for the given edge
+// name in this mutation.
+func (m *PolicySourceMutation) AddedIDs(name string) []ent.Value {
+	return nil
+}
+
+// RemovedEdges returns all edge names that were removed in this mutation.
+func (m *PolicySourceMutation) RemovedEdges() []string {
+	edges := make([]string, 0, 0)
+	return edges
+}
+
+// RemovedIDs returns all IDs (to other nodes) that were removed for the edge with
+// the given name in this mutation.
+func (m *PolicySourceMutation) RemovedIDs(name string) []ent.Value {
+	return nil
+}
+
+// ClearedEdges returns all edge names that were cleared in this mutation.
+func (m *PolicySourceMutation) ClearedEdges() []string {
+	edges := make([]string, 0, 0)
+	return edges
+}
+
+// EdgeCleared returns a boolean which indicates if the edge with the given name
+// was cleared in this mutation.
+func (m *PolicySourceMutation) EdgeCleared(name string) bool {
+	return false
+}
+
+// ClearEdge clears the value of the edge with the given name. It returns an error
+// if that edge is not defined in the schema.
+func (m *PolicySourceMutation) ClearEdge(name string) error {
+	return fmt.Errorf("unknown PolicySource unique edge %s", name)
+}
+
+// ResetEdge resets all changes to the edge with the given name in this mutation.
+// It returns an error if the edge is not defined in the schema.
+func (m *PolicySourceMutation) ResetEdge(name string) error {
+	return fmt.Errorf("unknown PolicySource edge %s", name)
+}
+
+// PublicModelMutation represents an operation that mutates the PublicModel nodes in the graph.
+type PublicModelMutation struct {
 	config
 	op                    Op
 	typ                   string
 	id                    *int64
+	request_name          *string
 	display_name          *string
-	upstream_allow_mode   *requestprofile.UpstreamAllowMode
-	credential_allow_mode *requestprofile.CredentialAllowMode
+	catalog_id            *string
+	follow_catalog        *bool
+	catalog_members       *[]string
+	appendcatalog_members []string
 	clearedFields         map[string]struct{}
 	done                  bool
-	oldValue              func(context.Context) (*RequestProfile, error)
-	predicates            []predicate.RequestProfile
+	oldValue              func(context.Context) (*PublicModel, error)
+	predicates            []predicate.PublicModel
+}
+
+var _ ent.Mutation = (*PublicModelMutation)(nil)
+
+// publicmodelOption allows management of the mutation configuration using functional options.
+type publicmodelOption func(*PublicModelMutation)
+
+// newPublicModelMutation creates new mutation for the PublicModel entity.
+func newPublicModelMutation(c config, op Op, opts ...publicmodelOption) *PublicModelMutation {
+	m := &PublicModelMutation{
+		config:        c,
+		op:            op,
+		typ:           TypePublicModel,
+		clearedFields: make(map[string]struct{}),
+	}
+	for _, opt := range opts {
+		opt(m)
+	}
+	return m
+}
+
+// withPublicModelID sets the ID field of the mutation.
+func withPublicModelID(id int64) publicmodelOption {
+	return func(m *PublicModelMutation) {
+		var (
+			err   error
+			once  sync.Once
+			value *PublicModel
+		)
+		m.oldValue = func(ctx context.Context) (*PublicModel, error) {
+			once.Do(func() {
+				if m.done {
+					err = errors.New("querying old values post mutation is not allowed")
+				} else {
+					value, err = m.Client().PublicModel.Get(ctx, id)
+				}
+			})
+			return value, err
+		}
+		m.id = &id
+	}
+}
+
+// withPublicModel sets the old PublicModel of the mutation.
+func withPublicModel(node *PublicModel) publicmodelOption {
+	return func(m *PublicModelMutation) {
+		m.oldValue = func(context.Context) (*PublicModel, error) {
+			return node, nil
+		}
+		m.id = &node.ID
+	}
+}
+
+// Client returns a new `ent.Client` from the mutation. If the mutation was
+// executed in a transaction (ent.Tx), a transactional client is returned.
+func (m PublicModelMutation) Client() *Client {
+	client := &Client{config: m.config}
+	client.init()
+	return client
+}
+
+// Tx returns an `ent.Tx` for mutations that were executed in transactions;
+// it returns an error otherwise.
+func (m PublicModelMutation) Tx() (*Tx, error) {
+	if _, ok := m.driver.(*txDriver); !ok {
+		return nil, errors.New("ent: mutation is not running in a transaction")
+	}
+	tx := &Tx{config: m.config}
+	tx.init()
+	return tx, nil
+}
+
+// SetID sets the value of the id field. Note that this
+// operation is only accepted on creation of PublicModel entities.
+func (m *PublicModelMutation) SetID(id int64) {
+	m.id = &id
+}
+
+// ID returns the ID value in the mutation. Note that the ID is only available
+// if it was provided to the builder or after it was returned from the database.
+func (m *PublicModelMutation) ID() (id int64, exists bool) {
+	if m.id == nil {
+		return
+	}
+	return *m.id, true
+}
+
+// IDs queries the database and returns the entity ids that match the mutation's predicate.
+// That means, if the mutation is applied within a transaction with an isolation level such
+// as sql.LevelSerializable, the returned ids match the ids of the rows that will be updated
+// or updated by the mutation.
+func (m *PublicModelMutation) IDs(ctx context.Context) ([]int64, error) {
+	switch {
+	case m.op.Is(OpUpdateOne | OpDeleteOne):
+		id, exists := m.ID()
+		if exists {
+			return []int64{id}, nil
+		}
+		fallthrough
+	case m.op.Is(OpUpdate | OpDelete):
+		return m.Client().PublicModel.Query().Where(m.predicates...).IDs(ctx)
+	default:
+		return nil, fmt.Errorf("IDs is not allowed on %s operations", m.op)
+	}
+}
+
+// SetRequestName sets the "request_name" field.
+func (m *PublicModelMutation) SetRequestName(s string) {
+	m.request_name = &s
+}
+
+// RequestName returns the value of the "request_name" field in the mutation.
+func (m *PublicModelMutation) RequestName() (r string, exists bool) {
+	v := m.request_name
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldRequestName returns the old "request_name" field's value of the PublicModel entity.
+// If the PublicModel object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *PublicModelMutation) OldRequestName(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldRequestName is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldRequestName requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldRequestName: %w", err)
+	}
+	return oldValue.RequestName, nil
+}
+
+// ResetRequestName resets all changes to the "request_name" field.
+func (m *PublicModelMutation) ResetRequestName() {
+	m.request_name = nil
+}
+
+// SetDisplayName sets the "display_name" field.
+func (m *PublicModelMutation) SetDisplayName(s string) {
+	m.display_name = &s
+}
+
+// DisplayName returns the value of the "display_name" field in the mutation.
+func (m *PublicModelMutation) DisplayName() (r string, exists bool) {
+	v := m.display_name
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldDisplayName returns the old "display_name" field's value of the PublicModel entity.
+// If the PublicModel object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *PublicModelMutation) OldDisplayName(ctx context.Context) (v *string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldDisplayName is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldDisplayName requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldDisplayName: %w", err)
+	}
+	return oldValue.DisplayName, nil
+}
+
+// ClearDisplayName clears the value of the "display_name" field.
+func (m *PublicModelMutation) ClearDisplayName() {
+	m.display_name = nil
+	m.clearedFields[publicmodel.FieldDisplayName] = struct{}{}
+}
+
+// DisplayNameCleared returns if the "display_name" field was cleared in this mutation.
+func (m *PublicModelMutation) DisplayNameCleared() bool {
+	_, ok := m.clearedFields[publicmodel.FieldDisplayName]
+	return ok
+}
+
+// ResetDisplayName resets all changes to the "display_name" field.
+func (m *PublicModelMutation) ResetDisplayName() {
+	m.display_name = nil
+	delete(m.clearedFields, publicmodel.FieldDisplayName)
+}
+
+// SetCatalogID sets the "catalog_id" field.
+func (m *PublicModelMutation) SetCatalogID(s string) {
+	m.catalog_id = &s
+}
+
+// CatalogID returns the value of the "catalog_id" field in the mutation.
+func (m *PublicModelMutation) CatalogID() (r string, exists bool) {
+	v := m.catalog_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldCatalogID returns the old "catalog_id" field's value of the PublicModel entity.
+// If the PublicModel object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *PublicModelMutation) OldCatalogID(ctx context.Context) (v *string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldCatalogID is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldCatalogID requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldCatalogID: %w", err)
+	}
+	return oldValue.CatalogID, nil
+}
+
+// ClearCatalogID clears the value of the "catalog_id" field.
+func (m *PublicModelMutation) ClearCatalogID() {
+	m.catalog_id = nil
+	m.clearedFields[publicmodel.FieldCatalogID] = struct{}{}
+}
+
+// CatalogIDCleared returns if the "catalog_id" field was cleared in this mutation.
+func (m *PublicModelMutation) CatalogIDCleared() bool {
+	_, ok := m.clearedFields[publicmodel.FieldCatalogID]
+	return ok
+}
+
+// ResetCatalogID resets all changes to the "catalog_id" field.
+func (m *PublicModelMutation) ResetCatalogID() {
+	m.catalog_id = nil
+	delete(m.clearedFields, publicmodel.FieldCatalogID)
+}
+
+// SetFollowCatalog sets the "follow_catalog" field.
+func (m *PublicModelMutation) SetFollowCatalog(b bool) {
+	m.follow_catalog = &b
+}
+
+// FollowCatalog returns the value of the "follow_catalog" field in the mutation.
+func (m *PublicModelMutation) FollowCatalog() (r bool, exists bool) {
+	v := m.follow_catalog
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldFollowCatalog returns the old "follow_catalog" field's value of the PublicModel entity.
+// If the PublicModel object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *PublicModelMutation) OldFollowCatalog(ctx context.Context) (v bool, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldFollowCatalog is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldFollowCatalog requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldFollowCatalog: %w", err)
+	}
+	return oldValue.FollowCatalog, nil
+}
+
+// ResetFollowCatalog resets all changes to the "follow_catalog" field.
+func (m *PublicModelMutation) ResetFollowCatalog() {
+	m.follow_catalog = nil
+}
+
+// SetCatalogMembers sets the "catalog_members" field.
+func (m *PublicModelMutation) SetCatalogMembers(s []string) {
+	m.catalog_members = &s
+	m.appendcatalog_members = nil
+}
+
+// CatalogMembers returns the value of the "catalog_members" field in the mutation.
+func (m *PublicModelMutation) CatalogMembers() (r []string, exists bool) {
+	v := m.catalog_members
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldCatalogMembers returns the old "catalog_members" field's value of the PublicModel entity.
+// If the PublicModel object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *PublicModelMutation) OldCatalogMembers(ctx context.Context) (v []string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldCatalogMembers is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldCatalogMembers requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldCatalogMembers: %w", err)
+	}
+	return oldValue.CatalogMembers, nil
+}
+
+// AppendCatalogMembers adds s to the "catalog_members" field.
+func (m *PublicModelMutation) AppendCatalogMembers(s []string) {
+	m.appendcatalog_members = append(m.appendcatalog_members, s...)
+}
+
+// AppendedCatalogMembers returns the list of values that were appended to the "catalog_members" field in this mutation.
+func (m *PublicModelMutation) AppendedCatalogMembers() ([]string, bool) {
+	if len(m.appendcatalog_members) == 0 {
+		return nil, false
+	}
+	return m.appendcatalog_members, true
+}
+
+// ClearCatalogMembers clears the value of the "catalog_members" field.
+func (m *PublicModelMutation) ClearCatalogMembers() {
+	m.catalog_members = nil
+	m.appendcatalog_members = nil
+	m.clearedFields[publicmodel.FieldCatalogMembers] = struct{}{}
+}
+
+// CatalogMembersCleared returns if the "catalog_members" field was cleared in this mutation.
+func (m *PublicModelMutation) CatalogMembersCleared() bool {
+	_, ok := m.clearedFields[publicmodel.FieldCatalogMembers]
+	return ok
+}
+
+// ResetCatalogMembers resets all changes to the "catalog_members" field.
+func (m *PublicModelMutation) ResetCatalogMembers() {
+	m.catalog_members = nil
+	m.appendcatalog_members = nil
+	delete(m.clearedFields, publicmodel.FieldCatalogMembers)
+}
+
+// Where appends a list predicates to the PublicModelMutation builder.
+func (m *PublicModelMutation) Where(ps ...predicate.PublicModel) {
+	m.predicates = append(m.predicates, ps...)
+}
+
+// WhereP appends storage-level predicates to the PublicModelMutation builder. Using this method,
+// users can use type-assertion to append predicates that do not depend on any generated package.
+func (m *PublicModelMutation) WhereP(ps ...func(*sql.Selector)) {
+	p := make([]predicate.PublicModel, len(ps))
+	for i := range ps {
+		p[i] = ps[i]
+	}
+	m.Where(p...)
+}
+
+// Op returns the operation name.
+func (m *PublicModelMutation) Op() Op {
+	return m.op
+}
+
+// SetOp allows setting the mutation operation.
+func (m *PublicModelMutation) SetOp(op Op) {
+	m.op = op
+}
+
+// Type returns the node type of this mutation (PublicModel).
+func (m *PublicModelMutation) Type() string {
+	return m.typ
+}
+
+// Fields returns all fields that were changed during this mutation. Note that in
+// order to get all numeric fields that were incremented/decremented, call
+// AddedFields().
+func (m *PublicModelMutation) Fields() []string {
+	fields := make([]string, 0, 5)
+	if m.request_name != nil {
+		fields = append(fields, publicmodel.FieldRequestName)
+	}
+	if m.display_name != nil {
+		fields = append(fields, publicmodel.FieldDisplayName)
+	}
+	if m.catalog_id != nil {
+		fields = append(fields, publicmodel.FieldCatalogID)
+	}
+	if m.follow_catalog != nil {
+		fields = append(fields, publicmodel.FieldFollowCatalog)
+	}
+	if m.catalog_members != nil {
+		fields = append(fields, publicmodel.FieldCatalogMembers)
+	}
+	return fields
+}
+
+// Field returns the value of a field with the given name. The second boolean
+// return value indicates that this field was not set, or was not defined in the
+// schema.
+func (m *PublicModelMutation) Field(name string) (ent.Value, bool) {
+	switch name {
+	case publicmodel.FieldRequestName:
+		return m.RequestName()
+	case publicmodel.FieldDisplayName:
+		return m.DisplayName()
+	case publicmodel.FieldCatalogID:
+		return m.CatalogID()
+	case publicmodel.FieldFollowCatalog:
+		return m.FollowCatalog()
+	case publicmodel.FieldCatalogMembers:
+		return m.CatalogMembers()
+	}
+	return nil, false
+}
+
+// OldField returns the old value of the field from the database. An error is
+// returned if the mutation operation is not UpdateOne, or the query to the
+// database failed.
+func (m *PublicModelMutation) OldField(ctx context.Context, name string) (ent.Value, error) {
+	switch name {
+	case publicmodel.FieldRequestName:
+		return m.OldRequestName(ctx)
+	case publicmodel.FieldDisplayName:
+		return m.OldDisplayName(ctx)
+	case publicmodel.FieldCatalogID:
+		return m.OldCatalogID(ctx)
+	case publicmodel.FieldFollowCatalog:
+		return m.OldFollowCatalog(ctx)
+	case publicmodel.FieldCatalogMembers:
+		return m.OldCatalogMembers(ctx)
+	}
+	return nil, fmt.Errorf("unknown PublicModel field %s", name)
+}
+
+// SetField sets the value of a field with the given name. It returns an error if
+// the field is not defined in the schema, or if the type mismatched the field
+// type.
+func (m *PublicModelMutation) SetField(name string, value ent.Value) error {
+	switch name {
+	case publicmodel.FieldRequestName:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetRequestName(v)
+		return nil
+	case publicmodel.FieldDisplayName:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetDisplayName(v)
+		return nil
+	case publicmodel.FieldCatalogID:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetCatalogID(v)
+		return nil
+	case publicmodel.FieldFollowCatalog:
+		v, ok := value.(bool)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetFollowCatalog(v)
+		return nil
+	case publicmodel.FieldCatalogMembers:
+		v, ok := value.([]string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetCatalogMembers(v)
+		return nil
+	}
+	return fmt.Errorf("unknown PublicModel field %s", name)
+}
+
+// AddedFields returns all numeric fields that were incremented/decremented during
+// this mutation.
+func (m *PublicModelMutation) AddedFields() []string {
+	return nil
+}
+
+// AddedField returns the numeric value that was incremented/decremented on a field
+// with the given name. The second boolean return value indicates that this field
+// was not set, or was not defined in the schema.
+func (m *PublicModelMutation) AddedField(name string) (ent.Value, bool) {
+	return nil, false
+}
+
+// AddField adds the value to the field with the given name. It returns an error if
+// the field is not defined in the schema, or if the type mismatched the field
+// type.
+func (m *PublicModelMutation) AddField(name string, value ent.Value) error {
+	switch name {
+	}
+	return fmt.Errorf("unknown PublicModel numeric field %s", name)
+}
+
+// ClearedFields returns all nullable fields that were cleared during this
+// mutation.
+func (m *PublicModelMutation) ClearedFields() []string {
+	var fields []string
+	if m.FieldCleared(publicmodel.FieldDisplayName) {
+		fields = append(fields, publicmodel.FieldDisplayName)
+	}
+	if m.FieldCleared(publicmodel.FieldCatalogID) {
+		fields = append(fields, publicmodel.FieldCatalogID)
+	}
+	if m.FieldCleared(publicmodel.FieldCatalogMembers) {
+		fields = append(fields, publicmodel.FieldCatalogMembers)
+	}
+	return fields
+}
+
+// FieldCleared returns a boolean indicating if a field with the given name was
+// cleared in this mutation.
+func (m *PublicModelMutation) FieldCleared(name string) bool {
+	_, ok := m.clearedFields[name]
+	return ok
+}
+
+// ClearField clears the value of the field with the given name. It returns an
+// error if the field is not defined in the schema.
+func (m *PublicModelMutation) ClearField(name string) error {
+	switch name {
+	case publicmodel.FieldDisplayName:
+		m.ClearDisplayName()
+		return nil
+	case publicmodel.FieldCatalogID:
+		m.ClearCatalogID()
+		return nil
+	case publicmodel.FieldCatalogMembers:
+		m.ClearCatalogMembers()
+		return nil
+	}
+	return fmt.Errorf("unknown PublicModel nullable field %s", name)
+}
+
+// ResetField resets all changes in the mutation for the field with the given name.
+// It returns an error if the field is not defined in the schema.
+func (m *PublicModelMutation) ResetField(name string) error {
+	switch name {
+	case publicmodel.FieldRequestName:
+		m.ResetRequestName()
+		return nil
+	case publicmodel.FieldDisplayName:
+		m.ResetDisplayName()
+		return nil
+	case publicmodel.FieldCatalogID:
+		m.ResetCatalogID()
+		return nil
+	case publicmodel.FieldFollowCatalog:
+		m.ResetFollowCatalog()
+		return nil
+	case publicmodel.FieldCatalogMembers:
+		m.ResetCatalogMembers()
+		return nil
+	}
+	return fmt.Errorf("unknown PublicModel field %s", name)
+}
+
+// AddedEdges returns all edge names that were set/added in this mutation.
+func (m *PublicModelMutation) AddedEdges() []string {
+	edges := make([]string, 0, 0)
+	return edges
+}
+
+// AddedIDs returns all IDs (to other nodes) that were added for the given edge
+// name in this mutation.
+func (m *PublicModelMutation) AddedIDs(name string) []ent.Value {
+	return nil
+}
+
+// RemovedEdges returns all edge names that were removed in this mutation.
+func (m *PublicModelMutation) RemovedEdges() []string {
+	edges := make([]string, 0, 0)
+	return edges
+}
+
+// RemovedIDs returns all IDs (to other nodes) that were removed for the edge with
+// the given name in this mutation.
+func (m *PublicModelMutation) RemovedIDs(name string) []ent.Value {
+	return nil
+}
+
+// ClearedEdges returns all edge names that were cleared in this mutation.
+func (m *PublicModelMutation) ClearedEdges() []string {
+	edges := make([]string, 0, 0)
+	return edges
+}
+
+// EdgeCleared returns a boolean which indicates if the edge with the given name
+// was cleared in this mutation.
+func (m *PublicModelMutation) EdgeCleared(name string) bool {
+	return false
+}
+
+// ClearEdge clears the value of the edge with the given name. It returns an error
+// if that edge is not defined in the schema.
+func (m *PublicModelMutation) ClearEdge(name string) error {
+	return fmt.Errorf("unknown PublicModel unique edge %s", name)
+}
+
+// ResetEdge resets all changes to the edge with the given name in this mutation.
+// It returns an error if the edge is not defined in the schema.
+func (m *PublicModelMutation) ResetEdge(name string) error {
+	return fmt.Errorf("unknown PublicModel edge %s", name)
+}
+
+// RequestObservationMutation represents an operation that mutates the RequestObservation nodes in the graph.
+type RequestObservationMutation struct {
+	config
+	op                    Op
+	typ                   string
+	id                    *string
+	started_at            *time.Time
+	caller_id             *int64
+	addcaller_id          *int64
+	facts                 *json.RawMessage
+	appendfacts           json.RawMessage
+	diagnostic_text       *json.RawMessage
+	appenddiagnostic_text json.RawMessage
+	clearedFields         map[string]struct{}
+	done                  bool
+	oldValue              func(context.Context) (*RequestObservation, error)
+	predicates            []predicate.RequestObservation
+}
+
+var _ ent.Mutation = (*RequestObservationMutation)(nil)
+
+// requestobservationOption allows management of the mutation configuration using functional options.
+type requestobservationOption func(*RequestObservationMutation)
+
+// newRequestObservationMutation creates new mutation for the RequestObservation entity.
+func newRequestObservationMutation(c config, op Op, opts ...requestobservationOption) *RequestObservationMutation {
+	m := &RequestObservationMutation{
+		config:        c,
+		op:            op,
+		typ:           TypeRequestObservation,
+		clearedFields: make(map[string]struct{}),
+	}
+	for _, opt := range opts {
+		opt(m)
+	}
+	return m
+}
+
+// withRequestObservationID sets the ID field of the mutation.
+func withRequestObservationID(id string) requestobservationOption {
+	return func(m *RequestObservationMutation) {
+		var (
+			err   error
+			once  sync.Once
+			value *RequestObservation
+		)
+		m.oldValue = func(ctx context.Context) (*RequestObservation, error) {
+			once.Do(func() {
+				if m.done {
+					err = errors.New("querying old values post mutation is not allowed")
+				} else {
+					value, err = m.Client().RequestObservation.Get(ctx, id)
+				}
+			})
+			return value, err
+		}
+		m.id = &id
+	}
+}
+
+// withRequestObservation sets the old RequestObservation of the mutation.
+func withRequestObservation(node *RequestObservation) requestobservationOption {
+	return func(m *RequestObservationMutation) {
+		m.oldValue = func(context.Context) (*RequestObservation, error) {
+			return node, nil
+		}
+		m.id = &node.ID
+	}
+}
+
+// Client returns a new `ent.Client` from the mutation. If the mutation was
+// executed in a transaction (ent.Tx), a transactional client is returned.
+func (m RequestObservationMutation) Client() *Client {
+	client := &Client{config: m.config}
+	client.init()
+	return client
+}
+
+// Tx returns an `ent.Tx` for mutations that were executed in transactions;
+// it returns an error otherwise.
+func (m RequestObservationMutation) Tx() (*Tx, error) {
+	if _, ok := m.driver.(*txDriver); !ok {
+		return nil, errors.New("ent: mutation is not running in a transaction")
+	}
+	tx := &Tx{config: m.config}
+	tx.init()
+	return tx, nil
+}
+
+// SetID sets the value of the id field. Note that this
+// operation is only accepted on creation of RequestObservation entities.
+func (m *RequestObservationMutation) SetID(id string) {
+	m.id = &id
+}
+
+// ID returns the ID value in the mutation. Note that the ID is only available
+// if it was provided to the builder or after it was returned from the database.
+func (m *RequestObservationMutation) ID() (id string, exists bool) {
+	if m.id == nil {
+		return
+	}
+	return *m.id, true
+}
+
+// IDs queries the database and returns the entity ids that match the mutation's predicate.
+// That means, if the mutation is applied within a transaction with an isolation level such
+// as sql.LevelSerializable, the returned ids match the ids of the rows that will be updated
+// or updated by the mutation.
+func (m *RequestObservationMutation) IDs(ctx context.Context) ([]string, error) {
+	switch {
+	case m.op.Is(OpUpdateOne | OpDeleteOne):
+		id, exists := m.ID()
+		if exists {
+			return []string{id}, nil
+		}
+		fallthrough
+	case m.op.Is(OpUpdate | OpDelete):
+		return m.Client().RequestObservation.Query().Where(m.predicates...).IDs(ctx)
+	default:
+		return nil, fmt.Errorf("IDs is not allowed on %s operations", m.op)
+	}
+}
+
+// SetStartedAt sets the "started_at" field.
+func (m *RequestObservationMutation) SetStartedAt(t time.Time) {
+	m.started_at = &t
+}
+
+// StartedAt returns the value of the "started_at" field in the mutation.
+func (m *RequestObservationMutation) StartedAt() (r time.Time, exists bool) {
+	v := m.started_at
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldStartedAt returns the old "started_at" field's value of the RequestObservation entity.
+// If the RequestObservation object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *RequestObservationMutation) OldStartedAt(ctx context.Context) (v time.Time, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldStartedAt is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldStartedAt requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldStartedAt: %w", err)
+	}
+	return oldValue.StartedAt, nil
+}
+
+// ResetStartedAt resets all changes to the "started_at" field.
+func (m *RequestObservationMutation) ResetStartedAt() {
+	m.started_at = nil
+}
+
+// SetCallerID sets the "caller_id" field.
+func (m *RequestObservationMutation) SetCallerID(i int64) {
+	m.caller_id = &i
+	m.addcaller_id = nil
+}
+
+// CallerID returns the value of the "caller_id" field in the mutation.
+func (m *RequestObservationMutation) CallerID() (r int64, exists bool) {
+	v := m.caller_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldCallerID returns the old "caller_id" field's value of the RequestObservation entity.
+// If the RequestObservation object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *RequestObservationMutation) OldCallerID(ctx context.Context) (v *int64, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldCallerID is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldCallerID requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldCallerID: %w", err)
+	}
+	return oldValue.CallerID, nil
+}
+
+// AddCallerID adds i to the "caller_id" field.
+func (m *RequestObservationMutation) AddCallerID(i int64) {
+	if m.addcaller_id != nil {
+		*m.addcaller_id += i
+	} else {
+		m.addcaller_id = &i
+	}
+}
+
+// AddedCallerID returns the value that was added to the "caller_id" field in this mutation.
+func (m *RequestObservationMutation) AddedCallerID() (r int64, exists bool) {
+	v := m.addcaller_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ClearCallerID clears the value of the "caller_id" field.
+func (m *RequestObservationMutation) ClearCallerID() {
+	m.caller_id = nil
+	m.addcaller_id = nil
+	m.clearedFields[requestobservation.FieldCallerID] = struct{}{}
+}
+
+// CallerIDCleared returns if the "caller_id" field was cleared in this mutation.
+func (m *RequestObservationMutation) CallerIDCleared() bool {
+	_, ok := m.clearedFields[requestobservation.FieldCallerID]
+	return ok
+}
+
+// ResetCallerID resets all changes to the "caller_id" field.
+func (m *RequestObservationMutation) ResetCallerID() {
+	m.caller_id = nil
+	m.addcaller_id = nil
+	delete(m.clearedFields, requestobservation.FieldCallerID)
+}
+
+// SetFacts sets the "facts" field.
+func (m *RequestObservationMutation) SetFacts(jm json.RawMessage) {
+	m.facts = &jm
+	m.appendfacts = nil
+}
+
+// Facts returns the value of the "facts" field in the mutation.
+func (m *RequestObservationMutation) Facts() (r json.RawMessage, exists bool) {
+	v := m.facts
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldFacts returns the old "facts" field's value of the RequestObservation entity.
+// If the RequestObservation object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *RequestObservationMutation) OldFacts(ctx context.Context) (v json.RawMessage, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldFacts is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldFacts requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldFacts: %w", err)
+	}
+	return oldValue.Facts, nil
+}
+
+// AppendFacts adds jm to the "facts" field.
+func (m *RequestObservationMutation) AppendFacts(jm json.RawMessage) {
+	m.appendfacts = append(m.appendfacts, jm...)
+}
+
+// AppendedFacts returns the list of values that were appended to the "facts" field in this mutation.
+func (m *RequestObservationMutation) AppendedFacts() (json.RawMessage, bool) {
+	if len(m.appendfacts) == 0 {
+		return nil, false
+	}
+	return m.appendfacts, true
+}
+
+// ResetFacts resets all changes to the "facts" field.
+func (m *RequestObservationMutation) ResetFacts() {
+	m.facts = nil
+	m.appendfacts = nil
+}
+
+// SetDiagnosticText sets the "diagnostic_text" field.
+func (m *RequestObservationMutation) SetDiagnosticText(jm json.RawMessage) {
+	m.diagnostic_text = &jm
+	m.appenddiagnostic_text = nil
+}
+
+// DiagnosticText returns the value of the "diagnostic_text" field in the mutation.
+func (m *RequestObservationMutation) DiagnosticText() (r json.RawMessage, exists bool) {
+	v := m.diagnostic_text
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldDiagnosticText returns the old "diagnostic_text" field's value of the RequestObservation entity.
+// If the RequestObservation object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *RequestObservationMutation) OldDiagnosticText(ctx context.Context) (v json.RawMessage, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldDiagnosticText is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldDiagnosticText requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldDiagnosticText: %w", err)
+	}
+	return oldValue.DiagnosticText, nil
+}
+
+// AppendDiagnosticText adds jm to the "diagnostic_text" field.
+func (m *RequestObservationMutation) AppendDiagnosticText(jm json.RawMessage) {
+	m.appenddiagnostic_text = append(m.appenddiagnostic_text, jm...)
+}
+
+// AppendedDiagnosticText returns the list of values that were appended to the "diagnostic_text" field in this mutation.
+func (m *RequestObservationMutation) AppendedDiagnosticText() (json.RawMessage, bool) {
+	if len(m.appenddiagnostic_text) == 0 {
+		return nil, false
+	}
+	return m.appenddiagnostic_text, true
+}
+
+// ClearDiagnosticText clears the value of the "diagnostic_text" field.
+func (m *RequestObservationMutation) ClearDiagnosticText() {
+	m.diagnostic_text = nil
+	m.appenddiagnostic_text = nil
+	m.clearedFields[requestobservation.FieldDiagnosticText] = struct{}{}
+}
+
+// DiagnosticTextCleared returns if the "diagnostic_text" field was cleared in this mutation.
+func (m *RequestObservationMutation) DiagnosticTextCleared() bool {
+	_, ok := m.clearedFields[requestobservation.FieldDiagnosticText]
+	return ok
+}
+
+// ResetDiagnosticText resets all changes to the "diagnostic_text" field.
+func (m *RequestObservationMutation) ResetDiagnosticText() {
+	m.diagnostic_text = nil
+	m.appenddiagnostic_text = nil
+	delete(m.clearedFields, requestobservation.FieldDiagnosticText)
+}
+
+// Where appends a list predicates to the RequestObservationMutation builder.
+func (m *RequestObservationMutation) Where(ps ...predicate.RequestObservation) {
+	m.predicates = append(m.predicates, ps...)
+}
+
+// WhereP appends storage-level predicates to the RequestObservationMutation builder. Using this method,
+// users can use type-assertion to append predicates that do not depend on any generated package.
+func (m *RequestObservationMutation) WhereP(ps ...func(*sql.Selector)) {
+	p := make([]predicate.RequestObservation, len(ps))
+	for i := range ps {
+		p[i] = ps[i]
+	}
+	m.Where(p...)
+}
+
+// Op returns the operation name.
+func (m *RequestObservationMutation) Op() Op {
+	return m.op
+}
+
+// SetOp allows setting the mutation operation.
+func (m *RequestObservationMutation) SetOp(op Op) {
+	m.op = op
+}
+
+// Type returns the node type of this mutation (RequestObservation).
+func (m *RequestObservationMutation) Type() string {
+	return m.typ
+}
+
+// Fields returns all fields that were changed during this mutation. Note that in
+// order to get all numeric fields that were incremented/decremented, call
+// AddedFields().
+func (m *RequestObservationMutation) Fields() []string {
+	fields := make([]string, 0, 4)
+	if m.started_at != nil {
+		fields = append(fields, requestobservation.FieldStartedAt)
+	}
+	if m.caller_id != nil {
+		fields = append(fields, requestobservation.FieldCallerID)
+	}
+	if m.facts != nil {
+		fields = append(fields, requestobservation.FieldFacts)
+	}
+	if m.diagnostic_text != nil {
+		fields = append(fields, requestobservation.FieldDiagnosticText)
+	}
+	return fields
+}
+
+// Field returns the value of a field with the given name. The second boolean
+// return value indicates that this field was not set, or was not defined in the
+// schema.
+func (m *RequestObservationMutation) Field(name string) (ent.Value, bool) {
+	switch name {
+	case requestobservation.FieldStartedAt:
+		return m.StartedAt()
+	case requestobservation.FieldCallerID:
+		return m.CallerID()
+	case requestobservation.FieldFacts:
+		return m.Facts()
+	case requestobservation.FieldDiagnosticText:
+		return m.DiagnosticText()
+	}
+	return nil, false
+}
+
+// OldField returns the old value of the field from the database. An error is
+// returned if the mutation operation is not UpdateOne, or the query to the
+// database failed.
+func (m *RequestObservationMutation) OldField(ctx context.Context, name string) (ent.Value, error) {
+	switch name {
+	case requestobservation.FieldStartedAt:
+		return m.OldStartedAt(ctx)
+	case requestobservation.FieldCallerID:
+		return m.OldCallerID(ctx)
+	case requestobservation.FieldFacts:
+		return m.OldFacts(ctx)
+	case requestobservation.FieldDiagnosticText:
+		return m.OldDiagnosticText(ctx)
+	}
+	return nil, fmt.Errorf("unknown RequestObservation field %s", name)
+}
+
+// SetField sets the value of a field with the given name. It returns an error if
+// the field is not defined in the schema, or if the type mismatched the field
+// type.
+func (m *RequestObservationMutation) SetField(name string, value ent.Value) error {
+	switch name {
+	case requestobservation.FieldStartedAt:
+		v, ok := value.(time.Time)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetStartedAt(v)
+		return nil
+	case requestobservation.FieldCallerID:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetCallerID(v)
+		return nil
+	case requestobservation.FieldFacts:
+		v, ok := value.(json.RawMessage)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetFacts(v)
+		return nil
+	case requestobservation.FieldDiagnosticText:
+		v, ok := value.(json.RawMessage)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetDiagnosticText(v)
+		return nil
+	}
+	return fmt.Errorf("unknown RequestObservation field %s", name)
+}
+
+// AddedFields returns all numeric fields that were incremented/decremented during
+// this mutation.
+func (m *RequestObservationMutation) AddedFields() []string {
+	var fields []string
+	if m.addcaller_id != nil {
+		fields = append(fields, requestobservation.FieldCallerID)
+	}
+	return fields
+}
+
+// AddedField returns the numeric value that was incremented/decremented on a field
+// with the given name. The second boolean return value indicates that this field
+// was not set, or was not defined in the schema.
+func (m *RequestObservationMutation) AddedField(name string) (ent.Value, bool) {
+	switch name {
+	case requestobservation.FieldCallerID:
+		return m.AddedCallerID()
+	}
+	return nil, false
+}
+
+// AddField adds the value to the field with the given name. It returns an error if
+// the field is not defined in the schema, or if the type mismatched the field
+// type.
+func (m *RequestObservationMutation) AddField(name string, value ent.Value) error {
+	switch name {
+	case requestobservation.FieldCallerID:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddCallerID(v)
+		return nil
+	}
+	return fmt.Errorf("unknown RequestObservation numeric field %s", name)
+}
+
+// ClearedFields returns all nullable fields that were cleared during this
+// mutation.
+func (m *RequestObservationMutation) ClearedFields() []string {
+	var fields []string
+	if m.FieldCleared(requestobservation.FieldCallerID) {
+		fields = append(fields, requestobservation.FieldCallerID)
+	}
+	if m.FieldCleared(requestobservation.FieldDiagnosticText) {
+		fields = append(fields, requestobservation.FieldDiagnosticText)
+	}
+	return fields
+}
+
+// FieldCleared returns a boolean indicating if a field with the given name was
+// cleared in this mutation.
+func (m *RequestObservationMutation) FieldCleared(name string) bool {
+	_, ok := m.clearedFields[name]
+	return ok
+}
+
+// ClearField clears the value of the field with the given name. It returns an
+// error if the field is not defined in the schema.
+func (m *RequestObservationMutation) ClearField(name string) error {
+	switch name {
+	case requestobservation.FieldCallerID:
+		m.ClearCallerID()
+		return nil
+	case requestobservation.FieldDiagnosticText:
+		m.ClearDiagnosticText()
+		return nil
+	}
+	return fmt.Errorf("unknown RequestObservation nullable field %s", name)
+}
+
+// ResetField resets all changes in the mutation for the field with the given name.
+// It returns an error if the field is not defined in the schema.
+func (m *RequestObservationMutation) ResetField(name string) error {
+	switch name {
+	case requestobservation.FieldStartedAt:
+		m.ResetStartedAt()
+		return nil
+	case requestobservation.FieldCallerID:
+		m.ResetCallerID()
+		return nil
+	case requestobservation.FieldFacts:
+		m.ResetFacts()
+		return nil
+	case requestobservation.FieldDiagnosticText:
+		m.ResetDiagnosticText()
+		return nil
+	}
+	return fmt.Errorf("unknown RequestObservation field %s", name)
+}
+
+// AddedEdges returns all edge names that were set/added in this mutation.
+func (m *RequestObservationMutation) AddedEdges() []string {
+	edges := make([]string, 0, 0)
+	return edges
+}
+
+// AddedIDs returns all IDs (to other nodes) that were added for the given edge
+// name in this mutation.
+func (m *RequestObservationMutation) AddedIDs(name string) []ent.Value {
+	return nil
+}
+
+// RemovedEdges returns all edge names that were removed in this mutation.
+func (m *RequestObservationMutation) RemovedEdges() []string {
+	edges := make([]string, 0, 0)
+	return edges
+}
+
+// RemovedIDs returns all IDs (to other nodes) that were removed for the edge with
+// the given name in this mutation.
+func (m *RequestObservationMutation) RemovedIDs(name string) []ent.Value {
+	return nil
+}
+
+// ClearedEdges returns all edge names that were cleared in this mutation.
+func (m *RequestObservationMutation) ClearedEdges() []string {
+	edges := make([]string, 0, 0)
+	return edges
+}
+
+// EdgeCleared returns a boolean which indicates if the edge with the given name
+// was cleared in this mutation.
+func (m *RequestObservationMutation) EdgeCleared(name string) bool {
+	return false
+}
+
+// ClearEdge clears the value of the edge with the given name. It returns an error
+// if that edge is not defined in the schema.
+func (m *RequestObservationMutation) ClearEdge(name string) error {
+	return fmt.Errorf("unknown RequestObservation unique edge %s", name)
+}
+
+// ResetEdge resets all changes to the edge with the given name in this mutation.
+// It returns an error if the edge is not defined in the schema.
+func (m *RequestObservationMutation) ResetEdge(name string) error {
+	return fmt.Errorf("unknown RequestObservation edge %s", name)
+}
+
+// RequestProfileMutation represents an operation that mutates the RequestProfile nodes in the graph.
+type RequestProfileMutation struct {
+	config
+	op                       Op
+	typ                      string
+	id                       *int64
+	display_name             *string
+	upstream_allow_mode      *requestprofile.UpstreamAllowMode
+	credential_allow_mode    *requestprofile.CredentialAllowMode
+	allow_native_passthrough *bool
+	routing                  *json.RawMessage
+	appendrouting            json.RawMessage
+	clearedFields            map[string]struct{}
+	policy                   *int64
+	clearedpolicy            bool
+	done                     bool
+	oldValue                 func(context.Context) (*RequestProfile, error)
+	predicates               []predicate.RequestProfile
 }
 
 var _ ent.Mutation = (*RequestProfileMutation)(nil)
@@ -2140,6 +5725,183 @@ func (m *RequestProfileMutation) ResetCredentialAllowMode() {
 	m.credential_allow_mode = nil
 }
 
+// SetAllowNativePassthrough sets the "allow_native_passthrough" field.
+func (m *RequestProfileMutation) SetAllowNativePassthrough(b bool) {
+	m.allow_native_passthrough = &b
+}
+
+// AllowNativePassthrough returns the value of the "allow_native_passthrough" field in the mutation.
+func (m *RequestProfileMutation) AllowNativePassthrough() (r bool, exists bool) {
+	v := m.allow_native_passthrough
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldAllowNativePassthrough returns the old "allow_native_passthrough" field's value of the RequestProfile entity.
+// If the RequestProfile object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *RequestProfileMutation) OldAllowNativePassthrough(ctx context.Context) (v bool, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldAllowNativePassthrough is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldAllowNativePassthrough requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldAllowNativePassthrough: %w", err)
+	}
+	return oldValue.AllowNativePassthrough, nil
+}
+
+// ResetAllowNativePassthrough resets all changes to the "allow_native_passthrough" field.
+func (m *RequestProfileMutation) ResetAllowNativePassthrough() {
+	m.allow_native_passthrough = nil
+}
+
+// SetRouting sets the "routing" field.
+func (m *RequestProfileMutation) SetRouting(jm json.RawMessage) {
+	m.routing = &jm
+	m.appendrouting = nil
+}
+
+// Routing returns the value of the "routing" field in the mutation.
+func (m *RequestProfileMutation) Routing() (r json.RawMessage, exists bool) {
+	v := m.routing
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldRouting returns the old "routing" field's value of the RequestProfile entity.
+// If the RequestProfile object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *RequestProfileMutation) OldRouting(ctx context.Context) (v json.RawMessage, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldRouting is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldRouting requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldRouting: %w", err)
+	}
+	return oldValue.Routing, nil
+}
+
+// AppendRouting adds jm to the "routing" field.
+func (m *RequestProfileMutation) AppendRouting(jm json.RawMessage) {
+	m.appendrouting = append(m.appendrouting, jm...)
+}
+
+// AppendedRouting returns the list of values that were appended to the "routing" field in this mutation.
+func (m *RequestProfileMutation) AppendedRouting() (json.RawMessage, bool) {
+	if len(m.appendrouting) == 0 {
+		return nil, false
+	}
+	return m.appendrouting, true
+}
+
+// ClearRouting clears the value of the "routing" field.
+func (m *RequestProfileMutation) ClearRouting() {
+	m.routing = nil
+	m.appendrouting = nil
+	m.clearedFields[requestprofile.FieldRouting] = struct{}{}
+}
+
+// RoutingCleared returns if the "routing" field was cleared in this mutation.
+func (m *RequestProfileMutation) RoutingCleared() bool {
+	_, ok := m.clearedFields[requestprofile.FieldRouting]
+	return ok
+}
+
+// ResetRouting resets all changes to the "routing" field.
+func (m *RequestProfileMutation) ResetRouting() {
+	m.routing = nil
+	m.appendrouting = nil
+	delete(m.clearedFields, requestprofile.FieldRouting)
+}
+
+// SetPolicyID sets the "policy_id" field.
+func (m *RequestProfileMutation) SetPolicyID(i int64) {
+	m.policy = &i
+}
+
+// PolicyID returns the value of the "policy_id" field in the mutation.
+func (m *RequestProfileMutation) PolicyID() (r int64, exists bool) {
+	v := m.policy
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldPolicyID returns the old "policy_id" field's value of the RequestProfile entity.
+// If the RequestProfile object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *RequestProfileMutation) OldPolicyID(ctx context.Context) (v *int64, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldPolicyID is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldPolicyID requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldPolicyID: %w", err)
+	}
+	return oldValue.PolicyID, nil
+}
+
+// ClearPolicyID clears the value of the "policy_id" field.
+func (m *RequestProfileMutation) ClearPolicyID() {
+	m.policy = nil
+	m.clearedFields[requestprofile.FieldPolicyID] = struct{}{}
+}
+
+// PolicyIDCleared returns if the "policy_id" field was cleared in this mutation.
+func (m *RequestProfileMutation) PolicyIDCleared() bool {
+	_, ok := m.clearedFields[requestprofile.FieldPolicyID]
+	return ok
+}
+
+// ResetPolicyID resets all changes to the "policy_id" field.
+func (m *RequestProfileMutation) ResetPolicyID() {
+	m.policy = nil
+	delete(m.clearedFields, requestprofile.FieldPolicyID)
+}
+
+// ClearPolicy clears the "policy" edge to the PolicySource entity.
+func (m *RequestProfileMutation) ClearPolicy() {
+	m.clearedpolicy = true
+	m.clearedFields[requestprofile.FieldPolicyID] = struct{}{}
+}
+
+// PolicyCleared reports if the "policy" edge to the PolicySource entity was cleared.
+func (m *RequestProfileMutation) PolicyCleared() bool {
+	return m.PolicyIDCleared() || m.clearedpolicy
+}
+
+// PolicyIDs returns the "policy" edge IDs in the mutation.
+// Note that IDs always returns len(IDs) <= 1 for unique edges, and you should use
+// PolicyID instead. It exists only for internal usage by the builders.
+func (m *RequestProfileMutation) PolicyIDs() (ids []int64) {
+	if id := m.policy; id != nil {
+		ids = append(ids, *id)
+	}
+	return
+}
+
+// ResetPolicy resets all changes to the "policy" edge.
+func (m *RequestProfileMutation) ResetPolicy() {
+	m.policy = nil
+	m.clearedpolicy = false
+}
+
 // Where appends a list predicates to the RequestProfileMutation builder.
 func (m *RequestProfileMutation) Where(ps ...predicate.RequestProfile) {
 	m.predicates = append(m.predicates, ps...)
@@ -2174,7 +5936,7 @@ func (m *RequestProfileMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *RequestProfileMutation) Fields() []string {
-	fields := make([]string, 0, 3)
+	fields := make([]string, 0, 6)
 	if m.display_name != nil {
 		fields = append(fields, requestprofile.FieldDisplayName)
 	}
@@ -2183,6 +5945,15 @@ func (m *RequestProfileMutation) Fields() []string {
 	}
 	if m.credential_allow_mode != nil {
 		fields = append(fields, requestprofile.FieldCredentialAllowMode)
+	}
+	if m.allow_native_passthrough != nil {
+		fields = append(fields, requestprofile.FieldAllowNativePassthrough)
+	}
+	if m.routing != nil {
+		fields = append(fields, requestprofile.FieldRouting)
+	}
+	if m.policy != nil {
+		fields = append(fields, requestprofile.FieldPolicyID)
 	}
 	return fields
 }
@@ -2198,6 +5969,12 @@ func (m *RequestProfileMutation) Field(name string) (ent.Value, bool) {
 		return m.UpstreamAllowMode()
 	case requestprofile.FieldCredentialAllowMode:
 		return m.CredentialAllowMode()
+	case requestprofile.FieldAllowNativePassthrough:
+		return m.AllowNativePassthrough()
+	case requestprofile.FieldRouting:
+		return m.Routing()
+	case requestprofile.FieldPolicyID:
+		return m.PolicyID()
 	}
 	return nil, false
 }
@@ -2213,6 +5990,12 @@ func (m *RequestProfileMutation) OldField(ctx context.Context, name string) (ent
 		return m.OldUpstreamAllowMode(ctx)
 	case requestprofile.FieldCredentialAllowMode:
 		return m.OldCredentialAllowMode(ctx)
+	case requestprofile.FieldAllowNativePassthrough:
+		return m.OldAllowNativePassthrough(ctx)
+	case requestprofile.FieldRouting:
+		return m.OldRouting(ctx)
+	case requestprofile.FieldPolicyID:
+		return m.OldPolicyID(ctx)
 	}
 	return nil, fmt.Errorf("unknown RequestProfile field %s", name)
 }
@@ -2243,6 +6026,27 @@ func (m *RequestProfileMutation) SetField(name string, value ent.Value) error {
 		}
 		m.SetCredentialAllowMode(v)
 		return nil
+	case requestprofile.FieldAllowNativePassthrough:
+		v, ok := value.(bool)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetAllowNativePassthrough(v)
+		return nil
+	case requestprofile.FieldRouting:
+		v, ok := value.(json.RawMessage)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetRouting(v)
+		return nil
+	case requestprofile.FieldPolicyID:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetPolicyID(v)
+		return nil
 	}
 	return fmt.Errorf("unknown RequestProfile field %s", name)
 }
@@ -2250,13 +6054,16 @@ func (m *RequestProfileMutation) SetField(name string, value ent.Value) error {
 // AddedFields returns all numeric fields that were incremented/decremented during
 // this mutation.
 func (m *RequestProfileMutation) AddedFields() []string {
-	return nil
+	var fields []string
+	return fields
 }
 
 // AddedField returns the numeric value that was incremented/decremented on a field
 // with the given name. The second boolean return value indicates that this field
 // was not set, or was not defined in the schema.
 func (m *RequestProfileMutation) AddedField(name string) (ent.Value, bool) {
+	switch name {
+	}
 	return nil, false
 }
 
@@ -2276,6 +6083,12 @@ func (m *RequestProfileMutation) ClearedFields() []string {
 	if m.FieldCleared(requestprofile.FieldDisplayName) {
 		fields = append(fields, requestprofile.FieldDisplayName)
 	}
+	if m.FieldCleared(requestprofile.FieldRouting) {
+		fields = append(fields, requestprofile.FieldRouting)
+	}
+	if m.FieldCleared(requestprofile.FieldPolicyID) {
+		fields = append(fields, requestprofile.FieldPolicyID)
+	}
 	return fields
 }
 
@@ -2292,6 +6105,12 @@ func (m *RequestProfileMutation) ClearField(name string) error {
 	switch name {
 	case requestprofile.FieldDisplayName:
 		m.ClearDisplayName()
+		return nil
+	case requestprofile.FieldRouting:
+		m.ClearRouting()
+		return nil
+	case requestprofile.FieldPolicyID:
+		m.ClearPolicyID()
 		return nil
 	}
 	return fmt.Errorf("unknown RequestProfile nullable field %s", name)
@@ -2310,25 +6129,43 @@ func (m *RequestProfileMutation) ResetField(name string) error {
 	case requestprofile.FieldCredentialAllowMode:
 		m.ResetCredentialAllowMode()
 		return nil
+	case requestprofile.FieldAllowNativePassthrough:
+		m.ResetAllowNativePassthrough()
+		return nil
+	case requestprofile.FieldRouting:
+		m.ResetRouting()
+		return nil
+	case requestprofile.FieldPolicyID:
+		m.ResetPolicyID()
+		return nil
 	}
 	return fmt.Errorf("unknown RequestProfile field %s", name)
 }
 
 // AddedEdges returns all edge names that were set/added in this mutation.
 func (m *RequestProfileMutation) AddedEdges() []string {
-	edges := make([]string, 0, 0)
+	edges := make([]string, 0, 1)
+	if m.policy != nil {
+		edges = append(edges, requestprofile.EdgePolicy)
+	}
 	return edges
 }
 
 // AddedIDs returns all IDs (to other nodes) that were added for the given edge
 // name in this mutation.
 func (m *RequestProfileMutation) AddedIDs(name string) []ent.Value {
+	switch name {
+	case requestprofile.EdgePolicy:
+		if id := m.policy; id != nil {
+			return []ent.Value{*id}
+		}
+	}
 	return nil
 }
 
 // RemovedEdges returns all edge names that were removed in this mutation.
 func (m *RequestProfileMutation) RemovedEdges() []string {
-	edges := make([]string, 0, 0)
+	edges := make([]string, 0, 1)
 	return edges
 }
 
@@ -2340,25 +6177,42 @@ func (m *RequestProfileMutation) RemovedIDs(name string) []ent.Value {
 
 // ClearedEdges returns all edge names that were cleared in this mutation.
 func (m *RequestProfileMutation) ClearedEdges() []string {
-	edges := make([]string, 0, 0)
+	edges := make([]string, 0, 1)
+	if m.clearedpolicy {
+		edges = append(edges, requestprofile.EdgePolicy)
+	}
 	return edges
 }
 
 // EdgeCleared returns a boolean which indicates if the edge with the given name
 // was cleared in this mutation.
 func (m *RequestProfileMutation) EdgeCleared(name string) bool {
+	switch name {
+	case requestprofile.EdgePolicy:
+		return m.clearedpolicy
+	}
 	return false
 }
 
 // ClearEdge clears the value of the edge with the given name. It returns an error
 // if that edge is not defined in the schema.
 func (m *RequestProfileMutation) ClearEdge(name string) error {
+	switch name {
+	case requestprofile.EdgePolicy:
+		m.ClearPolicy()
+		return nil
+	}
 	return fmt.Errorf("unknown RequestProfile unique edge %s", name)
 }
 
 // ResetEdge resets all changes to the edge with the given name in this mutation.
 // It returns an error if the edge is not defined in the schema.
 func (m *RequestProfileMutation) ResetEdge(name string) error {
+	switch name {
+	case requestprofile.EdgePolicy:
+		m.ResetPolicy()
+		return nil
+	}
 	return fmt.Errorf("unknown RequestProfile edge %s", name)
 }
 
@@ -3667,22 +7521,733 @@ func (m *RequestProfileConditionObjectMutation) ResetEdge(name string) error {
 	return fmt.Errorf("unknown RequestProfileConditionObject edge %s", name)
 }
 
+// ResponseBindingMutation represents an operation that mutates the ResponseBinding nodes in the graph.
+type ResponseBindingMutation struct {
+	config
+	op               Op
+	typ              string
+	id               *int64
+	caller_id        *int64
+	addcaller_id     *int64
+	response_id      *string
+	upstream_id      *int64
+	addupstream_id   *int64
+	credential_id    *int64
+	addcredential_id *int64
+	source           *string
+	expires_at       *time.Time
+	clearedFields    map[string]struct{}
+	done             bool
+	oldValue         func(context.Context) (*ResponseBinding, error)
+	predicates       []predicate.ResponseBinding
+}
+
+var _ ent.Mutation = (*ResponseBindingMutation)(nil)
+
+// responsebindingOption allows management of the mutation configuration using functional options.
+type responsebindingOption func(*ResponseBindingMutation)
+
+// newResponseBindingMutation creates new mutation for the ResponseBinding entity.
+func newResponseBindingMutation(c config, op Op, opts ...responsebindingOption) *ResponseBindingMutation {
+	m := &ResponseBindingMutation{
+		config:        c,
+		op:            op,
+		typ:           TypeResponseBinding,
+		clearedFields: make(map[string]struct{}),
+	}
+	for _, opt := range opts {
+		opt(m)
+	}
+	return m
+}
+
+// withResponseBindingID sets the ID field of the mutation.
+func withResponseBindingID(id int64) responsebindingOption {
+	return func(m *ResponseBindingMutation) {
+		var (
+			err   error
+			once  sync.Once
+			value *ResponseBinding
+		)
+		m.oldValue = func(ctx context.Context) (*ResponseBinding, error) {
+			once.Do(func() {
+				if m.done {
+					err = errors.New("querying old values post mutation is not allowed")
+				} else {
+					value, err = m.Client().ResponseBinding.Get(ctx, id)
+				}
+			})
+			return value, err
+		}
+		m.id = &id
+	}
+}
+
+// withResponseBinding sets the old ResponseBinding of the mutation.
+func withResponseBinding(node *ResponseBinding) responsebindingOption {
+	return func(m *ResponseBindingMutation) {
+		m.oldValue = func(context.Context) (*ResponseBinding, error) {
+			return node, nil
+		}
+		m.id = &node.ID
+	}
+}
+
+// Client returns a new `ent.Client` from the mutation. If the mutation was
+// executed in a transaction (ent.Tx), a transactional client is returned.
+func (m ResponseBindingMutation) Client() *Client {
+	client := &Client{config: m.config}
+	client.init()
+	return client
+}
+
+// Tx returns an `ent.Tx` for mutations that were executed in transactions;
+// it returns an error otherwise.
+func (m ResponseBindingMutation) Tx() (*Tx, error) {
+	if _, ok := m.driver.(*txDriver); !ok {
+		return nil, errors.New("ent: mutation is not running in a transaction")
+	}
+	tx := &Tx{config: m.config}
+	tx.init()
+	return tx, nil
+}
+
+// SetID sets the value of the id field. Note that this
+// operation is only accepted on creation of ResponseBinding entities.
+func (m *ResponseBindingMutation) SetID(id int64) {
+	m.id = &id
+}
+
+// ID returns the ID value in the mutation. Note that the ID is only available
+// if it was provided to the builder or after it was returned from the database.
+func (m *ResponseBindingMutation) ID() (id int64, exists bool) {
+	if m.id == nil {
+		return
+	}
+	return *m.id, true
+}
+
+// IDs queries the database and returns the entity ids that match the mutation's predicate.
+// That means, if the mutation is applied within a transaction with an isolation level such
+// as sql.LevelSerializable, the returned ids match the ids of the rows that will be updated
+// or updated by the mutation.
+func (m *ResponseBindingMutation) IDs(ctx context.Context) ([]int64, error) {
+	switch {
+	case m.op.Is(OpUpdateOne | OpDeleteOne):
+		id, exists := m.ID()
+		if exists {
+			return []int64{id}, nil
+		}
+		fallthrough
+	case m.op.Is(OpUpdate | OpDelete):
+		return m.Client().ResponseBinding.Query().Where(m.predicates...).IDs(ctx)
+	default:
+		return nil, fmt.Errorf("IDs is not allowed on %s operations", m.op)
+	}
+}
+
+// SetCallerID sets the "caller_id" field.
+func (m *ResponseBindingMutation) SetCallerID(i int64) {
+	m.caller_id = &i
+	m.addcaller_id = nil
+}
+
+// CallerID returns the value of the "caller_id" field in the mutation.
+func (m *ResponseBindingMutation) CallerID() (r int64, exists bool) {
+	v := m.caller_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldCallerID returns the old "caller_id" field's value of the ResponseBinding entity.
+// If the ResponseBinding object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *ResponseBindingMutation) OldCallerID(ctx context.Context) (v int64, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldCallerID is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldCallerID requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldCallerID: %w", err)
+	}
+	return oldValue.CallerID, nil
+}
+
+// AddCallerID adds i to the "caller_id" field.
+func (m *ResponseBindingMutation) AddCallerID(i int64) {
+	if m.addcaller_id != nil {
+		*m.addcaller_id += i
+	} else {
+		m.addcaller_id = &i
+	}
+}
+
+// AddedCallerID returns the value that was added to the "caller_id" field in this mutation.
+func (m *ResponseBindingMutation) AddedCallerID() (r int64, exists bool) {
+	v := m.addcaller_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetCallerID resets all changes to the "caller_id" field.
+func (m *ResponseBindingMutation) ResetCallerID() {
+	m.caller_id = nil
+	m.addcaller_id = nil
+}
+
+// SetResponseID sets the "response_id" field.
+func (m *ResponseBindingMutation) SetResponseID(s string) {
+	m.response_id = &s
+}
+
+// ResponseID returns the value of the "response_id" field in the mutation.
+func (m *ResponseBindingMutation) ResponseID() (r string, exists bool) {
+	v := m.response_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldResponseID returns the old "response_id" field's value of the ResponseBinding entity.
+// If the ResponseBinding object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *ResponseBindingMutation) OldResponseID(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldResponseID is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldResponseID requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldResponseID: %w", err)
+	}
+	return oldValue.ResponseID, nil
+}
+
+// ResetResponseID resets all changes to the "response_id" field.
+func (m *ResponseBindingMutation) ResetResponseID() {
+	m.response_id = nil
+}
+
+// SetUpstreamID sets the "upstream_id" field.
+func (m *ResponseBindingMutation) SetUpstreamID(i int64) {
+	m.upstream_id = &i
+	m.addupstream_id = nil
+}
+
+// UpstreamID returns the value of the "upstream_id" field in the mutation.
+func (m *ResponseBindingMutation) UpstreamID() (r int64, exists bool) {
+	v := m.upstream_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldUpstreamID returns the old "upstream_id" field's value of the ResponseBinding entity.
+// If the ResponseBinding object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *ResponseBindingMutation) OldUpstreamID(ctx context.Context) (v int64, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldUpstreamID is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldUpstreamID requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldUpstreamID: %w", err)
+	}
+	return oldValue.UpstreamID, nil
+}
+
+// AddUpstreamID adds i to the "upstream_id" field.
+func (m *ResponseBindingMutation) AddUpstreamID(i int64) {
+	if m.addupstream_id != nil {
+		*m.addupstream_id += i
+	} else {
+		m.addupstream_id = &i
+	}
+}
+
+// AddedUpstreamID returns the value that was added to the "upstream_id" field in this mutation.
+func (m *ResponseBindingMutation) AddedUpstreamID() (r int64, exists bool) {
+	v := m.addupstream_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetUpstreamID resets all changes to the "upstream_id" field.
+func (m *ResponseBindingMutation) ResetUpstreamID() {
+	m.upstream_id = nil
+	m.addupstream_id = nil
+}
+
+// SetCredentialID sets the "credential_id" field.
+func (m *ResponseBindingMutation) SetCredentialID(i int64) {
+	m.credential_id = &i
+	m.addcredential_id = nil
+}
+
+// CredentialID returns the value of the "credential_id" field in the mutation.
+func (m *ResponseBindingMutation) CredentialID() (r int64, exists bool) {
+	v := m.credential_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldCredentialID returns the old "credential_id" field's value of the ResponseBinding entity.
+// If the ResponseBinding object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *ResponseBindingMutation) OldCredentialID(ctx context.Context) (v int64, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldCredentialID is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldCredentialID requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldCredentialID: %w", err)
+	}
+	return oldValue.CredentialID, nil
+}
+
+// AddCredentialID adds i to the "credential_id" field.
+func (m *ResponseBindingMutation) AddCredentialID(i int64) {
+	if m.addcredential_id != nil {
+		*m.addcredential_id += i
+	} else {
+		m.addcredential_id = &i
+	}
+}
+
+// AddedCredentialID returns the value that was added to the "credential_id" field in this mutation.
+func (m *ResponseBindingMutation) AddedCredentialID() (r int64, exists bool) {
+	v := m.addcredential_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetCredentialID resets all changes to the "credential_id" field.
+func (m *ResponseBindingMutation) ResetCredentialID() {
+	m.credential_id = nil
+	m.addcredential_id = nil
+}
+
+// SetSource sets the "source" field.
+func (m *ResponseBindingMutation) SetSource(s string) {
+	m.source = &s
+}
+
+// Source returns the value of the "source" field in the mutation.
+func (m *ResponseBindingMutation) Source() (r string, exists bool) {
+	v := m.source
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldSource returns the old "source" field's value of the ResponseBinding entity.
+// If the ResponseBinding object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *ResponseBindingMutation) OldSource(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldSource is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldSource requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldSource: %w", err)
+	}
+	return oldValue.Source, nil
+}
+
+// ResetSource resets all changes to the "source" field.
+func (m *ResponseBindingMutation) ResetSource() {
+	m.source = nil
+}
+
+// SetExpiresAt sets the "expires_at" field.
+func (m *ResponseBindingMutation) SetExpiresAt(t time.Time) {
+	m.expires_at = &t
+}
+
+// ExpiresAt returns the value of the "expires_at" field in the mutation.
+func (m *ResponseBindingMutation) ExpiresAt() (r time.Time, exists bool) {
+	v := m.expires_at
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldExpiresAt returns the old "expires_at" field's value of the ResponseBinding entity.
+// If the ResponseBinding object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *ResponseBindingMutation) OldExpiresAt(ctx context.Context) (v time.Time, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldExpiresAt is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldExpiresAt requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldExpiresAt: %w", err)
+	}
+	return oldValue.ExpiresAt, nil
+}
+
+// ResetExpiresAt resets all changes to the "expires_at" field.
+func (m *ResponseBindingMutation) ResetExpiresAt() {
+	m.expires_at = nil
+}
+
+// Where appends a list predicates to the ResponseBindingMutation builder.
+func (m *ResponseBindingMutation) Where(ps ...predicate.ResponseBinding) {
+	m.predicates = append(m.predicates, ps...)
+}
+
+// WhereP appends storage-level predicates to the ResponseBindingMutation builder. Using this method,
+// users can use type-assertion to append predicates that do not depend on any generated package.
+func (m *ResponseBindingMutation) WhereP(ps ...func(*sql.Selector)) {
+	p := make([]predicate.ResponseBinding, len(ps))
+	for i := range ps {
+		p[i] = ps[i]
+	}
+	m.Where(p...)
+}
+
+// Op returns the operation name.
+func (m *ResponseBindingMutation) Op() Op {
+	return m.op
+}
+
+// SetOp allows setting the mutation operation.
+func (m *ResponseBindingMutation) SetOp(op Op) {
+	m.op = op
+}
+
+// Type returns the node type of this mutation (ResponseBinding).
+func (m *ResponseBindingMutation) Type() string {
+	return m.typ
+}
+
+// Fields returns all fields that were changed during this mutation. Note that in
+// order to get all numeric fields that were incremented/decremented, call
+// AddedFields().
+func (m *ResponseBindingMutation) Fields() []string {
+	fields := make([]string, 0, 6)
+	if m.caller_id != nil {
+		fields = append(fields, responsebinding.FieldCallerID)
+	}
+	if m.response_id != nil {
+		fields = append(fields, responsebinding.FieldResponseID)
+	}
+	if m.upstream_id != nil {
+		fields = append(fields, responsebinding.FieldUpstreamID)
+	}
+	if m.credential_id != nil {
+		fields = append(fields, responsebinding.FieldCredentialID)
+	}
+	if m.source != nil {
+		fields = append(fields, responsebinding.FieldSource)
+	}
+	if m.expires_at != nil {
+		fields = append(fields, responsebinding.FieldExpiresAt)
+	}
+	return fields
+}
+
+// Field returns the value of a field with the given name. The second boolean
+// return value indicates that this field was not set, or was not defined in the
+// schema.
+func (m *ResponseBindingMutation) Field(name string) (ent.Value, bool) {
+	switch name {
+	case responsebinding.FieldCallerID:
+		return m.CallerID()
+	case responsebinding.FieldResponseID:
+		return m.ResponseID()
+	case responsebinding.FieldUpstreamID:
+		return m.UpstreamID()
+	case responsebinding.FieldCredentialID:
+		return m.CredentialID()
+	case responsebinding.FieldSource:
+		return m.Source()
+	case responsebinding.FieldExpiresAt:
+		return m.ExpiresAt()
+	}
+	return nil, false
+}
+
+// OldField returns the old value of the field from the database. An error is
+// returned if the mutation operation is not UpdateOne, or the query to the
+// database failed.
+func (m *ResponseBindingMutation) OldField(ctx context.Context, name string) (ent.Value, error) {
+	switch name {
+	case responsebinding.FieldCallerID:
+		return m.OldCallerID(ctx)
+	case responsebinding.FieldResponseID:
+		return m.OldResponseID(ctx)
+	case responsebinding.FieldUpstreamID:
+		return m.OldUpstreamID(ctx)
+	case responsebinding.FieldCredentialID:
+		return m.OldCredentialID(ctx)
+	case responsebinding.FieldSource:
+		return m.OldSource(ctx)
+	case responsebinding.FieldExpiresAt:
+		return m.OldExpiresAt(ctx)
+	}
+	return nil, fmt.Errorf("unknown ResponseBinding field %s", name)
+}
+
+// SetField sets the value of a field with the given name. It returns an error if
+// the field is not defined in the schema, or if the type mismatched the field
+// type.
+func (m *ResponseBindingMutation) SetField(name string, value ent.Value) error {
+	switch name {
+	case responsebinding.FieldCallerID:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetCallerID(v)
+		return nil
+	case responsebinding.FieldResponseID:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetResponseID(v)
+		return nil
+	case responsebinding.FieldUpstreamID:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetUpstreamID(v)
+		return nil
+	case responsebinding.FieldCredentialID:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetCredentialID(v)
+		return nil
+	case responsebinding.FieldSource:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetSource(v)
+		return nil
+	case responsebinding.FieldExpiresAt:
+		v, ok := value.(time.Time)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetExpiresAt(v)
+		return nil
+	}
+	return fmt.Errorf("unknown ResponseBinding field %s", name)
+}
+
+// AddedFields returns all numeric fields that were incremented/decremented during
+// this mutation.
+func (m *ResponseBindingMutation) AddedFields() []string {
+	var fields []string
+	if m.addcaller_id != nil {
+		fields = append(fields, responsebinding.FieldCallerID)
+	}
+	if m.addupstream_id != nil {
+		fields = append(fields, responsebinding.FieldUpstreamID)
+	}
+	if m.addcredential_id != nil {
+		fields = append(fields, responsebinding.FieldCredentialID)
+	}
+	return fields
+}
+
+// AddedField returns the numeric value that was incremented/decremented on a field
+// with the given name. The second boolean return value indicates that this field
+// was not set, or was not defined in the schema.
+func (m *ResponseBindingMutation) AddedField(name string) (ent.Value, bool) {
+	switch name {
+	case responsebinding.FieldCallerID:
+		return m.AddedCallerID()
+	case responsebinding.FieldUpstreamID:
+		return m.AddedUpstreamID()
+	case responsebinding.FieldCredentialID:
+		return m.AddedCredentialID()
+	}
+	return nil, false
+}
+
+// AddField adds the value to the field with the given name. It returns an error if
+// the field is not defined in the schema, or if the type mismatched the field
+// type.
+func (m *ResponseBindingMutation) AddField(name string, value ent.Value) error {
+	switch name {
+	case responsebinding.FieldCallerID:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddCallerID(v)
+		return nil
+	case responsebinding.FieldUpstreamID:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddUpstreamID(v)
+		return nil
+	case responsebinding.FieldCredentialID:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddCredentialID(v)
+		return nil
+	}
+	return fmt.Errorf("unknown ResponseBinding numeric field %s", name)
+}
+
+// ClearedFields returns all nullable fields that were cleared during this
+// mutation.
+func (m *ResponseBindingMutation) ClearedFields() []string {
+	return nil
+}
+
+// FieldCleared returns a boolean indicating if a field with the given name was
+// cleared in this mutation.
+func (m *ResponseBindingMutation) FieldCleared(name string) bool {
+	_, ok := m.clearedFields[name]
+	return ok
+}
+
+// ClearField clears the value of the field with the given name. It returns an
+// error if the field is not defined in the schema.
+func (m *ResponseBindingMutation) ClearField(name string) error {
+	return fmt.Errorf("unknown ResponseBinding nullable field %s", name)
+}
+
+// ResetField resets all changes in the mutation for the field with the given name.
+// It returns an error if the field is not defined in the schema.
+func (m *ResponseBindingMutation) ResetField(name string) error {
+	switch name {
+	case responsebinding.FieldCallerID:
+		m.ResetCallerID()
+		return nil
+	case responsebinding.FieldResponseID:
+		m.ResetResponseID()
+		return nil
+	case responsebinding.FieldUpstreamID:
+		m.ResetUpstreamID()
+		return nil
+	case responsebinding.FieldCredentialID:
+		m.ResetCredentialID()
+		return nil
+	case responsebinding.FieldSource:
+		m.ResetSource()
+		return nil
+	case responsebinding.FieldExpiresAt:
+		m.ResetExpiresAt()
+		return nil
+	}
+	return fmt.Errorf("unknown ResponseBinding field %s", name)
+}
+
+// AddedEdges returns all edge names that were set/added in this mutation.
+func (m *ResponseBindingMutation) AddedEdges() []string {
+	edges := make([]string, 0, 0)
+	return edges
+}
+
+// AddedIDs returns all IDs (to other nodes) that were added for the given edge
+// name in this mutation.
+func (m *ResponseBindingMutation) AddedIDs(name string) []ent.Value {
+	return nil
+}
+
+// RemovedEdges returns all edge names that were removed in this mutation.
+func (m *ResponseBindingMutation) RemovedEdges() []string {
+	edges := make([]string, 0, 0)
+	return edges
+}
+
+// RemovedIDs returns all IDs (to other nodes) that were removed for the edge with
+// the given name in this mutation.
+func (m *ResponseBindingMutation) RemovedIDs(name string) []ent.Value {
+	return nil
+}
+
+// ClearedEdges returns all edge names that were cleared in this mutation.
+func (m *ResponseBindingMutation) ClearedEdges() []string {
+	edges := make([]string, 0, 0)
+	return edges
+}
+
+// EdgeCleared returns a boolean which indicates if the edge with the given name
+// was cleared in this mutation.
+func (m *ResponseBindingMutation) EdgeCleared(name string) bool {
+	return false
+}
+
+// ClearEdge clears the value of the edge with the given name. It returns an error
+// if that edge is not defined in the schema.
+func (m *ResponseBindingMutation) ClearEdge(name string) error {
+	return fmt.Errorf("unknown ResponseBinding unique edge %s", name)
+}
+
+// ResetEdge resets all changes to the edge with the given name in this mutation.
+// It returns an error if the edge is not defined in the schema.
+func (m *ResponseBindingMutation) ResetEdge(name string) error {
+	return fmt.Errorf("unknown ResponseBinding edge %s", name)
+}
+
 // UpstreamMutation represents an operation that mutates the Upstream nodes in the graph.
 type UpstreamMutation struct {
 	config
-	op                 Op
-	typ                string
-	id                 *int64
-	display_name       *string
-	labels             *[]string
-	appendlabels       []string
-	clearedFields      map[string]struct{}
-	connections        map[int64]struct{}
-	removedconnections map[int64]struct{}
-	clearedconnections bool
-	done               bool
-	oldValue           func(context.Context) (*Upstream, error)
-	predicates         []predicate.Upstream
+	op                        Op
+	typ                       string
+	id                        *int64
+	display_name              *string
+	labels                    *[]string
+	appendlabels              []string
+	enabled                   *bool
+	restriction_generation    *int64
+	addrestriction_generation *int64
+	runtime_settings          *json.RawMessage
+	appendruntime_settings    json.RawMessage
+	clearedFields             map[string]struct{}
+	connections               map[int64]struct{}
+	removedconnections        map[int64]struct{}
+	clearedconnections        bool
+	policy                    *int64
+	clearedpolicy             bool
+	done                      bool
+	oldValue                  func(context.Context) (*Upstream, error)
+	predicates                []predicate.Upstream
 }
 
 var _ ent.Mutation = (*UpstreamMutation)(nil)
@@ -3903,6 +8468,212 @@ func (m *UpstreamMutation) ResetLabels() {
 	delete(m.clearedFields, upstream.FieldLabels)
 }
 
+// SetEnabled sets the "enabled" field.
+func (m *UpstreamMutation) SetEnabled(b bool) {
+	m.enabled = &b
+}
+
+// Enabled returns the value of the "enabled" field in the mutation.
+func (m *UpstreamMutation) Enabled() (r bool, exists bool) {
+	v := m.enabled
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldEnabled returns the old "enabled" field's value of the Upstream entity.
+// If the Upstream object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *UpstreamMutation) OldEnabled(ctx context.Context) (v bool, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldEnabled is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldEnabled requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldEnabled: %w", err)
+	}
+	return oldValue.Enabled, nil
+}
+
+// ResetEnabled resets all changes to the "enabled" field.
+func (m *UpstreamMutation) ResetEnabled() {
+	m.enabled = nil
+}
+
+// SetRestrictionGeneration sets the "restriction_generation" field.
+func (m *UpstreamMutation) SetRestrictionGeneration(i int64) {
+	m.restriction_generation = &i
+	m.addrestriction_generation = nil
+}
+
+// RestrictionGeneration returns the value of the "restriction_generation" field in the mutation.
+func (m *UpstreamMutation) RestrictionGeneration() (r int64, exists bool) {
+	v := m.restriction_generation
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldRestrictionGeneration returns the old "restriction_generation" field's value of the Upstream entity.
+// If the Upstream object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *UpstreamMutation) OldRestrictionGeneration(ctx context.Context) (v int64, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldRestrictionGeneration is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldRestrictionGeneration requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldRestrictionGeneration: %w", err)
+	}
+	return oldValue.RestrictionGeneration, nil
+}
+
+// AddRestrictionGeneration adds i to the "restriction_generation" field.
+func (m *UpstreamMutation) AddRestrictionGeneration(i int64) {
+	if m.addrestriction_generation != nil {
+		*m.addrestriction_generation += i
+	} else {
+		m.addrestriction_generation = &i
+	}
+}
+
+// AddedRestrictionGeneration returns the value that was added to the "restriction_generation" field in this mutation.
+func (m *UpstreamMutation) AddedRestrictionGeneration() (r int64, exists bool) {
+	v := m.addrestriction_generation
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetRestrictionGeneration resets all changes to the "restriction_generation" field.
+func (m *UpstreamMutation) ResetRestrictionGeneration() {
+	m.restriction_generation = nil
+	m.addrestriction_generation = nil
+}
+
+// SetPolicyID sets the "policy_id" field.
+func (m *UpstreamMutation) SetPolicyID(i int64) {
+	m.policy = &i
+}
+
+// PolicyID returns the value of the "policy_id" field in the mutation.
+func (m *UpstreamMutation) PolicyID() (r int64, exists bool) {
+	v := m.policy
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldPolicyID returns the old "policy_id" field's value of the Upstream entity.
+// If the Upstream object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *UpstreamMutation) OldPolicyID(ctx context.Context) (v *int64, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldPolicyID is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldPolicyID requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldPolicyID: %w", err)
+	}
+	return oldValue.PolicyID, nil
+}
+
+// ClearPolicyID clears the value of the "policy_id" field.
+func (m *UpstreamMutation) ClearPolicyID() {
+	m.policy = nil
+	m.clearedFields[upstream.FieldPolicyID] = struct{}{}
+}
+
+// PolicyIDCleared returns if the "policy_id" field was cleared in this mutation.
+func (m *UpstreamMutation) PolicyIDCleared() bool {
+	_, ok := m.clearedFields[upstream.FieldPolicyID]
+	return ok
+}
+
+// ResetPolicyID resets all changes to the "policy_id" field.
+func (m *UpstreamMutation) ResetPolicyID() {
+	m.policy = nil
+	delete(m.clearedFields, upstream.FieldPolicyID)
+}
+
+// SetRuntimeSettings sets the "runtime_settings" field.
+func (m *UpstreamMutation) SetRuntimeSettings(jm json.RawMessage) {
+	m.runtime_settings = &jm
+	m.appendruntime_settings = nil
+}
+
+// RuntimeSettings returns the value of the "runtime_settings" field in the mutation.
+func (m *UpstreamMutation) RuntimeSettings() (r json.RawMessage, exists bool) {
+	v := m.runtime_settings
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldRuntimeSettings returns the old "runtime_settings" field's value of the Upstream entity.
+// If the Upstream object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *UpstreamMutation) OldRuntimeSettings(ctx context.Context) (v json.RawMessage, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldRuntimeSettings is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldRuntimeSettings requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldRuntimeSettings: %w", err)
+	}
+	return oldValue.RuntimeSettings, nil
+}
+
+// AppendRuntimeSettings adds jm to the "runtime_settings" field.
+func (m *UpstreamMutation) AppendRuntimeSettings(jm json.RawMessage) {
+	m.appendruntime_settings = append(m.appendruntime_settings, jm...)
+}
+
+// AppendedRuntimeSettings returns the list of values that were appended to the "runtime_settings" field in this mutation.
+func (m *UpstreamMutation) AppendedRuntimeSettings() (json.RawMessage, bool) {
+	if len(m.appendruntime_settings) == 0 {
+		return nil, false
+	}
+	return m.appendruntime_settings, true
+}
+
+// ClearRuntimeSettings clears the value of the "runtime_settings" field.
+func (m *UpstreamMutation) ClearRuntimeSettings() {
+	m.runtime_settings = nil
+	m.appendruntime_settings = nil
+	m.clearedFields[upstream.FieldRuntimeSettings] = struct{}{}
+}
+
+// RuntimeSettingsCleared returns if the "runtime_settings" field was cleared in this mutation.
+func (m *UpstreamMutation) RuntimeSettingsCleared() bool {
+	_, ok := m.clearedFields[upstream.FieldRuntimeSettings]
+	return ok
+}
+
+// ResetRuntimeSettings resets all changes to the "runtime_settings" field.
+func (m *UpstreamMutation) ResetRuntimeSettings() {
+	m.runtime_settings = nil
+	m.appendruntime_settings = nil
+	delete(m.clearedFields, upstream.FieldRuntimeSettings)
+}
+
 // AddConnectionIDs adds the "connections" edge to the UpstreamConnection entity by ids.
 func (m *UpstreamMutation) AddConnectionIDs(ids ...int64) {
 	if m.connections == nil {
@@ -3957,6 +8728,33 @@ func (m *UpstreamMutation) ResetConnections() {
 	m.removedconnections = nil
 }
 
+// ClearPolicy clears the "policy" edge to the PolicySource entity.
+func (m *UpstreamMutation) ClearPolicy() {
+	m.clearedpolicy = true
+	m.clearedFields[upstream.FieldPolicyID] = struct{}{}
+}
+
+// PolicyCleared reports if the "policy" edge to the PolicySource entity was cleared.
+func (m *UpstreamMutation) PolicyCleared() bool {
+	return m.PolicyIDCleared() || m.clearedpolicy
+}
+
+// PolicyIDs returns the "policy" edge IDs in the mutation.
+// Note that IDs always returns len(IDs) <= 1 for unique edges, and you should use
+// PolicyID instead. It exists only for internal usage by the builders.
+func (m *UpstreamMutation) PolicyIDs() (ids []int64) {
+	if id := m.policy; id != nil {
+		ids = append(ids, *id)
+	}
+	return
+}
+
+// ResetPolicy resets all changes to the "policy" edge.
+func (m *UpstreamMutation) ResetPolicy() {
+	m.policy = nil
+	m.clearedpolicy = false
+}
+
 // Where appends a list predicates to the UpstreamMutation builder.
 func (m *UpstreamMutation) Where(ps ...predicate.Upstream) {
 	m.predicates = append(m.predicates, ps...)
@@ -3991,12 +8789,24 @@ func (m *UpstreamMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *UpstreamMutation) Fields() []string {
-	fields := make([]string, 0, 2)
+	fields := make([]string, 0, 6)
 	if m.display_name != nil {
 		fields = append(fields, upstream.FieldDisplayName)
 	}
 	if m.labels != nil {
 		fields = append(fields, upstream.FieldLabels)
+	}
+	if m.enabled != nil {
+		fields = append(fields, upstream.FieldEnabled)
+	}
+	if m.restriction_generation != nil {
+		fields = append(fields, upstream.FieldRestrictionGeneration)
+	}
+	if m.policy != nil {
+		fields = append(fields, upstream.FieldPolicyID)
+	}
+	if m.runtime_settings != nil {
+		fields = append(fields, upstream.FieldRuntimeSettings)
 	}
 	return fields
 }
@@ -4010,6 +8820,14 @@ func (m *UpstreamMutation) Field(name string) (ent.Value, bool) {
 		return m.DisplayName()
 	case upstream.FieldLabels:
 		return m.Labels()
+	case upstream.FieldEnabled:
+		return m.Enabled()
+	case upstream.FieldRestrictionGeneration:
+		return m.RestrictionGeneration()
+	case upstream.FieldPolicyID:
+		return m.PolicyID()
+	case upstream.FieldRuntimeSettings:
+		return m.RuntimeSettings()
 	}
 	return nil, false
 }
@@ -4023,6 +8841,14 @@ func (m *UpstreamMutation) OldField(ctx context.Context, name string) (ent.Value
 		return m.OldDisplayName(ctx)
 	case upstream.FieldLabels:
 		return m.OldLabels(ctx)
+	case upstream.FieldEnabled:
+		return m.OldEnabled(ctx)
+	case upstream.FieldRestrictionGeneration:
+		return m.OldRestrictionGeneration(ctx)
+	case upstream.FieldPolicyID:
+		return m.OldPolicyID(ctx)
+	case upstream.FieldRuntimeSettings:
+		return m.OldRuntimeSettings(ctx)
 	}
 	return nil, fmt.Errorf("unknown Upstream field %s", name)
 }
@@ -4046,6 +8872,34 @@ func (m *UpstreamMutation) SetField(name string, value ent.Value) error {
 		}
 		m.SetLabels(v)
 		return nil
+	case upstream.FieldEnabled:
+		v, ok := value.(bool)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetEnabled(v)
+		return nil
+	case upstream.FieldRestrictionGeneration:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetRestrictionGeneration(v)
+		return nil
+	case upstream.FieldPolicyID:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetPolicyID(v)
+		return nil
+	case upstream.FieldRuntimeSettings:
+		v, ok := value.(json.RawMessage)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetRuntimeSettings(v)
+		return nil
 	}
 	return fmt.Errorf("unknown Upstream field %s", name)
 }
@@ -4053,13 +8907,21 @@ func (m *UpstreamMutation) SetField(name string, value ent.Value) error {
 // AddedFields returns all numeric fields that were incremented/decremented during
 // this mutation.
 func (m *UpstreamMutation) AddedFields() []string {
-	return nil
+	var fields []string
+	if m.addrestriction_generation != nil {
+		fields = append(fields, upstream.FieldRestrictionGeneration)
+	}
+	return fields
 }
 
 // AddedField returns the numeric value that was incremented/decremented on a field
 // with the given name. The second boolean return value indicates that this field
 // was not set, or was not defined in the schema.
 func (m *UpstreamMutation) AddedField(name string) (ent.Value, bool) {
+	switch name {
+	case upstream.FieldRestrictionGeneration:
+		return m.AddedRestrictionGeneration()
+	}
 	return nil, false
 }
 
@@ -4068,6 +8930,13 @@ func (m *UpstreamMutation) AddedField(name string) (ent.Value, bool) {
 // type.
 func (m *UpstreamMutation) AddField(name string, value ent.Value) error {
 	switch name {
+	case upstream.FieldRestrictionGeneration:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddRestrictionGeneration(v)
+		return nil
 	}
 	return fmt.Errorf("unknown Upstream numeric field %s", name)
 }
@@ -4081,6 +8950,12 @@ func (m *UpstreamMutation) ClearedFields() []string {
 	}
 	if m.FieldCleared(upstream.FieldLabels) {
 		fields = append(fields, upstream.FieldLabels)
+	}
+	if m.FieldCleared(upstream.FieldPolicyID) {
+		fields = append(fields, upstream.FieldPolicyID)
+	}
+	if m.FieldCleared(upstream.FieldRuntimeSettings) {
+		fields = append(fields, upstream.FieldRuntimeSettings)
 	}
 	return fields
 }
@@ -4102,6 +8977,12 @@ func (m *UpstreamMutation) ClearField(name string) error {
 	case upstream.FieldLabels:
 		m.ClearLabels()
 		return nil
+	case upstream.FieldPolicyID:
+		m.ClearPolicyID()
+		return nil
+	case upstream.FieldRuntimeSettings:
+		m.ClearRuntimeSettings()
+		return nil
 	}
 	return fmt.Errorf("unknown Upstream nullable field %s", name)
 }
@@ -4116,15 +8997,30 @@ func (m *UpstreamMutation) ResetField(name string) error {
 	case upstream.FieldLabels:
 		m.ResetLabels()
 		return nil
+	case upstream.FieldEnabled:
+		m.ResetEnabled()
+		return nil
+	case upstream.FieldRestrictionGeneration:
+		m.ResetRestrictionGeneration()
+		return nil
+	case upstream.FieldPolicyID:
+		m.ResetPolicyID()
+		return nil
+	case upstream.FieldRuntimeSettings:
+		m.ResetRuntimeSettings()
+		return nil
 	}
 	return fmt.Errorf("unknown Upstream field %s", name)
 }
 
 // AddedEdges returns all edge names that were set/added in this mutation.
 func (m *UpstreamMutation) AddedEdges() []string {
-	edges := make([]string, 0, 1)
+	edges := make([]string, 0, 2)
 	if m.connections != nil {
 		edges = append(edges, upstream.EdgeConnections)
+	}
+	if m.policy != nil {
+		edges = append(edges, upstream.EdgePolicy)
 	}
 	return edges
 }
@@ -4139,13 +9035,17 @@ func (m *UpstreamMutation) AddedIDs(name string) []ent.Value {
 			ids = append(ids, id)
 		}
 		return ids
+	case upstream.EdgePolicy:
+		if id := m.policy; id != nil {
+			return []ent.Value{*id}
+		}
 	}
 	return nil
 }
 
 // RemovedEdges returns all edge names that were removed in this mutation.
 func (m *UpstreamMutation) RemovedEdges() []string {
-	edges := make([]string, 0, 1)
+	edges := make([]string, 0, 2)
 	if m.removedconnections != nil {
 		edges = append(edges, upstream.EdgeConnections)
 	}
@@ -4168,9 +9068,12 @@ func (m *UpstreamMutation) RemovedIDs(name string) []ent.Value {
 
 // ClearedEdges returns all edge names that were cleared in this mutation.
 func (m *UpstreamMutation) ClearedEdges() []string {
-	edges := make([]string, 0, 1)
+	edges := make([]string, 0, 2)
 	if m.clearedconnections {
 		edges = append(edges, upstream.EdgeConnections)
+	}
+	if m.clearedpolicy {
+		edges = append(edges, upstream.EdgePolicy)
 	}
 	return edges
 }
@@ -4181,6 +9084,8 @@ func (m *UpstreamMutation) EdgeCleared(name string) bool {
 	switch name {
 	case upstream.EdgeConnections:
 		return m.clearedconnections
+	case upstream.EdgePolicy:
+		return m.clearedpolicy
 	}
 	return false
 }
@@ -4189,6 +9094,9 @@ func (m *UpstreamMutation) EdgeCleared(name string) bool {
 // if that edge is not defined in the schema.
 func (m *UpstreamMutation) ClearEdge(name string) error {
 	switch name {
+	case upstream.EdgePolicy:
+		m.ClearPolicy()
+		return nil
 	}
 	return fmt.Errorf("unknown Upstream unique edge %s", name)
 }
@@ -4199,6 +9107,9 @@ func (m *UpstreamMutation) ResetEdge(name string) error {
 	switch name {
 	case upstream.EdgeConnections:
 		m.ResetConnections()
+		return nil
+	case upstream.EdgePolicy:
+		m.ResetPolicy()
 		return nil
 	}
 	return fmt.Errorf("unknown Upstream edge %s", name)
@@ -4789,19 +9700,29 @@ func (m *UpstreamConnectionMutation) ResetEdge(name string) error {
 // UpstreamCredentialMutation represents an operation that mutates the UpstreamCredential nodes in the graph.
 type UpstreamCredentialMutation struct {
 	config
-	op              Op
-	typ             string
-	id              *int64
-	display_name    *string
-	labels          *[]string
-	appendlabels    []string
-	material        *string
-	clearedFields   map[string]struct{}
-	upstream        *int64
-	clearedupstream bool
-	done            bool
-	oldValue        func(context.Context) (*UpstreamCredential, error)
-	predicates      []predicate.UpstreamCredential
+	op                        Op
+	typ                       string
+	id                        *int64
+	display_name              *string
+	labels                    *[]string
+	appendlabels              []string
+	material                  *string
+	enabled                   *bool
+	restriction_generation    *int64
+	addrestriction_generation *int64
+	model_access              *map[string]json.RawMessage
+	recovery_memory           *bool
+	concurrency_limit         *int
+	addconcurrency_limit      *int
+	model_snapshot            *map[string][]string
+	clearedFields             map[string]struct{}
+	upstream                  *int64
+	clearedupstream           bool
+	policy                    *int64
+	clearedpolicy             bool
+	done                      bool
+	oldValue                  func(context.Context) (*UpstreamCredential, error)
+	predicates                []predicate.UpstreamCredential
 }
 
 var _ ent.Mutation = (*UpstreamCredentialMutation)(nil)
@@ -5094,6 +10015,337 @@ func (m *UpstreamCredentialMutation) ResetMaterial() {
 	m.material = nil
 }
 
+// SetEnabled sets the "enabled" field.
+func (m *UpstreamCredentialMutation) SetEnabled(b bool) {
+	m.enabled = &b
+}
+
+// Enabled returns the value of the "enabled" field in the mutation.
+func (m *UpstreamCredentialMutation) Enabled() (r bool, exists bool) {
+	v := m.enabled
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldEnabled returns the old "enabled" field's value of the UpstreamCredential entity.
+// If the UpstreamCredential object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *UpstreamCredentialMutation) OldEnabled(ctx context.Context) (v bool, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldEnabled is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldEnabled requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldEnabled: %w", err)
+	}
+	return oldValue.Enabled, nil
+}
+
+// ResetEnabled resets all changes to the "enabled" field.
+func (m *UpstreamCredentialMutation) ResetEnabled() {
+	m.enabled = nil
+}
+
+// SetRestrictionGeneration sets the "restriction_generation" field.
+func (m *UpstreamCredentialMutation) SetRestrictionGeneration(i int64) {
+	m.restriction_generation = &i
+	m.addrestriction_generation = nil
+}
+
+// RestrictionGeneration returns the value of the "restriction_generation" field in the mutation.
+func (m *UpstreamCredentialMutation) RestrictionGeneration() (r int64, exists bool) {
+	v := m.restriction_generation
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldRestrictionGeneration returns the old "restriction_generation" field's value of the UpstreamCredential entity.
+// If the UpstreamCredential object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *UpstreamCredentialMutation) OldRestrictionGeneration(ctx context.Context) (v int64, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldRestrictionGeneration is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldRestrictionGeneration requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldRestrictionGeneration: %w", err)
+	}
+	return oldValue.RestrictionGeneration, nil
+}
+
+// AddRestrictionGeneration adds i to the "restriction_generation" field.
+func (m *UpstreamCredentialMutation) AddRestrictionGeneration(i int64) {
+	if m.addrestriction_generation != nil {
+		*m.addrestriction_generation += i
+	} else {
+		m.addrestriction_generation = &i
+	}
+}
+
+// AddedRestrictionGeneration returns the value that was added to the "restriction_generation" field in this mutation.
+func (m *UpstreamCredentialMutation) AddedRestrictionGeneration() (r int64, exists bool) {
+	v := m.addrestriction_generation
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetRestrictionGeneration resets all changes to the "restriction_generation" field.
+func (m *UpstreamCredentialMutation) ResetRestrictionGeneration() {
+	m.restriction_generation = nil
+	m.addrestriction_generation = nil
+}
+
+// SetModelAccess sets the "model_access" field.
+func (m *UpstreamCredentialMutation) SetModelAccess(mm map[string]json.RawMessage) {
+	m.model_access = &mm
+}
+
+// ModelAccess returns the value of the "model_access" field in the mutation.
+func (m *UpstreamCredentialMutation) ModelAccess() (r map[string]json.RawMessage, exists bool) {
+	v := m.model_access
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldModelAccess returns the old "model_access" field's value of the UpstreamCredential entity.
+// If the UpstreamCredential object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *UpstreamCredentialMutation) OldModelAccess(ctx context.Context) (v map[string]json.RawMessage, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldModelAccess is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldModelAccess requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldModelAccess: %w", err)
+	}
+	return oldValue.ModelAccess, nil
+}
+
+// ClearModelAccess clears the value of the "model_access" field.
+func (m *UpstreamCredentialMutation) ClearModelAccess() {
+	m.model_access = nil
+	m.clearedFields[upstreamcredential.FieldModelAccess] = struct{}{}
+}
+
+// ModelAccessCleared returns if the "model_access" field was cleared in this mutation.
+func (m *UpstreamCredentialMutation) ModelAccessCleared() bool {
+	_, ok := m.clearedFields[upstreamcredential.FieldModelAccess]
+	return ok
+}
+
+// ResetModelAccess resets all changes to the "model_access" field.
+func (m *UpstreamCredentialMutation) ResetModelAccess() {
+	m.model_access = nil
+	delete(m.clearedFields, upstreamcredential.FieldModelAccess)
+}
+
+// SetPolicyID sets the "policy_id" field.
+func (m *UpstreamCredentialMutation) SetPolicyID(i int64) {
+	m.policy = &i
+}
+
+// PolicyID returns the value of the "policy_id" field in the mutation.
+func (m *UpstreamCredentialMutation) PolicyID() (r int64, exists bool) {
+	v := m.policy
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldPolicyID returns the old "policy_id" field's value of the UpstreamCredential entity.
+// If the UpstreamCredential object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *UpstreamCredentialMutation) OldPolicyID(ctx context.Context) (v *int64, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldPolicyID is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldPolicyID requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldPolicyID: %w", err)
+	}
+	return oldValue.PolicyID, nil
+}
+
+// ClearPolicyID clears the value of the "policy_id" field.
+func (m *UpstreamCredentialMutation) ClearPolicyID() {
+	m.policy = nil
+	m.clearedFields[upstreamcredential.FieldPolicyID] = struct{}{}
+}
+
+// PolicyIDCleared returns if the "policy_id" field was cleared in this mutation.
+func (m *UpstreamCredentialMutation) PolicyIDCleared() bool {
+	_, ok := m.clearedFields[upstreamcredential.FieldPolicyID]
+	return ok
+}
+
+// ResetPolicyID resets all changes to the "policy_id" field.
+func (m *UpstreamCredentialMutation) ResetPolicyID() {
+	m.policy = nil
+	delete(m.clearedFields, upstreamcredential.FieldPolicyID)
+}
+
+// SetRecoveryMemory sets the "recovery_memory" field.
+func (m *UpstreamCredentialMutation) SetRecoveryMemory(b bool) {
+	m.recovery_memory = &b
+}
+
+// RecoveryMemory returns the value of the "recovery_memory" field in the mutation.
+func (m *UpstreamCredentialMutation) RecoveryMemory() (r bool, exists bool) {
+	v := m.recovery_memory
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldRecoveryMemory returns the old "recovery_memory" field's value of the UpstreamCredential entity.
+// If the UpstreamCredential object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *UpstreamCredentialMutation) OldRecoveryMemory(ctx context.Context) (v bool, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldRecoveryMemory is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldRecoveryMemory requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldRecoveryMemory: %w", err)
+	}
+	return oldValue.RecoveryMemory, nil
+}
+
+// ResetRecoveryMemory resets all changes to the "recovery_memory" field.
+func (m *UpstreamCredentialMutation) ResetRecoveryMemory() {
+	m.recovery_memory = nil
+}
+
+// SetConcurrencyLimit sets the "concurrency_limit" field.
+func (m *UpstreamCredentialMutation) SetConcurrencyLimit(i int) {
+	m.concurrency_limit = &i
+	m.addconcurrency_limit = nil
+}
+
+// ConcurrencyLimit returns the value of the "concurrency_limit" field in the mutation.
+func (m *UpstreamCredentialMutation) ConcurrencyLimit() (r int, exists bool) {
+	v := m.concurrency_limit
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldConcurrencyLimit returns the old "concurrency_limit" field's value of the UpstreamCredential entity.
+// If the UpstreamCredential object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *UpstreamCredentialMutation) OldConcurrencyLimit(ctx context.Context) (v int, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldConcurrencyLimit is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldConcurrencyLimit requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldConcurrencyLimit: %w", err)
+	}
+	return oldValue.ConcurrencyLimit, nil
+}
+
+// AddConcurrencyLimit adds i to the "concurrency_limit" field.
+func (m *UpstreamCredentialMutation) AddConcurrencyLimit(i int) {
+	if m.addconcurrency_limit != nil {
+		*m.addconcurrency_limit += i
+	} else {
+		m.addconcurrency_limit = &i
+	}
+}
+
+// AddedConcurrencyLimit returns the value that was added to the "concurrency_limit" field in this mutation.
+func (m *UpstreamCredentialMutation) AddedConcurrencyLimit() (r int, exists bool) {
+	v := m.addconcurrency_limit
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetConcurrencyLimit resets all changes to the "concurrency_limit" field.
+func (m *UpstreamCredentialMutation) ResetConcurrencyLimit() {
+	m.concurrency_limit = nil
+	m.addconcurrency_limit = nil
+}
+
+// SetModelSnapshot sets the "model_snapshot" field.
+func (m *UpstreamCredentialMutation) SetModelSnapshot(value map[string][]string) {
+	m.model_snapshot = &value
+}
+
+// ModelSnapshot returns the value of the "model_snapshot" field in the mutation.
+func (m *UpstreamCredentialMutation) ModelSnapshot() (r map[string][]string, exists bool) {
+	v := m.model_snapshot
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldModelSnapshot returns the old "model_snapshot" field's value of the UpstreamCredential entity.
+// If the UpstreamCredential object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *UpstreamCredentialMutation) OldModelSnapshot(ctx context.Context) (v map[string][]string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldModelSnapshot is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldModelSnapshot requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldModelSnapshot: %w", err)
+	}
+	return oldValue.ModelSnapshot, nil
+}
+
+// ClearModelSnapshot clears the value of the "model_snapshot" field.
+func (m *UpstreamCredentialMutation) ClearModelSnapshot() {
+	m.model_snapshot = nil
+	m.clearedFields[upstreamcredential.FieldModelSnapshot] = struct{}{}
+}
+
+// ModelSnapshotCleared returns if the "model_snapshot" field was cleared in this mutation.
+func (m *UpstreamCredentialMutation) ModelSnapshotCleared() bool {
+	_, ok := m.clearedFields[upstreamcredential.FieldModelSnapshot]
+	return ok
+}
+
+// ResetModelSnapshot resets all changes to the "model_snapshot" field.
+func (m *UpstreamCredentialMutation) ResetModelSnapshot() {
+	m.model_snapshot = nil
+	delete(m.clearedFields, upstreamcredential.FieldModelSnapshot)
+}
+
 // ClearUpstream clears the "upstream" edge to the Upstream entity.
 func (m *UpstreamCredentialMutation) ClearUpstream() {
 	m.clearedupstream = true
@@ -5119,6 +10371,33 @@ func (m *UpstreamCredentialMutation) UpstreamIDs() (ids []int64) {
 func (m *UpstreamCredentialMutation) ResetUpstream() {
 	m.upstream = nil
 	m.clearedupstream = false
+}
+
+// ClearPolicy clears the "policy" edge to the PolicySource entity.
+func (m *UpstreamCredentialMutation) ClearPolicy() {
+	m.clearedpolicy = true
+	m.clearedFields[upstreamcredential.FieldPolicyID] = struct{}{}
+}
+
+// PolicyCleared reports if the "policy" edge to the PolicySource entity was cleared.
+func (m *UpstreamCredentialMutation) PolicyCleared() bool {
+	return m.PolicyIDCleared() || m.clearedpolicy
+}
+
+// PolicyIDs returns the "policy" edge IDs in the mutation.
+// Note that IDs always returns len(IDs) <= 1 for unique edges, and you should use
+// PolicyID instead. It exists only for internal usage by the builders.
+func (m *UpstreamCredentialMutation) PolicyIDs() (ids []int64) {
+	if id := m.policy; id != nil {
+		ids = append(ids, *id)
+	}
+	return
+}
+
+// ResetPolicy resets all changes to the "policy" edge.
+func (m *UpstreamCredentialMutation) ResetPolicy() {
+	m.policy = nil
+	m.clearedpolicy = false
 }
 
 // Where appends a list predicates to the UpstreamCredentialMutation builder.
@@ -5155,7 +10434,7 @@ func (m *UpstreamCredentialMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *UpstreamCredentialMutation) Fields() []string {
-	fields := make([]string, 0, 4)
+	fields := make([]string, 0, 11)
 	if m.upstream != nil {
 		fields = append(fields, upstreamcredential.FieldUpstreamID)
 	}
@@ -5167,6 +10446,27 @@ func (m *UpstreamCredentialMutation) Fields() []string {
 	}
 	if m.material != nil {
 		fields = append(fields, upstreamcredential.FieldMaterial)
+	}
+	if m.enabled != nil {
+		fields = append(fields, upstreamcredential.FieldEnabled)
+	}
+	if m.restriction_generation != nil {
+		fields = append(fields, upstreamcredential.FieldRestrictionGeneration)
+	}
+	if m.model_access != nil {
+		fields = append(fields, upstreamcredential.FieldModelAccess)
+	}
+	if m.policy != nil {
+		fields = append(fields, upstreamcredential.FieldPolicyID)
+	}
+	if m.recovery_memory != nil {
+		fields = append(fields, upstreamcredential.FieldRecoveryMemory)
+	}
+	if m.concurrency_limit != nil {
+		fields = append(fields, upstreamcredential.FieldConcurrencyLimit)
+	}
+	if m.model_snapshot != nil {
+		fields = append(fields, upstreamcredential.FieldModelSnapshot)
 	}
 	return fields
 }
@@ -5184,6 +10484,20 @@ func (m *UpstreamCredentialMutation) Field(name string) (ent.Value, bool) {
 		return m.Labels()
 	case upstreamcredential.FieldMaterial:
 		return m.Material()
+	case upstreamcredential.FieldEnabled:
+		return m.Enabled()
+	case upstreamcredential.FieldRestrictionGeneration:
+		return m.RestrictionGeneration()
+	case upstreamcredential.FieldModelAccess:
+		return m.ModelAccess()
+	case upstreamcredential.FieldPolicyID:
+		return m.PolicyID()
+	case upstreamcredential.FieldRecoveryMemory:
+		return m.RecoveryMemory()
+	case upstreamcredential.FieldConcurrencyLimit:
+		return m.ConcurrencyLimit()
+	case upstreamcredential.FieldModelSnapshot:
+		return m.ModelSnapshot()
 	}
 	return nil, false
 }
@@ -5201,6 +10515,20 @@ func (m *UpstreamCredentialMutation) OldField(ctx context.Context, name string) 
 		return m.OldLabels(ctx)
 	case upstreamcredential.FieldMaterial:
 		return m.OldMaterial(ctx)
+	case upstreamcredential.FieldEnabled:
+		return m.OldEnabled(ctx)
+	case upstreamcredential.FieldRestrictionGeneration:
+		return m.OldRestrictionGeneration(ctx)
+	case upstreamcredential.FieldModelAccess:
+		return m.OldModelAccess(ctx)
+	case upstreamcredential.FieldPolicyID:
+		return m.OldPolicyID(ctx)
+	case upstreamcredential.FieldRecoveryMemory:
+		return m.OldRecoveryMemory(ctx)
+	case upstreamcredential.FieldConcurrencyLimit:
+		return m.OldConcurrencyLimit(ctx)
+	case upstreamcredential.FieldModelSnapshot:
+		return m.OldModelSnapshot(ctx)
 	}
 	return nil, fmt.Errorf("unknown UpstreamCredential field %s", name)
 }
@@ -5238,6 +10566,55 @@ func (m *UpstreamCredentialMutation) SetField(name string, value ent.Value) erro
 		}
 		m.SetMaterial(v)
 		return nil
+	case upstreamcredential.FieldEnabled:
+		v, ok := value.(bool)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetEnabled(v)
+		return nil
+	case upstreamcredential.FieldRestrictionGeneration:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetRestrictionGeneration(v)
+		return nil
+	case upstreamcredential.FieldModelAccess:
+		v, ok := value.(map[string]json.RawMessage)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetModelAccess(v)
+		return nil
+	case upstreamcredential.FieldPolicyID:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetPolicyID(v)
+		return nil
+	case upstreamcredential.FieldRecoveryMemory:
+		v, ok := value.(bool)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetRecoveryMemory(v)
+		return nil
+	case upstreamcredential.FieldConcurrencyLimit:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetConcurrencyLimit(v)
+		return nil
+	case upstreamcredential.FieldModelSnapshot:
+		v, ok := value.(map[string][]string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetModelSnapshot(v)
+		return nil
 	}
 	return fmt.Errorf("unknown UpstreamCredential field %s", name)
 }
@@ -5246,6 +10623,12 @@ func (m *UpstreamCredentialMutation) SetField(name string, value ent.Value) erro
 // this mutation.
 func (m *UpstreamCredentialMutation) AddedFields() []string {
 	var fields []string
+	if m.addrestriction_generation != nil {
+		fields = append(fields, upstreamcredential.FieldRestrictionGeneration)
+	}
+	if m.addconcurrency_limit != nil {
+		fields = append(fields, upstreamcredential.FieldConcurrencyLimit)
+	}
 	return fields
 }
 
@@ -5254,6 +10637,10 @@ func (m *UpstreamCredentialMutation) AddedFields() []string {
 // was not set, or was not defined in the schema.
 func (m *UpstreamCredentialMutation) AddedField(name string) (ent.Value, bool) {
 	switch name {
+	case upstreamcredential.FieldRestrictionGeneration:
+		return m.AddedRestrictionGeneration()
+	case upstreamcredential.FieldConcurrencyLimit:
+		return m.AddedConcurrencyLimit()
 	}
 	return nil, false
 }
@@ -5263,6 +10650,20 @@ func (m *UpstreamCredentialMutation) AddedField(name string) (ent.Value, bool) {
 // type.
 func (m *UpstreamCredentialMutation) AddField(name string, value ent.Value) error {
 	switch name {
+	case upstreamcredential.FieldRestrictionGeneration:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddRestrictionGeneration(v)
+		return nil
+	case upstreamcredential.FieldConcurrencyLimit:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddConcurrencyLimit(v)
+		return nil
 	}
 	return fmt.Errorf("unknown UpstreamCredential numeric field %s", name)
 }
@@ -5276,6 +10677,15 @@ func (m *UpstreamCredentialMutation) ClearedFields() []string {
 	}
 	if m.FieldCleared(upstreamcredential.FieldLabels) {
 		fields = append(fields, upstreamcredential.FieldLabels)
+	}
+	if m.FieldCleared(upstreamcredential.FieldModelAccess) {
+		fields = append(fields, upstreamcredential.FieldModelAccess)
+	}
+	if m.FieldCleared(upstreamcredential.FieldPolicyID) {
+		fields = append(fields, upstreamcredential.FieldPolicyID)
+	}
+	if m.FieldCleared(upstreamcredential.FieldModelSnapshot) {
+		fields = append(fields, upstreamcredential.FieldModelSnapshot)
 	}
 	return fields
 }
@@ -5297,6 +10707,15 @@ func (m *UpstreamCredentialMutation) ClearField(name string) error {
 	case upstreamcredential.FieldLabels:
 		m.ClearLabels()
 		return nil
+	case upstreamcredential.FieldModelAccess:
+		m.ClearModelAccess()
+		return nil
+	case upstreamcredential.FieldPolicyID:
+		m.ClearPolicyID()
+		return nil
+	case upstreamcredential.FieldModelSnapshot:
+		m.ClearModelSnapshot()
+		return nil
 	}
 	return fmt.Errorf("unknown UpstreamCredential nullable field %s", name)
 }
@@ -5317,15 +10736,39 @@ func (m *UpstreamCredentialMutation) ResetField(name string) error {
 	case upstreamcredential.FieldMaterial:
 		m.ResetMaterial()
 		return nil
+	case upstreamcredential.FieldEnabled:
+		m.ResetEnabled()
+		return nil
+	case upstreamcredential.FieldRestrictionGeneration:
+		m.ResetRestrictionGeneration()
+		return nil
+	case upstreamcredential.FieldModelAccess:
+		m.ResetModelAccess()
+		return nil
+	case upstreamcredential.FieldPolicyID:
+		m.ResetPolicyID()
+		return nil
+	case upstreamcredential.FieldRecoveryMemory:
+		m.ResetRecoveryMemory()
+		return nil
+	case upstreamcredential.FieldConcurrencyLimit:
+		m.ResetConcurrencyLimit()
+		return nil
+	case upstreamcredential.FieldModelSnapshot:
+		m.ResetModelSnapshot()
+		return nil
 	}
 	return fmt.Errorf("unknown UpstreamCredential field %s", name)
 }
 
 // AddedEdges returns all edge names that were set/added in this mutation.
 func (m *UpstreamCredentialMutation) AddedEdges() []string {
-	edges := make([]string, 0, 1)
+	edges := make([]string, 0, 2)
 	if m.upstream != nil {
 		edges = append(edges, upstreamcredential.EdgeUpstream)
+	}
+	if m.policy != nil {
+		edges = append(edges, upstreamcredential.EdgePolicy)
 	}
 	return edges
 }
@@ -5338,13 +10781,17 @@ func (m *UpstreamCredentialMutation) AddedIDs(name string) []ent.Value {
 		if id := m.upstream; id != nil {
 			return []ent.Value{*id}
 		}
+	case upstreamcredential.EdgePolicy:
+		if id := m.policy; id != nil {
+			return []ent.Value{*id}
+		}
 	}
 	return nil
 }
 
 // RemovedEdges returns all edge names that were removed in this mutation.
 func (m *UpstreamCredentialMutation) RemovedEdges() []string {
-	edges := make([]string, 0, 1)
+	edges := make([]string, 0, 2)
 	return edges
 }
 
@@ -5356,9 +10803,12 @@ func (m *UpstreamCredentialMutation) RemovedIDs(name string) []ent.Value {
 
 // ClearedEdges returns all edge names that were cleared in this mutation.
 func (m *UpstreamCredentialMutation) ClearedEdges() []string {
-	edges := make([]string, 0, 1)
+	edges := make([]string, 0, 2)
 	if m.clearedupstream {
 		edges = append(edges, upstreamcredential.EdgeUpstream)
+	}
+	if m.clearedpolicy {
+		edges = append(edges, upstreamcredential.EdgePolicy)
 	}
 	return edges
 }
@@ -5369,6 +10819,8 @@ func (m *UpstreamCredentialMutation) EdgeCleared(name string) bool {
 	switch name {
 	case upstreamcredential.EdgeUpstream:
 		return m.clearedupstream
+	case upstreamcredential.EdgePolicy:
+		return m.clearedpolicy
 	}
 	return false
 }
@@ -5380,6 +10832,9 @@ func (m *UpstreamCredentialMutation) ClearEdge(name string) error {
 	case upstreamcredential.EdgeUpstream:
 		m.ClearUpstream()
 		return nil
+	case upstreamcredential.EdgePolicy:
+		m.ClearPolicy()
+		return nil
 	}
 	return fmt.Errorf("unknown UpstreamCredential unique edge %s", name)
 }
@@ -5390,6 +10845,9 @@ func (m *UpstreamCredentialMutation) ResetEdge(name string) error {
 	switch name {
 	case upstreamcredential.EdgeUpstream:
 		m.ResetUpstream()
+		return nil
+	case upstreamcredential.EdgePolicy:
+		m.ResetPolicy()
 		return nil
 	}
 	return fmt.Errorf("unknown UpstreamCredential edge %s", name)

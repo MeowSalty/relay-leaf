@@ -13,11 +13,18 @@ import (
 
 	"relay-leaf/backend/internal/database/ent/adminaccount"
 	"relay-leaf/backend/internal/database/ent/admincredential"
+	"relay-leaf/backend/internal/database/ent/directorysnapshot"
 	"relay-leaf/backend/internal/database/ent/gatewaykey"
 	"relay-leaf/backend/internal/database/ent/initialization"
+	"relay-leaf/backend/internal/database/ent/modelrule"
+	"relay-leaf/backend/internal/database/ent/observationretention"
+	"relay-leaf/backend/internal/database/ent/policysource"
+	"relay-leaf/backend/internal/database/ent/publicmodel"
+	"relay-leaf/backend/internal/database/ent/requestobservation"
 	"relay-leaf/backend/internal/database/ent/requestprofile"
 	"relay-leaf/backend/internal/database/ent/requestprofilecondition"
 	"relay-leaf/backend/internal/database/ent/requestprofileconditionobject"
+	"relay-leaf/backend/internal/database/ent/responsebinding"
 	"relay-leaf/backend/internal/database/ent/upstream"
 	"relay-leaf/backend/internal/database/ent/upstreamconnection"
 	"relay-leaf/backend/internal/database/ent/upstreamcredential"
@@ -41,16 +48,30 @@ type Client struct {
 	AdminAccount *AdminAccountClient
 	// AdminCredential is the client for interacting with the AdminCredential builders.
 	AdminCredential *AdminCredentialClient
+	// DirectorySnapshot is the client for interacting with the DirectorySnapshot builders.
+	DirectorySnapshot *DirectorySnapshotClient
 	// GatewayKey is the client for interacting with the GatewayKey builders.
 	GatewayKey *GatewayKeyClient
 	// Initialization is the client for interacting with the Initialization builders.
 	Initialization *InitializationClient
+	// ModelRule is the client for interacting with the ModelRule builders.
+	ModelRule *ModelRuleClient
+	// ObservationRetention is the client for interacting with the ObservationRetention builders.
+	ObservationRetention *ObservationRetentionClient
+	// PolicySource is the client for interacting with the PolicySource builders.
+	PolicySource *PolicySourceClient
+	// PublicModel is the client for interacting with the PublicModel builders.
+	PublicModel *PublicModelClient
+	// RequestObservation is the client for interacting with the RequestObservation builders.
+	RequestObservation *RequestObservationClient
 	// RequestProfile is the client for interacting with the RequestProfile builders.
 	RequestProfile *RequestProfileClient
 	// RequestProfileCondition is the client for interacting with the RequestProfileCondition builders.
 	RequestProfileCondition *RequestProfileConditionClient
 	// RequestProfileConditionObject is the client for interacting with the RequestProfileConditionObject builders.
 	RequestProfileConditionObject *RequestProfileConditionObjectClient
+	// ResponseBinding is the client for interacting with the ResponseBinding builders.
+	ResponseBinding *ResponseBindingClient
 	// Upstream is the client for interacting with the Upstream builders.
 	Upstream *UpstreamClient
 	// UpstreamConnection is the client for interacting with the UpstreamConnection builders.
@@ -74,11 +95,18 @@ func (c *Client) init() {
 	c.Schema = migrate.NewSchema(c.driver)
 	c.AdminAccount = NewAdminAccountClient(c.config)
 	c.AdminCredential = NewAdminCredentialClient(c.config)
+	c.DirectorySnapshot = NewDirectorySnapshotClient(c.config)
 	c.GatewayKey = NewGatewayKeyClient(c.config)
 	c.Initialization = NewInitializationClient(c.config)
+	c.ModelRule = NewModelRuleClient(c.config)
+	c.ObservationRetention = NewObservationRetentionClient(c.config)
+	c.PolicySource = NewPolicySourceClient(c.config)
+	c.PublicModel = NewPublicModelClient(c.config)
+	c.RequestObservation = NewRequestObservationClient(c.config)
 	c.RequestProfile = NewRequestProfileClient(c.config)
 	c.RequestProfileCondition = NewRequestProfileConditionClient(c.config)
 	c.RequestProfileConditionObject = NewRequestProfileConditionObjectClient(c.config)
+	c.ResponseBinding = NewResponseBindingClient(c.config)
 	c.Upstream = NewUpstreamClient(c.config)
 	c.UpstreamConnection = NewUpstreamConnectionClient(c.config)
 	c.UpstreamCredential = NewUpstreamCredentialClient(c.config)
@@ -180,11 +208,18 @@ func (c *Client) Tx(ctx context.Context) (*Tx, error) {
 		config:                        cfg,
 		AdminAccount:                  NewAdminAccountClient(cfg),
 		AdminCredential:               NewAdminCredentialClient(cfg),
+		DirectorySnapshot:             NewDirectorySnapshotClient(cfg),
 		GatewayKey:                    NewGatewayKeyClient(cfg),
 		Initialization:                NewInitializationClient(cfg),
+		ModelRule:                     NewModelRuleClient(cfg),
+		ObservationRetention:          NewObservationRetentionClient(cfg),
+		PolicySource:                  NewPolicySourceClient(cfg),
+		PublicModel:                   NewPublicModelClient(cfg),
+		RequestObservation:            NewRequestObservationClient(cfg),
 		RequestProfile:                NewRequestProfileClient(cfg),
 		RequestProfileCondition:       NewRequestProfileConditionClient(cfg),
 		RequestProfileConditionObject: NewRequestProfileConditionObjectClient(cfg),
+		ResponseBinding:               NewResponseBindingClient(cfg),
 		Upstream:                      NewUpstreamClient(cfg),
 		UpstreamConnection:            NewUpstreamConnectionClient(cfg),
 		UpstreamCredential:            NewUpstreamCredentialClient(cfg),
@@ -211,11 +246,18 @@ func (c *Client) BeginTx(ctx context.Context, opts *sql.TxOptions) (*Tx, error) 
 		config:                        cfg,
 		AdminAccount:                  NewAdminAccountClient(cfg),
 		AdminCredential:               NewAdminCredentialClient(cfg),
+		DirectorySnapshot:             NewDirectorySnapshotClient(cfg),
 		GatewayKey:                    NewGatewayKeyClient(cfg),
 		Initialization:                NewInitializationClient(cfg),
+		ModelRule:                     NewModelRuleClient(cfg),
+		ObservationRetention:          NewObservationRetentionClient(cfg),
+		PolicySource:                  NewPolicySourceClient(cfg),
+		PublicModel:                   NewPublicModelClient(cfg),
+		RequestObservation:            NewRequestObservationClient(cfg),
 		RequestProfile:                NewRequestProfileClient(cfg),
 		RequestProfileCondition:       NewRequestProfileConditionClient(cfg),
 		RequestProfileConditionObject: NewRequestProfileConditionObjectClient(cfg),
+		ResponseBinding:               NewResponseBindingClient(cfg),
 		Upstream:                      NewUpstreamClient(cfg),
 		UpstreamConnection:            NewUpstreamConnectionClient(cfg),
 		UpstreamCredential:            NewUpstreamCredentialClient(cfg),
@@ -250,8 +292,10 @@ func (c *Client) Close() error {
 // In order to add hooks to a specific client, call: `client.Node.Use(...)`.
 func (c *Client) Use(hooks ...Hook) {
 	for _, n := range []interface{ Use(...Hook) }{
-		c.AdminAccount, c.AdminCredential, c.GatewayKey, c.Initialization,
-		c.RequestProfile, c.RequestProfileCondition, c.RequestProfileConditionObject,
+		c.AdminAccount, c.AdminCredential, c.DirectorySnapshot, c.GatewayKey,
+		c.Initialization, c.ModelRule, c.ObservationRetention, c.PolicySource,
+		c.PublicModel, c.RequestObservation, c.RequestProfile,
+		c.RequestProfileCondition, c.RequestProfileConditionObject, c.ResponseBinding,
 		c.Upstream, c.UpstreamConnection, c.UpstreamCredential,
 		c.UpstreamCredentialAuth, c.UpstreamEndpoint,
 	} {
@@ -263,8 +307,10 @@ func (c *Client) Use(hooks ...Hook) {
 // In order to add interceptors to a specific client, call: `client.Node.Intercept(...)`.
 func (c *Client) Intercept(interceptors ...Interceptor) {
 	for _, n := range []interface{ Intercept(...Interceptor) }{
-		c.AdminAccount, c.AdminCredential, c.GatewayKey, c.Initialization,
-		c.RequestProfile, c.RequestProfileCondition, c.RequestProfileConditionObject,
+		c.AdminAccount, c.AdminCredential, c.DirectorySnapshot, c.GatewayKey,
+		c.Initialization, c.ModelRule, c.ObservationRetention, c.PolicySource,
+		c.PublicModel, c.RequestObservation, c.RequestProfile,
+		c.RequestProfileCondition, c.RequestProfileConditionObject, c.ResponseBinding,
 		c.Upstream, c.UpstreamConnection, c.UpstreamCredential,
 		c.UpstreamCredentialAuth, c.UpstreamEndpoint,
 	} {
@@ -279,16 +325,30 @@ func (c *Client) Mutate(ctx context.Context, m Mutation) (Value, error) {
 		return c.AdminAccount.mutate(ctx, m)
 	case *AdminCredentialMutation:
 		return c.AdminCredential.mutate(ctx, m)
+	case *DirectorySnapshotMutation:
+		return c.DirectorySnapshot.mutate(ctx, m)
 	case *GatewayKeyMutation:
 		return c.GatewayKey.mutate(ctx, m)
 	case *InitializationMutation:
 		return c.Initialization.mutate(ctx, m)
+	case *ModelRuleMutation:
+		return c.ModelRule.mutate(ctx, m)
+	case *ObservationRetentionMutation:
+		return c.ObservationRetention.mutate(ctx, m)
+	case *PolicySourceMutation:
+		return c.PolicySource.mutate(ctx, m)
+	case *PublicModelMutation:
+		return c.PublicModel.mutate(ctx, m)
+	case *RequestObservationMutation:
+		return c.RequestObservation.mutate(ctx, m)
 	case *RequestProfileMutation:
 		return c.RequestProfile.mutate(ctx, m)
 	case *RequestProfileConditionMutation:
 		return c.RequestProfileCondition.mutate(ctx, m)
 	case *RequestProfileConditionObjectMutation:
 		return c.RequestProfileConditionObject.mutate(ctx, m)
+	case *ResponseBindingMutation:
+		return c.ResponseBinding.mutate(ctx, m)
 	case *UpstreamMutation:
 		return c.Upstream.mutate(ctx, m)
 	case *UpstreamConnectionMutation:
@@ -608,6 +668,139 @@ func (c *AdminCredentialClient) mutate(ctx context.Context, m *AdminCredentialMu
 	}
 }
 
+// DirectorySnapshotClient is a client for the DirectorySnapshot schema.
+type DirectorySnapshotClient struct {
+	config
+}
+
+// NewDirectorySnapshotClient returns a client for the DirectorySnapshot from the given config.
+func NewDirectorySnapshotClient(c config) *DirectorySnapshotClient {
+	return &DirectorySnapshotClient{config: c}
+}
+
+// Use adds a list of mutation hooks to the hooks stack.
+// A call to `Use(f, g, h)` equals to `directorysnapshot.Hooks(f(g(h())))`.
+func (c *DirectorySnapshotClient) Use(hooks ...Hook) {
+	c.hooks.DirectorySnapshot = append(c.hooks.DirectorySnapshot, hooks...)
+}
+
+// Intercept adds a list of query interceptors to the interceptors stack.
+// A call to `Intercept(f, g, h)` equals to `directorysnapshot.Intercept(f(g(h())))`.
+func (c *DirectorySnapshotClient) Intercept(interceptors ...Interceptor) {
+	c.inters.DirectorySnapshot = append(c.inters.DirectorySnapshot, interceptors...)
+}
+
+// Create returns a builder for creating a DirectorySnapshot entity.
+func (c *DirectorySnapshotClient) Create() *DirectorySnapshotCreate {
+	mutation := newDirectorySnapshotMutation(c.config, OpCreate)
+	return &DirectorySnapshotCreate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// CreateBulk returns a builder for creating a bulk of DirectorySnapshot entities.
+func (c *DirectorySnapshotClient) CreateBulk(builders ...*DirectorySnapshotCreate) *DirectorySnapshotCreateBulk {
+	return &DirectorySnapshotCreateBulk{config: c.config, builders: builders}
+}
+
+// MapCreateBulk creates a bulk creation builder from the given slice. For each item in the slice, the function creates
+// a builder and applies setFunc on it.
+func (c *DirectorySnapshotClient) MapCreateBulk(slice any, setFunc func(*DirectorySnapshotCreate, int)) *DirectorySnapshotCreateBulk {
+	rv := reflect.ValueOf(slice)
+	if rv.Kind() != reflect.Slice {
+		return &DirectorySnapshotCreateBulk{err: fmt.Errorf("calling to DirectorySnapshotClient.MapCreateBulk with wrong type %T, need slice", slice)}
+	}
+	builders := make([]*DirectorySnapshotCreate, rv.Len())
+	for i := 0; i < rv.Len(); i++ {
+		builders[i] = c.Create()
+		setFunc(builders[i], i)
+	}
+	return &DirectorySnapshotCreateBulk{config: c.config, builders: builders}
+}
+
+// Update returns an update builder for DirectorySnapshot.
+func (c *DirectorySnapshotClient) Update() *DirectorySnapshotUpdate {
+	mutation := newDirectorySnapshotMutation(c.config, OpUpdate)
+	return &DirectorySnapshotUpdate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOne returns an update builder for the given entity.
+func (c *DirectorySnapshotClient) UpdateOne(_m *DirectorySnapshot) *DirectorySnapshotUpdateOne {
+	mutation := newDirectorySnapshotMutation(c.config, OpUpdateOne, withDirectorySnapshot(_m))
+	return &DirectorySnapshotUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOneID returns an update builder for the given id.
+func (c *DirectorySnapshotClient) UpdateOneID(id string) *DirectorySnapshotUpdateOne {
+	mutation := newDirectorySnapshotMutation(c.config, OpUpdateOne, withDirectorySnapshotID(id))
+	return &DirectorySnapshotUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// Delete returns a delete builder for DirectorySnapshot.
+func (c *DirectorySnapshotClient) Delete() *DirectorySnapshotDelete {
+	mutation := newDirectorySnapshotMutation(c.config, OpDelete)
+	return &DirectorySnapshotDelete{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// DeleteOne returns a builder for deleting the given entity.
+func (c *DirectorySnapshotClient) DeleteOne(_m *DirectorySnapshot) *DirectorySnapshotDeleteOne {
+	return c.DeleteOneID(_m.ID)
+}
+
+// DeleteOneID returns a builder for deleting the given entity by its id.
+func (c *DirectorySnapshotClient) DeleteOneID(id string) *DirectorySnapshotDeleteOne {
+	builder := c.Delete().Where(directorysnapshot.ID(id))
+	builder.mutation.id = &id
+	builder.mutation.op = OpDeleteOne
+	return &DirectorySnapshotDeleteOne{builder}
+}
+
+// Query returns a query builder for DirectorySnapshot.
+func (c *DirectorySnapshotClient) Query() *DirectorySnapshotQuery {
+	return &DirectorySnapshotQuery{
+		config: c.config,
+		ctx:    &QueryContext{Type: TypeDirectorySnapshot},
+		inters: c.Interceptors(),
+	}
+}
+
+// Get returns a DirectorySnapshot entity by its id.
+func (c *DirectorySnapshotClient) Get(ctx context.Context, id string) (*DirectorySnapshot, error) {
+	return c.Query().Where(directorysnapshot.ID(id)).Only(ctx)
+}
+
+// GetX is like Get, but panics if an error occurs.
+func (c *DirectorySnapshotClient) GetX(ctx context.Context, id string) *DirectorySnapshot {
+	obj, err := c.Get(ctx, id)
+	if err != nil {
+		panic(err)
+	}
+	return obj
+}
+
+// Hooks returns the client hooks.
+func (c *DirectorySnapshotClient) Hooks() []Hook {
+	return c.hooks.DirectorySnapshot
+}
+
+// Interceptors returns the client interceptors.
+func (c *DirectorySnapshotClient) Interceptors() []Interceptor {
+	return c.inters.DirectorySnapshot
+}
+
+func (c *DirectorySnapshotClient) mutate(ctx context.Context, m *DirectorySnapshotMutation) (Value, error) {
+	switch m.Op() {
+	case OpCreate:
+		return (&DirectorySnapshotCreate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdate:
+		return (&DirectorySnapshotUpdate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdateOne:
+		return (&DirectorySnapshotUpdateOne{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpDelete, OpDeleteOne:
+		return (&DirectorySnapshotDelete{config: c.config, hooks: c.Hooks(), mutation: m}).Exec(ctx)
+	default:
+		return nil, fmt.Errorf("ent: unknown DirectorySnapshot mutation op: %q", m.Op())
+	}
+}
+
 // GatewayKeyClient is a client for the GatewayKey schema.
 type GatewayKeyClient struct {
 	config
@@ -912,6 +1105,690 @@ func (c *InitializationClient) mutate(ctx context.Context, m *InitializationMuta
 	}
 }
 
+// ModelRuleClient is a client for the ModelRule schema.
+type ModelRuleClient struct {
+	config
+}
+
+// NewModelRuleClient returns a client for the ModelRule from the given config.
+func NewModelRuleClient(c config) *ModelRuleClient {
+	return &ModelRuleClient{config: c}
+}
+
+// Use adds a list of mutation hooks to the hooks stack.
+// A call to `Use(f, g, h)` equals to `modelrule.Hooks(f(g(h())))`.
+func (c *ModelRuleClient) Use(hooks ...Hook) {
+	c.hooks.ModelRule = append(c.hooks.ModelRule, hooks...)
+}
+
+// Intercept adds a list of query interceptors to the interceptors stack.
+// A call to `Intercept(f, g, h)` equals to `modelrule.Intercept(f(g(h())))`.
+func (c *ModelRuleClient) Intercept(interceptors ...Interceptor) {
+	c.inters.ModelRule = append(c.inters.ModelRule, interceptors...)
+}
+
+// Create returns a builder for creating a ModelRule entity.
+func (c *ModelRuleClient) Create() *ModelRuleCreate {
+	mutation := newModelRuleMutation(c.config, OpCreate)
+	return &ModelRuleCreate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// CreateBulk returns a builder for creating a bulk of ModelRule entities.
+func (c *ModelRuleClient) CreateBulk(builders ...*ModelRuleCreate) *ModelRuleCreateBulk {
+	return &ModelRuleCreateBulk{config: c.config, builders: builders}
+}
+
+// MapCreateBulk creates a bulk creation builder from the given slice. For each item in the slice, the function creates
+// a builder and applies setFunc on it.
+func (c *ModelRuleClient) MapCreateBulk(slice any, setFunc func(*ModelRuleCreate, int)) *ModelRuleCreateBulk {
+	rv := reflect.ValueOf(slice)
+	if rv.Kind() != reflect.Slice {
+		return &ModelRuleCreateBulk{err: fmt.Errorf("calling to ModelRuleClient.MapCreateBulk with wrong type %T, need slice", slice)}
+	}
+	builders := make([]*ModelRuleCreate, rv.Len())
+	for i := 0; i < rv.Len(); i++ {
+		builders[i] = c.Create()
+		setFunc(builders[i], i)
+	}
+	return &ModelRuleCreateBulk{config: c.config, builders: builders}
+}
+
+// Update returns an update builder for ModelRule.
+func (c *ModelRuleClient) Update() *ModelRuleUpdate {
+	mutation := newModelRuleMutation(c.config, OpUpdate)
+	return &ModelRuleUpdate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOne returns an update builder for the given entity.
+func (c *ModelRuleClient) UpdateOne(_m *ModelRule) *ModelRuleUpdateOne {
+	mutation := newModelRuleMutation(c.config, OpUpdateOne, withModelRule(_m))
+	return &ModelRuleUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOneID returns an update builder for the given id.
+func (c *ModelRuleClient) UpdateOneID(id int64) *ModelRuleUpdateOne {
+	mutation := newModelRuleMutation(c.config, OpUpdateOne, withModelRuleID(id))
+	return &ModelRuleUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// Delete returns a delete builder for ModelRule.
+func (c *ModelRuleClient) Delete() *ModelRuleDelete {
+	mutation := newModelRuleMutation(c.config, OpDelete)
+	return &ModelRuleDelete{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// DeleteOne returns a builder for deleting the given entity.
+func (c *ModelRuleClient) DeleteOne(_m *ModelRule) *ModelRuleDeleteOne {
+	return c.DeleteOneID(_m.ID)
+}
+
+// DeleteOneID returns a builder for deleting the given entity by its id.
+func (c *ModelRuleClient) DeleteOneID(id int64) *ModelRuleDeleteOne {
+	builder := c.Delete().Where(modelrule.ID(id))
+	builder.mutation.id = &id
+	builder.mutation.op = OpDeleteOne
+	return &ModelRuleDeleteOne{builder}
+}
+
+// Query returns a query builder for ModelRule.
+func (c *ModelRuleClient) Query() *ModelRuleQuery {
+	return &ModelRuleQuery{
+		config: c.config,
+		ctx:    &QueryContext{Type: TypeModelRule},
+		inters: c.Interceptors(),
+	}
+}
+
+// Get returns a ModelRule entity by its id.
+func (c *ModelRuleClient) Get(ctx context.Context, id int64) (*ModelRule, error) {
+	return c.Query().Where(modelrule.ID(id)).Only(ctx)
+}
+
+// GetX is like Get, but panics if an error occurs.
+func (c *ModelRuleClient) GetX(ctx context.Context, id int64) *ModelRule {
+	obj, err := c.Get(ctx, id)
+	if err != nil {
+		panic(err)
+	}
+	return obj
+}
+
+// QueryPublicModel queries the public_model edge of a ModelRule.
+func (c *ModelRuleClient) QueryPublicModel(_m *ModelRule) *PublicModelQuery {
+	query := (&PublicModelClient{config: c.config}).Query()
+	query.path = func(context.Context) (fromV *sql.Selector, _ error) {
+		id := _m.ID
+		step := sqlgraph.NewStep(
+			sqlgraph.From(modelrule.Table, modelrule.FieldID, id),
+			sqlgraph.To(publicmodel.Table, publicmodel.FieldID),
+			sqlgraph.Edge(sqlgraph.M2O, false, modelrule.PublicModelTable, modelrule.PublicModelColumn),
+		)
+		schemaConfig := _m.schemaConfig
+		step.To.Schema = schemaConfig.PublicModel
+		step.Edge.Schema = schemaConfig.ModelRule
+		fromV = sqlgraph.Neighbors(_m.driver.Dialect(), step)
+		return fromV, nil
+	}
+	return query
+}
+
+// Hooks returns the client hooks.
+func (c *ModelRuleClient) Hooks() []Hook {
+	return c.hooks.ModelRule
+}
+
+// Interceptors returns the client interceptors.
+func (c *ModelRuleClient) Interceptors() []Interceptor {
+	return c.inters.ModelRule
+}
+
+func (c *ModelRuleClient) mutate(ctx context.Context, m *ModelRuleMutation) (Value, error) {
+	switch m.Op() {
+	case OpCreate:
+		return (&ModelRuleCreate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdate:
+		return (&ModelRuleUpdate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdateOne:
+		return (&ModelRuleUpdateOne{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpDelete, OpDeleteOne:
+		return (&ModelRuleDelete{config: c.config, hooks: c.Hooks(), mutation: m}).Exec(ctx)
+	default:
+		return nil, fmt.Errorf("ent: unknown ModelRule mutation op: %q", m.Op())
+	}
+}
+
+// ObservationRetentionClient is a client for the ObservationRetention schema.
+type ObservationRetentionClient struct {
+	config
+}
+
+// NewObservationRetentionClient returns a client for the ObservationRetention from the given config.
+func NewObservationRetentionClient(c config) *ObservationRetentionClient {
+	return &ObservationRetentionClient{config: c}
+}
+
+// Use adds a list of mutation hooks to the hooks stack.
+// A call to `Use(f, g, h)` equals to `observationretention.Hooks(f(g(h())))`.
+func (c *ObservationRetentionClient) Use(hooks ...Hook) {
+	c.hooks.ObservationRetention = append(c.hooks.ObservationRetention, hooks...)
+}
+
+// Intercept adds a list of query interceptors to the interceptors stack.
+// A call to `Intercept(f, g, h)` equals to `observationretention.Intercept(f(g(h())))`.
+func (c *ObservationRetentionClient) Intercept(interceptors ...Interceptor) {
+	c.inters.ObservationRetention = append(c.inters.ObservationRetention, interceptors...)
+}
+
+// Create returns a builder for creating a ObservationRetention entity.
+func (c *ObservationRetentionClient) Create() *ObservationRetentionCreate {
+	mutation := newObservationRetentionMutation(c.config, OpCreate)
+	return &ObservationRetentionCreate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// CreateBulk returns a builder for creating a bulk of ObservationRetention entities.
+func (c *ObservationRetentionClient) CreateBulk(builders ...*ObservationRetentionCreate) *ObservationRetentionCreateBulk {
+	return &ObservationRetentionCreateBulk{config: c.config, builders: builders}
+}
+
+// MapCreateBulk creates a bulk creation builder from the given slice. For each item in the slice, the function creates
+// a builder and applies setFunc on it.
+func (c *ObservationRetentionClient) MapCreateBulk(slice any, setFunc func(*ObservationRetentionCreate, int)) *ObservationRetentionCreateBulk {
+	rv := reflect.ValueOf(slice)
+	if rv.Kind() != reflect.Slice {
+		return &ObservationRetentionCreateBulk{err: fmt.Errorf("calling to ObservationRetentionClient.MapCreateBulk with wrong type %T, need slice", slice)}
+	}
+	builders := make([]*ObservationRetentionCreate, rv.Len())
+	for i := 0; i < rv.Len(); i++ {
+		builders[i] = c.Create()
+		setFunc(builders[i], i)
+	}
+	return &ObservationRetentionCreateBulk{config: c.config, builders: builders}
+}
+
+// Update returns an update builder for ObservationRetention.
+func (c *ObservationRetentionClient) Update() *ObservationRetentionUpdate {
+	mutation := newObservationRetentionMutation(c.config, OpUpdate)
+	return &ObservationRetentionUpdate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOne returns an update builder for the given entity.
+func (c *ObservationRetentionClient) UpdateOne(_m *ObservationRetention) *ObservationRetentionUpdateOne {
+	mutation := newObservationRetentionMutation(c.config, OpUpdateOne, withObservationRetention(_m))
+	return &ObservationRetentionUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOneID returns an update builder for the given id.
+func (c *ObservationRetentionClient) UpdateOneID(id int) *ObservationRetentionUpdateOne {
+	mutation := newObservationRetentionMutation(c.config, OpUpdateOne, withObservationRetentionID(id))
+	return &ObservationRetentionUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// Delete returns a delete builder for ObservationRetention.
+func (c *ObservationRetentionClient) Delete() *ObservationRetentionDelete {
+	mutation := newObservationRetentionMutation(c.config, OpDelete)
+	return &ObservationRetentionDelete{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// DeleteOne returns a builder for deleting the given entity.
+func (c *ObservationRetentionClient) DeleteOne(_m *ObservationRetention) *ObservationRetentionDeleteOne {
+	return c.DeleteOneID(_m.ID)
+}
+
+// DeleteOneID returns a builder for deleting the given entity by its id.
+func (c *ObservationRetentionClient) DeleteOneID(id int) *ObservationRetentionDeleteOne {
+	builder := c.Delete().Where(observationretention.ID(id))
+	builder.mutation.id = &id
+	builder.mutation.op = OpDeleteOne
+	return &ObservationRetentionDeleteOne{builder}
+}
+
+// Query returns a query builder for ObservationRetention.
+func (c *ObservationRetentionClient) Query() *ObservationRetentionQuery {
+	return &ObservationRetentionQuery{
+		config: c.config,
+		ctx:    &QueryContext{Type: TypeObservationRetention},
+		inters: c.Interceptors(),
+	}
+}
+
+// Get returns a ObservationRetention entity by its id.
+func (c *ObservationRetentionClient) Get(ctx context.Context, id int) (*ObservationRetention, error) {
+	return c.Query().Where(observationretention.ID(id)).Only(ctx)
+}
+
+// GetX is like Get, but panics if an error occurs.
+func (c *ObservationRetentionClient) GetX(ctx context.Context, id int) *ObservationRetention {
+	obj, err := c.Get(ctx, id)
+	if err != nil {
+		panic(err)
+	}
+	return obj
+}
+
+// Hooks returns the client hooks.
+func (c *ObservationRetentionClient) Hooks() []Hook {
+	return c.hooks.ObservationRetention
+}
+
+// Interceptors returns the client interceptors.
+func (c *ObservationRetentionClient) Interceptors() []Interceptor {
+	return c.inters.ObservationRetention
+}
+
+func (c *ObservationRetentionClient) mutate(ctx context.Context, m *ObservationRetentionMutation) (Value, error) {
+	switch m.Op() {
+	case OpCreate:
+		return (&ObservationRetentionCreate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdate:
+		return (&ObservationRetentionUpdate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdateOne:
+		return (&ObservationRetentionUpdateOne{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpDelete, OpDeleteOne:
+		return (&ObservationRetentionDelete{config: c.config, hooks: c.Hooks(), mutation: m}).Exec(ctx)
+	default:
+		return nil, fmt.Errorf("ent: unknown ObservationRetention mutation op: %q", m.Op())
+	}
+}
+
+// PolicySourceClient is a client for the PolicySource schema.
+type PolicySourceClient struct {
+	config
+}
+
+// NewPolicySourceClient returns a client for the PolicySource from the given config.
+func NewPolicySourceClient(c config) *PolicySourceClient {
+	return &PolicySourceClient{config: c}
+}
+
+// Use adds a list of mutation hooks to the hooks stack.
+// A call to `Use(f, g, h)` equals to `policysource.Hooks(f(g(h())))`.
+func (c *PolicySourceClient) Use(hooks ...Hook) {
+	c.hooks.PolicySource = append(c.hooks.PolicySource, hooks...)
+}
+
+// Intercept adds a list of query interceptors to the interceptors stack.
+// A call to `Intercept(f, g, h)` equals to `policysource.Intercept(f(g(h())))`.
+func (c *PolicySourceClient) Intercept(interceptors ...Interceptor) {
+	c.inters.PolicySource = append(c.inters.PolicySource, interceptors...)
+}
+
+// Create returns a builder for creating a PolicySource entity.
+func (c *PolicySourceClient) Create() *PolicySourceCreate {
+	mutation := newPolicySourceMutation(c.config, OpCreate)
+	return &PolicySourceCreate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// CreateBulk returns a builder for creating a bulk of PolicySource entities.
+func (c *PolicySourceClient) CreateBulk(builders ...*PolicySourceCreate) *PolicySourceCreateBulk {
+	return &PolicySourceCreateBulk{config: c.config, builders: builders}
+}
+
+// MapCreateBulk creates a bulk creation builder from the given slice. For each item in the slice, the function creates
+// a builder and applies setFunc on it.
+func (c *PolicySourceClient) MapCreateBulk(slice any, setFunc func(*PolicySourceCreate, int)) *PolicySourceCreateBulk {
+	rv := reflect.ValueOf(slice)
+	if rv.Kind() != reflect.Slice {
+		return &PolicySourceCreateBulk{err: fmt.Errorf("calling to PolicySourceClient.MapCreateBulk with wrong type %T, need slice", slice)}
+	}
+	builders := make([]*PolicySourceCreate, rv.Len())
+	for i := 0; i < rv.Len(); i++ {
+		builders[i] = c.Create()
+		setFunc(builders[i], i)
+	}
+	return &PolicySourceCreateBulk{config: c.config, builders: builders}
+}
+
+// Update returns an update builder for PolicySource.
+func (c *PolicySourceClient) Update() *PolicySourceUpdate {
+	mutation := newPolicySourceMutation(c.config, OpUpdate)
+	return &PolicySourceUpdate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOne returns an update builder for the given entity.
+func (c *PolicySourceClient) UpdateOne(_m *PolicySource) *PolicySourceUpdateOne {
+	mutation := newPolicySourceMutation(c.config, OpUpdateOne, withPolicySource(_m))
+	return &PolicySourceUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOneID returns an update builder for the given id.
+func (c *PolicySourceClient) UpdateOneID(id int64) *PolicySourceUpdateOne {
+	mutation := newPolicySourceMutation(c.config, OpUpdateOne, withPolicySourceID(id))
+	return &PolicySourceUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// Delete returns a delete builder for PolicySource.
+func (c *PolicySourceClient) Delete() *PolicySourceDelete {
+	mutation := newPolicySourceMutation(c.config, OpDelete)
+	return &PolicySourceDelete{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// DeleteOne returns a builder for deleting the given entity.
+func (c *PolicySourceClient) DeleteOne(_m *PolicySource) *PolicySourceDeleteOne {
+	return c.DeleteOneID(_m.ID)
+}
+
+// DeleteOneID returns a builder for deleting the given entity by its id.
+func (c *PolicySourceClient) DeleteOneID(id int64) *PolicySourceDeleteOne {
+	builder := c.Delete().Where(policysource.ID(id))
+	builder.mutation.id = &id
+	builder.mutation.op = OpDeleteOne
+	return &PolicySourceDeleteOne{builder}
+}
+
+// Query returns a query builder for PolicySource.
+func (c *PolicySourceClient) Query() *PolicySourceQuery {
+	return &PolicySourceQuery{
+		config: c.config,
+		ctx:    &QueryContext{Type: TypePolicySource},
+		inters: c.Interceptors(),
+	}
+}
+
+// Get returns a PolicySource entity by its id.
+func (c *PolicySourceClient) Get(ctx context.Context, id int64) (*PolicySource, error) {
+	return c.Query().Where(policysource.ID(id)).Only(ctx)
+}
+
+// GetX is like Get, but panics if an error occurs.
+func (c *PolicySourceClient) GetX(ctx context.Context, id int64) *PolicySource {
+	obj, err := c.Get(ctx, id)
+	if err != nil {
+		panic(err)
+	}
+	return obj
+}
+
+// Hooks returns the client hooks.
+func (c *PolicySourceClient) Hooks() []Hook {
+	return c.hooks.PolicySource
+}
+
+// Interceptors returns the client interceptors.
+func (c *PolicySourceClient) Interceptors() []Interceptor {
+	return c.inters.PolicySource
+}
+
+func (c *PolicySourceClient) mutate(ctx context.Context, m *PolicySourceMutation) (Value, error) {
+	switch m.Op() {
+	case OpCreate:
+		return (&PolicySourceCreate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdate:
+		return (&PolicySourceUpdate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdateOne:
+		return (&PolicySourceUpdateOne{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpDelete, OpDeleteOne:
+		return (&PolicySourceDelete{config: c.config, hooks: c.Hooks(), mutation: m}).Exec(ctx)
+	default:
+		return nil, fmt.Errorf("ent: unknown PolicySource mutation op: %q", m.Op())
+	}
+}
+
+// PublicModelClient is a client for the PublicModel schema.
+type PublicModelClient struct {
+	config
+}
+
+// NewPublicModelClient returns a client for the PublicModel from the given config.
+func NewPublicModelClient(c config) *PublicModelClient {
+	return &PublicModelClient{config: c}
+}
+
+// Use adds a list of mutation hooks to the hooks stack.
+// A call to `Use(f, g, h)` equals to `publicmodel.Hooks(f(g(h())))`.
+func (c *PublicModelClient) Use(hooks ...Hook) {
+	c.hooks.PublicModel = append(c.hooks.PublicModel, hooks...)
+}
+
+// Intercept adds a list of query interceptors to the interceptors stack.
+// A call to `Intercept(f, g, h)` equals to `publicmodel.Intercept(f(g(h())))`.
+func (c *PublicModelClient) Intercept(interceptors ...Interceptor) {
+	c.inters.PublicModel = append(c.inters.PublicModel, interceptors...)
+}
+
+// Create returns a builder for creating a PublicModel entity.
+func (c *PublicModelClient) Create() *PublicModelCreate {
+	mutation := newPublicModelMutation(c.config, OpCreate)
+	return &PublicModelCreate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// CreateBulk returns a builder for creating a bulk of PublicModel entities.
+func (c *PublicModelClient) CreateBulk(builders ...*PublicModelCreate) *PublicModelCreateBulk {
+	return &PublicModelCreateBulk{config: c.config, builders: builders}
+}
+
+// MapCreateBulk creates a bulk creation builder from the given slice. For each item in the slice, the function creates
+// a builder and applies setFunc on it.
+func (c *PublicModelClient) MapCreateBulk(slice any, setFunc func(*PublicModelCreate, int)) *PublicModelCreateBulk {
+	rv := reflect.ValueOf(slice)
+	if rv.Kind() != reflect.Slice {
+		return &PublicModelCreateBulk{err: fmt.Errorf("calling to PublicModelClient.MapCreateBulk with wrong type %T, need slice", slice)}
+	}
+	builders := make([]*PublicModelCreate, rv.Len())
+	for i := 0; i < rv.Len(); i++ {
+		builders[i] = c.Create()
+		setFunc(builders[i], i)
+	}
+	return &PublicModelCreateBulk{config: c.config, builders: builders}
+}
+
+// Update returns an update builder for PublicModel.
+func (c *PublicModelClient) Update() *PublicModelUpdate {
+	mutation := newPublicModelMutation(c.config, OpUpdate)
+	return &PublicModelUpdate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOne returns an update builder for the given entity.
+func (c *PublicModelClient) UpdateOne(_m *PublicModel) *PublicModelUpdateOne {
+	mutation := newPublicModelMutation(c.config, OpUpdateOne, withPublicModel(_m))
+	return &PublicModelUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOneID returns an update builder for the given id.
+func (c *PublicModelClient) UpdateOneID(id int64) *PublicModelUpdateOne {
+	mutation := newPublicModelMutation(c.config, OpUpdateOne, withPublicModelID(id))
+	return &PublicModelUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// Delete returns a delete builder for PublicModel.
+func (c *PublicModelClient) Delete() *PublicModelDelete {
+	mutation := newPublicModelMutation(c.config, OpDelete)
+	return &PublicModelDelete{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// DeleteOne returns a builder for deleting the given entity.
+func (c *PublicModelClient) DeleteOne(_m *PublicModel) *PublicModelDeleteOne {
+	return c.DeleteOneID(_m.ID)
+}
+
+// DeleteOneID returns a builder for deleting the given entity by its id.
+func (c *PublicModelClient) DeleteOneID(id int64) *PublicModelDeleteOne {
+	builder := c.Delete().Where(publicmodel.ID(id))
+	builder.mutation.id = &id
+	builder.mutation.op = OpDeleteOne
+	return &PublicModelDeleteOne{builder}
+}
+
+// Query returns a query builder for PublicModel.
+func (c *PublicModelClient) Query() *PublicModelQuery {
+	return &PublicModelQuery{
+		config: c.config,
+		ctx:    &QueryContext{Type: TypePublicModel},
+		inters: c.Interceptors(),
+	}
+}
+
+// Get returns a PublicModel entity by its id.
+func (c *PublicModelClient) Get(ctx context.Context, id int64) (*PublicModel, error) {
+	return c.Query().Where(publicmodel.ID(id)).Only(ctx)
+}
+
+// GetX is like Get, but panics if an error occurs.
+func (c *PublicModelClient) GetX(ctx context.Context, id int64) *PublicModel {
+	obj, err := c.Get(ctx, id)
+	if err != nil {
+		panic(err)
+	}
+	return obj
+}
+
+// Hooks returns the client hooks.
+func (c *PublicModelClient) Hooks() []Hook {
+	return c.hooks.PublicModel
+}
+
+// Interceptors returns the client interceptors.
+func (c *PublicModelClient) Interceptors() []Interceptor {
+	return c.inters.PublicModel
+}
+
+func (c *PublicModelClient) mutate(ctx context.Context, m *PublicModelMutation) (Value, error) {
+	switch m.Op() {
+	case OpCreate:
+		return (&PublicModelCreate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdate:
+		return (&PublicModelUpdate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdateOne:
+		return (&PublicModelUpdateOne{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpDelete, OpDeleteOne:
+		return (&PublicModelDelete{config: c.config, hooks: c.Hooks(), mutation: m}).Exec(ctx)
+	default:
+		return nil, fmt.Errorf("ent: unknown PublicModel mutation op: %q", m.Op())
+	}
+}
+
+// RequestObservationClient is a client for the RequestObservation schema.
+type RequestObservationClient struct {
+	config
+}
+
+// NewRequestObservationClient returns a client for the RequestObservation from the given config.
+func NewRequestObservationClient(c config) *RequestObservationClient {
+	return &RequestObservationClient{config: c}
+}
+
+// Use adds a list of mutation hooks to the hooks stack.
+// A call to `Use(f, g, h)` equals to `requestobservation.Hooks(f(g(h())))`.
+func (c *RequestObservationClient) Use(hooks ...Hook) {
+	c.hooks.RequestObservation = append(c.hooks.RequestObservation, hooks...)
+}
+
+// Intercept adds a list of query interceptors to the interceptors stack.
+// A call to `Intercept(f, g, h)` equals to `requestobservation.Intercept(f(g(h())))`.
+func (c *RequestObservationClient) Intercept(interceptors ...Interceptor) {
+	c.inters.RequestObservation = append(c.inters.RequestObservation, interceptors...)
+}
+
+// Create returns a builder for creating a RequestObservation entity.
+func (c *RequestObservationClient) Create() *RequestObservationCreate {
+	mutation := newRequestObservationMutation(c.config, OpCreate)
+	return &RequestObservationCreate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// CreateBulk returns a builder for creating a bulk of RequestObservation entities.
+func (c *RequestObservationClient) CreateBulk(builders ...*RequestObservationCreate) *RequestObservationCreateBulk {
+	return &RequestObservationCreateBulk{config: c.config, builders: builders}
+}
+
+// MapCreateBulk creates a bulk creation builder from the given slice. For each item in the slice, the function creates
+// a builder and applies setFunc on it.
+func (c *RequestObservationClient) MapCreateBulk(slice any, setFunc func(*RequestObservationCreate, int)) *RequestObservationCreateBulk {
+	rv := reflect.ValueOf(slice)
+	if rv.Kind() != reflect.Slice {
+		return &RequestObservationCreateBulk{err: fmt.Errorf("calling to RequestObservationClient.MapCreateBulk with wrong type %T, need slice", slice)}
+	}
+	builders := make([]*RequestObservationCreate, rv.Len())
+	for i := 0; i < rv.Len(); i++ {
+		builders[i] = c.Create()
+		setFunc(builders[i], i)
+	}
+	return &RequestObservationCreateBulk{config: c.config, builders: builders}
+}
+
+// Update returns an update builder for RequestObservation.
+func (c *RequestObservationClient) Update() *RequestObservationUpdate {
+	mutation := newRequestObservationMutation(c.config, OpUpdate)
+	return &RequestObservationUpdate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOne returns an update builder for the given entity.
+func (c *RequestObservationClient) UpdateOne(_m *RequestObservation) *RequestObservationUpdateOne {
+	mutation := newRequestObservationMutation(c.config, OpUpdateOne, withRequestObservation(_m))
+	return &RequestObservationUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOneID returns an update builder for the given id.
+func (c *RequestObservationClient) UpdateOneID(id string) *RequestObservationUpdateOne {
+	mutation := newRequestObservationMutation(c.config, OpUpdateOne, withRequestObservationID(id))
+	return &RequestObservationUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// Delete returns a delete builder for RequestObservation.
+func (c *RequestObservationClient) Delete() *RequestObservationDelete {
+	mutation := newRequestObservationMutation(c.config, OpDelete)
+	return &RequestObservationDelete{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// DeleteOne returns a builder for deleting the given entity.
+func (c *RequestObservationClient) DeleteOne(_m *RequestObservation) *RequestObservationDeleteOne {
+	return c.DeleteOneID(_m.ID)
+}
+
+// DeleteOneID returns a builder for deleting the given entity by its id.
+func (c *RequestObservationClient) DeleteOneID(id string) *RequestObservationDeleteOne {
+	builder := c.Delete().Where(requestobservation.ID(id))
+	builder.mutation.id = &id
+	builder.mutation.op = OpDeleteOne
+	return &RequestObservationDeleteOne{builder}
+}
+
+// Query returns a query builder for RequestObservation.
+func (c *RequestObservationClient) Query() *RequestObservationQuery {
+	return &RequestObservationQuery{
+		config: c.config,
+		ctx:    &QueryContext{Type: TypeRequestObservation},
+		inters: c.Interceptors(),
+	}
+}
+
+// Get returns a RequestObservation entity by its id.
+func (c *RequestObservationClient) Get(ctx context.Context, id string) (*RequestObservation, error) {
+	return c.Query().Where(requestobservation.ID(id)).Only(ctx)
+}
+
+// GetX is like Get, but panics if an error occurs.
+func (c *RequestObservationClient) GetX(ctx context.Context, id string) *RequestObservation {
+	obj, err := c.Get(ctx, id)
+	if err != nil {
+		panic(err)
+	}
+	return obj
+}
+
+// Hooks returns the client hooks.
+func (c *RequestObservationClient) Hooks() []Hook {
+	return c.hooks.RequestObservation
+}
+
+// Interceptors returns the client interceptors.
+func (c *RequestObservationClient) Interceptors() []Interceptor {
+	return c.inters.RequestObservation
+}
+
+func (c *RequestObservationClient) mutate(ctx context.Context, m *RequestObservationMutation) (Value, error) {
+	switch m.Op() {
+	case OpCreate:
+		return (&RequestObservationCreate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdate:
+		return (&RequestObservationUpdate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdateOne:
+		return (&RequestObservationUpdateOne{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpDelete, OpDeleteOne:
+		return (&RequestObservationDelete{config: c.config, hooks: c.Hooks(), mutation: m}).Exec(ctx)
+	default:
+		return nil, fmt.Errorf("ent: unknown RequestObservation mutation op: %q", m.Op())
+	}
+}
+
 // RequestProfileClient is a client for the RequestProfile schema.
 type RequestProfileClient struct {
 	config
@@ -1018,6 +1895,25 @@ func (c *RequestProfileClient) GetX(ctx context.Context, id int64) *RequestProfi
 		panic(err)
 	}
 	return obj
+}
+
+// QueryPolicy queries the policy edge of a RequestProfile.
+func (c *RequestProfileClient) QueryPolicy(_m *RequestProfile) *PolicySourceQuery {
+	query := (&PolicySourceClient{config: c.config}).Query()
+	query.path = func(context.Context) (fromV *sql.Selector, _ error) {
+		id := _m.ID
+		step := sqlgraph.NewStep(
+			sqlgraph.From(requestprofile.Table, requestprofile.FieldID, id),
+			sqlgraph.To(policysource.Table, policysource.FieldID),
+			sqlgraph.Edge(sqlgraph.M2O, false, requestprofile.PolicyTable, requestprofile.PolicyColumn),
+		)
+		schemaConfig := _m.schemaConfig
+		step.To.Schema = schemaConfig.PolicySource
+		step.Edge.Schema = schemaConfig.RequestProfile
+		fromV = sqlgraph.Neighbors(_m.driver.Dialect(), step)
+		return fromV, nil
+	}
+	return query
 }
 
 // Hooks returns the client hooks.
@@ -1387,6 +2283,139 @@ func (c *RequestProfileConditionObjectClient) mutate(ctx context.Context, m *Req
 	}
 }
 
+// ResponseBindingClient is a client for the ResponseBinding schema.
+type ResponseBindingClient struct {
+	config
+}
+
+// NewResponseBindingClient returns a client for the ResponseBinding from the given config.
+func NewResponseBindingClient(c config) *ResponseBindingClient {
+	return &ResponseBindingClient{config: c}
+}
+
+// Use adds a list of mutation hooks to the hooks stack.
+// A call to `Use(f, g, h)` equals to `responsebinding.Hooks(f(g(h())))`.
+func (c *ResponseBindingClient) Use(hooks ...Hook) {
+	c.hooks.ResponseBinding = append(c.hooks.ResponseBinding, hooks...)
+}
+
+// Intercept adds a list of query interceptors to the interceptors stack.
+// A call to `Intercept(f, g, h)` equals to `responsebinding.Intercept(f(g(h())))`.
+func (c *ResponseBindingClient) Intercept(interceptors ...Interceptor) {
+	c.inters.ResponseBinding = append(c.inters.ResponseBinding, interceptors...)
+}
+
+// Create returns a builder for creating a ResponseBinding entity.
+func (c *ResponseBindingClient) Create() *ResponseBindingCreate {
+	mutation := newResponseBindingMutation(c.config, OpCreate)
+	return &ResponseBindingCreate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// CreateBulk returns a builder for creating a bulk of ResponseBinding entities.
+func (c *ResponseBindingClient) CreateBulk(builders ...*ResponseBindingCreate) *ResponseBindingCreateBulk {
+	return &ResponseBindingCreateBulk{config: c.config, builders: builders}
+}
+
+// MapCreateBulk creates a bulk creation builder from the given slice. For each item in the slice, the function creates
+// a builder and applies setFunc on it.
+func (c *ResponseBindingClient) MapCreateBulk(slice any, setFunc func(*ResponseBindingCreate, int)) *ResponseBindingCreateBulk {
+	rv := reflect.ValueOf(slice)
+	if rv.Kind() != reflect.Slice {
+		return &ResponseBindingCreateBulk{err: fmt.Errorf("calling to ResponseBindingClient.MapCreateBulk with wrong type %T, need slice", slice)}
+	}
+	builders := make([]*ResponseBindingCreate, rv.Len())
+	for i := 0; i < rv.Len(); i++ {
+		builders[i] = c.Create()
+		setFunc(builders[i], i)
+	}
+	return &ResponseBindingCreateBulk{config: c.config, builders: builders}
+}
+
+// Update returns an update builder for ResponseBinding.
+func (c *ResponseBindingClient) Update() *ResponseBindingUpdate {
+	mutation := newResponseBindingMutation(c.config, OpUpdate)
+	return &ResponseBindingUpdate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOne returns an update builder for the given entity.
+func (c *ResponseBindingClient) UpdateOne(_m *ResponseBinding) *ResponseBindingUpdateOne {
+	mutation := newResponseBindingMutation(c.config, OpUpdateOne, withResponseBinding(_m))
+	return &ResponseBindingUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOneID returns an update builder for the given id.
+func (c *ResponseBindingClient) UpdateOneID(id int64) *ResponseBindingUpdateOne {
+	mutation := newResponseBindingMutation(c.config, OpUpdateOne, withResponseBindingID(id))
+	return &ResponseBindingUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// Delete returns a delete builder for ResponseBinding.
+func (c *ResponseBindingClient) Delete() *ResponseBindingDelete {
+	mutation := newResponseBindingMutation(c.config, OpDelete)
+	return &ResponseBindingDelete{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// DeleteOne returns a builder for deleting the given entity.
+func (c *ResponseBindingClient) DeleteOne(_m *ResponseBinding) *ResponseBindingDeleteOne {
+	return c.DeleteOneID(_m.ID)
+}
+
+// DeleteOneID returns a builder for deleting the given entity by its id.
+func (c *ResponseBindingClient) DeleteOneID(id int64) *ResponseBindingDeleteOne {
+	builder := c.Delete().Where(responsebinding.ID(id))
+	builder.mutation.id = &id
+	builder.mutation.op = OpDeleteOne
+	return &ResponseBindingDeleteOne{builder}
+}
+
+// Query returns a query builder for ResponseBinding.
+func (c *ResponseBindingClient) Query() *ResponseBindingQuery {
+	return &ResponseBindingQuery{
+		config: c.config,
+		ctx:    &QueryContext{Type: TypeResponseBinding},
+		inters: c.Interceptors(),
+	}
+}
+
+// Get returns a ResponseBinding entity by its id.
+func (c *ResponseBindingClient) Get(ctx context.Context, id int64) (*ResponseBinding, error) {
+	return c.Query().Where(responsebinding.ID(id)).Only(ctx)
+}
+
+// GetX is like Get, but panics if an error occurs.
+func (c *ResponseBindingClient) GetX(ctx context.Context, id int64) *ResponseBinding {
+	obj, err := c.Get(ctx, id)
+	if err != nil {
+		panic(err)
+	}
+	return obj
+}
+
+// Hooks returns the client hooks.
+func (c *ResponseBindingClient) Hooks() []Hook {
+	return c.hooks.ResponseBinding
+}
+
+// Interceptors returns the client interceptors.
+func (c *ResponseBindingClient) Interceptors() []Interceptor {
+	return c.inters.ResponseBinding
+}
+
+func (c *ResponseBindingClient) mutate(ctx context.Context, m *ResponseBindingMutation) (Value, error) {
+	switch m.Op() {
+	case OpCreate:
+		return (&ResponseBindingCreate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdate:
+		return (&ResponseBindingUpdate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdateOne:
+		return (&ResponseBindingUpdateOne{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpDelete, OpDeleteOne:
+		return (&ResponseBindingDelete{config: c.config, hooks: c.Hooks(), mutation: m}).Exec(ctx)
+	default:
+		return nil, fmt.Errorf("ent: unknown ResponseBinding mutation op: %q", m.Op())
+	}
+}
+
 // UpstreamClient is a client for the Upstream schema.
 type UpstreamClient struct {
 	config
@@ -1508,6 +2537,25 @@ func (c *UpstreamClient) QueryConnections(_m *Upstream) *UpstreamConnectionQuery
 		schemaConfig := _m.schemaConfig
 		step.To.Schema = schemaConfig.UpstreamConnection
 		step.Edge.Schema = schemaConfig.UpstreamConnection
+		fromV = sqlgraph.Neighbors(_m.driver.Dialect(), step)
+		return fromV, nil
+	}
+	return query
+}
+
+// QueryPolicy queries the policy edge of a Upstream.
+func (c *UpstreamClient) QueryPolicy(_m *Upstream) *PolicySourceQuery {
+	query := (&PolicySourceClient{config: c.config}).Query()
+	query.path = func(context.Context) (fromV *sql.Selector, _ error) {
+		id := _m.ID
+		step := sqlgraph.NewStep(
+			sqlgraph.From(upstream.Table, upstream.FieldID, id),
+			sqlgraph.To(policysource.Table, policysource.FieldID),
+			sqlgraph.Edge(sqlgraph.M2O, false, upstream.PolicyTable, upstream.PolicyColumn),
+		)
+		schemaConfig := _m.schemaConfig
+		step.To.Schema = schemaConfig.PolicySource
+		step.Edge.Schema = schemaConfig.Upstream
 		fromV = sqlgraph.Neighbors(_m.driver.Dialect(), step)
 		return fromV, nil
 	}
@@ -1830,6 +2878,25 @@ func (c *UpstreamCredentialClient) QueryUpstream(_m *UpstreamCredential) *Upstre
 		)
 		schemaConfig := _m.schemaConfig
 		step.To.Schema = schemaConfig.Upstream
+		step.Edge.Schema = schemaConfig.UpstreamCredential
+		fromV = sqlgraph.Neighbors(_m.driver.Dialect(), step)
+		return fromV, nil
+	}
+	return query
+}
+
+// QueryPolicy queries the policy edge of a UpstreamCredential.
+func (c *UpstreamCredentialClient) QueryPolicy(_m *UpstreamCredential) *PolicySourceQuery {
+	query := (&PolicySourceClient{config: c.config}).Query()
+	query.path = func(context.Context) (fromV *sql.Selector, _ error) {
+		id := _m.ID
+		step := sqlgraph.NewStep(
+			sqlgraph.From(upstreamcredential.Table, upstreamcredential.FieldID, id),
+			sqlgraph.To(policysource.Table, policysource.FieldID),
+			sqlgraph.Edge(sqlgraph.M2O, false, upstreamcredential.PolicyTable, upstreamcredential.PolicyColumn),
+		)
+		schemaConfig := _m.schemaConfig
+		step.To.Schema = schemaConfig.PolicySource
 		step.Edge.Schema = schemaConfig.UpstreamCredential
 		fromV = sqlgraph.Neighbors(_m.driver.Dialect(), step)
 		return fromV, nil
@@ -2169,16 +3236,18 @@ func (c *UpstreamEndpointClient) mutate(ctx context.Context, m *UpstreamEndpoint
 // hooks and interceptors per client, for fast access.
 type (
 	hooks struct {
-		AdminAccount, AdminCredential, GatewayKey, Initialization, RequestProfile,
-		RequestProfileCondition, RequestProfileConditionObject, Upstream,
-		UpstreamConnection, UpstreamCredential, UpstreamCredentialAuth,
-		UpstreamEndpoint []ent.Hook
+		AdminAccount, AdminCredential, DirectorySnapshot, GatewayKey, Initialization,
+		ModelRule, ObservationRetention, PolicySource, PublicModel, RequestObservation,
+		RequestProfile, RequestProfileCondition, RequestProfileConditionObject,
+		ResponseBinding, Upstream, UpstreamConnection, UpstreamCredential,
+		UpstreamCredentialAuth, UpstreamEndpoint []ent.Hook
 	}
 	inters struct {
-		AdminAccount, AdminCredential, GatewayKey, Initialization, RequestProfile,
-		RequestProfileCondition, RequestProfileConditionObject, Upstream,
-		UpstreamConnection, UpstreamCredential, UpstreamCredentialAuth,
-		UpstreamEndpoint []ent.Interceptor
+		AdminAccount, AdminCredential, DirectorySnapshot, GatewayKey, Initialization,
+		ModelRule, ObservationRetention, PolicySource, PublicModel, RequestObservation,
+		RequestProfile, RequestProfileCondition, RequestProfileConditionObject,
+		ResponseBinding, Upstream, UpstreamConnection, UpstreamCredential,
+		UpstreamCredentialAuth, UpstreamEndpoint []ent.Interceptor
 	}
 )
 

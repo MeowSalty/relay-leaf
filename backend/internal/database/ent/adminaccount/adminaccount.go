@@ -16,6 +16,8 @@ const (
 	FieldUsername = "username"
 	// FieldEnabled holds the string denoting the enabled field in the database.
 	FieldEnabled = "enabled"
+	// FieldAuthGeneration holds the string denoting the auth_generation field in the database.
+	FieldAuthGeneration = "auth_generation"
 	// EdgeCredential holds the string denoting the credential edge name in mutations.
 	EdgeCredential = "credential"
 	// Table holds the table name of the adminaccount in the database.
@@ -34,6 +36,7 @@ var Columns = []string{
 	FieldID,
 	FieldUsername,
 	FieldEnabled,
+	FieldAuthGeneration,
 }
 
 // ValidColumn reports if the column name is valid (part of the table columns).
@@ -45,6 +48,11 @@ func ValidColumn(column string) bool {
 	}
 	return false
 }
+
+var (
+	// DefaultAuthGeneration holds the default value on creation for the "auth_generation" field.
+	DefaultAuthGeneration int64
+)
 
 // OrderOption defines the ordering options for the AdminAccount queries.
 type OrderOption func(*sql.Selector)
@@ -62,6 +70,11 @@ func ByUsername(opts ...sql.OrderTermOption) OrderOption {
 // ByEnabled orders the results by the enabled field.
 func ByEnabled(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldEnabled, opts...).ToFunc()
+}
+
+// ByAuthGeneration orders the results by the auth_generation field.
+func ByAuthGeneration(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldAuthGeneration, opts...).ToFunc()
 }
 
 // ByCredentialField orders the results by credential field.

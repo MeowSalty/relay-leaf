@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"entgo.io/ent/dialect/sql"
+	"entgo.io/ent/dialect/sql/sqlgraph"
 )
 
 const (
@@ -19,8 +20,23 @@ const (
 	FieldUpstreamAllowMode = "upstream_allow_mode"
 	// FieldCredentialAllowMode holds the string denoting the credential_allow_mode field in the database.
 	FieldCredentialAllowMode = "credential_allow_mode"
+	// FieldAllowNativePassthrough holds the string denoting the allow_native_passthrough field in the database.
+	FieldAllowNativePassthrough = "allow_native_passthrough"
+	// FieldRouting holds the string denoting the routing field in the database.
+	FieldRouting = "routing"
+	// FieldPolicyID holds the string denoting the policy_id field in the database.
+	FieldPolicyID = "policy_id"
+	// EdgePolicy holds the string denoting the policy edge name in mutations.
+	EdgePolicy = "policy"
 	// Table holds the table name of the requestprofile in the database.
 	Table = "relay_request_profiles"
+	// PolicyTable is the table that holds the policy relation/edge.
+	PolicyTable = "relay_request_profiles"
+	// PolicyInverseTable is the table name for the PolicySource entity.
+	// It exists in this package in order to avoid circular dependency with the "policysource" package.
+	PolicyInverseTable = "relay_policy_sources"
+	// PolicyColumn is the table column denoting the policy relation/edge.
+	PolicyColumn = "policy_id"
 )
 
 // Columns holds all SQL columns for requestprofile fields.
@@ -29,6 +45,9 @@ var Columns = []string{
 	FieldDisplayName,
 	FieldUpstreamAllowMode,
 	FieldCredentialAllowMode,
+	FieldAllowNativePassthrough,
+	FieldRouting,
+	FieldPolicyID,
 }
 
 // ValidColumn reports if the column name is valid (part of the table columns).
@@ -40,6 +59,11 @@ func ValidColumn(column string) bool {
 	}
 	return false
 }
+
+var (
+	// DefaultAllowNativePassthrough holds the default value on creation for the "allow_native_passthrough" field.
+	DefaultAllowNativePassthrough bool
+)
 
 // UpstreamAllowMode defines the type for the "upstream_allow_mode" enum field.
 type UpstreamAllowMode string
@@ -108,4 +132,28 @@ func ByUpstreamAllowMode(opts ...sql.OrderTermOption) OrderOption {
 // ByCredentialAllowMode orders the results by the credential_allow_mode field.
 func ByCredentialAllowMode(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldCredentialAllowMode, opts...).ToFunc()
+}
+
+// ByAllowNativePassthrough orders the results by the allow_native_passthrough field.
+func ByAllowNativePassthrough(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldAllowNativePassthrough, opts...).ToFunc()
+}
+
+// ByPolicyID orders the results by the policy_id field.
+func ByPolicyID(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldPolicyID, opts...).ToFunc()
+}
+
+// ByPolicyField orders the results by policy field.
+func ByPolicyField(field string, opts ...sql.OrderTermOption) OrderOption {
+	return func(s *sql.Selector) {
+		sqlgraph.OrderByNeighborTerms(s, newPolicyStep(), sql.OrderByField(field, opts...))
+	}
+}
+func newPolicyStep() *sqlgraph.Step {
+	return sqlgraph.NewStep(
+		sqlgraph.From(Table, FieldID),
+		sqlgraph.To(PolicyInverseTable, FieldID),
+		sqlgraph.Edge(sqlgraph.M2O, false, PolicyTable, PolicyColumn),
+	)
 }

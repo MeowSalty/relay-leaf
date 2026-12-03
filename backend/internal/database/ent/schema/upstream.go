@@ -1,6 +1,7 @@
 package schema
 
 import (
+	"encoding/json"
 	"entgo.io/ent"
 	"entgo.io/ent/dialect/entsql"
 	"entgo.io/ent/schema"
@@ -23,11 +24,18 @@ func (Upstream) Fields() []ent.Field {
 		field.Int64("id").Immutable(),
 		field.Text("display_name").Optional().Nillable(),
 		field.Strings("labels").Optional(),
+		field.Bool("enabled").Default(true),
+		field.Int64("restriction_generation").Default(0),
+		field.Int64("policy_id").Optional().Nillable(),
+		field.JSON("runtime_settings", json.RawMessage{}).Optional(),
 	}
 }
 
 func (Upstream) Edges() []ent.Edge {
-	return []ent.Edge{edge.To("connections", UpstreamConnection.Type).Annotations(entsql.OnDelete(entsql.NoAction))}
+	return []ent.Edge{
+		edge.To("connections", UpstreamConnection.Type).Annotations(entsql.OnDelete(entsql.NoAction)),
+		edge.To("policy", PolicySource.Type).Field("policy_id").Unique().Annotations(entsql.OnDelete(entsql.NoAction)),
+	}
 }
 
 type UpstreamConnection struct{ ent.Schema }

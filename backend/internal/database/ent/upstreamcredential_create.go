@@ -4,8 +4,10 @@ package ent
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"relay-leaf/backend/internal/database/ent/policysource"
 	"relay-leaf/backend/internal/database/ent/upstream"
 	"relay-leaf/backend/internal/database/ent/upstreamcredential"
 
@@ -52,6 +54,88 @@ func (_c *UpstreamCredentialCreate) SetMaterial(v string) *UpstreamCredentialCre
 	return _c
 }
 
+// SetEnabled sets the "enabled" field.
+func (_c *UpstreamCredentialCreate) SetEnabled(v bool) *UpstreamCredentialCreate {
+	_c.mutation.SetEnabled(v)
+	return _c
+}
+
+// SetNillableEnabled sets the "enabled" field if the given value is not nil.
+func (_c *UpstreamCredentialCreate) SetNillableEnabled(v *bool) *UpstreamCredentialCreate {
+	if v != nil {
+		_c.SetEnabled(*v)
+	}
+	return _c
+}
+
+// SetRestrictionGeneration sets the "restriction_generation" field.
+func (_c *UpstreamCredentialCreate) SetRestrictionGeneration(v int64) *UpstreamCredentialCreate {
+	_c.mutation.SetRestrictionGeneration(v)
+	return _c
+}
+
+// SetNillableRestrictionGeneration sets the "restriction_generation" field if the given value is not nil.
+func (_c *UpstreamCredentialCreate) SetNillableRestrictionGeneration(v *int64) *UpstreamCredentialCreate {
+	if v != nil {
+		_c.SetRestrictionGeneration(*v)
+	}
+	return _c
+}
+
+// SetModelAccess sets the "model_access" field.
+func (_c *UpstreamCredentialCreate) SetModelAccess(v map[string]json.RawMessage) *UpstreamCredentialCreate {
+	_c.mutation.SetModelAccess(v)
+	return _c
+}
+
+// SetPolicyID sets the "policy_id" field.
+func (_c *UpstreamCredentialCreate) SetPolicyID(v int64) *UpstreamCredentialCreate {
+	_c.mutation.SetPolicyID(v)
+	return _c
+}
+
+// SetNillablePolicyID sets the "policy_id" field if the given value is not nil.
+func (_c *UpstreamCredentialCreate) SetNillablePolicyID(v *int64) *UpstreamCredentialCreate {
+	if v != nil {
+		_c.SetPolicyID(*v)
+	}
+	return _c
+}
+
+// SetRecoveryMemory sets the "recovery_memory" field.
+func (_c *UpstreamCredentialCreate) SetRecoveryMemory(v bool) *UpstreamCredentialCreate {
+	_c.mutation.SetRecoveryMemory(v)
+	return _c
+}
+
+// SetNillableRecoveryMemory sets the "recovery_memory" field if the given value is not nil.
+func (_c *UpstreamCredentialCreate) SetNillableRecoveryMemory(v *bool) *UpstreamCredentialCreate {
+	if v != nil {
+		_c.SetRecoveryMemory(*v)
+	}
+	return _c
+}
+
+// SetConcurrencyLimit sets the "concurrency_limit" field.
+func (_c *UpstreamCredentialCreate) SetConcurrencyLimit(v int) *UpstreamCredentialCreate {
+	_c.mutation.SetConcurrencyLimit(v)
+	return _c
+}
+
+// SetNillableConcurrencyLimit sets the "concurrency_limit" field if the given value is not nil.
+func (_c *UpstreamCredentialCreate) SetNillableConcurrencyLimit(v *int) *UpstreamCredentialCreate {
+	if v != nil {
+		_c.SetConcurrencyLimit(*v)
+	}
+	return _c
+}
+
+// SetModelSnapshot sets the "model_snapshot" field.
+func (_c *UpstreamCredentialCreate) SetModelSnapshot(v map[string][]string) *UpstreamCredentialCreate {
+	_c.mutation.SetModelSnapshot(v)
+	return _c
+}
+
 // SetID sets the "id" field.
 func (_c *UpstreamCredentialCreate) SetID(v int64) *UpstreamCredentialCreate {
 	_c.mutation.SetID(v)
@@ -63,6 +147,11 @@ func (_c *UpstreamCredentialCreate) SetUpstream(v *Upstream) *UpstreamCredential
 	return _c.SetUpstreamID(v.ID)
 }
 
+// SetPolicy sets the "policy" edge to the PolicySource entity.
+func (_c *UpstreamCredentialCreate) SetPolicy(v *PolicySource) *UpstreamCredentialCreate {
+	return _c.SetPolicyID(v.ID)
+}
+
 // Mutation returns the UpstreamCredentialMutation object of the builder.
 func (_c *UpstreamCredentialCreate) Mutation() *UpstreamCredentialMutation {
 	return _c.mutation
@@ -70,6 +159,7 @@ func (_c *UpstreamCredentialCreate) Mutation() *UpstreamCredentialMutation {
 
 // Save creates the UpstreamCredential in the database.
 func (_c *UpstreamCredentialCreate) Save(ctx context.Context) (*UpstreamCredential, error) {
+	_c.defaults()
 	return withHooks(ctx, _c.sqlSave, _c.mutation, _c.hooks)
 }
 
@@ -95,6 +185,26 @@ func (_c *UpstreamCredentialCreate) ExecX(ctx context.Context) {
 	}
 }
 
+// defaults sets the default values of the builder before save.
+func (_c *UpstreamCredentialCreate) defaults() {
+	if _, ok := _c.mutation.Enabled(); !ok {
+		v := upstreamcredential.DefaultEnabled
+		_c.mutation.SetEnabled(v)
+	}
+	if _, ok := _c.mutation.RestrictionGeneration(); !ok {
+		v := upstreamcredential.DefaultRestrictionGeneration
+		_c.mutation.SetRestrictionGeneration(v)
+	}
+	if _, ok := _c.mutation.RecoveryMemory(); !ok {
+		v := upstreamcredential.DefaultRecoveryMemory
+		_c.mutation.SetRecoveryMemory(v)
+	}
+	if _, ok := _c.mutation.ConcurrencyLimit(); !ok {
+		v := upstreamcredential.DefaultConcurrencyLimit
+		_c.mutation.SetConcurrencyLimit(v)
+	}
+}
+
 // check runs all checks and user-defined validators on the builder.
 func (_c *UpstreamCredentialCreate) check() error {
 	if _, ok := _c.mutation.UpstreamID(); !ok {
@@ -102,6 +212,18 @@ func (_c *UpstreamCredentialCreate) check() error {
 	}
 	if _, ok := _c.mutation.Material(); !ok {
 		return &ValidationError{Name: "material", err: errors.New(`ent: missing required field "UpstreamCredential.material"`)}
+	}
+	if _, ok := _c.mutation.Enabled(); !ok {
+		return &ValidationError{Name: "enabled", err: errors.New(`ent: missing required field "UpstreamCredential.enabled"`)}
+	}
+	if _, ok := _c.mutation.RestrictionGeneration(); !ok {
+		return &ValidationError{Name: "restriction_generation", err: errors.New(`ent: missing required field "UpstreamCredential.restriction_generation"`)}
+	}
+	if _, ok := _c.mutation.RecoveryMemory(); !ok {
+		return &ValidationError{Name: "recovery_memory", err: errors.New(`ent: missing required field "UpstreamCredential.recovery_memory"`)}
+	}
+	if _, ok := _c.mutation.ConcurrencyLimit(); !ok {
+		return &ValidationError{Name: "concurrency_limit", err: errors.New(`ent: missing required field "UpstreamCredential.concurrency_limit"`)}
 	}
 	if len(_c.mutation.UpstreamIDs()) == 0 {
 		return &ValidationError{Name: "upstream", err: errors.New(`ent: missing required edge "UpstreamCredential.upstream"`)}
@@ -151,6 +273,30 @@ func (_c *UpstreamCredentialCreate) createSpec() (*UpstreamCredential, *sqlgraph
 		_spec.SetField(upstreamcredential.FieldMaterial, field.TypeString, value)
 		_node.Material = value
 	}
+	if value, ok := _c.mutation.Enabled(); ok {
+		_spec.SetField(upstreamcredential.FieldEnabled, field.TypeBool, value)
+		_node.Enabled = value
+	}
+	if value, ok := _c.mutation.RestrictionGeneration(); ok {
+		_spec.SetField(upstreamcredential.FieldRestrictionGeneration, field.TypeInt64, value)
+		_node.RestrictionGeneration = value
+	}
+	if value, ok := _c.mutation.ModelAccess(); ok {
+		_spec.SetField(upstreamcredential.FieldModelAccess, field.TypeJSON, value)
+		_node.ModelAccess = value
+	}
+	if value, ok := _c.mutation.RecoveryMemory(); ok {
+		_spec.SetField(upstreamcredential.FieldRecoveryMemory, field.TypeBool, value)
+		_node.RecoveryMemory = value
+	}
+	if value, ok := _c.mutation.ConcurrencyLimit(); ok {
+		_spec.SetField(upstreamcredential.FieldConcurrencyLimit, field.TypeInt, value)
+		_node.ConcurrencyLimit = value
+	}
+	if value, ok := _c.mutation.ModelSnapshot(); ok {
+		_spec.SetField(upstreamcredential.FieldModelSnapshot, field.TypeJSON, value)
+		_node.ModelSnapshot = value
+	}
 	if nodes := _c.mutation.UpstreamIDs(); len(nodes) > 0 {
 		edge := &sqlgraph.EdgeSpec{
 			Rel:     sqlgraph.M2O,
@@ -167,6 +313,24 @@ func (_c *UpstreamCredentialCreate) createSpec() (*UpstreamCredential, *sqlgraph
 			edge.Target.Nodes = append(edge.Target.Nodes, k)
 		}
 		_node.UpstreamID = nodes[0]
+		_spec.Edges = append(_spec.Edges, edge)
+	}
+	if nodes := _c.mutation.PolicyIDs(); len(nodes) > 0 {
+		edge := &sqlgraph.EdgeSpec{
+			Rel:     sqlgraph.M2O,
+			Inverse: false,
+			Table:   upstreamcredential.PolicyTable,
+			Columns: []string{upstreamcredential.PolicyColumn},
+			Bidi:    false,
+			Target: &sqlgraph.EdgeTarget{
+				IDSpec: sqlgraph.NewFieldSpec(policysource.FieldID, field.TypeInt64),
+			},
+		}
+		edge.Schema = _c.schemaConfig.UpstreamCredential
+		for _, k := range nodes {
+			edge.Target.Nodes = append(edge.Target.Nodes, k)
+		}
+		_node.PolicyID = &nodes[0]
 		_spec.Edges = append(_spec.Edges, edge)
 	}
 	return _node, _spec
@@ -190,6 +354,7 @@ func (_c *UpstreamCredentialCreateBulk) Save(ctx context.Context) ([]*UpstreamCr
 	for i := range _c.builders {
 		func(i int, root context.Context) {
 			builder := _c.builders[i]
+			builder.defaults()
 			var mut Mutator = MutateFunc(func(ctx context.Context, m Mutation) (Value, error) {
 				mutation, ok := m.(*UpstreamCredentialMutation)
 				if !ok {
