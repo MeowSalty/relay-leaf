@@ -1,0 +1,145 @@
+import { queryOptions, type QueryClient } from "@tanstack/react-query";
+
+const prefix = "/api/admin/v1";
+
+export interface Problem {
+  code: string;
+  message: string;
+  field?: string;
+  line?: number;
+  column?: number;
+  details?: unknown;
+}
+
+export class APIError extends Error {
+  constructor(readonly status: number, readonly problem: Problem) {
+    super(problem.message);
+  }
+}
+
+export type Application = "applied" | "pending" | "failed" | "not_applicable";
+export interface Outcome {
+  persistence: "saved";
+  application: Application;
+}
+export interface MutationResult {
+  result?: Outcome;
+  id?: string;
+  material?: string;
+  restriction?: {
+    enabled: boolean;
+    installed: boolean;
+    abort_issued?: boolean;
+    local_stop_confirmed?: boolean;
+  };
+  gateway_key_id?: string;
+  upstream_id?: string;
+  credential_id?: string;
+  request_profile_id?: string;
+}
+
+export interface Account {
+  id: string;
+  username: string;
+  enabled: boolean;
+}
+export interface Session {
+  account: Account;
+  expires_at: string;
+}
+export interface Status {
+  initialization: "initialized" | "uninitialized";
+  publication?: "ready" | "pending" | "unavailable";
+}
+export type Marks = { [key: string]: string | Marks };
+export interface Detail<T> {
+  item: T;
+  marks: Marks;
+}
+
+export async function api<T>(path: string, init: {
+  method?: "POST" | "PATCH" | "DELETE";
+  body?: unknown;
+  signal?: AbortSignal;
+} = {}): Promise<T> {
+  const changesState = !!init.method;
+  const noResponse: Problem = changesState
+    ? { code: "commit_unknown", message: "未收到可核实的操作结果。" }
+    : { code: "network", message: "无法连接管理服务。" };
+  let response: Response;
+  try {
+    response = await fetch(prefix + path, {
+      method: init.method,
+      body: init.body === undefined ? undefined : JSON.stringify(init.body),
+      headers: init.body === undefined ? undefined : { "Content-Type": "application/json" },
+      signal: init.signal,
+      credentials: "same-origin",
+      cache: "no-store",
+    });
+  } catch (error) {
+    if (init.signal?.aborted) throw error;
+    throw new APIError(0, noResponse);
+  }
+  if (response.status === 204) return undefined as T;
+  const data = await response.json().catch(() => undefined);
+  if (!response.ok || data === undefined) {
+    throw new APIError(response.status, data?.error ?? (response.status === 401
+      ? { code: "authentication_required", message: "请登录管理账号。" }
+      : noResponse));
+  }
+  return data;
+}
+
+export const sessionQuery = queryOptions({
+  queryKey: ["session"],
+  queryFn: async ({ signal }) => {
+    try {
+      return await api<Session>("/session", { signal });
+    } catch (error) {
+      if (error instanceof APIError && error.status === 401) return null;
+      throw error;
+    }
+  },
+});
+
+export const statusQuery = queryOptions({
+  queryKey: ["status"],
+  queryFn: ({ signal }) => api<Status>("/status", { signal }),
+});
+
+export async function clearSession(client: QueryClient) {
+  await client.cancelQueries();
+  client.setQueryData(["session"], null);
+  clearPrivateQueries(client);
+}
+
+export function clearPrivateQueries(client: QueryClient) {
+  client.removeQueries({ predicate: (query) => query.queryKey[0] !== "session" });
+}
+
+export function listQuery<T>(path: string) {
+  return queryOptions({
+    queryKey: ["resources", path],
+    queryFn: ({ signal }) => api<{ items: T[] }>(path, { signal }),
+    select: (data) => data.items ?? [],
+  });
+}
+
+export function detailQuery<T>(path: string) {
+  return queryOptions({
+    queryKey: ["resources", path],
+    queryFn: ({ signal }) => api<Detail<T>>(path, { signal }),
+  });
+}
+
+export interface Change<T = unknown> {
+  baseline: string;
+  value: T;
+}
+export function change<T>(original: T, value: T, mark: string | Marks | undefined): Change<T> | undefined {
+  if (JSON.stringify(original) === JSON.stringify(value)) return undefined;
+  if (typeof mark !== "string") {
+    throw new APIError(0, { code: "edit_baseline", message: "此字段缺少当前编辑标记。请重新读取该对象。" });
+  }
+  return { baseline: mark, value };
+}

@@ -1,0 +1,286 @@
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
+import { ChevronRight, Eye, EyeOff, Plus, Save, Search, Trash2 } from "lucide-react";
+import { useState, type ReactNode } from "react";
+import { APIError, api, detailQuery, listQuery, type Marks, type MutationResult } from "./api";
+import {
+  CredentialFields, GatewayKeyFields, ProfileFields, UpstreamFields, credentialPayload,
+  keyPayload, nameOf, newCredential, newKey, newProfile, newUpstream, patchCredential, patchKey,
+  patchProfile, patchUpstream, profilePayload, protocols, upstreamPayload,
+  type Item,
+} from "./configuration";
+import { Badge, Button, Confirm, Empty, ErrorNotice, Loading, MutationNotice, PageHeader, Panel, RefreshButton, SecretValue } from "./ui";
+import { modelResource, policyResource } from "./models-policy";
+
+export type ResourceCategory = "upstreams" | "credentials" | "request-profiles" | "gateway-keys" | "models" | "policies";
+export const resourceNames: Record<ResourceCategory, { title: string; noun: string; description: string }> = {
+  upstreams: { title: "上游接入", noun: "上游接入", description: "配置各原生接口的连接地址与端点路径。" },
+  credentials: { title: "上游凭据", noun: "凭据", description: "维护所属上游的认证材料、使用范围和标签。" },
+  "request-profiles": { title: "请求配置", noun: "请求配置", description: "为调用方设定上游与凭据的准入范围。" },
+  "gateway-keys": { title: "网关 Key", noun: "网关 Key", description: "为调用方发放 Key 并绑定独立的请求配置。" },
+  models: { title: "模型映射", noun: "公开模型", description: "维护客户端请求名、目录关联和实际 model 匹配规则。" },
+  policies: { title: "策略源码", noun: "策略", description: "维护可挂接到请求配置、上游与凭据的 Starlark 源码。" },
+};
+
+type Editor<T> = (props: { value: T; onChange: (value: T) => void; error?: Error }) => ReactNode;
+export interface Resource<T extends Item> {
+  category: ResourceCategory;
+  initial: T;
+  Columns: { title: string; display: (item: T) => ReactNode }[];
+  Editor: Editor<T>;
+  create: (value: T) => unknown;
+  patch: (before: T, after: T, marks: Marks) => object;
+  getEnabled?: (item: T) => boolean | undefined;
+  secret?: boolean;
+  canDelete?: boolean;
+  Additional?: (props: { item: T; marks: Marks; reload: () => Promise<void> }) => ReactNode;
+  label?: (item: T) => string;
+}
+
+export function useOperation<T>() {
+  const queryClient = useQueryClient();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<Error>();
+  const [data, setData] = useState<T>();
+  const [cannotRead, setCannotRead] = useState(false);
+  async function run(action: () => Promise<T>, onSuccess?: (value: T) => Promise<void> | void) {
+    setBusy(true);
+    setError(undefined);
+    setData(undefined);
+    setCannotRead(false);
+    try {
+      const result = await action();
+      setData(result);
+      try {
+        await onSuccess?.(result);
+      } catch (refreshError) {
+        setError(new Error("操作已获确认，当前状态重新读取失败。", { cause: refreshError }));
+        setCannotRead(true);
+      }
+    } catch (error) {
+      setError(error instanceof Error ? error : new Error(String(error)));
+      if (error instanceof APIError && error.status === 401) {
+        await queryClient.invalidateQueries({ queryKey: ["session"] });
+      }
+    } finally {
+      setBusy(false);
+    }
+  }
+  const blocked = cannotRead || error instanceof APIError && ["commit_unknown", "edit_baseline"].includes(error.problem.code);
+  return { busy, error, data, run, blocked, clearError: () => { setError(undefined); setCannotRead(false); }, clearData: () => setData(undefined) };
+}
+
+export async function refreshResources(client: ReturnType<typeof useQueryClient>) {
+  await Promise.all([
+    client.invalidateQueries({ queryKey: ["resources"] }),
+    client.invalidateQueries({ queryKey: ["status"] }),
+    client.invalidateQueries({ queryKey: ["publication"] }),
+  ]);
+}
+
+function Enabled({ enabled }: { enabled?: boolean }) {
+  if (enabled === undefined) return <span className="text-muted-foreground">未知</span>;
+  return <Badge tone={enabled ? "good" : "neutral"}>{enabled ? "启用" : "停用"}</Badge>;
+}
+
+const upstreams: Resource<typeof newUpstream> = {
+  category: "upstreams", initial: newUpstream, Editor: UpstreamFields, create: upstreamPayload, patch: patchUpstream,
+  getEnabled: (item) => item.enabled,
+  Columns: [
+    { title: "原生接口", display: (item) => Object.keys(item.connections ?? {}).map((key) => protocols[key as keyof typeof protocols]).join(" · ") || "—" },
+    { title: "标签", display: (item) => item.labels?.join(" · ") || "—" },
+    { title: "状态", display: (item) => <Enabled enabled={item.enabled} /> },
+  ],
+};
+const credentials: Resource<typeof newCredential> = {
+  category: "credentials", initial: newCredential, Editor: CredentialFields, create: credentialPayload, patch: patchCredential,
+  getEnabled: (item) => item.enabled, secret: true,
+  Columns: [
+    { title: "所属上游", display: (item) => <Link to="/$category/$id" params={{ category: "upstreams", id: item.upstream_id }}>#{item.upstream_id}</Link> },
+    { title: "标签", display: (item) => item.labels?.join(" · ") || "—" },
+    { title: "状态", display: (item) => <Enabled enabled={item.enabled} /> },
+  ],
+};
+const profiles: Resource<typeof newProfile> = {
+  category: "request-profiles", initial: newProfile, Editor: ProfileFields, create: profilePayload, patch: patchProfile,
+  Columns: [{ title: "未登记 model", display: (item) => item.allow_native_passthrough ? "允许原生直通" : "禁止直通" }],
+};
+const keys: Resource<typeof newKey> = {
+  category: "gateway-keys", initial: newKey, Editor: GatewayKeyFields, create: keyPayload, patch: patchKey,
+  getEnabled: (item) => item.enabled, secret: true,
+  Columns: [
+    { title: "请求配置", display: (item) => <Link to="/$category/$id" params={{ category: "request-profiles", id: item.request_profile_id }}>#{item.request_profile_id}</Link> },
+    { title: "状态", display: (item) => <Enabled enabled={item.enabled} /> },
+  ],
+};
+
+export function ResourcePage({ category, id }: { category: ResourceCategory; id?: string }) {
+  switch (category) {
+    case "upstreams": return <ResourceView key={category} resource={upstreams} id={id} />;
+    case "credentials": return <ResourceView key={category} resource={credentials} id={id} />;
+    case "request-profiles": return <ResourceView key={category} resource={profiles} id={id} />;
+    case "gateway-keys": return <ResourceView key={category} resource={keys} id={id} />;
+    case "models": return <ResourceView key={category} resource={modelResource} id={id} />;
+    case "policies": return <ResourceView key={category} resource={policyResource} id={id} />;
+  }
+}
+
+function ResourceView<T extends Item>({ resource, id }: { resource: Resource<T>; id?: string }) {
+  if (!id) return <ResourceList resource={resource} />;
+  if (id === "new") return <ResourceForm key={id} resource={resource} original={resource.initial} />;
+  return <ResourceDetail key={id} resource={resource} id={id} />;
+}
+
+function ResourceList<T extends Item>({ resource }: { resource: Resource<T> }) {
+  const category = resource.category;
+  const names = resourceNames[category];
+  const query = useQuery(listQuery<T>("/" + category));
+  const [filter, setFilter] = useState("");
+  const needle = filter.trim().toLocaleLowerCase();
+  const label = resource.label ?? nameOf;
+  const items = query.data?.filter((item) => [item.id, label(item)].some((value) => value.toLocaleLowerCase().includes(needle)));
+  return <>
+    <PageHeader title={names.title} description={names.description} actions={<>
+      <RefreshButton busy={query.isFetching} onClick={() => void query.refetch()} />
+      <Link className="button button-default" to="/$category/$id" params={{ category, id: "new" }}><Plus size={16} />新建{names.noun}</Link>
+    </>} />
+    <Panel>
+      <div className="table-toolbar">
+        <label className="table-search"><Search size={16} /><input aria-label="按名称或编号筛选" placeholder="按名称或编号筛选" value={filter} onChange={(event) => setFilter(event.target.value)} /></label>
+        <span>{query.data ? items?.length + " 项" : ""}</span>
+      </div>
+      {query.isLoading && <Loading />}
+      {query.error && <div className="p-4"><ErrorNotice error={query.error} reload={() => void query.refetch()} /></div>}
+      {items?.length === 0 && <Empty>{needle ? "没有匹配的结果" : "暂无" + names.noun}</Empty>}
+      {!!items?.length && <div className="table-scroll">
+        <table className="data-table">
+          <thead><tr><th scope="col">名称</th><th scope="col">编号</th>{resource.Columns.map(({ title }) => <th key={title} scope="col">{title}</th>)}<th scope="col"><span className="sr-only">打开</span></th></tr></thead>
+          <tbody>{items.map((item) => <tr key={item.id}>
+            <td><Link className="font-medium" to="/$category/$id" params={{ category, id: item.id }}>{label(item)}</Link></td>
+            <td className="table-id">{item.id}</td>
+            {resource.Columns.map(({ title, display }) => <td key={title}>{display(item)}</td>)}
+            <td><Link className="button button-quiet" to="/$category/$id" params={{ category, id: item.id }} aria-label={"编辑 " + label(item)}><ChevronRight size={17} /></Link></td>
+          </tr>)}</tbody>
+        </table>
+      </div>}
+    </Panel>
+  </>;
+}
+
+function ResourceDetail<T extends Item>({ resource, id }: { resource: Resource<T>; id: string }) {
+  const query = useQuery(detailQuery<T>("/" + resource.category + "/" + id));
+  const [formVersion, setFormVersion] = useState(0);
+  if (query.isLoading) return <Loading />;
+  if (!query.data) return query.error && <ErrorNotice error={query.error} reload={() => void query.refetch()} />;
+  async function reload() {
+    const current = await query.refetch();
+    if (current.isSuccess) setFormVersion((version) => version + 1);
+  }
+  return <>
+    {query.error && <div className="mb-4"><ErrorNotice error={query.error} reload={() => void reload()} /></div>}
+    <ResourceForm key={formVersion} resource={resource} original={query.data.item} marks={query.data.marks} reload={reload} />
+  </>;
+}
+
+function ResourceForm<T extends Item>({ resource, original, marks, reload }: {
+  resource: Resource<T>;
+  original: T;
+  marks?: Marks;
+  reload?: () => Promise<void>;
+}) {
+  const client = useQueryClient();
+  const [baseline, setBaseline] = useState({ item: original, marks });
+  const [draft, setDraft] = useState(original);
+  const [inputVersion, setInputVersion] = useState(0);
+  const [deleted, setDeleted] = useState(false);
+  const [secret, setSecret] = useState<string>();
+  const operation = useOperation<MutationResult>();
+  const secretRequest = useOperation<{ material: string }>();
+  const category = resource.category;
+  const names = resourceNames[category];
+  const id = baseline.item.id;
+  const path = "/" + category + (id ? "/" + id : "");
+  const currentId = id || operation.data?.id;
+  const enabled = resource.getEnabled?.(baseline.item);
+  const maySubmit = !operation.busy && !operation.blocked && !deleted;
+  const needReload = operation.error && operation.blocked;
+
+  function save() {
+    void operation.run(async () => {
+      if (!id) return api<MutationResult>(path, { method: "POST", body: resource.create(draft) });
+      const body = resource.patch(baseline.item, draft, baseline.marks ?? {});
+      if (!Object.keys(body).length) throw new Error("没有要保存的修改。");
+      return api<MutationResult>(path, { method: "PATCH", body });
+    }, async () => {
+      if (id) await updateBaseline(false);
+      await refreshResources(client);
+    });
+  }
+
+  async function updateBaseline(keepDraft: boolean) {
+    const current = await client.fetchQuery(detailQuery<T>(path));
+    setBaseline({ item: current.item, marks: current.marks });
+    if (!keepDraft) {
+      setDraft(current.item);
+      setInputVersion((version) => version + 1);
+    }
+  }
+
+  function setEnabled(value: boolean, abort = false) {
+    void operation.run(() => api<MutationResult>(path + "/state", { method: "POST", body: { enabled: value, abort } }), async () => {
+      await updateBaseline(true);
+      await refreshResources(client);
+    });
+  }
+
+  return <>
+    <PageHeader title={id ? (resource.label ?? nameOf)(baseline.item) : "新建" + names.noun} description={id ? <>编号 <code>{id}</code></> : names.description}
+      parent={<Link to="/$category" params={{ category }}>{names.title}</Link>}
+      actions={id && !deleted && reload && <RefreshButton busy={operation.busy} onClick={() => void reload()} />} />
+    <div className="section-stack">
+      <MutationNotice data={operation.data} />
+      {operation.error && <ErrorNotice error={operation.error} reload={needReload ? reload : undefined} />}
+      {!id && operation.blocked && <div><Link className="button button-outline" to="/$category" params={{ category }}>查看当前列表</Link></div>}
+      {!id && currentId ? <div><Link className="button button-outline" to="/$category/$id" params={{ category, id: currentId }}>打开新建{names.noun}</Link></div>
+        : !deleted && <Panel title={id ? "配置字段" : "基本设置"}>
+          <form className="form" onSubmit={(event) => { event.preventDefault(); if (maySubmit) save(); }}>
+            <resource.Editor key={inputVersion} value={draft} onChange={setDraft} error={operation.error} />
+            <div className="form-actions"><Button type="submit" disabled={!maySubmit}><Save size={15} />{id ? "保存修改" : "创建" + names.noun}</Button></div>
+          </form>
+        </Panel>}
+      {id && !deleted && resource.Additional && baseline.marks && <resource.Additional item={baseline.item} marks={baseline.marks} reload={() => updateBaseline(true)} />}
+      {id && !deleted && resource.secret && <Panel title="秘密材料" description="单独请求并显示当前材料。">
+        <div className="form">
+          {secretRequest.error && <ErrorNotice error={secretRequest.error} />}
+          <div className="form-actions">
+            {secret === undefined
+              ? <Confirm label={<><Eye size={16} />查看材料</>} title="查看秘密材料" description="材料将显示在当前页面。请确保当前屏幕可安全查看。" dangerous={false}
+                disabled={secretRequest.busy} onConfirm={() => void secretRequest.run(() => api(path + "/secret"), (result) => { setSecret(result.material); secretRequest.clearData(); })} />
+              : <Button variant="outline" onClick={() => setSecret(undefined)}><EyeOff size={16} />隐藏材料</Button>}
+          </div>
+          {secret !== undefined && <SecretValue value={secret} />}
+        </div>
+      </Panel>}
+      {id && !deleted && (resource.getEnabled || resource.canDelete !== false) && <Panel title={resource.getEnabled ? "使用状态与删除" : "删除"}>
+        <div className="form">
+          {resource.getEnabled && <div className="form-actions">
+            <Enabled enabled={enabled} />
+            {enabled !== true && <Button variant="outline" disabled={!maySubmit} onClick={() => setEnabled(true)}>启用</Button>}
+            {enabled !== false && <>
+              <Confirm label="停用" title={"停用" + names.noun} description="停用将禁止仍未开始的发送。" disabled={!maySubmit} onConfirm={() => setEnabled(false)} />
+              <Confirm label="停用并中止" title={"停用并中止" + names.noun} description="停用并向仍在进行的适用请求发出中止指令。当前停止状态将在结果中显示。" disabled={!maySubmit} onConfirm={() => setEnabled(false, true)} />
+            </>}
+            {category === "credentials" && <Link className="button button-outline" to="/$category/$id" params={{ category: "replace-credential", id }}>新建并替换引用</Link>}
+          </div>}
+          {resource.canDelete !== false && <div className="form-actions"><Confirm label={<><Trash2 size={15} />删除{names.noun}</>} title={"删除" + names.noun}
+            description="删除将从数据库移除此对象，并按关联规则处理引用。"
+            disabled={!maySubmit} onConfirm={() => void operation.run(() => api(path, { method: "DELETE" }), async () => {
+              setSecret(undefined);
+              setDeleted(true);
+              await refreshResources(client);
+            })} /></div>}
+        </div>
+      </Panel>}
+    </div>
+  </>;
+}
