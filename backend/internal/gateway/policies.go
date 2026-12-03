@@ -160,6 +160,7 @@ func (p responsePolicy) transformFrames(ctx context.Context, w http.ResponseWrit
 	for {
 		frame, err := readSSEFrame(reader)
 		if err == io.EOF && len(frame) == 0 {
+			finishDelivery(w)
 			return
 		}
 		if err != nil {

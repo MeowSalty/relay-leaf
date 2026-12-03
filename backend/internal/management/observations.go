@@ -1,6 +1,7 @@
 package management
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strconv"
@@ -41,7 +42,7 @@ func (s *Server) serveObservations(w http.ResponseWriter, req *http.Request, pat
 		ctx := req.Context()
 		if len(path) == 1 {
 			rows, err := s.store.Observations(ctx, filter)
-			return observationRead(map[string]any{"items": rows, "coverage": "unverified"}, err)
+			return observationRead(map[string]any{"items": rows, "coverage": s.observationCoverage(ctx, filter, len(path) > 1 && path[1] == "attempts")}, err)
 		}
 		if len(path) == 2 && path[1] == "stats" {
 			view := query.Get("view")
@@ -49,7 +50,7 @@ func (s *Server) serveObservations(w http.ResponseWriter, req *http.Request, pat
 				return response{err: errInvalidInput}
 			}
 			stats, err := s.store.RequestObservationStats(ctx, filter, view)
-			return observationRead(map[string]any{"stats": stats, "coverage": "unverified"}, err)
+			return observationRead(map[string]any{"stats": stats, "coverage": s.observationCoverage(ctx, filter, len(path) > 1 && path[1] == "attempts")}, err)
 		}
 		if path[1] == "attempts" && (len(path) == 2 || (len(path) == 3 && path[2] == "stats")) {
 			attemptFilter := database.AttemptQuery{ObservationQuery: filter, WireModel: query.Get("wire_model")}
@@ -67,9 +68,9 @@ func (s *Server) serveObservations(w http.ResponseWriter, req *http.Request, pat
 			}
 			items, stats, err := s.store.QueryAttempts(ctx, attemptFilter, len(path) == 2)
 			if len(path) == 3 {
-				return observationRead(map[string]any{"stats": stats, "coverage": "unverified"}, err)
+				return observationRead(map[string]any{"stats": stats, "coverage": s.observationCoverage(ctx, filter, len(path) > 1 && path[1] == "attempts")}, err)
 			}
-			return observationRead(map[string]any{"items": items, "coverage": "unverified"}, err)
+			return observationRead(map[string]any{"items": items, "coverage": s.observationCoverage(ctx, filter, len(path) > 1 && path[1] == "attempts")}, err)
 		}
 		if len(path) == 3 && path[2] == "diagnostics" {
 			text := query.Get("text")
@@ -80,7 +81,7 @@ func (s *Server) serveObservations(w http.ResponseWriter, req *http.Request, pat
 			if errors.Is(err, database.ErrObservationNotFound) {
 				return response{err: errUnknownRoute}
 			}
-			return observationRead(map[string]any{"items": items, "coverage": "unverified"}, err)
+			return observationRead(map[string]any{"items": items, "coverage": s.observationCoverage(ctx, filter, len(path) > 1 && path[1] == "attempts")}, err)
 		}
 	}
 	if len(path) == 2 && path[1] == "clear" && req.Method == http.MethodPost {
@@ -106,4 +107,16 @@ func observationRead(value any, err error) response {
 		return response{err: errInvalidInput}
 	}
 	return readResult(value, err)
+}
+
+func (s *Server) observationCoverage(ctx context.Context, filter database.ObservationQuery, attempts bool) any {
+	retainedAfter, err := s.store.ObservationRetainedAfter(ctx, time.Now())
+	if err != nil {
+		return "unverified"
+	}
+	gaps := s.runtime.ObservationCoverage(filter.Since, filter.Until, retainedAfter, attempts)
+	if len(gaps) == 0 {
+		return "unverified"
+	}
+	return map[string]any{"state": "unverified", "known_gaps": gaps, "scope": "global"}
 }

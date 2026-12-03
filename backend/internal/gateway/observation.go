@@ -6,10 +6,12 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"relay-leaf/backend/internal/database"
 	"relay-leaf/backend/internal/observation"
 	"relay-leaf/backend/internal/policy"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -48,19 +50,93 @@ func (r *Runtime) Observe(ctx context.Context) {
 			}{Request: record, UsageViews: record.UsageViews()}
 			encoded, err := json.Marshal(value)
 			if err != nil {
+				r.observationGaps.add(record, "encoding_failed")
 				continue
 			}
 			limited, cancel := context.WithTimeout(ctx, 5*time.Second)
-			_ = r.store.SaveObservation(limited, record.ID, record.StartedAt, record.CallerID, encoded)
+			err = r.store.SaveObservation(limited, record.ID, record.StartedAt, record.CallerID, encoded)
 			cancel()
+			if err != nil && !errors.Is(err, database.ErrCommitOutcomeUnknown) {
+				r.observationGaps.add(record, "save_failed")
+			}
 		}
 	}
 }
 
+type ObservationGap struct {
+	Since  time.Time `json:"since"`
+	Until  time.Time `json:"until"`
+	Reason string    `json:"reason"`
+}
+
+type observationGap struct {
+	requestStart time.Time
+	attemptFirst time.Time
+	attemptLast  time.Time
+	reason       string
+}
+
+type observationGaps struct {
+	mu     sync.Mutex
+	recent [256]observationGap
+	next   int
+}
+
+func (g *observationGaps) add(record observation.Request, reason string) {
+	entry := observationGap{requestStart: record.StartedAt, reason: reason}
+	for _, attempt := range record.Attempts {
+		if attempt.StartedAt.IsZero() {
+			continue
+		}
+		if entry.attemptFirst.IsZero() || attempt.StartedAt.Before(entry.attemptFirst) {
+			entry.attemptFirst = attempt.StartedAt
+		}
+		if attempt.StartedAt.After(entry.attemptLast) {
+			entry.attemptLast = attempt.StartedAt
+		}
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.recent[g.next] = entry
+	g.next = (g.next + 1) % len(g.recent)
+}
+
+// ObservationCoverage reports evidence that can overlap the query. It carries
+// no caller/target attribution and cannot prove coverage of the rest of a range.
+func (r *Runtime) ObservationCoverage(since, until, retainedAfter time.Time, attempts bool) []ObservationGap {
+	g := &r.observationGaps
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	var gaps []ObservationGap
+	for offset := 1; offset <= len(g.recent); offset++ {
+		entry := g.recent[(len(g.recent)+g.next-offset)%len(g.recent)]
+		if !entry.requestStart.After(retainedAfter) {
+			continue
+		}
+		first, last := entry.requestStart, entry.requestStart
+		if attempts {
+			first, last = entry.attemptFirst, entry.attemptLast
+		}
+		if first.IsZero() || (!since.IsZero() && last.Before(since)) || (!until.IsZero() && first.After(until)) {
+			continue
+		}
+		if first.Before(since) {
+			first = since
+		}
+		if !until.IsZero() && last.After(until) {
+			last = until
+		}
+		gaps = append(gaps, ObservationGap{Since: first, Until: last, Reason: entry.reason})
+	}
+	return gaps
+}
+
 type responseDelivery struct {
 	http.ResponseWriter
-	started bool
-	failed  bool
+	started  bool
+	progress bool
+	complete bool
+	failed   bool
 }
 
 type diagnosticPolicy struct {
@@ -112,10 +188,27 @@ func (d diagnosticPolicy) add(record *observation.Request, attempt int, window p
 func (d *responseDelivery) Write(body []byte) (int, error) {
 	n, err := d.ResponseWriter.Write(body)
 	d.failed = d.failed || err != nil
+	d.progress = d.progress || n > 0
 	return n, err
 }
 
 func (d *responseDelivery) Unwrap() http.ResponseWriter { return d.ResponseWriter }
+
+func (d *responseDelivery) FlushError() error {
+	err := http.NewResponseController(d.ResponseWriter).Flush()
+	if errors.Is(err, http.ErrNotSupported) {
+		return err
+	}
+	d.failed = d.failed || err != nil
+	d.progress = d.progress || err == nil
+	return err
+}
+
+func finishDelivery(w http.ResponseWriter) {
+	if delivery, ok := w.(*responseDelivery); ok {
+		delivery.complete = true
+	}
+}
 
 func commitUpstream(w http.ResponseWriter, response *http.Response) {
 	if delivery, ok := w.(*responseDelivery); ok {

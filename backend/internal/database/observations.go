@@ -355,3 +355,16 @@ func (s *Store) TrimObservations(ctx context.Context, now time.Time) error {
 	}
 	return s.reclaimObservationText(ctx, now, time.Time{})
 }
+
+// ObservationRetainedAfter is the current logical cutoff, including explicit cleanup.
+func (s *Store) ObservationRetainedAfter(ctx context.Context, now time.Time) (time.Time, error) {
+	var cutoff time.Time
+	err := s.readConfig(ctx, func(tx transaction) error {
+		state, err := readObservationRetention(ctx, tx)
+		if err == nil {
+			cutoff = state.mainCutoff(now)
+		}
+		return err
+	})
+	return cutoff, err
+}

@@ -341,7 +341,9 @@ func (r *Runtime) strictJSONResponse(w http.ResponseWriter, req *http.Request, r
 		return
 	}
 	commitUpstream(w, response)
-	_, _ = w.Write(body)
+	if _, err := w.Write(body); err == nil {
+		finishDelivery(w)
+	}
 }
 
 func (r *Runtime) strictStreamResponse(w http.ResponseWriter, req *http.Request, response *http.Response, key database.ExecutionKey, selected target, policies responsePolicy, firstIDWait time.Duration) {
@@ -421,6 +423,10 @@ func (r *Runtime) strictStreamResponse(w http.ResponseWriter, req *http.Request,
 		if err == io.EOF && len(frame) == 0 {
 			if !committed {
 				gatewayError(w, 502, "continuation_unavailable", "upstream ended before a response was available")
+			} else if seen == "" {
+				panic(http.ErrAbortHandler)
+			} else {
+				finishDelivery(w)
 			}
 			return
 		}

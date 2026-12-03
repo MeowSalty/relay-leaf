@@ -24,7 +24,8 @@ import (
 )
 
 func (r *Runtime) ServeHTTP(w http.ResponseWriter, req *http.Request) {
-	record := observation.Request{ID: rand.Text(), StartedAt: time.Now().UTC(), Stage: "operation"}
+	record := observation.Request{ID: rand.Text(), StartedAt: time.Now().UTC(), Stage: "operation",
+		Delivery: &observation.Delivery{State: "none"}}
 	clientContext := req.Context()
 	defer func() {
 		if clientContext.Err() != nil {
@@ -33,6 +34,7 @@ func (r *Runtime) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		select {
 		case r.observations <- record:
 		default:
+			r.observationGaps.add(record, "queue_full")
 		}
 	}()
 	op, supported := identifyOperation(req)
@@ -600,11 +602,15 @@ func (r *Runtime) send(w http.ResponseWriter, request *http.Request, key databas
 			}
 			if delivery.started {
 				state := "partial"
-				if observed.complete && !delivery.failed && !interrupted {
+				if delivery.complete && !delivery.failed && !interrupted {
 					state = "committed"
 					deliveryComplete = true
 				}
-				record.Delivery = &observation.Delivery{Attempt: len(record.Attempts) + 1, State: state}
+				ordinal := len(record.Attempts) + 1
+				if delivery.failed && !delivery.progress {
+					ordinal, state = 0, "unknown"
+				}
+				record.Delivery = &observation.Delivery{Attempt: ordinal, State: state}
 				record.Stage = "delivery"
 			}
 		}()
@@ -689,11 +695,13 @@ func (r *Runtime) send(w http.ResponseWriter, request *http.Request, key databas
 		if _, err := io.Copy(flushWriter{w}, response.Body); err != nil {
 			panic(http.ErrAbortHandler)
 		}
+		finishDelivery(w)
 		return nil
 	}
 	if _, err := io.Copy(w, response.Body); err != nil {
 		panic(http.ErrAbortHandler)
 	}
+	finishDelivery(w)
 	return nil
 }
 

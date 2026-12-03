@@ -48,6 +48,7 @@ type Runtime struct {
 	affinity           map[[sha256.Size]byte]affinityRecord
 	affinityLocks      [256]sync.Mutex
 	observations       chan observation.Request
+	observationGaps    observationGaps
 	revisionKey        [32]byte
 	limits             map[database.Restriction]int
 	occupied           map[database.Restriction]int

@@ -77,12 +77,12 @@ export function ObservationsPage() {
     enabled: showStats,
     queryFn: ({ signal }) => {
       const path = byAttempt ? "/observations/attempts/stats?" : "/observations/stats?view=" + statsView + "&";
-      return api<{ stats: { count: number; groups: NonNullable<UsageViews["groups"]>; unclassified: number; unknown_start?: number } }>(
+      return api<{ stats: { count: number; groups: NonNullable<UsageViews["groups"]>; unclassified: number; unknown_start?: number }; coverage?: unknown }>(
         path + queryFilter(filters, byAttempt), { signal });
     },
   });
   const selected = query.data?.items?.find((item) => item.id === selection);
-  const coverage = query.data?.coverage;
+  const coverage = (showStats && stats.data ? stats.data : byAttempt ? attempts.data : query.data)?.coverage;
   const items = query.data?.items ?? [];
 
   async function refresh() {
@@ -118,13 +118,13 @@ export function ObservationsPage() {
           <div className="form-actions"><Button type="submit">查询观测</Button></div>
         </form>
       </Panel>
+      <CoverageNotice value={coverage} />
       {!byAttempt && <Panel title="已保存请求">
         {query.isLoading && <Loading />}
         {query.error && <div className="p-4"><ErrorNotice error={query.error} reload={() => void refresh()} /></div>}
         {query.data && <div className="table-toolbar">
           <span>{items.length} 条记录</span>
-          {coverage === "unverified" || !coverage ? <Badge tone="warn">保存覆盖待核实</Badge>
-            : <details><summary>查看保存覆盖</summary><pre className="json-view">{JSON.stringify(coverage, null, 2)}</pre></details>}
+
         </div>}
         {query.data && !items.length && <Empty>暂无符合条件的已保存记录</Empty>}
         {!!items.length && <div className="table-scroll"><table className="data-table">
@@ -279,4 +279,15 @@ function RequestUsage({ value }: { value: UsageViews }) {
       </div>)}
     </div>
   </div>;
+}
+
+function CoverageNotice({ value }: { value: unknown }) {
+  const gaps = value && typeof value === "object" && "known_gaps" in value && Array.isArray(value.known_gaps) ? value.known_gaps as { since: string; until: string; reason: string }[] : [];
+  return <Panel title="保存覆盖">
+    <div className="p-4 grid gap-2"><Badge tone="warn">保存覆盖待核实</Badge>
+      <p>统计仅包含已保存样本。没有缺口证据也不能证明覆盖完整。</p>
+      {!!gaps.length && <><p>所选时段存在以下全局保存缺口，不能据此归因于当前筛选的调用方或目标。</p>
+        <ul>{gaps.map((gap, i) => <li key={i}><DateTime value={gap.since} /> — <DateTime value={gap.until} />：{gap.reason === "queue_full" ? "保存队列已满" : gap.reason === "save_failed" ? "保存失败" : gap.reason === "encoding_failed" ? "记录编码失败" : gap.reason}</li>)}</ul></>}
+    </div>
+  </Panel>;
 }
