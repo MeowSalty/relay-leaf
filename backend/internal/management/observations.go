@@ -1,0 +1,109 @@
+package management
+
+import (
+	"errors"
+	"net/http"
+	"strconv"
+	"time"
+
+	"relay-leaf/backend/internal/database"
+)
+
+func (s *Server) serveObservations(w http.ResponseWriter, req *http.Request, path []string) response {
+	if req.Method == http.MethodGet {
+		query := req.URL.Query()
+		filter := database.ObservationQuery{Limit: 100}
+		var err error
+		if value := query.Get("since"); value != "" {
+			filter.Since, err = time.Parse(time.RFC3339Nano, value)
+			if err != nil {
+				return response{err: errInvalidInput}
+			}
+		}
+		if value := query.Get("until"); value != "" {
+			filter.Until, err = time.Parse(time.RFC3339Nano, value)
+			if err != nil {
+				return response{err: errInvalidInput}
+			}
+		}
+		if value := query.Get("caller_id"); value != "" {
+			filter.CallerID, err = parseID(value)
+			if err != nil {
+				return response{err: err}
+			}
+		}
+		if value := query.Get("limit"); value != "" {
+			filter.Limit, err = strconv.Atoi(value)
+			if err != nil {
+				return response{err: errInvalidInput}
+			}
+		}
+		ctx := req.Context()
+		if len(path) == 1 {
+			rows, err := s.store.Observations(ctx, filter)
+			return observationRead(map[string]any{"items": rows, "coverage": "unverified"}, err)
+		}
+		if len(path) == 2 && path[1] == "stats" {
+			view := query.Get("view")
+			if view != "delivery" && view != "all" {
+				return response{err: errInvalidInput}
+			}
+			stats, err := s.store.RequestObservationStats(ctx, filter, view)
+			return observationRead(map[string]any{"stats": stats, "coverage": "unverified"}, err)
+		}
+		if path[1] == "attempts" && (len(path) == 2 || (len(path) == 3 && path[2] == "stats")) {
+			attemptFilter := database.AttemptQuery{ObservationQuery: filter, WireModel: query.Get("wire_model")}
+			if value := query.Get("upstream_id"); value != "" {
+				attemptFilter.UpstreamID, err = parseID(value)
+				if err != nil {
+					return response{err: err}
+				}
+			}
+			if value := query.Get("credential_id"); value != "" {
+				attemptFilter.CredentialID, err = parseID(value)
+				if err != nil {
+					return response{err: err}
+				}
+			}
+			items, stats, err := s.store.QueryAttempts(ctx, attemptFilter, len(path) == 2)
+			if len(path) == 3 {
+				return observationRead(map[string]any{"stats": stats, "coverage": "unverified"}, err)
+			}
+			return observationRead(map[string]any{"items": items, "coverage": "unverified"}, err)
+		}
+		if len(path) == 3 && path[2] == "diagnostics" {
+			text := query.Get("text")
+			if text != "" && text != "true" && text != "false" {
+				return response{err: errInvalidInput}
+			}
+			items, err := s.store.ObservationDiagnostics(ctx, path[1], text == "true")
+			if errors.Is(err, database.ErrObservationNotFound) {
+				return response{err: errUnknownRoute}
+			}
+			return observationRead(map[string]any{"items": items, "coverage": "unverified"}, err)
+		}
+	}
+	if len(path) == 2 && path[1] == "clear" && req.Method == http.MethodPost {
+		var input struct {
+			Scope string    `json:"scope"`
+			Until time.Time `json:"until"`
+		}
+		if err := decode(w, req, &input); err != nil {
+			return response{err: err}
+		}
+		physical, err := s.store.ClearObservations(req.Context(), input.Scope, input.Until)
+		if errors.Is(err, database.ErrInvalidObservationRange) {
+			return response{err: errInvalidInput}
+		}
+		return writeResult(http.StatusOK, map[string]any{"logical_complete": err == nil, "physical_complete": physical,
+			"result": saved("not_applicable")}, err)
+	}
+	return response{err: errUnknownRoute}
+}
+
+func observationRead(value any, err error) response {
+	if errors.Is(err, database.ErrInvalidObservationRange) {
+		return response{err: errInvalidInput}
+	}
+	return readResult(value, err)
+}

@@ -3,6 +3,7 @@ package admin
 import (
 	"bytes"
 	"crypto/rand"
+	"crypto/subtle"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -63,6 +64,20 @@ func ValidPasswordHash(verifier string) bool {
 	hash, hashErr := encoding.DecodeString(encodedHash)
 	defer clear(hash)
 	return saltErr == nil && hashErr == nil && len(salt) == 16 && len(hash) == 32
+}
+
+func CheckPassword(password []byte, verifier string) bool {
+	if ValidatePassword(password) != nil || !ValidPasswordHash(verifier) {
+		return false
+	}
+	encoded, _ := strings.CutPrefix(verifier, passwordHashPrefix())
+	saltText, hashText, _ := strings.Cut(encoded, "$")
+	salt, _ := base64.RawStdEncoding.DecodeString(saltText)
+	stored, _ := base64.RawStdEncoding.DecodeString(hashText)
+	defer clear(stored)
+	computed := argon2.IDKey(password, salt, passwordPasses, passwordMemory, passwordThreads, uint32(len(stored)))
+	defer clear(computed)
+	return subtle.ConstantTimeCompare(computed, stored) == 1
 }
 
 func passwordHashPrefix() string {
