@@ -1,0 +1,227 @@
+package database
+
+import (
+	"context"
+	"fmt"
+	"maps"
+
+	"relay-leaf/backend/internal/database/ent"
+	"relay-leaf/backend/internal/database/ent/upstream"
+	"relay-leaf/backend/internal/database/ent/upstreamconnection"
+	"relay-leaf/backend/internal/database/ent/upstreamendpoint"
+)
+
+type UpstreamEditMarks struct {
+	DisplayName, Labels EditMark
+	Connections         map[NativeInterface]UpstreamConnectionMarks
+}
+
+type UpstreamConnectionMarks struct {
+	BaseURL   EditMark
+	Endpoints map[NativeEndpoint]EditMark
+}
+
+type UpstreamEdit struct {
+	DisplayName *FieldEdit[*string]
+	Labels      *FieldEdit[[]string]
+	Connections map[NativeInterface]UpstreamConnectionEdit
+}
+
+// A nil Value clears an address or endpoint. Clearing an address requires
+// clearing its remaining endpoint paths in the same edit.
+type UpstreamConnectionEdit struct {
+	BaseURL   *FieldEdit[*string]
+	Endpoints map[NativeEndpoint]FieldEdit[*string]
+}
+
+var nativeInterfaces = [...]NativeInterface{NativeResponses, NativeChatCompletions, NativeMessages, NativeGemini}
+
+func upstreamBaseField(native NativeInterface) string {
+	return string(native) + "/base_url"
+}
+
+func upstreamEndpointField(native NativeInterface, endpoint NativeEndpoint) string {
+	return string(native) + "/" + endpoint.Version + "/" + string(endpoint.Operation)
+}
+
+// GetUpstreamForEdit includes marks for configured and currently unset slots.
+func (s *Store) GetUpstreamForEdit(ctx context.Context, id int64) (Upstream, UpstreamEditMarks, error) {
+	current, err := s.GetUpstream(ctx, id)
+	if err != nil {
+		return Upstream{}, UpstreamEditMarks{}, err
+	}
+	marks := UpstreamEditMarks{
+		DisplayName: editSigningKey.mark("upstream", id, "display_name", current.DisplayName),
+		Labels:      editSigningKey.mark("upstream", id, "labels", current.Labels),
+		Connections: make(map[NativeInterface]UpstreamConnectionMarks, len(nativeInterfaces)),
+	}
+	for _, native := range nativeInterfaces {
+		conn, present := current.Connections[native]
+		slot := UpstreamConnectionMarks{
+			BaseURL:   editSigningKey.mark("upstream", id, upstreamBaseField(native), configuredValue(conn.BaseURL, present)),
+			Endpoints: make(map[NativeEndpoint]EditMark),
+		}
+		for _, version := range []string{NativeVersionV1, NativeVersionV1Beta} {
+			for _, operation := range []NativeOperation{OperationGenerate, OperationCompact, OperationCountTokens, OperationStreamGenerateContent} {
+				endpoint := NativeEndpoint{Version: version, Operation: operation}
+				if supportsNativeEndpoint(native, endpoint) {
+					path, set := conn.Endpoints[endpoint]
+					slot.Endpoints[endpoint] = editSigningKey.mark("upstream", id, upstreamEndpointField(native, endpoint), configuredValue(path, set))
+				}
+			}
+		}
+		marks.Connections[native] = slot
+	}
+	return current, marks, nil
+}
+
+func (s *Store) UpdateUpstream(ctx context.Context, id int64, edit UpstreamEdit) error {
+	tables := []string{upstream.Table, upstreamconnection.Table, upstreamendpoint.Table}
+	return s.maintainConfig(ctx, "commit upstream edit", tables, func(tx transaction) error {
+		current, err := readUpstream(ctx, tx, id)
+		if err != nil {
+			return err
+		}
+		after, err := applyUpstreamEdit(current, edit)
+		if err != nil {
+			return err
+		}
+		if edit.DisplayName != nil || edit.Labels != nil {
+			update := tx.Upstream.UpdateOneID(id)
+			if edit.DisplayName != nil {
+				if after.DisplayName == nil {
+					update.ClearDisplayName()
+				} else {
+					update.SetDisplayName(*after.DisplayName)
+				}
+			}
+			if edit.Labels != nil {
+				update.SetLabels(after.Labels)
+			}
+			if err := update.Exec(ctx); err != nil {
+				return dbError("edit upstream metadata", err)
+			}
+		}
+		for native, change := range edit.Connections {
+			conn, present := after.Connections[native]
+			if err := writeUpstreamConnectionEdit(ctx, tx, id, native, conn, present, change); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+func applyUpstreamEdit(current Upstream, edit UpstreamEdit) (UpstreamConfig, error) {
+	id := current.ID
+	if err := checkEdit(edit.DisplayName, "upstream", id, "display_name", current.DisplayName); err != nil {
+		return UpstreamConfig{}, err
+	}
+	if err := checkEdit(edit.Labels, "upstream", id, "labels", current.Labels); err != nil {
+		return UpstreamConfig{}, err
+	}
+	after := current.UpstreamConfig
+	if edit.DisplayName != nil {
+		after.DisplayName = edit.DisplayName.Value
+	}
+	if edit.Labels != nil {
+		labels, err := normalizeEditedLabels(edit.Labels.Value, ErrInvalidUpstream)
+		if err != nil {
+			return UpstreamConfig{}, err
+		}
+		after.Labels = labels
+	}
+	after.Connections = maps.Clone(current.Connections)
+	if after.Connections == nil {
+		after.Connections = make(map[NativeInterface]UpstreamConnection)
+	}
+	for native, change := range edit.Connections {
+		if !supportsNativeInterface(native) {
+			return UpstreamConfig{}, fmt.Errorf("%w: unsupported native interface", ErrInvalidUpstream)
+		}
+		conn, present := current.Connections[native]
+		baseURL := configuredValue(conn.BaseURL, present)
+		if err := checkEdit(change.BaseURL, "upstream", id, upstreamBaseField(native), baseURL); err != nil {
+			return UpstreamConfig{}, err
+		}
+		if change.BaseURL != nil {
+			baseURL = change.BaseURL.Value
+		}
+		paths := make(map[NativeEndpoint]string, len(conn.Endpoints))
+		maps.Copy(paths, conn.Endpoints)
+		for endpoint, field := range change.Endpoints {
+			if !supportsNativeEndpoint(native, endpoint) {
+				return UpstreamConfig{}, fmt.Errorf("%w: unsupported version or operation", ErrInvalidUpstream)
+			}
+			old, set := conn.Endpoints[endpoint]
+			if err := checkEdit(&field, "upstream", id, upstreamEndpointField(native, endpoint), configuredValue(old, set)); err != nil {
+				return UpstreamConfig{}, err
+			}
+			if field.Value == nil {
+				delete(paths, endpoint)
+			} else {
+				paths[endpoint] = *field.Value
+			}
+		}
+		if baseURL == nil {
+			if len(paths) != 0 {
+				return UpstreamConfig{}, fmt.Errorf("%w: an endpoint requires a configured interface address", ErrInvalidUpstream)
+			}
+			delete(after.Connections, native)
+		} else {
+			after.Connections[native] = UpstreamConnection{BaseURL: *baseURL, Endpoints: paths}
+		}
+	}
+	return after, validateUpstream(after)
+}
+
+func writeUpstreamConnectionEdit(ctx context.Context, tx transaction, id int64, native NativeInterface,
+	after UpstreamConnection, present bool, change UpstreamConnectionEdit,
+) error {
+	conn, err := tx.UpstreamConnection.Query().Where(upstreamconnection.UpstreamIDEQ(id),
+		upstreamconnection.NativeInterfaceEQ(string(native))).Only(ctx)
+	switch {
+	case ent.IsNotFound(err) && !present:
+		return nil
+	case ent.IsNotFound(err):
+		conn, err = tx.UpstreamConnection.Create().SetUpstreamID(id).SetNativeInterface(string(native)).SetBaseURL(after.BaseURL).Save(ctx)
+	case err == nil && present && change.BaseURL != nil:
+		err = tx.UpstreamConnection.UpdateOneID(conn.ID).SetBaseURL(after.BaseURL).Exec(ctx)
+	}
+	if err != nil {
+		return dbError("edit upstream interface address", err)
+	}
+	for endpoint, field := range change.Endpoints {
+		if err := writeUpstreamEndpointEdit(ctx, tx, conn.ID, endpoint, field.Value); err != nil {
+			return err
+		}
+	}
+	if !present {
+		if err := tx.UpstreamConnection.DeleteOneID(conn.ID).Exec(ctx); err != nil {
+			return dbError("clear upstream interface address", err)
+		}
+	}
+	return nil
+}
+
+func writeUpstreamEndpointEdit(ctx context.Context, tx transaction, connID int64, endpoint NativeEndpoint, path *string) error {
+	byConnection := upstreamendpoint.ConnectionIDEQ(connID)
+	byVersion := upstreamendpoint.NativeVersionEQ(endpoint.Version)
+	byOperation := upstreamendpoint.OperationEQ(string(endpoint.Operation))
+	if path == nil {
+		_, err := tx.UpstreamEndpoint.Delete().Where(byConnection, byVersion, byOperation).Exec(ctx)
+		if err != nil {
+			return dbError("clear upstream endpoint", err)
+		}
+		return nil
+	}
+	n, err := tx.UpstreamEndpoint.Update().Where(byConnection, byVersion, byOperation).SetPath(*path).Save(ctx)
+	if err == nil && n == 0 {
+		err = tx.UpstreamEndpoint.Create().SetConnectionID(connID).SetNativeVersion(endpoint.Version).
+			SetOperation(string(endpoint.Operation)).SetPath(*path).Exec(ctx)
+	}
+	if err != nil {
+		return dbError("edit upstream endpoint", err)
+	}
+	return nil
+}
