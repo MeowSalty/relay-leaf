@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"time"
 
 	"golang.org/x/term"
@@ -16,7 +17,7 @@ import (
 	"relay-leaf/backend/internal/database"
 )
 
-const usage = "Usage: relay-leaf admin status | relay-leaf admin init --username NAME"
+const usage = "Usage: relay-leaf serve [--listen ADDRESS] | relay-leaf admin status | relay-leaf admin init --username NAME | relay-leaf admin recover --username NAME [--enable]"
 const databaseTimeout = 30 * time.Second
 
 var errPasswordCanceled = errors.New("password input canceled")
@@ -34,7 +35,10 @@ func main() {
 		}
 		return readTerminalPassword(fd, os.Stdin, os.Stderr)
 	}
-	os.Exit(run(context.Background(), os.Args[1:], config, readPassword, os.Stdout, os.Stderr))
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	code := run(ctx, os.Args[1:], config, readPassword, os.Stdout, os.Stderr)
+	stop()
+	os.Exit(code)
 }
 
 func readTerminalPassword(fd int, input io.Reader, output io.Writer) ([]byte, error) {
@@ -65,6 +69,9 @@ func readTerminalPassword(fd int, input io.Reader, output io.Writer) ([]byte, er
 }
 
 func run(ctx context.Context, args []string, config database.Config, readPassword func() ([]byte, error), stdout, stderr io.Writer) int {
+	if len(args) != 0 && args[0] == "serve" {
+		return runServe(ctx, args[1:], config, stdout, stderr)
+	}
 	if len(args) < 2 || args[0] != "admin" {
 		fmt.Fprintln(stderr, usage)
 		return 2
@@ -91,6 +98,19 @@ func run(ctx context.Context, args []string, config database.Config, readPasswor
 				err = errors.New("initialization committed; could not write result")
 			}
 		}
+	case args[1] == "recover":
+		flags := flag.NewFlagSet("admin recover", flag.ContinueOnError)
+		flags.SetOutput(io.Discard)
+		username := flags.String("username", "", "existing administrator's username")
+		enable := flags.Bool("enable", false, "also enable the existing administrator")
+		if flags.Parse(args[2:]) != nil || flags.NArg() != 0 || *username == "" {
+			fmt.Fprintln(stderr, usage)
+			return 2
+		}
+		err = recoverAdmin(ctx, config, *username, *enable, readPassword)
+		if err == nil {
+			_, err = fmt.Fprintln(stdout, "recovered")
+		}
 	default:
 		fmt.Fprintln(stderr, usage)
 		return 2
@@ -103,6 +123,25 @@ func run(ctx context.Context, args []string, config database.Config, readPasswor
 		return 1
 	}
 	return 0
+}
+
+func recoverAdmin(ctx context.Context, config database.Config, username string, enable bool, readPassword func() ([]byte, error)) error {
+	if err := admin.ValidateUsername(username); err != nil {
+		return err
+	}
+	password, err := readPassword()
+	defer clear(password)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(ctx, databaseTimeout)
+	defer cancel()
+	store, err := database.Open(ctx, config, database.ReadWrite)
+	if err != nil {
+		return err
+	}
+	defer store.Close()
+	return store.RecoverAdmin(ctx, username, password, enable)
 }
 
 func status(ctx context.Context, config database.Config, mode database.OpenMode) (database.InitializationState, error) {
