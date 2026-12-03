@@ -82,20 +82,22 @@ func createGatewayKey(ctx context.Context, tx transaction, input NewGatewayKey) 
 // GetGatewayKey returns the saved caller identity and request profile binding.
 func (s *Store) GetGatewayKey(ctx context.Context, id int64) (GatewayKey, error) {
 	var result GatewayKey
-	err := s.transact(ctx, sql.TxOptions{ReadOnly: true}, "", func(tx transaction) error {
-		state, err := readInitializationState(ctx, tx)
-		if err != nil {
-			return err
-		}
-		if state == Uninitialized {
-			return ErrDatabaseUninitialized
-		}
+	err := s.readConfig(ctx, func(tx transaction) error {
+		var err error
+		result, err = readGatewayKey(ctx, tx, id)
+		return err
+	})
+	return result, err
+}
 
+func readGatewayKey(ctx context.Context, tx transaction, id int64) (GatewayKey, error) {
+	var result GatewayKey
+	err := func() error {
 		var rows []struct {
 			DisplayName *string `sql:"display_name"`
 			ProfileID   *int64  `sql:"profile_id"`
 		}
-		err = tx.GatewayKey.Query().Where(gatewaykey.IDEQ(id)).Modify(func(root *entsql.Selector) {
+		err := tx.GatewayKey.Query().Where(gatewaykey.IDEQ(id)).Modify(func(root *entsql.Selector) {
 			profile := entsql.Table(requestprofile.Table).Schema(strings.TrimSuffix(schemaPrefix(tx.Dialect()), "."))
 			root.LeftJoin(profile).On(profile.C(requestprofile.FieldID), root.C(gatewaykey.FieldRequestProfileID)).
 				Select(root.C(gatewaykey.FieldDisplayName)).
@@ -113,7 +115,7 @@ func (s *Store) GetGatewayKey(ctx context.Context, id int64) (GatewayKey, error)
 		}
 		result = GatewayKey{ID: id, RequestProfileID: *key.ProfileID, DisplayName: key.DisplayName}
 		return nil
-	})
+	}()
 	if err != nil {
 		return GatewayKey{}, err
 	}

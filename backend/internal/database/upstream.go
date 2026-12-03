@@ -95,14 +95,17 @@ func createUpstream(ctx context.Context, tx transaction, input UpstreamConfig) (
 // GetUpstream loads the root, connections and endpoints from the same snapshot.
 func (s *Store) GetUpstream(ctx context.Context, id int64) (Upstream, error) {
 	var result Upstream
-	err := s.transact(ctx, sql.TxOptions{ReadOnly: true}, "", func(tx transaction) error {
-		state, err := readInitializationState(ctx, tx)
-		if err != nil {
-			return err
-		}
-		if state == Uninitialized {
-			return ErrDatabaseUninitialized
-		}
+	err := s.readConfig(ctx, func(tx transaction) error {
+		var err error
+		result, err = readUpstream(ctx, tx, id)
+		return err
+	})
+	return result, err
+}
+
+func readUpstream(ctx context.Context, tx transaction, id int64) (Upstream, error) {
+	var result Upstream
+	err := func() error {
 		var rows []struct {
 			DisplayName     *string `sql:"display_name"`
 			Labels          []byte  `sql:"labels"`
@@ -112,7 +115,7 @@ func (s *Store) GetUpstream(ctx context.Context, id int64) (Upstream, error) {
 			Operation       *string `sql:"operation"`
 			Path            *string `sql:"path"`
 		}
-		err = tx.Upstream.Query().Where(entupstream.IDEQ(id)).Modify(func(root *entsql.Selector) {
+		err := tx.Upstream.Query().Where(entupstream.IDEQ(id)).Modify(func(root *entsql.Selector) {
 			// Read the entire aggregate from a single statement snapshot.
 			namespace := strings.TrimSuffix(schemaPrefix(tx.Dialect()), ".")
 			conn := entsql.Table(upstreamconnection.Table).Schema(namespace)
@@ -166,7 +169,7 @@ func (s *Store) GetUpstream(ctx context.Context, id int64) (Upstream, error) {
 			return fmt.Errorf("%w: stored upstream configuration is invalid", ErrUnverifiedDatabase)
 		}
 		return nil
-	})
+	}()
 	if err != nil {
 		return Upstream{}, err
 	}

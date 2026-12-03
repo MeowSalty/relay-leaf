@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"unicode/utf8"
 
 	entsql "entgo.io/ent/dialect/sql"
 	"relay-leaf/backend/internal/database/ent/upstream"
@@ -109,14 +110,17 @@ func createUpstreamCredential(ctx context.Context, tx transaction, input NewUpst
 // GetUpstreamCredential reports the saved ownership and authentication modes.
 func (s *Store) GetUpstreamCredential(ctx context.Context, id int64) (UpstreamCredential, error) {
 	var result UpstreamCredential
-	err := s.transact(ctx, sql.TxOptions{ReadOnly: true}, "", func(tx transaction) error {
-		state, err := readInitializationState(ctx, tx)
-		if err != nil {
-			return err
-		}
-		if state == Uninitialized {
-			return ErrDatabaseUninitialized
-		}
+	err := s.readConfig(ctx, func(tx transaction) error {
+		var err error
+		result, err = readUpstreamCredential(ctx, tx, id, nil)
+		return err
+	})
+	return result, err
+}
+
+func readUpstreamCredential(ctx context.Context, tx transaction, id int64, material *string) (UpstreamCredential, error) {
+	var result UpstreamCredential
+	err := func() error {
 		var rows []struct {
 			UpstreamID      *int64  `sql:"upstream_id"`
 			DisplayName     *string `sql:"display_name"`
@@ -125,8 +129,9 @@ func (s *Store) GetUpstreamCredential(ctx context.Context, id int64) (UpstreamCr
 			Mode            *string `sql:"mode"`
 			HeaderName      *string `sql:"header_name"`
 			Prefix          *string `sql:"prefix"`
+			Material        *string `sql:"material"`
 		}
-		err = tx.UpstreamCredential.Query().Where(upstreamcredential.IDEQ(id)).Modify(func(root *entsql.Selector) {
+		err := tx.UpstreamCredential.Query().Where(upstreamcredential.IDEQ(id)).Modify(func(root *entsql.Selector) {
 			namespace := strings.TrimSuffix(schemaPrefix(tx.Dialect()), ".")
 			auth := entsql.Table(upstreamcredentialauth.Table).Schema(namespace)
 			owner := entsql.Table(upstream.Table).Schema(namespace)
@@ -136,6 +141,9 @@ func (s *Store) GetUpstreamCredential(ctx context.Context, id int64) (UpstreamCr
 					auth.C(upstreamcredentialauth.FieldNativeInterface), auth.C(upstreamcredentialauth.FieldMode),
 					auth.C(upstreamcredentialauth.FieldHeaderName), auth.C(upstreamcredentialauth.FieldPrefix)).
 				AppendSelectAs(owner.C(upstream.FieldID), "upstream_id")
+			if material != nil {
+				root.AppendSelect(root.C(upstreamcredential.FieldMaterial))
+			}
 		}).Scan(ctx, &rows)
 		if err != nil {
 			return dbError("read upstream credential", err)
@@ -149,6 +157,12 @@ func (s *Store) GetUpstreamCredential(ctx context.Context, id int64) (UpstreamCr
 		}
 		if rows[0].UpstreamID == nil {
 			return fmt.Errorf("%w: stored credential has no upstream", ErrUnverifiedDatabase)
+		}
+		if material != nil {
+			if rows[0].Material == nil || !utf8.ValidString(*rows[0].Material) {
+				return fmt.Errorf("%w: stored credential material cannot be read", ErrUnverifiedDatabase)
+			}
+			*material = *rows[0].Material
 		}
 		result = UpstreamCredential{
 			ID:          id,
@@ -176,7 +190,7 @@ func (s *Store) GetUpstreamCredential(ctx context.Context, id int64) (UpstreamCr
 			result.Authentication[native] = auth
 		}
 		return nil
-	})
+	}()
 	if err != nil {
 		return UpstreamCredential{}, err
 	}

@@ -70,7 +70,7 @@ func createRequestProfile(ctx context.Context, tx transaction, input NewRequestP
 		{requestprofilecondition.DimensionCredential, requestprofilecondition.EffectExclude, credential.Exclude},
 	} {
 		for _, condition := range group.conditions {
-			if err := saveTargetCondition(ctx, tx, root.ID, group.dimension, group.effect, condition); err != nil {
+			if _, err := saveTargetCondition(ctx, tx, root.ID, group.dimension, group.effect, condition); err != nil {
 				return 0, fmt.Errorf("%s %s condition: %w", group.dimension, group.effect, err)
 			}
 		}
@@ -80,21 +80,30 @@ func createRequestProfile(ctx context.Context, tx transaction, input NewRequestP
 
 func saveTargetCondition(ctx context.Context, tx transaction, profileID int64, dimension requestprofilecondition.Dimension,
 	effect requestprofilecondition.Effect, condition TargetConditionInput,
-) error {
-	labelMode := requestprofilecondition.LabelModeNone
-	labels := []string{}
-	if condition.Labels != nil {
-		labelMode = requestprofilecondition.LabelMode(condition.Labels.Mode)
-		labels = condition.Labels.Values
-	}
+) (int64, error) {
+	labelMode, labels := storedConditionLabels(condition.Labels)
 	row, err := tx.RequestProfileCondition.Create().SetRequestProfileID(profileID).
 		SetDimension(dimension).SetEffect(effect).SetObjectMode(requestprofilecondition.ObjectMode(condition.ObjectMode)).
 		SetLabelMode(labelMode).SetLabels(labels).Save(ctx)
 	if err != nil {
-		return dbError("insert request profile condition", err)
+		return 0, dbError("insert request profile condition", err)
 	}
+	if err := saveConditionObjects(ctx, tx, row.ID, dimension, condition); err != nil {
+		return 0, err
+	}
+	return row.ID, nil
+}
+
+func storedConditionLabels(input *TargetLabelInput) (requestprofilecondition.LabelMode, []string) {
+	if input == nil {
+		return requestprofilecondition.LabelModeNone, []string{}
+	}
+	return requestprofilecondition.LabelMode(input.Mode), input.Values
+}
+
+func saveConditionObjects(ctx context.Context, tx transaction, conditionID int64, dimension requestprofilecondition.Dimension, condition TargetConditionInput) error {
 	for _, objectID := range condition.ObjectIDs {
-		object := tx.RequestProfileConditionObject.Create().SetConditionID(row.ID)
+		object := tx.RequestProfileConditionObject.Create().SetConditionID(conditionID)
 		upstream := dimension == requestprofilecondition.DimensionUpstream || condition.ObjectMode == TargetObjectByUpstream
 		if upstream {
 			object.SetUpstreamID(objectID)
@@ -125,14 +134,8 @@ func isTargetForeignKeyViolation(err error) bool {
 // Conditions are returned by stable ID. Set members carry no priority.
 func (s *Store) GetRequestProfile(ctx context.Context, id int64) (RequestProfile, error) {
 	var result RequestProfile
-	err := s.transact(ctx, sql.TxOptions{ReadOnly: true}, "", func(tx transaction) error {
-		state, err := readInitializationState(ctx, tx)
-		if err != nil {
-			return err
-		}
-		if state == Uninitialized {
-			return ErrDatabaseUninitialized
-		}
+	err := s.readConfig(ctx, func(tx transaction) error {
+		var err error
 		result, err = readRequestProfile(ctx, tx, id)
 		return err
 	})
