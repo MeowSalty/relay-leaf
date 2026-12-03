@@ -31,10 +31,10 @@
 
 | 资源 | 标记结构 |
 | --- | --- |
-| 上游 | `{display_name:m,labels:m,connections:{responses:{base_url:m,endpoints:{"v1/generate":m,"v1/compact":m}},...}}` |
-| 凭据 | `{display_name:m,labels:m,material:m,authentication:{responses:m,...},model_access:m}`。认证 PATCH 按接口提交各自标记。`model_access` 作为整体编辑字段。 |
+| 上游 | `{enabled:m,display_name:m,labels:m,connections:{responses:{base_url:m,endpoints:{"v1/generate":m,"v1/compact":m}},...}}` |
+| 凭据 | `{enabled:m,display_name:m,labels:m,material:m,authentication:{responses:m,...},model_access:m}`。认证 PATCH 按接口提交各自标记。`model_access` 作为整体编辑字段。 |
 | 请求配置 | `{display_name:m,upstream_allow_mode:m,credential_allow_mode:m,allow_native_passthrough:m,conditions:{[id]:{objects:m,labels:m}}}` |
-| 网关 Key | `{display_name:m,request_profile_id:m}` |
+| 网关 Key | `{enabled:m,display_name:m,request_profile_id:m}` |
 
 `allow_native_passthrough` 显式开启未登记模型直通，缺省为 `false`。凭据 `model_access` 以接口族为键，初始编辑字段为 `{mode:"range"|"unrestricted",models:[...]}`。`range` 仅允许该有效范围中的模型，空范围不授予模型准入。`unrestricted` 由维护者显式选择。后续模型来源和人工例外沿该结构扩充。
 
@@ -42,7 +42,9 @@
 
 `POST /labels/rename-preview` 接受 `{dimension,from,to}`，返回 `{locations:[{dimension,id,condition}],scope_baseline}`。位置的 `dimension` 取 `upstream` 或 `credential`，`condition` 为布尔值。请求可以用 `dimension:"both"` 同时选择两维。`POST /labels/rename` 另外接收 `scope_baseline`，据预览范围原子改名。
 
-`POST /gateway-keys/{id}/state`、`POST /credentials/{id}/state` 与 `POST /upstreams/{id}/state` 接受 `{enabled,abort?}`。只有停用可设置 `abort`。成功响应形如 `{result,restriction:{enabled,installed,abort_issued?,local_stop_confirmed?}}`，`installed` 表示当前限制状态已有本地证据。
+`POST /gateway-keys/{id}/state`、`POST /credentials/{id}/state` 与 `POST /upstreams/{id}/state` 接受 `{enabled,baseline,abort?}`，`baseline` 是详情 `marks.enabled` 的字段内容标记；省略标记拒绝请求，内容不匹配或运行期失效返回 `edit_baseline`。
+
+只有停用可设置 `abort`。成功响应形如 `{result,restriction:{enabled,installed,abort_issued?,local_stop_confirmed?}}`，`installed` 表示当前限制状态已有本地证据。
 
 ## 账号、发布、模型、策略与观测
 
@@ -58,7 +60,9 @@
 
 `DELETE /policies/{id}` 删除未引用的源码。仍有引用时返回 `conflict`，`details` 包含 `upstream_ids`、`credential_ids`、`request_profile_ids`。
 
-请求配置的 `routing` 建立和编辑使用 `{selection?,upstream_weights?,upstream_priorities?,credential_weights?,track_responses?,session_header?,allow_model_independent?,allow_retries?}`。
+请求配置的 `routing` 建立和编辑使用 `{soft_affinity?,selection?,upstream_weights?,upstream_priorities?,credential_weights?,track_responses?,session_header?,allow_model_independent?,allow_retries?}`。
+
+`routing.soft_affinity` 显式启用客户会话软粘性，默认关闭。设置 `session_sources` 或 `session_header` 只声明来源，不开启软粘性，也不改变独立的 `track_responses`。
 
 `selection` 取 `weighted` 或 `priority`，省略时缺少内置多目标选择声明。权重和优先级的键为编号字符串。PATCH 的 `routing` 带独立字段标记。
 
@@ -74,7 +78,13 @@
 
 `GET /catalog?q=...&limit=...` 查询已保存的 Models.dev 目录，返回 `{items:[{id,name}],fetched_at?}`。`POST /catalog/refresh` 接收 `{}` 并显式刷新。
 
+`GET /catalog?base_id=完整基准ID` 额外返回 `base_found` 与 `candidates:[{wire_id,matches:[{credential_id,upstream_id,native_interface}]}]`。候选保留目录原始完整调用 ID，matches 按各凭据当前有效名单精确对照；无匹配不等于禁止手工采纳。该对照不表示全部运行资格或供应商实时可调用。
+
+基准暂缺时 `base_found:false`，已保存关联与规则保持。采纳通过现有新增规则入口保存 `mode:"exact",pattern:wire_id,ignore_case:false`，仍需管理员明确提交。
+
 凭据 `model_access` 各接口族可包含 `source`、`catalog_path`、`allow` 和 `deny`。`source` 默认为 `manual`，可选择 `follow` 或 `augment`。`POST /credentials/{id}/refresh-models` 接收 `{native_interface}`，返回 `{models,result}`。手工模式返回列表供明确采纳。跟随及增广模式更新观察快照，并保留人工输入。
+
+`GET /credentials/{id}/catalog-status?native_interface=...` 返回当前运行期 `{state:"unknown"|"current"|"refresh_failed",last_attempt_at?,last_success_at?}`。刷新失败保留已有完整名单及最近成功证据；重启后无证据返回 unknown，不把未知当作成功或清空模型范围。
 
 策略挂接各自保存 `recovery_memory`。请求配置在 `routing` 中设置，上游在 `runtime_settings` 中设置，凭据在同名字段设置。`routing.save_policy_error_text` 显式开启当前请求配置下的可取得策略错误文本持久化。
 
@@ -83,6 +93,10 @@
 `model_access.responses.response_scope` 为空时按凭据定位严格续接范围。同一上游中显式填写相同非空值的凭据可共享该范围，发送前仍核验当前模型许可、原生上下文和限制。修改跟随 `model_access` 的字段标记。
 
 ### Starlark 回调输入与预提交窗口
+
+策略 `facts` 提供 `original_model` 与 `original_model_state`（available/missing/invalid/ambiguous/unavailable）、当前准备值 `model`、`version`。
+
+响应准备另含 `selected_wire_model`、实际 `wire_model`、`sending`、`transport_error`、`attempt_state`、`upstream_id`、`credential_id`。未发送本地失败也形成相应事实；这些事实不自动授予继续或重复执行许可。
 
 - 目标准备及恢复窗口中的 `ctx.previous_failure` 提供上一真实 attempt 的可得状态、发送事实及目标，首次调用中为空。`ctx.previous_text()` 和 `ctx.previous_json()` 返回在额度内保留的上一实际出站业务正文。`ctx.replay_*()` 读取下一次准备所用的业务输入，`ctx.final_*()` 读取最近要发送的业务正文。读取方法返回值及可用性错误。
 - 响应窗口中的 `ctx.continue_plan` 提供当前已提出的 `{action,delay_ms}`。继续计划可为 `stop`、`retry_same` 或 `reselect`，实际请求由宿主按已保存权限、当前限制和 `routing.max_attempts` 执行。等待合计上限为 5 秒。
@@ -95,5 +109,7 @@
 - `GET /observations/attempts` 按 attempt 开始时间筛选，接受 `since`、`until`、`caller_id`、`limit`、`upstream_id`、`credential_id` 和精确 `wire_model`。返回 `{items:[{request_id,ordinal,...attempt}],coverage}`。
 - `GET /observations/attempts/stats` 按相同条件统计实际匹配的 attempt。`limit` 只作用于列表。`GET /observations/stats?view=delivery|all` 按 request 开始时间取相应视图。两个入口返回 `{stats:{count,groups,unclassified,unknown_start},coverage}`。
 - `GET /observations/{id}/diagnostics` 返回结构化 `items`。显式传入 `text=true` 获取仍有资格的诊断文本。
+
+观测列表及统计的 `coverage` 无可核实缺口时仍为 `"unverified"`。有证据时返回 `{state:"unverified",scope:"global",known_gaps:[{since,until,reason}]}`，按当前保留范围和查询时钟裁切。全局缺口不归因于某个调用方或目标；已保存样本统计不补造缺失记录，也不声称完整。
 
 模型、策略与观测的具体负载随实现接入继续登记。本节和配置表都描述客户端接入约定。可用状态从实际服务与联调结果核实。

@@ -21,7 +21,11 @@ go run ./cmd/relay-leaf serve --listen 127.0.0.1:8080
 
 可通过 `RELAY_LEAF_CATALOG_CACHE_DIR` 指定 Models.dev 导入的临时文件目录。省略时使用系统临时目录，目录版本及已采纳模型范围由数据库持久保存。显式刷新走管理 API，上游凭据的周期跟随按保存声明执行。
 
-请求观测主记录默认保留 `168h`，显式诊断文本默认保留 `24h`，默认容量为 100000 组。部署侧用 `RELAY_LEAF_OBSERVATION_TTL`、`RELAY_LEAF_DIAGNOSTIC_TTL` 和 `RELAY_LEAF_OBSERVATION_MAX_GROUPS` 调整。前两个值采用 Go duration 格式。文本范围需由请求配置显式启用。严格 Responses 关系有效期为 24 小时，软粘性空闲 30 分钟后失效。管理 JSON 入口上限 2 MiB，需解析的原生请求体缓冲上限 16 MiB。
+请求观测主记录默认保留 `168h`，显式诊断文本默认保留 `24h`，默认容量为 100000 组。部署侧用 `RELAY_LEAF_OBSERVATION_TTL`、`RELAY_LEAF_DIAGNOSTIC_TTL` 和 `RELAY_LEAF_OBSERVATION_MAX_GROUPS` 调整。前两个值采用 Go duration 格式。文本范围需由请求配置显式启用。
+
+严格 Responses 关系有效期为 24 小时，软粘性空闲 30 分钟后失效；软粘性须显式设置 `routing.soft_affinity`，仅声明会话来源不会开启。
+
+管理 JSON 入口上限 2 MiB。需要检查的原生请求体缓冲上限 16 MiB，读取等待上限 30 秒，并受更早的请求或策略截止约束。Gemini 生成操作在无需正文信息时直接转发原流；显式读取、countTokens 双模型位置及其他必要检查仍适用读取预算。
 
 Starlark 默认每次回调的输入与输出额度各为 256 KiB。显式申请的响应预读与严格 Responses 的首个 ID 必要观察各有 5 秒等待上限。续试按请求配置的总尝试数和合计 5 秒等待上限执行。总尝试数含首次，缺省 3 次，可设为 1 到 32。回调约定和配置字段见[管理 API](../api/management.md#starlark-回调输入与预提交窗口)。
 
@@ -50,6 +54,8 @@ Starlark 默认每次回调的输入与输出额度各为 256 KiB。显式申请
 ## 已有配置维护
 
 四类对象的 `Store.Get…ForEdit` 入口返回现有字段和当前内容标记。对应的 `Store.Update…` 只接收本次编辑的 `FieldEdit`，包含原标记和新值。每次进程启动生成一把字段标记密钥，同一进程重新打开数据库可继续使用现有标记。凭据读回包含材料标记。字段保密和内容比较沿 [字段基线](../design/database-maintenance.md#字段内容基线)。
+
+上游、凭据和网关 Key 的管理启停入口须回传详情中的 `marks.enabled`，在同一事务校验当前内容后再安装运行限制。缺失或失效的标记不会触发启停；客户端先重新读取当前状态，见[管理 API](../api/management.md)。
 
 - `UpdateUpstream` 支持显示名、标签和各原生接口的地址及端点编辑。移除接口地址时，在同一请求明确移除其剩余端点。
 - `UpdateUpstreamCredential` 支持显示名、标签、认证方式和材料轮换。跨对象维护用 `CreateUpstreamCredentialAndReplace` 原子新建同所属上游的凭据并替换所选显式引用，传入配置编号、条件编号和对象输入标记。
