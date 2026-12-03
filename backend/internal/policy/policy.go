@@ -385,6 +385,8 @@ func makeContext(ctx context.Context, window Window, input Input, limit int) (st
 	switch window {
 	case PrepareRequest, ResponseBody, ResponseFrame:
 		values["text"], values["json"] = bodyViews(ctx, input.Body, &budget, window == ResponseFrame)
+	case AttemptResult:
+		values["text"], values["json"] = bodyViews(ctx, input.Body, &budget, false)
 	}
 	if window != PrepareRequest {
 		values["replay_text"], values["replay_json"] = bodyViews(ctx, input.ReplayBody, &budget, false)

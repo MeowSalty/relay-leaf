@@ -173,31 +173,37 @@ func (r *Runtime) restrictResponseCandidates(ctx context.Context, key database.E
 	return result, nil
 }
 
-func responseReference(req *http.Request, body []byte) (string, bool, error) {
+type responsesRequest struct {
+	reference       string
+	background      bool
+	referenceValid  bool
+	backgroundValid bool
+}
+
+func (r responsesRequest) invalid() bool { return !r.referenceValid || !r.backgroundValid }
+
+func inspectResponsesRequest(req *http.Request, body []byte) responsesRequest {
 	data, err := policyBody(req.Header, body)
 	if err != nil {
-		return "", false, err
+		return responsesRequest{}
 	}
-	previous, present, valid := jsonMember(data, "previous_response_id")
-	if !valid {
-		return "", false, errors.New("ambiguous Responses reference")
+	var result responsesRequest
+	if previous, present, valid := jsonMember(data, "previous_response_id"); valid {
+		if !present || bytes.Equal(previous, []byte("null")) {
+			result.referenceValid = true
+		} else {
+			result.reference, result.referenceValid = jsonModel(previous)
+		}
 	}
-	backgroundValue, _, valid := jsonMember(data, "background")
-	if !valid {
-		return "", false, errors.New("ambiguous Responses background flag")
+	if value, present, valid := jsonMember(data, "background"); valid {
+		switch {
+		case bytes.Equal(value, []byte("true")):
+			result.background, result.backgroundValid = true, true
+		case !present || bytes.Equal(value, []byte("false")) || bytes.Equal(value, []byte("null")):
+			result.backgroundValid = true
+		}
 	}
-	background := bytes.Equal(backgroundValue, []byte("true"))
-	if len(backgroundValue) != 0 && !background && !bytes.Equal(backgroundValue, []byte("false")) && !bytes.Equal(backgroundValue, []byte("null")) {
-		return "", false, errors.New("invalid Responses background flag")
-	}
-	if !present || bytes.Equal(previous, []byte("null")) {
-		return "", background, nil
-	}
-	ref, valid := jsonModel(previous)
-	if !valid {
-		return "", background, errors.New("invalid Responses reference")
-	}
-	return ref, background, nil
+	return result
 }
 
 func (r *Runtime) persistResponseID(ctx context.Context, callerID int64, binding database.ResponseBinding, value string,

@@ -3,18 +3,22 @@ package gateway
 import (
 	"bytes"
 	"compress/gzip"
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
+	"time"
 
 	"relay-leaf/backend/internal/database"
 	"relay-leaf/backend/internal/observation"
 )
 
 const maxRequestBody = 16 << 20
+const requestInspectionTimeout = 30 * time.Second
 
 type operation struct {
 	native    database.NativeInterface
@@ -105,58 +109,125 @@ func inboundKey(req *http.Request, op operation, query url.Values) (string, erro
 
 var errRequestBodyLimit = errors.New("request body exceeds inspection budget")
 
-func readBody(req *http.Request, op operation) ([]byte, string, bool, error) {
+type modelFact struct {
+	value string
+	state string
+}
+
+func availableModel(value string) modelFact { return modelFact{value: value, state: "available"} }
+
+func (f modelFact) usable() bool { return f.state == "available" }
+
+func readRequestBody(w http.ResponseWriter, req *http.Request) ([]byte, error) {
 	if req.Body == nil {
-		return nil, op.pathModel, op.pathModel != "", nil
+		return nil, nil
 	}
-	encoded, err := readBounded(req.Body)
+	data, err := readRequestPrefix(req.Context(), w, req.Body)
+	if len(data) > maxRequestBody {
+		return nil, errRequestBodyLimit
+	}
+	return data, err
+}
+
+func readRequestPrefix(ctx context.Context, w http.ResponseWriter, reader io.Reader) ([]byte, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	deadline := time.Now().Add(requestInspectionTimeout)
+	if limit, ok := ctx.Deadline(); ok && limit.Before(deadline) {
+		deadline = limit
+	}
+	controller := http.NewResponseController(w)
+	if err := controller.SetReadDeadline(deadline); err == nil {
+		defer controller.SetReadDeadline(time.Time{})
+	} else if !errors.Is(err, http.ErrNotSupported) {
+		return nil, err
+	}
+	return io.ReadAll(io.LimitReader(reader, maxRequestBody+1))
+}
+
+type requestInspection struct {
+	writer http.ResponseWriter
+	body   io.ReadCloser
+	data   []byte
+	err    error
+	read   bool
+}
+
+type requestReadFailure struct{ err error }
+
+func (r requestReadFailure) Read([]byte) (int, error) { return 0, r.err }
+
+func (r *requestInspection) inspect(ctx context.Context) ([]byte, error) {
+	if r.read {
+		return r.data, r.err
+	}
+	r.read = true
+	data, err := readRequestPrefix(ctx, r.writer, r.body)
 	if err != nil {
-		return nil, "", false, err
+		r.body = &prefixedBody{Reader: io.MultiReader(bytes.NewReader(data), requestReadFailure{err}), closer: r.body}
+		r.err = err
+	} else if len(data) > maxRequestBody {
+		r.body = &prefixedBody{Reader: io.MultiReader(bytes.NewReader(data), r.body), closer: r.body}
+		r.err = errRequestBodyLimit
+	} else {
+		r.data = data
 	}
-	if op.native == database.NativeGemini && op.endpoint.Operation != database.OperationCountTokens {
-		return encoded, op.pathModel, true, nil
-	}
-	document := encoded
-	switch encoding := req.Header.Get("Content-Encoding"); {
-	case encoding == "" || strings.EqualFold(encoding, "identity"):
-	case strings.EqualFold(encoding, "gzip"):
-		reader, err := gzip.NewReader(bytes.NewReader(encoded))
-		if err != nil {
-			return encoded, "", false, nil
-		}
-		defer reader.Close()
-		document, err = readBounded(reader)
-		if err != nil {
-			return encoded, "", false, nil
-		}
+	return r.data, r.err
+}
+
+func requestBodyError(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, errRequestBodyLimit):
+		gatewayError(w, http.StatusRequestEntityTooLarge, "request_too_large", err.Error())
+	case errors.Is(err, os.ErrDeadlineExceeded):
+		gatewayError(w, http.StatusRequestTimeout, "request_timeout", "request body inspection timed out")
 	default:
-		return encoded, "", false, nil
+		gatewayError(w, http.StatusBadRequest, "invalid_body", "request body cannot be read")
+	}
+}
+
+func inspectModel(req *http.Request, op operation, encoded []byte) modelFact {
+	if op.native == database.NativeGemini && op.endpoint.Operation != database.OperationCountTokens {
+		return availableModel(op.pathModel)
+	}
+	document, err := policyBody(req.Header, encoded)
+	if err != nil {
+		return modelFact{state: "unavailable"}
 	}
 	if op.native != database.NativeGemini {
 		value, present, valid := jsonMember(document, "model")
-		if !present || !valid {
-			return encoded, "", false, nil
+		switch {
+		case !valid && present:
+			return modelFact{state: "ambiguous"}
+		case !valid:
+			return modelFact{state: "unavailable"}
+		case !present:
+			return modelFact{state: "missing"}
 		}
 		model, valid := jsonModel(value)
-		return encoded, model, valid, nil
+		if !valid {
+			return modelFact{state: "invalid"}
+		}
+		return availableModel(model)
 	}
 	fullRequest, present, valid := jsonMember(document, "generateContentRequest")
 	if !valid {
-		return encoded, "", false, nil
+		return modelFact{state: "unavailable"}
 	}
 	if present {
 		wireValue, found, valid := jsonMember(fullRequest, "model")
 		if !valid {
-			return encoded, "", false, nil
+			return modelFact{state: "unavailable"}
 		}
 		if found {
 			model, valid := jsonModel(wireValue)
 			if !valid || (model != op.pathModel && strings.TrimPrefix(model, "models/") != op.pathModel) {
-				return encoded, "", false, nil
+				return modelFact{state: "invalid"}
 			}
 		}
 	}
-	return encoded, op.pathModel, true, nil
+	return availableModel(op.pathModel)
 }
 
 func readBounded(reader io.Reader) ([]byte, error) {

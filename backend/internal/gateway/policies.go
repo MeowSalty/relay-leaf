@@ -30,6 +30,9 @@ type responsePolicy struct {
 	programs           []*policy.Program
 	op                 operation
 	model              string
+	selectedModel      string
+	originalModel      modelFact
+	attemptFacts       map[string]any
 	replay             []byte
 	memory             *policyMemory
 	record             *observation.Request
@@ -48,10 +51,24 @@ func (p responsePolicy) run(ctx context.Context, window policy.Window, response 
 				headers.Del(name)
 			}
 		}
+		facts := map[string]any{"native_interface": string(p.op.native), "operation": string(p.op.endpoint.Operation),
+			"version": p.op.endpoint.Version, "wire_model": p.model, "selected_wire_model": p.selectedModel,
+			"original_model": p.originalModel.value, "original_model_state": p.originalModel.state}
+		if response.StatusCode != 0 {
+			facts["status"] = response.StatusCode
+		}
+		for name, value := range p.attemptFacts {
+			facts[name] = value
+		}
 		input := policy.Input{
-			Facts:   map[string]any{"status": response.StatusCode, "native_interface": string(p.op.native), "operation": string(p.op.endpoint.Operation), "wire_model": p.model},
-			Headers: headers, Body: func(context.Context) ([]byte, error) { return body, nil },
-			ReplayBody: func(context.Context) ([]byte, error) { return p.replay, nil }, ProtectedHeader: protectedHeader,
+			Facts:   facts,
+			Headers: headers, ProtectedHeader: protectedHeader,
+		}
+		if body != nil {
+			input.Body = func(context.Context) ([]byte, error) { return body, nil }
+		}
+		if p.replay != nil {
+			input.ReplayBody = func(context.Context) ([]byte, error) { return p.replay, nil }
 		}
 		p.previous.into(&input)
 		if len(prior) != 0 {
@@ -114,6 +131,14 @@ func (p responsePolicy) run(ctx context.Context, window policy.Window, response 
 	return combined, nil
 }
 
+func (p responsePolicy) attemptResult(ctx context.Context, response *http.Response, body []byte, decision *policy.Result) error {
+	result, err := p.run(ctx, policy.AttemptResult, response, body, decision.Continue)
+	if err != nil {
+		return err
+	}
+	return mergeDecision(decision, result)
+}
+
 func (p responsePolicy) recordAttempts() []observation.Attempt {
 	if p.record == nil {
 		return nil
@@ -163,7 +188,7 @@ func (p responsePolicy) transformFrames(ctx context.Context, w http.ResponseWrit
 	}
 }
 
-func preparePolicy(req *http.Request, op operation, body []byte, query url.Values, program *policy.Program, model, scope string, memory *policyMemory, index int, previous *failureFacts) (*http.Request, []byte, *string, error) {
+func preparePolicy(req *http.Request, op operation, body []byte, inspection *requestInspection, query url.Values, program *policy.Program, original modelFact, model, scope string, memory *policyMemory, index int, previous *failureFacts) (*http.Request, []byte, *string, error) {
 	if !program.Has(policy.PrepareRequest) {
 		return req, body, nil, nil
 	}
@@ -181,9 +206,18 @@ func preparePolicy(req *http.Request, op operation, body []byte, query url.Value
 	}
 	input := policy.Input{
 		Facts: map[string]any{"native_interface": string(op.native), "version": op.endpoint.Version,
-			"operation": string(op.endpoint.Operation), "model": model, "scope": scope},
+			"operation": string(op.endpoint.Operation), "model": model, "scope": scope, "original_model": original.value, "original_model_state": original.state},
 		Headers: headers, Query: safeQuery,
-		Body:            func(context.Context) ([]byte, error) { return policyBody(req.Header, body) },
+		Body: func(ctx context.Context) ([]byte, error) {
+			if body == nil && inspection != nil {
+				encoded, err := inspection.inspect(ctx)
+				if err != nil {
+					return nil, err
+				}
+				body = encoded
+			}
+			return policyBody(req.Header, body)
+		},
 		ProtectedHeader: protectedHeader, ProtectedQuery: protectedQuery,
 	}
 	previous.into(&input)
@@ -233,21 +267,18 @@ func preparePolicy(req *http.Request, op operation, body []byte, query url.Value
 		if result.Model != nil {
 			candidate.pathModel = *result.Model
 		}
-		check := change.Clone(change.Context())
-		check.Body = io.NopCloser(bytes.NewReader(body))
-		_, _, usable, err := readBody(check, candidate)
-		if err != nil || !usable {
+		if !inspectModel(change, candidate, body).usable() {
 			return nil, nil, nil, policy.ErrOutput
 		}
 	}
 	if op.native != database.NativeGemini && result.Body != nil {
 		value, present, reliable := jsonMember(body, "model")
-		if !reliable || !present {
+		if !reliable {
 			return nil, nil, nil, policy.ErrOutput
 		}
-		writtenModel, valid := jsonModel(value)
-		if !valid || (result.Model != nil && *result.Model != writtenModel) {
-			return nil, nil, nil, policy.ErrOutput
+		var writtenModel string
+		if present {
+			writtenModel, _ = jsonModel(value)
 		}
 		result.Model = &writtenModel
 	}

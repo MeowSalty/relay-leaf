@@ -20,6 +20,7 @@ import (
 	"relay-leaf/backend/internal/observation"
 	"relay-leaf/backend/internal/policy"
 	"relay-leaf/backend/internal/recovery"
+	"relay-leaf/backend/internal/sessionkey"
 )
 
 func (r *Runtime) ServeHTTP(w http.ResponseWriter, req *http.Request) {
@@ -75,31 +76,46 @@ func (r *Runtime) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	record.RequestProfileID = profile.id
 	record.ProfileRevision = profile.revision
 	record.Stage = "input"
-	body, model, modelUsable, err := readBody(req, op)
-	if errors.Is(err, errRequestBodyLimit) {
-		gatewayError(w, http.StatusRequestEntityTooLarge, "request_too_large", err.Error())
-		return
+	var body []byte
+	var inspection *requestInspection
+	pathModelOnly := op.native == database.NativeGemini && op.endpoint.Operation != database.OperationCountTokens
+	if pathModelOnly && req.Body != nil && req.Body != http.NoBody {
+		inspection = &requestInspection{writer: w, body: req.Body}
+		if profile.routing.AllowRetries && req.ContentLength >= 0 && req.ContentLength <= maxRequestBody {
+			body, _ = inspection.inspect(req.Context())
+		}
+	}
+	if !pathModelOnly {
+		body, err = readRequestBody(w, req)
 	}
 	if err != nil {
-		gatewayError(w, http.StatusBadRequest, "invalid_body", "request body cannot be read")
+		requestBodyError(w, err)
 		return
 	}
-	if modelUsable {
-		record.Model, record.ModelState = model, "available"
-	} else {
-		record.ModelState = "unavailable"
-	}
+	originalModel := inspectModel(req, op, body)
+	model, modelUsable := originalModel.value, originalModel.usable()
+	record.Model, record.ModelState = model, originalModel.state
 	record.Stage = "routing"
-	originalModel, originalModelUsable := model, modelUsable
-	originalSession := resolveSession(req, query, body, profile.routing)
+	loadSessionBody := func() ([]byte, error) {
+		if body == nil && inspection != nil {
+			encoded, err := inspection.inspect(req.Context())
+			if err != nil {
+				return nil, err
+			}
+			body = encoded
+		}
+		return policyBody(req.Header, body)
+	}
+	var originalSession sessionkey.Fact
+	if profile.needsMemorySession() {
+		originalSession = resolveSession(req, query, loadSessionBody, profile.routing)
+	}
 	originalRequest := req
 	var entryMemory *policyMemory
-	var originalReference string
-	var originalBackground bool
-	var originalReferenceErr error
+	var originalResponse responsesRequest
 	isResponse := op.native == database.NativeResponses && op.endpoint.Operation == database.OperationGenerate
 	if isResponse {
-		originalReference, originalBackground, originalReferenceErr = responseReference(req, body)
+		originalResponse = inspectResponsesRequest(req, body)
 	}
 	if profile.routing.SessionHeader != "" || len(profile.routing.SessionSources) > 0 || profile.entryMemory.enabled || len(profile.targets) > 0 {
 		entryMemory = &policyMemory{store: r.memory, scope: requestMemoryScope(originalSession, key.ID, op)}
@@ -110,14 +126,14 @@ func (r *Runtime) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	}
 	if profile.entryPolicy != nil {
 		var requested *string
-		req, body, requested, err = preparePolicy(req, op, body, query, profile.entryPolicy, model, "entry", entryMemory, 0, nil)
+		req, body, requested, err = preparePolicy(req, op, body, inspection, query, profile.entryPolicy, originalModel, model, "entry", entryMemory, 0, nil)
 		if err != nil {
 			diagnosticPolicy{text: profile.routing.SavePolicyErrorText, secret: []string{material}, attachments: []policyAttachment{profile.entryMemory}}.add(&record, 0, policy.PrepareRequest, err, 0)
 			gatewayError(w, http.StatusBadRequest, "policy_failure", "entry policy failed to prepare request")
 			return
 		}
 		if requested != nil {
-			modelUsable = true
+			modelUsable = *requested != ""
 			if op.native == database.NativeGemini {
 				op.pathModel = *requested
 			}
@@ -127,17 +143,14 @@ func (r *Runtime) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	var reference string
 	var strict bool
 	if isResponse {
-		id, background, referenceErr := responseReference(req, body)
-		strict = profile.routing.TrackResponses && !background
-		if strict && (referenceErr != nil || originalReferenceErr != nil) {
+		facts := inspectResponsesRequest(req, body)
+		strict = profile.routing.TrackResponses && !facts.background
+		if strict && (facts.invalid() || (!originalResponse.background && originalResponse.invalid())) {
 			gatewayError(w, http.StatusBadRequest, "continuation_unavailable", "Responses reference cannot be verified")
 			return
 		}
-		if referenceErr == nil && !background {
-			reference = id
-		}
-		if originalReferenceErr == nil && !originalBackground && originalReference != reference &&
-			!r.canReplaceResponseReference(req.Context(), key.ID, originalReference) {
+		reference = facts.reference
+		if originalResponse.reference != reference && !r.canReplaceResponseReference(req.Context(), key.ID, originalResponse.reference) {
 			gatewayError(w, http.StatusBadRequest, "continuation_unavailable", "policy changed a bound Responses reference")
 			return
 		}
@@ -150,10 +163,10 @@ func (r *Runtime) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	responseCandidates := candidates
 	if reference != "" {
 		var originalCandidates []candidateModel
-		if originalBackground || originalReference != reference {
+		if originalResponse.reference != reference {
 			originalRequest = nil
-		} else if model != originalModel || modelUsable != originalModelUsable {
-			originalCandidates = r.modelCandidates(key, profile, op, originalModel, originalModelUsable)
+		} else if model != originalModel.value || modelUsable != originalModel.usable() {
+			originalCandidates = r.modelCandidates(key, profile, op, originalModel.value, originalModel.usable())
 		} else if !sameResponseContext(req, originalRequest) {
 			originalCandidates = candidates
 		} else {
@@ -178,14 +191,15 @@ func (r *Runtime) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		gatewayError(w, http.StatusServiceUnavailable, "no_target", "no currently available upstream target")
 		return
 	}
-	affinity := r.lockAffinity(resolveSession(req, query, body, profile.routing), key.ID, op, originalModel, originalModelUsable)
+	var affinity affinityGuard
+	if profile.routing.SoftAffinity {
+		session := resolveSession(req, query, loadSessionBody, profile.routing)
+		affinity = r.lockAffinity(session, key.ID, op, originalModel.value, originalModel.usable())
+	}
 	if affinity.unlock != nil {
 		defer affinity.unlock()
 	}
-	selected, ok := r.preferred(affinity, available)
-	if !ok {
-		selected, ok = selectCandidate(available, profile.routing)
-	}
+	selected, ok := r.selectWithAffinity(affinity, available, profile.routing)
 	if !ok {
 		gatewayError(w, http.StatusServiceUnavailable, "selection_unavailable", "multiple targets require an explicit selection policy")
 		return
@@ -195,9 +209,9 @@ func (r *Runtime) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	var cumulativeWait time.Duration
 	var previous *failureFacts
 	for ordinal := 1; ; ordinal++ {
-		attempted[securityKey(selected.target, op, selected.wire)] = true
 		accept := func(next *continuation) bool {
-			if ordinal >= profile.routing.AttemptLimit() || cumulativeWait+next.plan.Delay > 5*time.Second {
+			if (inspection != nil && body == nil && inspection.data == nil && next.repair == nil) ||
+				ordinal >= profile.routing.AttemptLimit() || cumulativeWait+next.plan.Delay > 5*time.Second {
 				return false
 			}
 			if deadline, hasDeadline := req.Context().Deadline(); hasDeadline && time.Until(deadline) <= next.plan.Delay {
@@ -214,14 +228,17 @@ func (r *Runtime) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 			}
 			return false
 		}
-		completed, next := r.prepareSend(w, replayRequest, key, profile, body, query, op, model, selected, strict, affinity, &record, entryMemory, accept, previous, responseCandidates, reference)
+		completed, next := r.prepareSend(w, replayRequest, key, profile, body, inspection, query, op, originalModel, model, selected, strict, affinity, &record, entryMemory, accept, previous, attempted, candidates, responseCandidates, reference)
 		if completed || next == nil {
 			return
 		}
 		previous = next.prior
+		if body == nil && inspection != nil {
+			body, replayBody = inspection.data, inspection.data
+		}
 		if affinity.unlock != nil {
 			affinity.unlock()
-			affinity = affinityGuard{}
+			affinity.unlock = nil
 		}
 		cumulativeWait += next.plan.Delay
 		timer := time.NewTimer(time.Until(next.ready))
@@ -252,16 +269,15 @@ func (r *Runtime) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 			nextBody := next.repair.Bytes
 			modified := replayRequest.Clone(replayRequest.Context())
 			clearEntityHeaders(modified.Header)
-			modified.Body = io.NopCloser(bytes.NewReader(nextBody))
-			_, repairedModel, usable, err := readBody(modified, op)
-			if err != nil || !usable || repairedModel != model {
+			repaired := inspectModel(modified, op, nextBody)
+			if !repaired.usable() || repaired.value != model {
 				gatewayError(w, 503, "continuation_unavailable", "repair changed the fixed routing facts")
 				return
 			}
 			if op.native == database.NativeResponses && op.endpoint.Operation == database.OperationGenerate {
-				newReference, background, err := responseReference(modified, nextBody)
-				oldReference, oldBackground, oldErr := responseReference(replayRequest, replayBody)
-				if err != nil || oldErr != nil || newReference != oldReference || background != oldBackground {
+				before := inspectResponsesRequest(replayRequest, replayBody)
+				after := inspectResponsesRequest(modified, nextBody)
+				if before.invalid() || after.invalid() || before.reference != after.reference || before.background != after.background {
 					gatewayError(w, 503, "continuation_unavailable", "repair changed a Responses continuation")
 					return
 				}
@@ -314,16 +330,17 @@ func (r *Runtime) canReplaceResponseReference(ctx context.Context, callerID int6
 }
 
 func (r *Runtime) prepareSend(w http.ResponseWriter, req *http.Request, key database.ExecutionKey, profile *plan, body []byte,
-	query url.Values, op operation, model string, selected candidateModel, strict bool, affinity affinityGuard, record *observation.Request, entryMemory *policyMemory, accept func(*continuation) bool, previous *failureFacts, responseCandidates []candidateModel, fixedReference string,
+	inspection *requestInspection, query url.Values, op operation, originalModel modelFact, model string, selected candidateModel, strict bool, affinity affinityGuard, record *observation.Request, entryMemory *policyMemory, accept func(*continuation) bool, previous *failureFacts, attempted map[cooldownKey]bool, candidates, responseCandidates []candidateModel, fixedReference string,
 ) (bool, *continuation) {
 	var err error
 	originalRequest, originalBody := req, body
-	replay, _ := policyBody(req.Header, body)
 	copyQuery := make(url.Values, len(query))
 	for name, values := range query {
 		copyQuery[name] = slices.Clone(values)
 	}
 	query = copyQuery
+	selectedModel := selected.wire
+	wireModel := selected.wire
 	if selected.wire != model {
 		var modified bool
 		body, modified, err = mapRequestModel(req, op, body, selected.wire)
@@ -335,6 +352,9 @@ func (r *Runtime) prepareSend(w http.ResponseWriter, req *http.Request, key data
 			req = req.Clone(req.Context())
 			clearEntityHeaders(req.Header)
 		}
+	}
+	if op.native == database.NativeGemini {
+		op.pathModel = wireModel
 	}
 	var memory *policyMemory
 	if entryMemory != nil {
@@ -355,33 +375,56 @@ func (r *Runtime) prepareSend(w http.ResponseWriter, req *http.Request, key data
 		if profile.entryPolicy != nil {
 			memoryIndex++
 		}
-		req, body, requested, err = preparePolicy(req, op, body, query, program, selected.wire, "target", memory, memoryIndex, previous)
-		if err != nil || (requested != nil && *requested != selected.wire) {
-			if err == nil {
-				err = policy.ErrOutput
-			}
+		req, body, requested, err = preparePolicy(req, op, body, inspection, query, program, originalModel, wireModel, "target", memory, memoryIndex, previous)
+		if err != nil {
 			diagnosticPolicy{text: profile.routing.SavePolicyErrorText, secret: []string{selected.credential.Material}, attachments: selected.policyMemory}.add(record, 0, policy.PrepareRequest, err, index)
 			gatewayError(w, http.StatusBadRequest, "policy_failure", "target policy failed to produce an eligible request")
 			return true, nil
 		}
-	}
-	if op.native == database.NativeResponses && op.endpoint.Operation == database.OperationGenerate && (len(selected.policies) > 0 || previous != nil) {
-		afterRef, afterBG, afterErr := responseReference(req, body)
-		strict = profile.routing.TrackResponses && !afterBG
-		if afterErr != nil || afterBG {
-			afterRef = ""
+		if requested != nil {
+			wireModel = *requested
+			if op.native == database.NativeGemini {
+				op.pathModel = wireModel
+			}
 		}
-		if (strict && afterErr != nil) || (afterRef != fixedReference && !r.canReplaceResponseReference(req.Context(), key.ID, fixedReference)) {
+	}
+	if wireModel != selected.wire {
+		_, mapped := profile.models[model]
+		access := selected.credential.ModelAccess[op.native]
+		eligible := !mapped && profile.passthrough && (wireModel != "" || profile.routing.AllowModelIndependent) &&
+			access.AllowsNative(wireModel, wireModel != "")
+		if mapped || previous != nil {
+			eligible = slices.ContainsFunc(candidates, func(candidate candidateModel) bool {
+				return candidate.credential.ID == selected.credential.ID && candidate.wire == wireModel
+			})
+		}
+		if !eligible && !mapped && previous != nil && previous.action == policy.RetrySame {
+			eligible = access.AllowsNative(wireModel, wireModel != "") && attempted[securityKey(selected.target, op, wireModel)]
+		}
+		if !eligible {
+			gatewayError(w, http.StatusBadRequest, "policy_failure", "target policy changed the model outside the eligible range")
+			return true, nil
+		}
+	}
+	if previous != nil && previous.action == policy.Reselect && attempted[securityKey(selected.target, op, wireModel)] {
+		gatewayError(w, http.StatusServiceUnavailable, "continuation_unavailable", "target policy restored an already attempted send")
+		return true, nil
+	}
+	selected.wire = wireModel
+	if op.native == database.NativeResponses && op.endpoint.Operation == database.OperationGenerate && (len(selected.policies) > 0 || previous != nil) {
+		after := inspectResponsesRequest(req, body)
+		strict = profile.routing.TrackResponses && !after.background
+		if (strict && after.invalid()) || (after.reference != fixedReference && !r.canReplaceResponseReference(req.Context(), key.ID, fixedReference)) {
 			gatewayError(w, 400, "policy_failure", "policy changed a Responses continuation")
 			return true, nil
 		}
-		if afterRef != "" && (afterRef != fixedReference || !sameResponseContext(req, originalRequest)) {
+		if after.reference != "" && (after.reference != fixedReference || !sameResponseContext(req, originalRequest)) {
 			var before *http.Request
-			if priorRef, priorBG, err := responseReference(originalRequest, originalBody); err == nil && !priorBG && priorRef == afterRef {
+			if original := inspectResponsesRequest(originalRequest, originalBody); original.reference == after.reference {
 				before = originalRequest
 			}
 			candidates := []candidateModel{selected}
-			if _, err := r.restrictResponseCandidates(req.Context(), key, afterRef, strict, req, candidates, before, candidates); err != nil {
+			if _, err := r.restrictResponseCandidates(req.Context(), key, after.reference, strict, req, candidates, before, candidates); err != nil {
 				gatewayError(w, 400, "policy_failure", "policy changed a Responses continuation")
 				return true, nil
 			}
@@ -393,9 +436,21 @@ func (r *Runtime) prepareSend(w http.ResponseWriter, req *http.Request, key data
 		gatewayError(w, http.StatusBadGateway, "invalid_target", "outbound request cannot be formed")
 		return true, nil
 	}
+	if inspection != nil && body == nil {
+		// HTTP/1 clients and providers can each make progress before the upload ends.
+		_ = http.NewResponseController(w).EnableFullDuplex()
+		outbound.Body = inspection.body
+		outbound.ContentLength = req.ContentLength
+	}
 	if memory != nil {
 		final := memory.scope
 		finalTarget := *final.Target
+		finalTarget.Model = wireModel
+		if wireModel != "" {
+			finalTarget.ModelState = "known"
+		} else {
+			finalTarget.ModelState = "unavailable"
+		}
 		finalTarget.Context = responseBinding(req, selected.target).Source
 		final.Target = &finalTarget
 		if !memory.verifyFinal(final) {
@@ -409,15 +464,29 @@ func (r *Runtime) prepareSend(w http.ResponseWriter, req *http.Request, key data
 		attachments = append(attachments, profile.entryMemory)
 	}
 	attachments = append(attachments, selected.policyMemory...)
-	policies := responsePolicy{programs: responsePolicyPrograms(profile, selected.target), op: op, model: selected.wire, replay: replay, memory: memory, record: record,
+	if originalBody == nil && inspection != nil {
+		originalBody = inspection.data
+	}
+	replay, _ := policyBody(originalRequest.Header, originalBody)
+	policies := responsePolicy{programs: responsePolicyPrograms(profile, selected.target), op: op, model: selected.wire,
+		selectedModel: selectedModel, originalModel: originalModel, replay: replay, memory: memory, record: record,
 		responseCandidates: responseCandidates,
 		previous:           previous,
 		diagnostics:        diagnosticPolicy{text: profile.routing.SavePolicyErrorText, secret: []string{selected.credential.Material}, attachments: attachments}}
-	next := r.send(w, req, key, selected.target, outbound, strict, func() { r.rememberAffinity(affinity, selected) }, policies, record, profile.routing, accept)
+	next := r.send(w, req, key, selected.target, outbound, strict, func() {
+		if attempted != nil {
+			attempted[securityKey(selected.target, op, selectedModel)] = true
+			attempted[securityKey(selected.target, op, wireModel)] = true
+		}
+		r.rememberAffinity(affinity, selected)
+	}, policies, record, profile.routing, accept)
 	if next != nil && record != nil && len(record.Attempts) > 0 {
 		attempt := record.Attempts[len(record.Attempts)-1]
-		next.prior = &failureFacts{facts: map[string]any{"status": attempt.Status, "state": attempt.State, "sending": attempt.Sending,
+		next.prior = &failureFacts{action: next.plan.Action, facts: map[string]any{"status": attempt.Status, "state": attempt.State, "sending": attempt.Sending,
 			"upstream_id": attempt.UpstreamID, "credential_id": attempt.CredentialID, "wire_model": attempt.WireModel}}
+		if attempt.TransportError != "" {
+			next.prior.facts["transport_error"] = attempt.TransportError
+		}
 		if len(body) <= 2<<20 {
 			next.prior.body, _ = policyBody(req.Header, body)
 			if len(next.prior.body) > 2<<20 {
@@ -468,15 +537,22 @@ func (r *Runtime) send(w http.ResponseWriter, request *http.Request, key databas
 		onStart()
 	}
 	response, err := r.transport.RoundTrip(outbound.WithContext(ctx))
+	policies.attemptFacts = map[string]any{"upstream_id": selected.upstream.ID, "credential_id": selected.credential.ID}
 	if err != nil {
 		failure := classifyTransportFailure(err, connected.Load(), writeFailed.Load())
 		if failure.notSent {
 			attempt.Sending = "not_sent"
+		} else if written.Load() {
+			attempt.Sending = "sent"
 		}
 		if ctx.Err() == nil {
 			r.noteUpstreamOutcome(selected, policies.op, policies.model, 0)
 		}
 		attempt.State = "transport_failure"
+		attempt.TransportError = failure.category
+		policies.attemptFacts["attempt_state"] = attempt.State
+		policies.attemptFacts["sending"] = attempt.Sending
+		policies.attemptFacts["transport_error"] = failure.category
 		if ctx.Err() == nil {
 			decision, err := policies.run(ctx, policy.AttemptResult, &http.Response{}, nil)
 			if err != nil {
@@ -501,6 +577,8 @@ func (r *Runtime) send(w http.ResponseWriter, request *http.Request, key databas
 	}
 	attempt.Status = response.StatusCode
 	attempt.Sending = "sent"
+	policies.attemptFacts["attempt_state"] = "response_received"
+	policies.attemptFacts["sending"] = attempt.Sending
 	r.noteUpstreamOutcome(selected, policies.op, policies.model, response.StatusCode)
 	if record != nil {
 		observed := &capturedBody{ReadCloser: response.Body,
@@ -584,12 +662,8 @@ func (r *Runtime) send(w http.ResponseWriter, request *http.Request, key databas
 			}
 		}
 	}
-	if decisionBody != nil {
-		result, err := policies.run(ctx, policy.AttemptResult, response, decisionBody, decision.Continue)
-		if err == nil {
-			err = mergeDecision(&decision, result)
-		}
-		if err != nil {
+	if !stream || headersResult.Buffer == nil {
+		if err := policies.attemptResult(ctx, response, decisionBody, &decision); err != nil {
 			gatewayError(w, 502, "policy_failure", "attempt result policy failed")
 			return nil
 		}

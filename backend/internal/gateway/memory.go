@@ -41,6 +41,20 @@ func collectMemoryAttachments(profiles map[int64]*plan) map[recovery.Attachment]
 	return active
 }
 
+func (p *plan) needsMemorySession() bool {
+	if p.entryMemory.enabled {
+		return true
+	}
+	for _, target := range p.targets {
+		for _, attachment := range target.policyMemory {
+			if attachment.enabled {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 type policyMemory struct {
 	store       *recovery.Store
 	attachments []policyAttachment

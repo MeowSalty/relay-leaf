@@ -9,6 +9,7 @@ import (
 
 // Routing contains optional policy decisions attached to a request profile.
 type Routing struct {
+	SoftAffinity                     bool                `json:"soft_affinity,omitempty"`
 	SessionSources                   []sessionkey.Source `json:"session_sources,omitempty"`
 	SavePolicyErrorText              bool                `json:"save_policy_error_text,omitempty"`
 	RecoveryMemory                   bool                `json:"recovery_memory,omitempty"`

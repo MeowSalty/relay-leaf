@@ -170,8 +170,9 @@ func TestStrictResponsesRechecksPolicyContextAndReference(t *testing.T) {
 	} {
 		result := httptest.NewRecorder()
 		key := database.ExecutionKey{GatewayKey: database.GatewayKey{ID: 3}}
-		fixedReference, _, _ := responseReference(req, []byte(request.body))
-		runtime.prepareSend(result, req, key, &plan{routing: database.Routing{TrackResponses: true}}, []byte(request.body), nil, op, "wire", selected, false, affinityGuard{}, nil, nil, nil, nil, []candidateModel{selected}, fixedReference)
+		fixedReference := inspectResponsesRequest(req, []byte(request.body)).reference
+		candidates := []candidateModel{selected}
+		runtime.prepareSend(result, req, key, &plan{routing: database.Routing{TrackResponses: true}}, []byte(request.body), nil, nil, op, availableModel("wire"), "wire", selected, false, affinityGuard{}, nil, nil, nil, nil, nil, candidates, candidates, fixedReference)
 		if result.Code != request.status || !strings.Contains(result.Body.String(), request.message) {
 			t.Fatalf("%d %s", result.Code, result.Body)
 		}

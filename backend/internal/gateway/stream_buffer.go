@@ -155,6 +155,9 @@ func (p *responsePolicy) prepareStream(ctx context.Context, cancel context.Cance
 		if err == io.EOF && len(frame) == 0 {
 			original.deadline = nil
 			state.replay(response, reader, p)
+			if err := p.attemptResult(ctx, response, nil, decision); err != nil {
+				return nil, err
+			}
 			return acceptedContinuation(routing, *decision, attemptFailure{status: response.StatusCode}), nil
 		}
 		if err != nil {
@@ -187,6 +190,9 @@ func (p *responsePolicy) prepareStream(ctx context.Context, cancel context.Cance
 		if decision.Continue != nil && !hasInitialDecision {
 			original.deadline = nil
 			state.replay(response, reader, p)
+			if err := p.attemptResult(ctx, response, nil, decision); err != nil {
+				return nil, err
+			}
 			return acceptedContinuation(routing, *decision, attemptFailure{status: response.StatusCode}), nil
 		}
 	}

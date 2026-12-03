@@ -3,6 +3,7 @@ package gateway
 import (
 	"math/rand/v2"
 	"relay-leaf/backend/internal/database"
+	"slices"
 )
 
 type candidateModel struct {
@@ -18,16 +19,7 @@ func selectCandidate(candidates []candidateModel, routing database.Routing) (can
 		return candidateModel{}, false
 	}
 	groups := make(map[int64][]candidateModel)
-	priority := 0
-	if routing.Selection == "priority" {
-		for _, candidate := range candidates {
-			priority = max(priority, routing.UpstreamPriorities[candidate.upstream.ID])
-		}
-	}
-	for _, candidate := range candidates {
-		if routing.Selection == "priority" && routing.UpstreamPriorities[candidate.upstream.ID] != priority {
-			continue
-		}
+	for _, candidate := range participatingCandidates(candidates, routing) {
 		groups[candidate.upstream.ID] = append(groups[candidate.upstream.ID], candidate)
 	}
 	upstream := weightedGroup(groups, routing.UpstreamWeights)
@@ -37,6 +29,19 @@ func selectCandidate(candidates []candidateModel, routing database.Routing) (can
 	}
 	credential := weightedGroup(groups, routing.CredentialWeights)
 	return credential[rand.IntN(len(credential))], true
+}
+
+func participatingCandidates(candidates []candidateModel, routing database.Routing) []candidateModel {
+	if routing.Selection != "priority" || len(candidates) < 2 {
+		return candidates
+	}
+	priority := 0
+	for _, candidate := range candidates {
+		priority = max(priority, routing.UpstreamPriorities[candidate.upstream.ID])
+	}
+	return slices.DeleteFunc(slices.Clone(candidates), func(candidate candidateModel) bool {
+		return routing.UpstreamPriorities[candidate.upstream.ID] != priority
+	})
 }
 
 func weightedGroup(groups map[int64][]candidateModel, weights map[int64]int) []candidateModel {

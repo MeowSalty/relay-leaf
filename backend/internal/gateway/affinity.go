@@ -22,26 +22,42 @@ type affinityRecord struct {
 
 type affinityGuard struct {
 	key    [sha256.Size]byte
+	active bool
 	unlock func()
 }
 
-func resolveSession(req *http.Request, query url.Values, body []byte, routing database.Routing) sessionkey.Fact {
+func resolveSession(req *http.Request, query url.Values, body func() ([]byte, error), routing database.Routing) sessionkey.Fact {
 	sources := routing.SessionSources
 	if len(sources) == 0 && routing.SessionHeader != "" {
 		sources = []sessionkey.Source{{ID: http.CanonicalHeaderKey(routing.SessionHeader), Name: routing.SessionHeader, Kind: sessionkey.Header}}
 	}
-	return sessionkey.Resolve(sources, sessionkey.Input{Headers: req.Header, Query: query, Body: func() ([]byte, error) { return policyBody(req.Header, body) }})
+	return sessionkey.Resolve(sources, sessionkey.Input{Headers: req.Header, Query: query, Body: body})
 }
 
 func (r *Runtime) lockAffinity(session sessionkey.Fact, callerID int64, op operation, model string, valid bool) affinityGuard {
 	if !valid || session.State != sessionkey.Available {
 		return affinityGuard{}
 	}
-	encoded, _ := json.Marshal([]any{callerID, session.Namespace, session.Value, op.native, op.endpoint.Operation, model})
+	operation := op.endpoint.Operation
+	if operation == database.OperationStreamGenerateContent {
+		operation = database.OperationGenerate
+	}
+	encoded, _ := json.Marshal([]any{callerID, session.Namespace, session.Value, op.native, operation, model})
 	key := sha256.Sum256(encoded)
 	lock := &r.affinityLocks[key[0]]
 	lock.Lock()
-	return affinityGuard{key: key, unlock: sync.OnceFunc(lock.Unlock)}
+	return affinityGuard{key: key, active: true, unlock: sync.OnceFunc(lock.Unlock)}
+}
+
+func (r *Runtime) selectWithAffinity(guard affinityGuard, candidates []candidateModel, routing database.Routing) (candidateModel, bool) {
+	if len(candidates) > 1 && routing.Selection == "" {
+		return candidateModel{}, false
+	}
+	candidates = participatingCandidates(candidates, routing)
+	if selected, found := r.preferred(guard, candidates); found {
+		return selected, true
+	}
+	return selectCandidate(candidates, routing)
 }
 
 func (r *Runtime) preferred(guard affinityGuard, candidates []candidateModel) (candidateModel, bool) {
@@ -63,10 +79,12 @@ func (r *Runtime) preferred(guard affinityGuard, candidates []candidateModel) (c
 }
 
 func (r *Runtime) rememberAffinity(guard affinityGuard, selected candidateModel) {
-	if guard.unlock == nil {
+	if !guard.active {
 		return
 	}
-	defer guard.unlock()
+	if guard.unlock != nil {
+		defer guard.unlock()
+	}
 	now := time.Now()
 	r.mu.Lock()
 	defer r.mu.Unlock()

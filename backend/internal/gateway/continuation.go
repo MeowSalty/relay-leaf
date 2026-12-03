@@ -19,8 +19,9 @@ type continuation struct {
 }
 
 type failureFacts struct {
-	facts map[string]any
-	body  []byte
+	action policy.ContinueAction
+	facts  map[string]any
+	body   []byte
 }
 
 func (previous *failureFacts) into(input *policy.Input) {

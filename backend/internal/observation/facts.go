@@ -36,20 +36,21 @@ type Report struct {
 }
 
 type Attempt struct {
-	StartedAt     time.Time `json:"started_at,omitzero"`
-	FinishedAt    time.Time `json:"finished_at,omitzero"`
-	Sending       string    `json:"sending,omitempty"`
-	UpstreamID    int64     `json:"upstream_id,string,omitempty"`
-	CredentialID  int64     `json:"credential_id,string,omitempty"`
-	Native        string    `json:"native,omitempty"`
-	Version       string    `json:"version,omitempty"`
-	Operation     string    `json:"operation,omitempty"`
-	WireModel     string    `json:"wire_model,omitempty"`
-	ReportedModel string    `json:"reported_model,omitempty"`
-	Status        int       `json:"status,omitempty"`
-	State         string    `json:"state"`
-	Usage         *Usage    `json:"usage,omitempty"`
-	Report        Report    `json:"report"`
+	StartedAt      time.Time `json:"started_at,omitzero"`
+	FinishedAt     time.Time `json:"finished_at,omitzero"`
+	Sending        string    `json:"sending,omitempty"`
+	TransportError string    `json:"transport_error,omitempty"`
+	UpstreamID     int64     `json:"upstream_id,string,omitempty"`
+	CredentialID   int64     `json:"credential_id,string,omitempty"`
+	Native         string    `json:"native,omitempty"`
+	Version        string    `json:"version,omitempty"`
+	Operation      string    `json:"operation,omitempty"`
+	WireModel      string    `json:"wire_model,omitempty"`
+	ReportedModel  string    `json:"reported_model,omitempty"`
+	Status         int       `json:"status,omitempty"`
+	State          string    `json:"state"`
+	Usage          *Usage    `json:"usage,omitempty"`
+	Report         Report    `json:"report"`
 }
 
 type Delivery struct {

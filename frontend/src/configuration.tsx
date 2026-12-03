@@ -74,6 +74,7 @@ type Routing = {
   upstream_priorities?: Record<string, number>;
   credential_weights?: Record<string, number>;
   track_responses?: boolean;
+  soft_affinity?: boolean;
   session_header?: string;
   session_sources?: SessionSource[];
   recovery_memory?: boolean;
@@ -556,6 +557,7 @@ function RoutingFields({ value, onChange, policy }: EditorProps<Routing> & { pol
       {value.selection === "priority" && <IDValues label="上游优先级" min={0} values={value.upstream_priorities}
         onChange={(upstream_priorities) => onChange({ ...value, upstream_priorities })} />}
     </div>
+    <Checkbox label="启用客户会话软粘性" checked={!!value.soft_affinity} onChange={(soft_affinity) => onChange({ ...value, soft_affinity })} />
     <SessionSources value={value.session_sources ?? []} onChange={(session_sources) => onChange({ ...value, session_sources })} />
     {!value.session_sources?.length && <Field label="客户会话 Header" hint="仅在没有以上有序来源时使用。">
       <input value={value.session_header ?? ""} onChange={(event) => onChange({ ...value, session_header: event.target.value || undefined })} />
