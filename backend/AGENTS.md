@@ -35,6 +35,18 @@ go run ./cmd/relay-leaf admin status
 
 首发前开发环境只维护当前 ent Schema。遇到不兼容的已有数据库，程序报错并保留原库。开发时可另选空库并显式执行 `admin init`。首次发布且需要长期保留数据的版本建立正式数据库基线 1，后续正式版本从该基线维护迁移，版本约定以[管理专题的自动迁移契约](../design/management-operations.md#受支持版本的自动迁移已确认)为准。
 
+## 已有配置维护
+
+四类对象的 `Store.Get…ForEdit` 入口返回现有字段和当前内容标记。对应的 `Store.Update…` 只接收本次编辑的 `FieldEdit`，包含原标记和新值。每次进程启动生成一把字段标记密钥，同一进程重新打开数据库可继续使用现有标记。凭据读回包含材料标记。字段保密和内容比较沿 [字段基线](../design/database-maintenance.md#字段内容基线)。
+
+- `UpdateUpstream` 支持显示名、标签和各原生接口的地址及端点编辑。移除接口地址时，在同一请求明确移除其剩余端点。
+- `UpdateUpstreamCredential` 支持显示名、标签、认证方式和材料轮换。跨对象维护用 `CreateUpstreamCredentialAndReplace` 原子新建同所属上游的凭据并替换所选显式引用，传入配置编号、条件编号和对象输入标记。
+- `UpdateRequestProfile` 可在一次事务编辑显示名、两维允许模式，并新增、编辑或删除 owned 条件。已有条件按编号定位，对象输入和标签输入各有标记。新增条件编号按输入顺序返回。
+- `UpdateGatewayKey` 支持编辑显示名和改绑，`DeleteGatewayKey` 删除单个 Key。`DeleteRequestProfile` 遇到仍有 Key 引用的请求配置时返回 `RequestProfileInUseError`，其中包含当前引用 Key 的编号。
+- `DeleteUpstreamCredential` 和 `DeleteUpstream` 将对象删除与显式引用清理一起提交。`PreviewLabelRename` 提供所选维度中的影响位置与范围标记，`RenameTargetLabel` 据此在一笔事务完成纯改名。
+
+以上 Store 入口交付数据库持久结果。收到 `ErrEditBaseline` 后重新读取并提交。`ErrCommitOutcomeUnknown` 时先读当前状态核实。运行层调用方承接自动应用、当前请求许可和管理结果交付，沿 [发布契约](../design/publication.md#阶段出口核验)。
+
 ## 生成 ent 代码
 
 修改 ent Schema 后，在本目录运行以下命令并一并维护生成文件。Go 从模块依赖调用锁定版本的 ent 命令。
