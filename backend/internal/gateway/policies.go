@@ -1,0 +1,303 @@
+package gateway
+
+import (
+	"bufio"
+	"bytes"
+	"compress/gzip"
+	"context"
+	"errors"
+	"io"
+	"net/http"
+	"net/url"
+	"relay-leaf/backend/internal/database"
+	"relay-leaf/backend/internal/observation"
+	"relay-leaf/backend/internal/policy"
+	"strings"
+)
+
+func responsePolicyPrograms(profile *plan, selected target) []*policy.Program {
+	result := make([]*policy.Program, 0, 3)
+	if profile.entryPolicy != nil {
+		result = append(result, profile.entryPolicy)
+	}
+	return append(result, selected.policies...)
+}
+
+type responsePolicy struct {
+	responseCandidates []candidateModel
+	previous           *failureFacts
+	skipFrames         int
+	programs           []*policy.Program
+	op                 operation
+	model              string
+	replay             []byte
+	memory             *policyMemory
+	record             *observation.Request
+	diagnostics        diagnosticPolicy
+}
+
+func (p responsePolicy) run(ctx context.Context, window policy.Window, response *http.Response, body []byte, prior ...*policy.ContinuePlan) (policy.Result, error) {
+	var combined policy.Result
+	for index, program := range p.programs {
+		if !program.Has(window) {
+			continue
+		}
+		headers := response.Header.Clone()
+		for name := range headers {
+			if protectedHeader(name) {
+				headers.Del(name)
+			}
+		}
+		input := policy.Input{
+			Facts:   map[string]any{"status": response.StatusCode, "native_interface": string(p.op.native), "operation": string(p.op.endpoint.Operation), "wire_model": p.model},
+			Headers: headers, Body: func(context.Context) ([]byte, error) { return body, nil },
+			ReplayBody: func(context.Context) ([]byte, error) { return p.replay, nil }, ProtectedHeader: protectedHeader,
+		}
+		p.previous.into(&input)
+		if len(prior) != 0 {
+			input.Continue = prior[0]
+		}
+		if combined.Continue != nil {
+			input.Continue = combined.Continue
+		}
+		slot := p.memory.responseInput(index, &input)
+		result, err := program.Run(ctx, window, input, policy.Limits{})
+		if err != nil {
+			p.diagnostics.add(p.record, len(p.recordAttempts())+1, window, err, index)
+			return policy.Result{}, err
+		}
+		if slot != nil && result.ConfirmMemory != nil {
+			slot.confirmed = *result.ConfirmMemory
+		}
+		if slot != nil && result.Memory != nil {
+			slot.propose(result.Memory, result.ConfirmMemory != nil && *result.ConfirmMemory)
+		}
+		applyHeaderEdits(response.Header, result.Headers)
+		dropped := false
+		if result.Body != nil {
+			combined.Body = result.Body
+			if window == policy.ResponseFrame {
+				body, err = policy.ApplyFrameEdit(body, result.Body, 1<<20)
+				if err != nil {
+					return policy.Result{}, err
+				}
+				combined.Body = &policy.BodyEdit{Bytes: body, Drop: result.Body.Drop}
+				dropped = result.Body.Drop
+			} else {
+				body = result.Body.Bytes
+			}
+		}
+		if result.Continue != nil {
+			combined.Continue, err = policy.MergeContinue(combined.Continue, result.Continue)
+			if err != nil {
+				return policy.Result{}, err
+			}
+		}
+		if result.Repair != nil {
+			if combined.Repair != nil && !bytes.Equal(combined.Repair.Bytes, result.Repair.Bytes) {
+				return policy.Result{}, policy.ErrOutput
+			}
+			combined.Repair = result.Repair
+		}
+		if result.Buffer != nil {
+			if combined.Buffer == nil {
+				combined.Buffer = result.Buffer
+			} else {
+				combined.Buffer = &policy.BufferRequest{MaxBytes: min(combined.Buffer.MaxBytes, result.Buffer.MaxBytes),
+					AllowPassthrough: combined.Buffer.AllowPassthrough && result.Buffer.AllowPassthrough}
+			}
+		}
+		if dropped {
+			return combined, nil
+		}
+	}
+	return combined, nil
+}
+
+func (p responsePolicy) recordAttempts() []observation.Attempt {
+	if p.record == nil {
+		return nil
+	}
+	return p.record.Attempts
+}
+
+func (p responsePolicy) has(window policy.Window) bool {
+	for _, program := range p.programs {
+		if program.Has(window) {
+			return true
+		}
+	}
+	return false
+}
+
+func (p responsePolicy) transformFrames(ctx context.Context, w http.ResponseWriter, response *http.Response) {
+	reader := bufio.NewReader(response.Body)
+	for {
+		frame, err := readSSEFrame(reader)
+		if err == io.EOF && len(frame) == 0 {
+			return
+		}
+		if err != nil {
+			panic(http.ErrAbortHandler)
+		}
+		if p.skipFrames > 0 {
+			p.skipFrames--
+			if _, err := (flushWriter{w}).Write(frame); err != nil {
+				return
+			}
+			continue
+		}
+		result, err := p.run(ctx, policy.ResponseFrame, response, frame)
+		if err != nil || result.Continue != nil {
+			panic(http.ErrAbortHandler)
+		}
+		if result.Body != nil {
+			if result.Body.Drop {
+				continue
+			}
+			frame = result.Body.Bytes
+		}
+		if _, err := (flushWriter{w}).Write(frame); err != nil {
+			return
+		}
+	}
+}
+
+func preparePolicy(req *http.Request, op operation, body []byte, query url.Values, program *policy.Program, model, scope string, memory *policyMemory, index int, previous *failureFacts) (*http.Request, []byte, *string, error) {
+	if !program.Has(policy.PrepareRequest) {
+		return req, body, nil, nil
+	}
+	headers := req.Header.Clone()
+	for name := range headers {
+		if protectedHeader(name) {
+			headers.Del(name)
+		}
+	}
+	safeQuery := make(url.Values, len(query))
+	for name, values := range query {
+		if !protectedQuery(name) {
+			safeQuery[name] = values
+		}
+	}
+	input := policy.Input{
+		Facts: map[string]any{"native_interface": string(op.native), "version": op.endpoint.Version,
+			"operation": string(op.endpoint.Operation), "model": model, "scope": scope},
+		Headers: headers, Query: safeQuery,
+		Body:            func(context.Context) ([]byte, error) { return policyBody(req.Header, body) },
+		ProtectedHeader: protectedHeader, ProtectedQuery: protectedQuery,
+	}
+	previous.into(&input)
+	slot := memory.input(index, &input)
+	result, err := program.Run(req.Context(), policy.PrepareRequest, input, policy.Limits{})
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	if slot != nil {
+		slot.propose(result.Memory, false)
+		slot.usedTarget = result.UseTargetMemory
+		if result.UseTargetMemory && !slot.targeted.Compatible(memory.scope) {
+			return nil, nil, nil, policy.ErrOutput
+		}
+	}
+	if result.Body == nil && result.Model == nil && len(result.Headers) == 0 && len(result.Query) == 0 {
+		return req, body, nil, nil
+	}
+	change := req.Clone(req.Context())
+	applyHeaderEdits(change.Header, result.Headers)
+	for name, values := range result.Query {
+		if values == nil {
+			query.Del(name)
+		} else {
+			query[name] = values
+		}
+	}
+	if result.Body != nil {
+		body = result.Body.Bytes
+		clearEntityHeaders(change.Header)
+	}
+	if result.Model != nil {
+		if op.native == database.NativeGemini && !validGeminiModel(*result.Model) {
+			return nil, nil, nil, policy.ErrOutput
+		}
+		mapped, changed, err := mapRequestModel(change, op, body, *result.Model)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		if changed {
+			body = mapped
+			clearEntityHeaders(change.Header)
+		}
+	}
+	if op.native == database.NativeGemini && op.endpoint.Operation == database.OperationCountTokens && (result.Body != nil || result.Model != nil) {
+		candidate := op
+		if result.Model != nil {
+			candidate.pathModel = *result.Model
+		}
+		check := change.Clone(change.Context())
+		check.Body = io.NopCloser(bytes.NewReader(body))
+		_, _, usable, err := readBody(check, candidate)
+		if err != nil || !usable {
+			return nil, nil, nil, policy.ErrOutput
+		}
+	}
+	if op.native != database.NativeGemini && result.Body != nil {
+		value, present, reliable := jsonMember(body, "model")
+		if !reliable || !present {
+			return nil, nil, nil, policy.ErrOutput
+		}
+		writtenModel, valid := jsonModel(value)
+		if !valid || (result.Model != nil && *result.Model != writtenModel) {
+			return nil, nil, nil, policy.ErrOutput
+		}
+		result.Model = &writtenModel
+	}
+	return change, body, result.Model, nil
+}
+
+func applyHeaderEdits(headers http.Header, edits map[string][]string) {
+	for name, values := range edits {
+		headers.Del(name)
+		for _, value := range values {
+			headers.Add(name, value)
+		}
+	}
+}
+
+func clearEntityHeaders(headers http.Header) {
+	for _, name := range []string{"Content-Encoding", "Content-Length", "Content-MD5", "Digest", "Content-Digest", "Repr-Digest", "Signature", "Signature-Input"} {
+		headers.Del(name)
+	}
+}
+
+func policyBody(headers http.Header, body []byte) ([]byte, error) {
+	switch encoding := headers.Get("Content-Encoding"); {
+	case encoding == "" || strings.EqualFold(encoding, "identity"):
+		return body, nil
+	case strings.EqualFold(encoding, "gzip"):
+		reader, err := gzip.NewReader(bytes.NewReader(body))
+		if err != nil {
+			return nil, err
+		}
+		defer reader.Close()
+		return readBounded(reader)
+	default:
+		return nil, errors.New("unsupported content encoding")
+	}
+}
+
+func protectedHeader(name string) bool {
+	switch strings.ToLower(name) {
+	case "authorization", "x-api-key", "x-goog-api-key", "proxy-authorization", "proxy-authenticate", "cookie", "set-cookie",
+		"host", "connection", "upgrade", "content-length", "content-type", "content-encoding", "transfer-encoding", "te", "trailer":
+		return true
+	}
+	return false
+}
+
+func protectedQuery(name string) bool { return name == "key" || name == "alt" }
+
+func replaceResponseBody(response *http.Response, body []byte) {
+	_ = response.Body.Close()
+	response.Body = io.NopCloser(bytes.NewReader(body))
+	clearEntityHeaders(response.Header)
+}

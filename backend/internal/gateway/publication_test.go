@@ -1,0 +1,224 @@
+package gateway
+
+import (
+	"database/sql"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"relay-leaf/backend/internal/database"
+)
+
+func TestColdStartServesIndependentProfileWithInvalidTarget(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "cold.db")
+	store, err := database.Open(ctx, database.Config{SQLitePath: path}, database.ReadWriteCreate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	if err := store.Initialize(ctx, "fixture", []byte("fixture password")); err != nil {
+		t.Fatal(err)
+	}
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		_, _ = io.WriteString(w, `{"model":"wire"}`)
+	}))
+	defer upstream.Close()
+	createPair := func() (database.MinimalAccessIDs, string) {
+		t.Helper()
+		ids, material, err := store.CreateMinimalAccess(ctx, database.NewMinimalAccess{
+			Upstream: database.UpstreamConfig{Connections: map[database.NativeInterface]database.UpstreamConnection{
+				database.NativeMessages: {BaseURL: upstream.URL, Endpoints: map[database.NativeEndpoint]string{{Version: "v1", Operation: database.OperationGenerate}: "/messages"}},
+			}},
+			Credential: database.NewMinimalAccessCredential{Material: "fixture-token", Authentication: map[database.NativeInterface]database.UpstreamAuth{
+				database.NativeMessages: {Mode: database.UpstreamAuthBearer},
+			}, ModelAccess: map[database.NativeInterface]database.ModelAccess{database.NativeMessages: {Mode: database.ModelAccessUnrestricted}}},
+			AllowNativePassthrough: true,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ids, material
+	}
+	goodIDs, goodKey := createPair()
+	brokenIDs, brokenKey := createPair()
+	prior := NewRuntime(store)
+	if err := prior.Refresh(ctx); err != nil {
+		t.Fatal(err)
+	}
+	direct, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer direct.Close()
+	if _, err := direct.ExecContext(ctx, "UPDATE relay_upstream_connections SET base_url = 'invalid' WHERE upstream_id = ?", brokenIDs.UpstreamID); err != nil {
+		t.Fatal(err)
+	}
+	call := func(runtime *Runtime, key string, want int) {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(`{"model":"wire"}`))
+		req.Header.Set("Authorization", "Bearer "+key)
+		result := httptest.NewRecorder()
+		runtime.ServeHTTP(result, req)
+		if result.Code != want {
+			t.Fatalf("status %d want %d: %s", result.Code, want, result.Body)
+		}
+	}
+	cold := NewRuntime(store)
+	if err := cold.Refresh(ctx); err != nil {
+		t.Fatalf("cold start: %v", err)
+	}
+	call(cold, goodKey, http.StatusOK)
+	call(cold, brokenKey, http.StatusServiceUnavailable)
+	changeProfile := func(id int64, routing database.Routing) ApplyState {
+		t.Helper()
+		_, baseline, err := store.GetRequestProfileForEdit(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		result, err := cold.Change(ctx, func() error {
+			_, err := store.UpdateRequestProfile(ctx, id, database.RequestProfileEdit{
+				Routing: &database.FieldEdit[database.Routing]{Baseline: baseline.Routing, Value: routing},
+			})
+			return err
+		}, func() []PublicationTarget { return []PublicationTarget{{Kind: "profile", ID: id}} })
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	if state := changeProfile(goodIDs.RequestProfileID, database.Routing{MaxAttempts: 1}); state != Applied {
+		t.Fatalf("unrelated profile edit returned %s", state)
+	}
+	if _, profile, err := cold.pin(goodKey); err != nil || profile.routing.AttemptLimit() != 1 {
+		t.Fatal("successful edit did not replace the independent runtime profile")
+	}
+	if state := changeProfile(brokenIDs.RequestProfileID, database.Routing{MaxAttempts: 2}); state != Failed {
+		t.Fatalf("unavailable profile edit returned %s", state)
+	}
+	if err := prior.Refresh(ctx); err != nil {
+		t.Fatal(err)
+	}
+	call(prior, goodKey, http.StatusOK)
+	call(prior, brokenKey, http.StatusOK)
+	if _, err := direct.ExecContext(ctx, "UPDATE relay_upstreams SET enabled = FALSE, restriction_generation = restriction_generation + 1 WHERE id = ?", brokenIDs.UpstreamID); err != nil {
+		t.Fatal(err)
+	}
+	if err := prior.Refresh(ctx); err != nil {
+		t.Fatal(err)
+	}
+	call(prior, brokenKey, http.StatusServiceUnavailable)
+}
+
+func TestFailedPublicationPreservesRelatedActivePlans(t *testing.T) {
+	current := map[int64]*plan{
+		1: {dependencies: map[string]string{"shared": "old", "transitive": "old"}},
+		2: {dependencies: map[string]string{"shared": "old"}},
+		3: {dependencies: map[string]string{"transitive": "old"}},
+		5: {dependencies: map[string]string{"shared": "old"}},
+	}
+	candidates := map[int64]*plan{
+		1: {dependencies: map[string]string{"shared": "new", "transitive": "new"}},
+		2: {dependencies: map[string]string{"shared": "new"}},
+		3: {dependencies: map[string]string{"transitive": "new"}},
+		4: {dependencies: map[string]string{"unrelated": "new"}},
+		5: {dependencies: map[string]string{"unrelated": "new"}},
+	}
+	failed := map[int64]bool{2: true}
+	holdFailedBatches(current, candidates, failed, map[string]string{"shared": "new", "transitive": "new", "unrelated": "new"})
+	for _, id := range []int64{1, 2, 3, 5} {
+		if !failed[id] {
+			t.Fatalf("profile %d was cleared to switch despite a failed related plan", id)
+		}
+	}
+	if failed[4] {
+		t.Fatal("an unrelated first-use plan was blocked")
+	}
+	failed = map[int64]bool{2: true}
+	holdFailedBatches(nil, candidates, failed, map[string]string{"shared": "new", "transitive": "new"})
+	if len(failed) != 1 {
+		t.Fatal("a cold-start failure blocked independent preparation")
+	}
+}
+
+func TestPinnedConfigurationSurvivesPublication(t *testing.T) {
+	ctx := t.Context()
+	store, err := database.Open(ctx, database.Config{SQLitePath: filepath.Join(t.TempDir(), "pin.db")}, database.ReadWriteCreate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	if err := store.Initialize(ctx, "fixture", []byte("fixture password")); err != nil {
+		t.Fatal(err)
+	}
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		_, _ = w.Write([]byte(req.Header.Get("Authorization")))
+	}))
+	defer upstream.Close()
+	ids, secret, err := store.CreateMinimalAccess(ctx, database.NewMinimalAccess{
+		Upstream: database.UpstreamConfig{Connections: map[database.NativeInterface]database.UpstreamConnection{
+			database.NativeMessages: {BaseURL: upstream.URL, Endpoints: map[database.NativeEndpoint]string{{Version: "v1", Operation: database.OperationGenerate}: "/messages"}},
+		}},
+		Credential: database.NewMinimalAccessCredential{Material: "old-token", Authentication: map[database.NativeInterface]database.UpstreamAuth{
+			database.NativeMessages: {Mode: database.UpstreamAuthBearer},
+		}}, AllowNativePassthrough: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	runtime := NewRuntime(store)
+	if err := runtime.Refresh(ctx); err != nil {
+		t.Fatal(err)
+	}
+	ready, proceed, done := make(chan struct{}), make(chan struct{}), make(chan string, 1)
+	go func() {
+		key, old, err := runtime.pin(secret)
+		close(ready)
+		<-proceed
+		if err != nil {
+			done <- err.Error()
+			return
+		}
+		req := httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
+		op, _ := identifyOperation(req)
+		outbound, err := createOutbound(req, nil, op, nil, old.targets[0], "wire")
+		if err != nil {
+			done <- err.Error()
+			return
+		}
+		response := httptest.NewRecorder()
+		runtime.send(response, req, key, old.targets[0], outbound, false, nil, responsePolicy{}, nil, database.Routing{}, nil)
+		done <- response.Body.String()
+	}()
+	<-ready
+	_, marks, err := store.GetUpstreamCredentialForEdit(ctx, ids.UpstreamCredentialID)
+	if err != nil {
+		close(proceed)
+		t.Fatal(err)
+	}
+	state, err := runtime.Change(ctx, func() error {
+		return store.UpdateUpstreamCredential(ctx, ids.UpstreamCredentialID, database.UpstreamCredentialEdit{Material: &database.FieldEdit[string]{Baseline: marks.Material, Value: "new-token"}})
+	}, func() []PublicationTarget {
+		return []PublicationTarget{{Kind: "credential", ID: ids.UpstreamCredentialID}}
+	})
+	close(proceed)
+	if err != nil || state != Applied {
+		t.Fatalf("rotate material %s %v", state, err)
+	}
+	if got := <-done; got != "Bearer old-token" {
+		t.Fatalf("pinned request sent %q", got)
+	}
+	key, fresh, err := runtime.pin(secret)
+	if err != nil || fresh.targets[0].credential.Material != "new-token" {
+		t.Fatal("fresh request did not pin the new material")
+	}
+	if _, _, err := runtime.SetRestriction(ctx, database.Restriction{Kind: database.RestrictKey, ID: key.ID}, false, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := runtime.begin(ctx, key, fresh.targets[0], operation{}, "wire"); err != ErrRestricted {
+		t.Fatal("pinned request escaped key revocation")
+	}
+}

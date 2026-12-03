@@ -1,0 +1,84 @@
+package gateway
+
+import (
+	"crypto/sha256"
+	"encoding/json"
+	"net/http"
+	"net/url"
+	"relay-leaf/backend/internal/database"
+	"relay-leaf/backend/internal/sessionkey"
+	"sync"
+	"time"
+)
+
+const affinityTTL = 30 * time.Minute
+const maxAffinityEntries = 16384
+
+type affinityRecord struct {
+	upstream, credential int64
+	wire                 string
+	expires              time.Time
+}
+
+type affinityGuard struct {
+	key    [sha256.Size]byte
+	unlock func()
+}
+
+func resolveSession(req *http.Request, query url.Values, body []byte, routing database.Routing) sessionkey.Fact {
+	sources := routing.SessionSources
+	if len(sources) == 0 && routing.SessionHeader != "" {
+		sources = []sessionkey.Source{{ID: http.CanonicalHeaderKey(routing.SessionHeader), Name: routing.SessionHeader, Kind: sessionkey.Header}}
+	}
+	return sessionkey.Resolve(sources, sessionkey.Input{Headers: req.Header, Query: query, Body: func() ([]byte, error) { return policyBody(req.Header, body) }})
+}
+
+func (r *Runtime) lockAffinity(session sessionkey.Fact, callerID int64, op operation, model string, valid bool) affinityGuard {
+	if !valid || session.State != sessionkey.Available {
+		return affinityGuard{}
+	}
+	encoded, _ := json.Marshal([]any{callerID, session.Namespace, session.Value, op.native, op.endpoint.Operation, model})
+	key := sha256.Sum256(encoded)
+	lock := &r.affinityLocks[key[0]]
+	lock.Lock()
+	return affinityGuard{key: key, unlock: sync.OnceFunc(lock.Unlock)}
+}
+
+func (r *Runtime) preferred(guard affinityGuard, candidates []candidateModel) (candidateModel, bool) {
+	if guard.unlock == nil {
+		return candidateModel{}, false
+	}
+	r.mu.Lock()
+	record, exists := r.affinity[guard.key]
+	r.mu.Unlock()
+	if !exists || !time.Now().Before(record.expires) {
+		return candidateModel{}, false
+	}
+	for _, candidate := range candidates {
+		if candidate.upstream.ID == record.upstream && candidate.credential.ID == record.credential && candidate.wire == record.wire {
+			return candidate, true
+		}
+	}
+	return candidateModel{}, false
+}
+
+func (r *Runtime) rememberAffinity(guard affinityGuard, selected candidateModel) {
+	if guard.unlock == nil {
+		return
+	}
+	defer guard.unlock()
+	now := time.Now()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if _, exists := r.affinity[guard.key]; !exists && len(r.affinity) >= maxAffinityEntries {
+		for key, record := range r.affinity {
+			if !now.Before(record.expires) {
+				delete(r.affinity, key)
+			}
+		}
+		if len(r.affinity) >= maxAffinityEntries {
+			return
+		}
+	}
+	r.affinity[guard.key] = affinityRecord{selected.upstream.ID, selected.credential.ID, selected.wire, now.Add(affinityTTL)}
+}
