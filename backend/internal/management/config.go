@@ -69,6 +69,19 @@ func (s *Server) serveConfig(w http.ResponseWriter, req *http.Request, path []st
 		return response{err: errUnknownRoute}
 	}
 	switch path[2] {
+	case "catalog-status":
+		if kind == "credentials" && req.Method == http.MethodGet {
+			native := database.NativeInterface(req.URL.Query().Get("native_interface"))
+			switch native {
+			case database.NativeMessages, database.NativeResponses, database.NativeChatCompletions, database.NativeGemini:
+			default:
+				return response{err: errInvalidInput}
+			}
+			if _, err := s.store.GetUpstreamCredential(ctx, id); err != nil {
+				return response{err: err}
+			}
+			return readResult(s.runtime.CredentialCatalogStatus(id, native), nil)
+		}
 	case "refresh-models":
 		if kind == "credentials" && req.Method == http.MethodPost {
 			return s.refreshCredentialModels(w, req, id)

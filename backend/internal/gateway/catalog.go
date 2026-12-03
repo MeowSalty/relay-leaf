@@ -2,6 +2,9 @@ package gateway
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
 	"net/http"
 	"os"
 	"time"
@@ -71,6 +74,7 @@ func (r *Runtime) FetchUpstreamCatalog(ctx context.Context, id int64, native dat
 	}
 	models, err := catalog.FetchUpstream(ctx, nil, request)
 	if err != nil {
+		r.noteCatalogRefresh(source, false)
 		return nil, "", err
 	}
 	if source.Declaration.Source != "follow" && source.Declaration.Source != "augment" {
@@ -78,6 +82,9 @@ func (r *Runtime) FetchUpstreamCatalog(ctx context.Context, id int64, native dat
 	}
 	state, err := r.Change(ctx, func() error { return r.store.SaveUpstreamCatalog(ctx, source, models) },
 		func() []PublicationTarget { return []PublicationTarget{{Kind: "credential", ID: id}} })
+	if !errors.Is(err, database.ErrCatalogChanged) && !errors.Is(err, database.ErrCommitOutcomeUnknown) {
+		r.noteCatalogRefresh(source, err == nil)
+	}
 	return models, state, err
 }
 
@@ -105,6 +112,69 @@ func (r *Runtime) syncCatalogs(ctx context.Context) {
 type catalogSource struct {
 	id     int64
 	native database.NativeInterface
+}
+
+type CatalogStatus struct {
+	State         string     `json:"state"`
+	LastAttemptAt *time.Time `json:"last_attempt_at,omitempty"`
+	LastSuccessAt *time.Time `json:"last_success_at,omitempty"`
+}
+
+type catalogRefresh struct {
+	identity [sha256.Size]byte
+	status   CatalogStatus
+}
+
+func catalogIdentity(baseURL, material string, auth database.UpstreamAuth, declaration database.ModelAccess) [sha256.Size]byte {
+	data, _ := json.Marshal([]any{baseURL, material, auth, declaration.Source, declaration.CatalogPath})
+	return sha256.Sum256(data)
+}
+
+func (r *Runtime) currentCatalogIdentity(key catalogSource) ([sha256.Size]byte, bool) {
+	current, ok := r.currentTargets[key.id]
+	if !ok || !current.upstream.Enabled || !current.credential.Enabled {
+		return [sha256.Size]byte{}, false
+	}
+	connection, connected := current.upstream.Connections[key.native]
+	auth, authenticated := current.credential.Authentication[key.native]
+	declaration := current.credential.ModelAccess[key.native]
+	if !connected || !authenticated || (declaration.Source != "follow" && declaration.Source != "augment") {
+		return [sha256.Size]byte{}, false
+	}
+	return catalogIdentity(connection.BaseURL, current.credential.Material, auth, declaration), true
+}
+
+func (r *Runtime) noteCatalogRefresh(source database.UpstreamCatalogSource, succeeded bool) {
+	key := catalogSource{source.ID, source.Native}
+	identity := catalogIdentity(source.BaseURL, source.Material, source.Authentication, source.Declaration)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if current, ok := r.currentCatalogIdentity(key); !ok || current != identity {
+		return
+	}
+	prior := r.catalogStatuses[key]
+	if prior.identity != identity {
+		prior = catalogRefresh{identity: identity}
+	}
+	now := time.Now().UTC()
+	prior.status.LastAttemptAt = &now
+	prior.status.State = "refresh_failed"
+	if succeeded {
+		prior.status.State = "current"
+		prior.status.LastSuccessAt = &now
+	}
+	r.catalogStatuses[key] = prior
+}
+
+func (r *Runtime) CredentialCatalogStatus(id int64, native database.NativeInterface) CatalogStatus {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	key := catalogSource{id, native}
+	entry, exists := r.catalogStatuses[key]
+	if identity, ok := r.currentCatalogIdentity(key); exists && ok && identity == entry.identity {
+		return entry.status
+	}
+	return CatalogStatus{State: "unknown"}
 }
 
 func (r *Runtime) catalogSources() []catalogSource {

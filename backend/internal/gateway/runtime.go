@@ -31,6 +31,7 @@ var (
 type Runtime struct {
 	memory             *recovery.Store
 	catalogGate        [64]sync.Mutex
+	catalogStatuses    map[catalogSource]catalogRefresh
 	store              *database.Store
 	transport          *http.Transport
 	update             sync.Mutex
@@ -105,7 +106,8 @@ func NewRuntime(store *database.Store) *Runtime {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.DisableCompression = true
 	runtime := &Runtime{store: store, transport: transport, temporary: make(map[database.Restriction]bool), invocations: make(map[*invocation]struct{}),
-		affinity: make(map[[sha256.Size]byte]affinityRecord), observations: make(chan observation.Request, 256),
+		catalogStatuses: make(map[catalogSource]catalogRefresh),
+		affinity:        make(map[[sha256.Size]byte]affinityRecord), observations: make(chan observation.Request, 256),
 		occupied: make(map[database.Restriction]int), cooldowns: make(map[cooldownKey]cooldownState), memory: recovery.New(),
 		invalidReferences: make(map[invalidReferenceKey]time.Time), verifiedReferences: make(map[referenceKey][]database.ResponseBinding)}
 	rand.Read(runtime.revisionKey[:])
@@ -373,6 +375,11 @@ func (r *Runtime) refresh(ctx context.Context) error {
 	}
 	r.limits = limits
 	r.currentTargets = currentTargets
+	for key, entry := range r.catalogStatuses {
+		if identity, ok := r.currentCatalogIdentity(key); !ok || identity != entry.identity {
+			delete(r.catalogStatuses, key)
+		}
+	}
 	for key, cooldown := range r.cooldowns {
 		current, ok := currentTargets[key.credential]
 		if !ok || current.upstream.RuntimeSettings.CooldownMilliseconds == 0 || transportIdentity(current, key.native, key.endpoint) != cooldown.transport {

@@ -460,9 +460,15 @@ function RefreshCredentialCatalog({ id, family, access }: { id: string; family: 
       setError(error as Error);
     } finally {
       setBusy(false);
+      void client.invalidateQueries({ queryKey: ["credential-catalog-status", id, family] });
     }
   }
-  const fetchedAt = data?.fetched_at ?? access.fetched_at;
+  const status = useQuery({
+    queryKey: ["credential-catalog-status", id, family],
+    queryFn: ({ signal }) => api<{ state: string; last_attempt_at?: string; last_success_at?: string }>(
+      "/credentials/" + id + "/catalog-status?native_interface=" + family, { signal }),
+  });
+  const fetchedAt = status.data?.last_success_at ?? data?.fetched_at ?? access.fetched_at;
   const listed = data?.models ?? access.listed_models;
   return <div className="grid gap-2">
     <MutationNotice data={data} />
@@ -472,7 +478,11 @@ function RefreshCredentialCatalog({ id, family, access }: { id: string; family: 
           void client.invalidateQueries({ queryKey: ["publication"] });
         }
       : undefined} />}
-    {fetchedAt && <p className="text-muted-foreground">最近读取 <DateTime value={fetchedAt} /></p>}
+    {status.error && <ErrorNotice error={status.error} />}
+    {status.data?.state === "unknown" && <p>目录刷新状态待核实</p>}
+    {status.data?.state === "refresh_failed" && <p role="status">目录刷新失败，已有完整名单继续有效。</p>}
+    {status.data?.last_attempt_at && <p className="text-muted-foreground">最近尝试 <DateTime value={status.data.last_attempt_at} /></p>}
+    {fetchedAt && <p className="text-muted-foreground">最近完整成功 <DateTime value={fetchedAt} /></p>}
     {listed && <details><summary>查看完整名单（{listed.length}）</summary><pre className="json-view">{listed.join("\n") || "空名单"}</pre></details>}
     <div><Button variant="outline" disabled={busy || (error instanceof APIError && error.problem.code === "commit_unknown")}
       onClick={() => void load()}>按已保存配置读取名单</Button></div>
