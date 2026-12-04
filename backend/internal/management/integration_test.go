@@ -21,8 +21,13 @@ import (
 )
 
 func TestAdminToNativeForwarding(t *testing.T) {
+	testManagementDatabases(t, testAdminToNativeForwarding)
+}
+
+func testManagementDatabases(t *testing.T, run func(*testing.T, database.Config)) {
+	t.Helper()
 	t.Run("sqlite", func(t *testing.T) {
-		testAdminToNativeForwarding(t, database.Config{SQLitePath: filepath.Join(t.TempDir(), "relay.db")})
+		run(t, database.Config{SQLitePath: filepath.Join(t.TempDir(), "relay.db")})
 	})
 	t.Run("postgres", func(t *testing.T) {
 		dsn := os.Getenv("RELAY_LEAF_TEST_POSTGRES_DSN")
@@ -51,7 +56,7 @@ func TestAdminToNativeForwarding(t *testing.T) {
 			}
 		})
 		uri.Path, uri.RawPath = "/"+name, ""
-		testAdminToNativeForwarding(t, database.Config{Engine: "postgres", PostgresURL: uri.String()})
+		run(t, database.Config{Engine: "postgres", PostgresURL: uri.String()})
 	})
 }
 

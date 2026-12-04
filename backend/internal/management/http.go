@@ -56,6 +56,7 @@ type response struct {
 	value     any
 	err       error
 	protected bool
+	fallback  any
 }
 
 func readResult(value any, err error) response {
@@ -123,7 +124,11 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		w.WriteHeader(result.status)
 		return nil
 	}); err != nil {
-		respond(w, response{err: err})
+		if result.fallback != nil {
+			writeJSON(w, result.status, result.fallback)
+		} else {
+			respond(w, response{err: err})
+		}
 		return
 	}
 	_, _ = w.Write(encoded)
@@ -278,6 +283,8 @@ func respond(w http.ResponseWriter, result response) {
 		status, code, message = 409, "edit_baseline", err.Error()
 	case errors.Is(err, database.ErrCommitOutcomeUnknown):
 		status, code, message = 409, "commit_unknown", "database commit outcome is unknown"
+	case errors.Is(err, database.ErrCatalogChanged):
+		status, code, message = 409, "conflict", err.Error()
 	case errors.As(err, &inUse):
 		status, code, message = 409, "conflict", "request profile is referenced by gateway keys"
 		details = map[string]any{"gateway_key_ids": stringsOfIDs(inUse.GatewayKeyIDs)}

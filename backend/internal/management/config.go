@@ -69,6 +69,24 @@ func (s *Server) serveConfig(w http.ResponseWriter, req *http.Request, path []st
 		return response{err: errUnknownRoute}
 	}
 	switch path[2] {
+	case "credentials":
+		if kind == "upstreams" && req.Method == http.MethodGet {
+			items, err := s.store.UpstreamCredentials(ctx, id)
+			views := make([]credentialItem, 0, len(items))
+			for _, item := range items {
+				views = append(views, credentialItem{item, true})
+			}
+			return readResult(map[string]any{"items": views}, err)
+		}
+	case "qualification":
+		if kind == "credentials" && req.Method == http.MethodGet {
+			qualification, err := s.store.UpstreamAccessQualification(ctx, id)
+			return readResult(qualification, err)
+		}
+	case "catalog-models":
+		if kind == "credentials" && req.Method == http.MethodGet {
+			return s.credentialCatalogModels(req, id)
+		}
 	case "catalog-status":
 		if kind == "credentials" && req.Method == http.MethodGet {
 			native := database.NativeInterface(req.URL.Query().Get("native_interface"))
@@ -112,22 +130,26 @@ func (s *Server) serveConfig(w http.ResponseWriter, req *http.Request, path []st
 func (s *Server) readConfig(ctx context.Context, kind string, id int64, marks bool) (any, any, error) {
 	switch kind {
 	case "upstreams":
+		var current database.Upstream
+		var baseline any
+		var err error
 		if marks {
-			return s.store.GetUpstreamForEdit(ctx, id)
+			current, baseline, err = s.store.GetUpstreamForEdit(ctx, id)
+		} else {
+			current, err = s.store.GetUpstream(ctx, id)
 		}
-		item, err := s.store.GetUpstream(ctx, id)
-		return item, nil, err
+		if err != nil {
+			return nil, nil, err
+		}
+		item, err := viewUpstream(current)
+		return item, baseline, err
 	case "credentials":
-		type item struct {
-			database.UpstreamCredential
-			MaterialSet bool `json:"material_set"`
-		}
 		if marks {
 			value, baseline, err := s.store.GetUpstreamCredentialForEdit(ctx, id)
-			return item{value, true}, baseline, err
+			return credentialItem{value, true}, baseline, err
 		}
 		value, err := s.store.GetUpstreamCredential(ctx, id)
-		return item{value, true}, nil, err
+		return credentialItem{value, true}, nil, err
 	case "request-profiles":
 		if marks {
 			item, baseline, err := s.store.GetRequestProfileForEdit(ctx, id)

@@ -5,6 +5,7 @@ import (
 	"strconv"
 
 	"relay-leaf/backend/internal/database"
+	"relay-leaf/backend/internal/gateway"
 )
 
 func (s *Server) catalog(w http.ResponseWriter, req *http.Request, path string, auth database.AdminAuthorization) response {
@@ -59,5 +60,34 @@ func (s *Server) refreshCredentialModels(w http.ResponseWriter, req *http.Reques
 		return response{err: err}
 	}
 	models, state, err := s.runtime.FetchUpstreamCatalog(req.Context(), id, input.Native)
+	if state == gateway.NotApplicable {
+		return readResult(map[string]any{"models": models}, err)
+	}
 	return readResult(map[string]any{"models": models, "result": saved(state)}, err)
+}
+
+func (s *Server) previewUpstreamModels(w http.ResponseWriter, req *http.Request, auth database.AdminAuthorization) response {
+	var input database.UpstreamCatalogPreview
+	if err := decode(w, req, &input); err != nil {
+		return response{err: err}
+	}
+	ctx := req.Context()
+	if err := s.store.DeliverAdmin(ctx, auth, func(database.AdminAccount) error { return nil }); err != nil {
+		return response{err: err}
+	}
+	models, err := gateway.PreviewUpstreamModels(ctx, input)
+	return readResult(map[string]any{"models": models}, err)
+}
+
+func (s *Server) credentialCatalogModels(req *http.Request, id int64) response {
+	native := database.NativeInterface(req.URL.Query().Get("native_interface"))
+	models, err := s.store.ReadUpstreamCatalogModels(req.Context(), id, native)
+	if err != nil {
+		return response{err: err}
+	}
+	value := struct {
+		database.UpstreamCatalogModels
+		Refresh gateway.CatalogStatus `json:"refresh"`
+	}{models, s.runtime.CredentialCatalogStatus(id, native)}
+	return readResult(value, nil)
 }

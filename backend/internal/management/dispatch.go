@@ -72,6 +72,10 @@ func (s *Server) dispatch(w http.ResponseWriter, req *http.Request, path string,
 		return writeResult(http.StatusOK, map[string]any{"result": saved("not_applicable")}, s.store.ChangeAdminPassword(ctx, auth, current, next))
 	case "POST /minimal-access":
 		return s.createMinimalAccess(w, req)
+	case "POST /upstream-access":
+		return s.createUpstreamAccess(w, req)
+	case "POST /upstream-models/preview":
+		return s.previewUpstreamModels(w, req, auth)
 	case "POST /labels/rename-preview", "POST /labels/rename":
 		return s.renameLabels(w, req, path == "/labels/rename-preview")
 	}
