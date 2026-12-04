@@ -55,11 +55,12 @@ func (s *Server) catalog(w http.ResponseWriter, req *http.Request, path string, 
 func (s *Server) refreshCredentialModels(w http.ResponseWriter, req *http.Request, id int64) response {
 	var input struct {
 		Native database.NativeInterface `json:"native_interface"`
+		Adopt  bool                     `json:"adopt_catalog"`
 	}
 	if err := decode(w, req, &input); err != nil {
 		return response{err: err}
 	}
-	models, state, err := s.runtime.FetchUpstreamCatalog(req.Context(), id, input.Native)
+	models, state, err := s.runtime.FetchUpstreamCatalog(req.Context(), id, input.Native, input.Adopt)
 	if state == gateway.NotApplicable {
 		return readResult(map[string]any{"models": models}, err)
 	}
@@ -77,6 +78,42 @@ func (s *Server) previewUpstreamModels(w http.ResponseWriter, req *http.Request,
 	}
 	models, err := gateway.PreviewUpstreamModels(ctx, input)
 	return readResult(map[string]any{"models": models}, err)
+}
+
+func (s *Server) previewUpstreamFilter(w http.ResponseWriter, req *http.Request) response {
+	var input struct {
+		Native        database.NativeInterface `json:"native_interface"`
+		Access        database.ModelAccess     `json:"model_access"`
+		CredentialID  string                   `json:"credential_id"`
+		SnapshotID    string                   `json:"snapshot_id"`
+		Models        []string                 `json:"models"`
+		IncludeModels bool                     `json:"include_models"`
+	}
+	if err := decode(w, req, &input); err != nil {
+		return response{err: err}
+	}
+	if (input.CredentialID == "" && input.SnapshotID != "") || (input.CredentialID != "" && input.Models != nil) {
+		return response{err: errInvalidInput}
+	}
+	snapshot := input.Models
+	if input.CredentialID != "" {
+		id, err := parseID(input.CredentialID)
+		if err != nil {
+			return response{err: err}
+		}
+		stored, err := s.store.ReadUpstreamCatalogModels(req.Context(), id, input.Native)
+		if err != nil {
+			return response{err: err}
+		}
+		if input.SnapshotID != "" && input.SnapshotID != stored.SnapshotID {
+			return response{err: database.ErrCatalogChanged}
+		}
+		if stored.State == "available" {
+			snapshot = stored.Models
+		}
+	}
+	result, err := database.PreviewCatalogFilter(input.Native, input.Access, snapshot, input.IncludeModels)
+	return readResult(result, err)
 }
 
 func (s *Server) credentialCatalogModels(req *http.Request, id int64) response {

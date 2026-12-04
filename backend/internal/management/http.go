@@ -262,6 +262,7 @@ type problem struct {
 	Details any    `json:"details,omitempty"`
 	Line    int    `json:"line,omitempty"`
 	Column  int    `json:"column,omitempty"`
+	Field   string `json:"field,omitempty"`
 }
 
 var errUnknownRoute = errors.New("management operation does not exist")
@@ -285,6 +286,8 @@ func respond(w http.ResponseWriter, result response) {
 		status, code, message = 409, "commit_unknown", "database commit outcome is unknown"
 	case errors.Is(err, database.ErrCatalogChanged):
 		status, code, message = 409, "conflict", err.Error()
+	case errors.Is(err, database.ErrIncompatibleSchema):
+		status, code, message = http.StatusServiceUnavailable, "incompatible_database", err.Error()
 	case errors.As(err, &inUse):
 		status, code, message = 409, "conflict", "request profile is referenced by gateway keys"
 		details = map[string]any{"gateway_key_ids": stringsOfIDs(inUse.GatewayKeyIDs)}
@@ -306,7 +309,12 @@ func respond(w http.ResponseWriter, result response) {
 		errors.Is(err, database.ErrGatewayKeyNotFound), errors.Is(err, database.ErrRequestProfileNotFound), errors.Is(err, database.ErrAdminAccountMissing), errors.Is(err, database.ErrTargetConditionNotFound), errors.Is(err, database.ErrModelMissing), errors.Is(err, database.ErrPolicyNotFound):
 		status, code, message = 404, "not_found", err.Error()
 	}
-	writeJSON(w, status, problemBody{Error: problem{Code: code, Message: message, Details: details}})
+	var field string
+	var accessInput *database.UpstreamAccessInputError
+	if status == http.StatusBadRequest && errors.As(result.err, &accessInput) {
+		field = accessInput.Field
+	}
+	writeJSON(w, status, problemBody{Error: problem{Code: code, Message: message, Details: details, Field: field}})
 }
 
 func writeJSON(w http.ResponseWriter, status int, value any) {

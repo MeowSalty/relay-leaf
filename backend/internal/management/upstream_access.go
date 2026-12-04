@@ -2,6 +2,7 @@ package management
 
 import (
 	"net/http"
+	"strconv"
 
 	"relay-leaf/backend/internal/database"
 	"relay-leaf/backend/internal/gateway"
@@ -42,38 +43,55 @@ type credentialItem struct {
 
 func (s *Server) createUpstreamAccess(w http.ResponseWriter, req *http.Request) response {
 	var input struct {
-		Upstream   database.UpstreamConfig `json:"upstream"`
-		Credential credentialInput         `json:"credential"`
+		Upstream    database.UpstreamConfig `json:"upstream"`
+		Credentials []credentialInput       `json:"credentials"`
 	}
 	if err := decode(w, req, &input); err != nil {
 		return response{err: err}
 	}
-	if input.Credential.UpstreamID != 0 {
+	if input.Credentials == nil {
 		return response{err: errInvalidInput}
 	}
 	ctx := req.Context()
-	var ids database.UpstreamAccessIDs
+	credentials := make([]database.NewUpstreamCredential, len(input.Credentials))
+	for i, credential := range input.Credentials {
+		credentials[i] = credential.declaration()
+	}
+	var group database.UpstreamAccessGroup
 	state, err := s.runtime.Change(ctx, func() error {
 		var err error
-		ids, err = s.store.CreateUpstreamAccess(ctx, input.Upstream, input.Credential.declaration())
+		group, err = s.store.CreateUpstreamAccessGroup(ctx, input.Upstream, credentials)
 		return err
 	}, func() []gateway.PublicationTarget {
-		return []gateway.PublicationTarget{{Kind: "upstream_access", ID: ids.CredentialID}}
+		targets := make([]gateway.PublicationTarget, 0, len(group.CredentialIDs))
+		for _, id := range group.CredentialIDs {
+			targets = append(targets, gateway.PublicationTarget{Kind: "upstream_access", ID: id})
+		}
+		return targets
 	})
 	if err != nil {
 		return response{err: err}
 	}
 	type accessResult struct {
-		database.UpstreamAccessIDs
-		Result        operationResult                      `json:"result"`
-		Qualification database.UpstreamAccessQualification `json:"qualification"`
+		UpstreamID     int64                                           `json:"upstream_id,string"`
+		CredentialIDs  []string                                        `json:"credential_ids"`
+		Result         operationResult                                 `json:"result"`
+		Qualifications map[string]database.UpstreamAccessQualification `json:"qualifications"`
 	}
-	fallback := accessResult{ids, saved(state), unknownQualification()}
-	qualification, err := s.store.UpstreamAccessQualification(ctx, ids.CredentialID)
-	if err != nil {
-		return writeResult(http.StatusCreated, fallback, nil)
+	fallback := accessResult{group.UpstreamID, stringsOfIDs(group.CredentialIDs), saved(state), make(map[string]database.UpstreamAccessQualification)}
+	qualifications := make(map[string]database.UpstreamAccessQualification, len(group.CredentialIDs))
+	for _, id := range group.CredentialIDs {
+		key := strconv.FormatInt(id, 10)
+		fallback.Qualifications[key] = unknownQualification()
+		qualification, err := s.store.UpstreamAccessQualification(ctx, id)
+		if err != nil {
+			qualification = unknownQualification()
+		}
+		qualifications[key] = qualification
 	}
-	return response{status: http.StatusCreated, value: accessResult{ids, saved(state), qualification}, protected: true, fallback: fallback}
+	result := fallback
+	result.Qualifications = qualifications
+	return response{status: http.StatusCreated, value: result, protected: true, fallback: fallback}
 }
 
 func unknownQualification() database.UpstreamAccessQualification {

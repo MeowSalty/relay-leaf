@@ -5,7 +5,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -27,7 +26,8 @@ func testDailyUpstreamAccess(t *testing.T, config database.Config) {
 	if err := store.Initialize(t.Context(), "keeper", []byte("fixture-password")); err != nil {
 		t.Fatal(err)
 	}
-	admin := New(store, gateway.NewRuntime(store))
+	runtime := gateway.NewRuntime(store)
+	admin := New(store, runtime)
 	login := adminCall(admin, http.MethodPost, "/session", `{"username":"keeper","password":"fixture-password"}`, nil)
 	if login.Code != http.StatusOK {
 		t.Fatalf("login: %d %s", login.Code, login.Body)
@@ -52,6 +52,11 @@ func testDailyUpstreamAccess(t *testing.T, config database.Config) {
 
 	var listState atomic.Int32
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if req.URL.Path == "/tenant/messages" && req.Method == http.MethodPost && req.Header.Get("Authorization") == "Bearer fixture-token" {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.Copy(w, req.Body)
+			return
+		}
 		if req.URL.Path != "/tenant/catalog" || req.Header.Get("Authorization") != "Bearer fixture-token" {
 			t.Errorf("catalog request: %s %s", req.Method, req.URL.Path)
 			w.WriteHeader(http.StatusBadRequest)
@@ -78,23 +83,29 @@ func testDailyUpstreamAccess(t *testing.T, config database.Config) {
 	requireText(call(http.MethodGet, "/publication", "", http.StatusOK), `"items":[]`)
 
 	upstreamInput := `"upstream":{"default_base_url":"` + upstream.URL + `/tenant","connections":{"messages":{"endpoints":{"v1/generate":"/messages","v1/count_tokens":""}},"gemini":{"base_url":"https://gemini.test","endpoints":{"v1beta/generate":"v1beta/models/{model}:generateContent"}}}}`
-	bad := `{` + upstreamInput + `,"credential":{"material":"bad material","authentication":{"messages":{"mode":"bearer"}}}}`
-	call(http.MethodPost, "/upstream-access", bad, http.StatusBadRequest)
+	primary := `{"material":"fixture-token","authentication":{"messages":{"mode":"bearer"}},"model_access":{"messages":{"mode":"discovery","catalog_path":"catalog"}}}`
+	bad := `{` + upstreamInput + `,"credentials":[` + primary + `,{"material":"bad material","authentication":{"messages":{"mode":"bearer"}}}]}`
+	requireText(call(http.MethodPost, "/upstream-access", bad, http.StatusBadRequest), `"field":"credentials.1"`)
 	requireText(call(http.MethodGet, "/upstreams", "", http.StatusOK), `"items":[]`)
 	requireText(call(http.MethodGet, "/credentials", "", http.StatusOK), `"items":[]`)
 
-	input := `{` + upstreamInput + `,"credential":{"material":"fixture-token","authentication":{"messages":{"mode":"bearer"}},"model_access":{"messages":{"mode":"range","source":"follow","catalog_path":"catalog"}}}}`
+	requireText(call(http.MethodPost, "/upstream-access", `{"upstream":{},"credentials":[]}`, http.StatusCreated),
+		`"credential_ids":[]`, `"qualifications":{}`, `"application":"not_applicable"`)
+	input := `{` + upstreamInput + `,"credentials":[` + primary + `,{"material":"secondary-token","display_name":"Secondary"}]}`
 	created := call(http.MethodPost, "/upstream-access", input, http.StatusCreated)
 	requireText(created, `"application":"not_applicable"`, `"request_profiles":[]`)
-	var ids database.UpstreamAccessIDs
-	if err := json.Unmarshal([]byte(created), &ids); err != nil || ids.CredentialID <= 0 || ids.UpstreamID <= 0 {
-		t.Fatalf("missing pair IDs: %v", err)
+	var ids struct {
+		UpstreamID    string   `json:"upstream_id"`
+		CredentialIDs []string `json:"credential_ids"`
 	}
-	upstreamPath := "/upstreams/" + strconv.FormatInt(ids.UpstreamID, 10)
-	credentialPath := "/credentials/" + strconv.FormatInt(ids.CredentialID, 10)
+	if err := json.Unmarshal([]byte(created), &ids); err != nil || len(ids.CredentialIDs) != 2 || ids.CredentialIDs[0] == ids.CredentialIDs[1] || ids.UpstreamID == "" {
+		t.Fatalf("missing group IDs: %v", err)
+	}
+	upstreamPath := "/upstreams/" + ids.UpstreamID
+	credentialPath := "/credentials/" + ids.CredentialIDs[0]
 	requireText(call(http.MethodGet, upstreamPath, "", http.StatusOK), upstream.URL+"/tenant/messages", "https://gemini.test/v1beta/models/{model}:generateContent")
 	scope := call(http.MethodGet, upstreamPath+"/credentials", "", http.StatusOK)
-	requireText(scope, `"material_set":true`)
+	requireText(scope, `"material_set":true`, `"id":"`+ids.CredentialIDs[1]+`"`, `"display_name":"Secondary"`)
 	if strings.Contains(scope, "fixture-token") {
 		t.Fatal("ordinary credential list returned material")
 	}
@@ -102,8 +113,9 @@ func testDailyUpstreamAccess(t *testing.T, config database.Config) {
 	catalogPath := credentialPath + "/catalog-models?native_interface=messages"
 	requireText(call(http.MethodGet, catalogPath, "", http.StatusOK), `"state":"absent"`, `"models":[]`)
 	refreshPath := credentialPath + "/refresh-models"
-	const refresh = `{"native_interface":"messages"}`
-	changeCatalogMode := func(source string) {
+	const fetch = `{"native_interface":"messages"}`
+	const refresh = `{"native_interface":"messages","adopt_catalog":true}`
+	editAccess := func(access database.ModelAccess, status int) database.EditMark {
 		t.Helper()
 		var detail struct {
 			Marks database.UpstreamCredentialEditMarks
@@ -115,31 +127,101 @@ func testDailyUpstreamAccess(t *testing.T, config database.Config) {
 			ModelAccess: &database.FieldEdit[map[database.NativeInterface]database.ModelAccess]{
 				Baseline: detail.Marks.ModelAccess,
 				Value: map[database.NativeInterface]database.ModelAccess{
-					database.NativeMessages: {Mode: database.ModelAccessRange, Source: source, CatalogPath: "catalog"},
+					database.NativeMessages: access,
 				},
 			},
 		})
 		if err != nil {
 			t.Fatal(err)
 		}
-		call(http.MethodPatch, credentialPath, string(edit), http.StatusOK)
+		call(http.MethodPatch, credentialPath, string(edit), status)
+		return detail.Marks.ModelAccess
 	}
-	changeCatalogMode("manual")
-	if result := call(http.MethodPost, refreshPath, refresh, http.StatusOK); strings.Contains(result, `"result"`) {
+	access := database.ModelAccess{Mode: database.ModelAccessDiscovery, CatalogPath: "catalog"}
+	editAccess(access, http.StatusOK)
+	if result := call(http.MethodPost, refreshPath, fetch, http.StatusOK); strings.Contains(result, `"result"`) {
 		t.Fatalf("read-only listing returned a save result: %s", result)
 	}
 	requireText(call(http.MethodGet, catalogPath, "", http.StatusOK), `"state":"absent"`)
-	changeCatalogMode("follow")
+	access.AutoUpdate = true
+	access.Models = []string{"outside"}
+	access.CatalogFilter = &database.CatalogFilter{Mode: "selected", Selected: []string{"second"}}
+	editAccess(access, http.StatusOK)
+	previewFilter := func(source string, status int) string {
+		t.Helper()
+		value, err := json.Marshal(access)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return call(http.MethodPost, "/upstream-models/filter-preview", `{"native_interface":"messages","include_models":true,"model_access":`+string(value)+source+`}`, status)
+	}
+	storedSource := `,"credential_id":"` + ids.CredentialIDs[0] + `"`
+	if result := previewFilter(storedSource, http.StatusOK); strings.TrimSpace(result) != `{"state":"absent"}` {
+		t.Fatalf("absent preview: %s", result)
+	}
+	requireText(previewFilter(`,"models":[]`, http.StatusOK), `"matched_total":0`, `"matched_models":[]`, `"effective_models":["outside"]`)
+
+	var profile, key struct{ ID, Material string }
+	profileResult := call(http.MethodPost, "/request-profiles", `{"display_name":"dynamic","target_selection":{"upstream":{"allow_mode":"all"},"credential":{"allow_mode":"all"}},"allow_native_passthrough":true}`, http.StatusCreated)
+	if err := json.Unmarshal([]byte(profileResult), &profile); err != nil || profile.ID == "" {
+		t.Fatalf("missing profile ID: %v", err)
+	}
+	keyResult := call(http.MethodPost, "/gateway-keys", `{"request_profile_id":"`+profile.ID+`"}`, http.StatusCreated)
+	if err := json.Unmarshal([]byte(keyResult), &key); err != nil || key.Material == "" {
+		t.Fatalf("missing gateway key: %v", err)
+	}
+	callModel := func(model string, status int) {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(`{"model":"`+model+`"}`))
+		req.Header.Set("X-Api-Key", key.Material)
+		req.Header.Set("Content-Type", "application/json")
+		result := httptest.NewRecorder()
+		runtime.ServeHTTP(result, req)
+		if result.Code != status {
+			t.Fatalf("call model %s: %d %s", model, result.Code, result.Body)
+		}
+	}
+	callModel("outside", http.StatusOK)
+	callModel("second", http.StatusOK)
+	call(http.MethodPost, "/models", `{"request_name":"public-second","rules":[{"mode":"exact","pattern":"second","enabled":true}]}`, http.StatusCreated)
+	call(http.MethodPost, "/models", `{"request_name":"public-first","rules":[{"mode":"exact","pattern":"first","enabled":true}]}`, http.StatusCreated)
+	callModel("public-second", http.StatusServiceUnavailable)
+
 	listState.Store(1)
 	call(http.MethodPost, refreshPath, refresh, http.StatusOK)
-	requireText(call(http.MethodGet, catalogPath, "", http.StatusOK), `"state":"available"`, `"models":[]`, `"state":"current"`)
+	completeEmpty := call(http.MethodGet, catalogPath, "", http.StatusOK)
+	requireText(completeEmpty, `"state":"available"`, `"models":[]`, `"total":0`, `"state":"current"`)
+	var emptySnapshot database.UpstreamCatalogModels
+	if err := json.Unmarshal([]byte(completeEmpty), &emptySnapshot); err != nil || emptySnapshot.SnapshotID == "" {
+		t.Fatalf("empty snapshot ID: %v", err)
+	}
+	requireText(previewFilter(storedSource+`,"snapshot_id":"`+emptySnapshot.SnapshotID+`"`, http.StatusOK), `"matched_total":0`, `"effective_total":1`)
 	listState.Store(0)
 	call(http.MethodPost, refreshPath, refresh, http.StatusOK)
+	previewFilter(storedSource+`,"snapshot_id":"`+emptySnapshot.SnapshotID+`"`, http.StatusConflict)
+	requireText(previewFilter(storedSource, http.StatusOK), `"matched_models":["second"]`, `"effective_models":["outside","second"]`)
+	callModel("first", http.StatusOK)
+	callModel("public-first", http.StatusServiceUnavailable)
+	callModel("public-second", http.StatusOK)
+	access.AutoUpdate = false
+	editAccess(access, http.StatusOK)
+	callModel("public-second", http.StatusOK)
+	badAccess := access
+	badAccess.CatalogFilter = &database.CatalogFilter{Mode: "regex", Include: "["}
+	beforeBad := editAccess(badAccess, http.StatusBadRequest)
+	var afterBad struct {
+		Marks database.UpstreamCredentialEditMarks
+	}
+	if err := json.Unmarshal([]byte(call(http.MethodGet, credentialPath, "", http.StatusOK)), &afterBad); err != nil || afterBad.Marks.ModelAccess != beforeBad {
+		t.Fatalf("invalid expression changed the saved access mark: %v", err)
+	}
+	callModel("public-second", http.StatusOK)
+	callModel("public-first", http.StatusServiceUnavailable)
 	listState.Store(2)
 	call(http.MethodPost, refreshPath, refresh, http.StatusServiceUnavailable)
 	requireText(call(http.MethodGet, catalogPath, "", http.StatusOK), `"models":["first","second"]`, `"state":"refresh_failed"`)
+	callModel("public-second", http.StatusOK)
 
-	call(http.MethodPost, "/request-profiles", `{"display_name":"dynamic","target_selection":{"upstream":{"allow_mode":"all"},"credential":{"allow_mode":"all"}}}`, http.StatusCreated)
 	requireText(call(http.MethodGet, credentialPath+"/qualification", "", http.StatusOK), `"display_name":"dynamic"`)
 	requireText(call(http.MethodPost, "/upstream-access", input, http.StatusCreated), `"application":"applied"`, `"display_name":"dynamic"`)
 

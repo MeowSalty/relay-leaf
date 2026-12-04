@@ -57,7 +57,7 @@ func TestUpstreamCatalogInFlight(t *testing.T) {
 		Material:       "fixture-token",
 		Authentication: map[database.NativeInterface]database.UpstreamAuth{database.NativeResponses: auth},
 		ModelAccess: map[database.NativeInterface]database.ModelAccess{
-			database.NativeResponses: {Source: "follow", Mode: database.ModelAccessRange},
+			database.NativeResponses: {Mode: database.ModelAccessDiscovery, CatalogFilter: &database.CatalogFilter{Mode: "all"}},
 		},
 	})
 	if err != nil {
@@ -94,7 +94,7 @@ func TestUpstreamCatalogInFlight(t *testing.T) {
 	path := "/credentials/" + strconv.FormatInt(ids.CredentialID, 10)
 	refreshed := make(chan *httptest.ResponseRecorder, 1)
 	go func() {
-		refreshed <- adminCall(admin, http.MethodPost, path+"/refresh-models", `{"native_interface":"responses"}`, cookie)
+		refreshed <- adminCall(admin, http.MethodPost, path+"/refresh-models", `{"native_interface":"responses","adopt_catalog":true}`, cookie)
 	}()
 	releaseRefresh := awaitOutbound()
 	_, marks, err := store.GetUpstreamForEdit(ctx, ids.UpstreamID)

@@ -76,6 +76,8 @@ func (s *Server) dispatch(w http.ResponseWriter, req *http.Request, path string,
 		return s.createUpstreamAccess(w, req)
 	case "POST /upstream-models/preview":
 		return s.previewUpstreamModels(w, req, auth)
+	case "POST /upstream-models/filter-preview":
+		return s.previewUpstreamFilter(w, req)
 	case "POST /labels/rename-preview", "POST /labels/rename":
 		return s.renameLabels(w, req, path == "/labels/rename-preview")
 	}
