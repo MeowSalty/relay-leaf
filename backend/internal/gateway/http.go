@@ -714,10 +714,6 @@ func (body *prefixedBody) Close() error { return body.closer.Close() }
 
 func createOutbound(in *http.Request, body []byte, op operation, query url.Values, selected target, model string) (*http.Request, error) {
 	connection := selected.upstream.Connections[op.native]
-	address, err := url.Parse(connection.BaseURL)
-	if err != nil {
-		return nil, err
-	}
 	path := connection.Endpoints[op.endpoint]
 	if op.native == database.NativeGemini {
 		parts := strings.Split(model, "/")
@@ -726,8 +722,7 @@ func createOutbound(in *http.Request, body []byte, op operation, query url.Value
 		}
 		path = strings.Replace(path, "{model}", strings.Join(parts, "/"), 1)
 	}
-	address.RawPath = strings.TrimSuffix(address.EscapedPath(), "/") + "/" + strings.TrimPrefix(path, "/")
-	address.Path, err = url.PathUnescape(address.RawPath)
+	address, err := database.UpstreamEndpointURL(connection.BaseURL, path)
 	if err != nil {
 		return nil, err
 	}

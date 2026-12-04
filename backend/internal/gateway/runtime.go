@@ -29,34 +29,35 @@ var (
 )
 
 type Runtime struct {
-	memory             *recovery.Store
-	catalogGate        [64]sync.Mutex
-	catalogStatuses    map[catalogSource]catalogRefresh
-	store              *database.Store
-	transport          *http.Transport
-	update             sync.Mutex
-	mu                 sync.Mutex
-	keys               map[[sha256.Size]byte]database.ExecutionKey
-	permissions        map[database.Restriction]permission
-	profiles           map[int64]*plan
-	failed             map[int64]bool
-	failedDependencies map[string]bool
-	dependencyVersions map[string]string
-	failedKeyBindings  map[int64]bool
-	temporary          map[database.Restriction]bool
-	invocations        map[*invocation]struct{}
-	affinity           map[[sha256.Size]byte]affinityRecord
-	affinityLocks      [256]sync.Mutex
-	observations       chan observation.Request
-	observationGaps    observationGaps
-	revisionKey        [32]byte
-	limits             map[database.Restriction]int
-	occupied           map[database.Restriction]int
-	currentTargets     map[int64]target
-	cooldowns          map[cooldownKey]cooldownState
-	referenceLocks     [256]sync.Mutex
-	invalidReferences  map[invalidReferenceKey]time.Time
-	verifiedReferences map[referenceKey][]database.ResponseBinding
+	memory                        *recovery.Store
+	catalogGate                   [64]sync.Mutex
+	catalogStatuses               map[catalogSource]catalogRefresh
+	store                         *database.Store
+	transport                     *http.Transport
+	update                        sync.Mutex
+	mu                            sync.Mutex
+	keys                          map[[sha256.Size]byte]database.ExecutionKey
+	permissions                   map[database.Restriction]permission
+	profiles                      map[int64]*plan
+	failed                        map[int64]bool
+	failedDependencies            map[string]bool
+	dependencyVersions            map[string]string
+	hasUnverifiedProfileSelection bool
+	failedKeyBindings             map[int64]bool
+	temporary                     map[database.Restriction]bool
+	invocations                   map[*invocation]struct{}
+	affinity                      map[[sha256.Size]byte]affinityRecord
+	affinityLocks                 [256]sync.Mutex
+	observations                  chan observation.Request
+	observationGaps               observationGaps
+	revisionKey                   [32]byte
+	limits                        map[database.Restriction]int
+	occupied                      map[database.Restriction]int
+	currentTargets                map[int64]target
+	cooldowns                     map[cooldownKey]cooldownState
+	referenceLocks                [256]sync.Mutex
+	invalidReferences             map[invalidReferenceKey]time.Time
+	verifiedReferences            map[referenceKey][]database.ResponseBinding
 }
 
 type permission struct {
@@ -98,9 +99,10 @@ type Publication struct {
 type ApplyState string
 
 const (
-	Applied ApplyState = "applied"
-	Pending ApplyState = "pending"
-	Failed  ApplyState = "failed"
+	Applied       ApplyState = "applied"
+	Pending       ApplyState = "pending"
+	Failed        ApplyState = "failed"
+	NotApplicable ApplyState = "not_applicable"
 )
 
 func NewRuntime(store *database.Store) *Runtime {
@@ -162,6 +164,11 @@ func (r *Runtime) apply(ctx context.Context, affected []PublicationTarget) Apply
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	state := Applied
+	failedDependency := func(dependency string) bool {
+		blocked, failed := r.failedDependencies[dependency]
+		return blocked || (failed && (oldVersions == nil || oldVersions[dependency] != r.dependencyVersions[dependency]))
+	}
 	for _, change := range affected {
 		switch change.Kind {
 		case "profile":
@@ -173,14 +180,33 @@ func (r *Runtime) apply(ctx context.Context, affected []PublicationTarget) Apply
 				return Failed
 			}
 		default:
-			dependency := dependencyName(change.Kind, change.ID)
-			blocked, failed := r.failedDependencies[dependency]
-			if blocked || (failed && (oldVersions == nil || oldVersions[dependency] != r.dependencyVersions[dependency])) {
+			kind := change.Kind
+			if kind == "upstream_access" {
+				kind = "credential"
+			}
+			dependency := dependencyName(kind, change.ID)
+			if failedDependency(dependency) || (kind == "upstream" && failedDependency(dependencyName("upstream_default", change.ID))) {
 				return Failed
+			}
+			if change.Kind == "upstream_access" {
+				if r.hasUnverifiedProfileSelection {
+					state = Pending
+					continue
+				}
+				used := false
+				for _, profile := range r.profiles {
+					if _, ok := profile.dependencies[dependency]; ok {
+						used = true
+						break
+					}
+				}
+				if !used {
+					state = NotApplicable
+				}
 			}
 		}
 	}
-	return Applied
+	return state
 }
 
 func (r *Runtime) refresh(ctx context.Context) error {
@@ -196,17 +222,21 @@ func (r *Runtime) refresh(ctx context.Context) error {
 		permissions[target] = permission{current.Enabled, current.Generation}
 	}
 	upstreams := make(map[int64]database.Upstream, len(config.Upstreams))
+	effectiveUpstreams := make(map[int64]database.Upstream, len(config.Upstreams))
 	limits := make(map[database.Restriction]int)
 	currentTargets := make(map[int64]target, len(config.Credentials))
 	for _, upstream := range config.Upstreams {
 		upstreams[upstream.ID] = upstream
+		effectiveUpstreams[upstream.ID] = upstream.ExecutionView()
+		dependencyVersions[dependencyName("upstream_default", upstream.ID)] = r.version(upstream.DefaultBaseURL)
+		upstream.DefaultBaseURL = nil
 		dependencyVersions[dependencyName("upstream", upstream.ID)] = r.version(upstream)
 		limits[database.Restriction{Kind: database.RestrictUpstream, ID: upstream.ID}] = upstream.RuntimeSettings.ConcurrencyLimit
 	}
 	for _, credential := range config.Credentials {
 		dependencyVersions[dependencyName("credential", credential.ID)] = r.version(credential.UpstreamCredential, credential.Material)
 		limits[database.Restriction{Kind: database.RestrictCredential, ID: credential.ID}] = credential.ConcurrencyLimit
-		if upstream, ok := upstreams[credential.UpstreamID]; ok {
+		if upstream, ok := effectiveUpstreams[credential.UpstreamID]; ok {
 			currentTargets[credential.ID] = target{upstream: upstream, credential: credential}
 		}
 	}
@@ -250,11 +280,18 @@ func (r *Runtime) refresh(ctx context.Context) error {
 	for id := range config.ProfileErrors {
 		failed[id] = true
 	}
+	unverifiedProfileSelections := len(config.ProfileErrors)
 	for _, profile := range config.Profiles {
 		matcher, err := profile.TargetSelection.Matcher()
 		if err != nil {
 			failed[profile.ID] = true
+			if config.ProfileErrors[profile.ID] == nil {
+				unverifiedProfileSelections++
+			}
 			continue
+		}
+		if config.ProfileErrors[profile.ID] != nil {
+			unverifiedProfileSelections--
 		}
 		candidate := &plan{id: profile.ID, routing: profile.Routing, passthrough: profile.AllowNativePassthrough, models: models,
 			dependencies: make(map[string]string)}
@@ -278,7 +315,15 @@ func (r *Runtime) refresh(ctx context.Context) error {
 				for _, name := range []string{dependencyName("upstream", upstream.ID), dependencyName("credential", credential.ID)} {
 					candidate.dependencies[name] = dependencyVersions[name]
 				}
-				selected := target{upstream: upstream, credential: credential}
+				// The default is a shared dependency of the interfaces that can use it.
+				for native := range credential.Authentication {
+					if conn, configured := upstream.Connections[native]; configured && conn.BaseURL == "" {
+						name := dependencyName("upstream_default", upstream.ID)
+						candidate.dependencies[name] = dependencyVersions[name]
+						break
+					}
+				}
+				selected := currentTargets[credential.ID]
 				for _, item := range []struct {
 					id    *string
 					kind  string
@@ -309,11 +354,7 @@ func (r *Runtime) refresh(ctx context.Context) error {
 			candidate.dependencies[publicModels] = dependencyVersions[publicModels]
 		}
 		if !failed[profile.ID] {
-			var targetFacts []any
-			for _, member := range candidate.targets {
-				targetFacts = append(targetFacts, []any{member.upstream, member.credential.UpstreamCredential, member.credential.Material})
-			}
-			candidate.revision = r.version(profile, targetFacts, candidate.dependencies)
+			candidate.revision = r.version(profile, candidate.dependencies)
 			profiles[profile.ID] = candidate
 		}
 	}
@@ -390,6 +431,7 @@ func (r *Runtime) refresh(ctx context.Context) error {
 	r.permissions = permissions
 	r.profiles = profiles
 	r.failed = failed
+	r.hasUnverifiedProfileSelection = unverifiedProfileSelections > 0
 	clear(r.temporary)
 	return nil
 }
