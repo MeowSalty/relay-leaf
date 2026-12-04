@@ -56,8 +56,43 @@ func (r *Runtime) FetchUpstreamCatalog(ctx context.Context, id int64, native dat
 	if err != nil {
 		return nil, "", err
 	}
-	request := catalog.Request{BaseURL: source.BaseURL, Path: source.Declaration.CatalogPath, Header: make(http.Header)}
-	switch native {
+	models, err := fetchUpstreamModels(ctx, database.UpstreamCatalogPreview{
+		Native: source.Native, BaseURL: source.BaseURL, CatalogPath: source.Declaration.CatalogPath,
+		Authentication: source.Authentication, Material: source.Material,
+	})
+	if err != nil {
+		r.noteCatalogRefresh(source, false)
+		return nil, "", err
+	}
+	if source.Declaration.Source != "follow" && source.Declaration.Source != "augment" {
+		current, err := r.store.UpstreamCatalogSource(ctx, id, native)
+		if err != nil {
+			return nil, "", err
+		}
+		identity := catalogIdentity(source.BaseURL, source.Material, source.Authentication, source.Declaration)
+		if identity != catalogIdentity(current.BaseURL, current.Material, current.Authentication, current.Declaration) {
+			return nil, "", database.ErrCatalogChanged
+		}
+		return models, NotApplicable, nil
+	}
+	state, err := r.Change(ctx, func() error { return r.store.SaveUpstreamCatalog(ctx, source, models) },
+		func() []PublicationTarget { return []PublicationTarget{{Kind: "credential", ID: id}} })
+	if !errors.Is(err, database.ErrCatalogChanged) && !errors.Is(err, database.ErrCommitOutcomeUnknown) {
+		r.noteCatalogRefresh(source, err == nil)
+	}
+	return models, state, err
+}
+
+func PreviewUpstreamModels(ctx context.Context, input database.UpstreamCatalogPreview) ([]string, error) {
+	if err := input.Validate(); err != nil {
+		return nil, err
+	}
+	return fetchUpstreamModels(ctx, input)
+}
+
+func fetchUpstreamModels(ctx context.Context, input database.UpstreamCatalogPreview) ([]string, error) {
+	request := catalog.Request{BaseURL: input.BaseURL, Path: input.CatalogPath, Header: make(http.Header)}
+	switch input.Native {
 	case database.NativeResponses, database.NativeChatCompletions:
 		request.Format = catalog.OpenAI
 	case database.NativeMessages:
@@ -67,25 +102,12 @@ func (r *Runtime) FetchUpstreamCatalog(ctx context.Context, id int64, native dat
 		request.Format = catalog.Gemini
 		request.Version = "v1beta"
 	}
-	if source.Authentication.Mode == database.UpstreamAuthBearer {
-		request.Header.Set("Authorization", "Bearer "+source.Material)
+	if input.Authentication.Mode == database.UpstreamAuthBearer {
+		request.Header.Set("Authorization", "Bearer "+input.Material)
 	} else {
-		request.Header.Set(source.Authentication.HeaderName, source.Authentication.Prefix+source.Material)
+		request.Header.Set(input.Authentication.HeaderName, input.Authentication.Prefix+input.Material)
 	}
-	models, err := catalog.FetchUpstream(ctx, nil, request)
-	if err != nil {
-		r.noteCatalogRefresh(source, false)
-		return nil, "", err
-	}
-	if source.Declaration.Source != "follow" && source.Declaration.Source != "augment" {
-		return models, "not_applicable", nil
-	}
-	state, err := r.Change(ctx, func() error { return r.store.SaveUpstreamCatalog(ctx, source, models) },
-		func() []PublicationTarget { return []PublicationTarget{{Kind: "credential", ID: id}} })
-	if !errors.Is(err, database.ErrCatalogChanged) && !errors.Is(err, database.ErrCommitOutcomeUnknown) {
-		r.noteCatalogRefresh(source, err == nil)
-	}
-	return models, state, err
+	return catalog.FetchUpstream(ctx, nil, request)
 }
 
 func (r *Runtime) syncCatalogs(ctx context.Context) {
