@@ -2,14 +2,19 @@ package database
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"reflect"
 	"relay-leaf/backend/internal/catalog"
 	"relay-leaf/backend/internal/database/ent"
 	"relay-leaf/backend/internal/database/ent/directorysnapshot"
 	"relay-leaf/backend/internal/database/ent/publicmodel"
+	"relay-leaf/backend/internal/database/ent/upstream"
+	"relay-leaf/backend/internal/database/ent/upstreamconnection"
 	"relay-leaf/backend/internal/database/ent/upstreamcredential"
+	"relay-leaf/backend/internal/database/ent/upstreamcredentialauth"
 	"slices"
 )
 
@@ -99,6 +104,24 @@ type UpstreamCatalogSource struct {
 	Declaration    ModelAccess
 }
 
+type UpstreamCatalogPreview struct {
+	Native         NativeInterface `json:"native_interface"`
+	BaseURL        string          `json:"base_url"`
+	CatalogPath    string          `json:"catalog_path"`
+	Authentication UpstreamAuth    `json:"authentication"`
+	Material       string          `json:"material"`
+}
+
+func (input UpstreamCatalogPreview) Validate() error {
+	if !validUpstreamBaseURL(input.BaseURL) {
+		return fmt.Errorf("%w: invalid model list base URL", ErrInvalidUpstream)
+	}
+	if input.CatalogPath != "" && !validUpstreamEndpointPath(input.CatalogPath, false) {
+		return fmt.Errorf("%w: invalid model list path", ErrInvalidUpstream)
+	}
+	return validateUpstreamAuthentication(input.Material, map[NativeInterface]UpstreamAuth{input.Native: input.Authentication})
+}
+
 func readUpstreamCatalogSource(ctx context.Context, tx transaction, id int64, native NativeInterface) (UpstreamCatalogSource, error) {
 	var material string
 	credential, err := readUpstreamCredential(ctx, tx, id, &material)
@@ -109,7 +132,7 @@ func readUpstreamCatalogSource(ctx context.Context, tx transaction, id int64, na
 	if err != nil {
 		return UpstreamCatalogSource{}, err
 	}
-	connection, connected := upstream.Connections[native]
+	connection, connected := upstream.EffectiveConnection(native)
 	auth, authenticated := credential.Authentication[native]
 	if !upstream.Enabled || !credential.Enabled || !connected || !authenticated {
 		return UpstreamCatalogSource{}, ErrInvalidUpstreamCredential
@@ -120,7 +143,10 @@ func readUpstreamCatalogSource(ctx context.Context, tx transaction, id int64, na
 
 func (s *Store) UpstreamCatalogSource(ctx context.Context, id int64, native NativeInterface) (UpstreamCatalogSource, error) {
 	var source UpstreamCatalogSource
-	err := s.readConfig(ctx, func(tx transaction) error {
+	err := s.transact(ctx, sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead}, "", func(tx transaction) error {
+		if err := requireInitialized(ctx, tx); err != nil {
+			return err
+		}
 		var err error
 		source, err = readUpstreamCatalogSource(ctx, tx, id, native)
 		return err
@@ -128,12 +154,47 @@ func (s *Store) UpstreamCatalogSource(ctx context.Context, id int64, native Nati
 	return source, err
 }
 
+type UpstreamCatalogModels struct {
+	State  string   `json:"state"`
+	Models []string `json:"models"`
+}
+
+func (s *Store) ReadUpstreamCatalogModels(ctx context.Context, id int64, native NativeInterface) (UpstreamCatalogModels, error) {
+	result := UpstreamCatalogModels{State: "absent", Models: []string{}}
+	if !supportsNativeInterface(native) {
+		return result, ErrInvalidUpstreamCredential
+	}
+	err := s.readConfig(ctx, func(tx transaction) error {
+		row, err := tx.UpstreamCredential.Query().Where(upstreamcredential.IDEQ(id)).Select(upstreamcredential.FieldModelSnapshot).Only(ctx)
+		if ent.IsNotFound(err) {
+			return ErrUpstreamCredentialNotFound
+		}
+		if err != nil {
+			return dbError("read upstream model catalog", err)
+		}
+		models, exists := row.ModelSnapshot[string(native)]
+		if !exists {
+			return nil
+		}
+		if models == nil {
+			return ErrUnverifiedDatabase
+		}
+		models, err = normalizeModels(models)
+		if err != nil {
+			return ErrUnverifiedDatabase
+		}
+		result.State, result.Models = "available", models
+		return nil
+	})
+	return result, err
+}
+
 func (s *Store) SaveUpstreamCatalog(ctx context.Context, source UpstreamCatalogSource, models []string) error {
 	models, err := normalizeModels(models)
 	if err != nil {
 		return err
 	}
-	return s.maintainConfig(ctx, "commit upstream directory snapshot", []string{upstreamcredential.Table}, func(tx transaction) error {
+	return s.maintainConfig(ctx, "commit upstream directory snapshot", []string{upstream.Table, upstreamconnection.Table, upstreamcredential.Table, upstreamcredentialauth.Table}, func(tx transaction) error {
 		current, err := readUpstreamCatalogSource(ctx, tx, source.ID, source.Native)
 		if err != nil {
 			return err
