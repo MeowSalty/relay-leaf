@@ -3,7 +3,7 @@ import {
   createRootRoute, createRoute, createRouter, Link, Outlet, RouterProvider, useRouterState,
 } from "@tanstack/react-router";
 import {
-  Activity, ArrowUpRight, Cable, CircleUserRound, CodeXml, Database, GitFork, KeyRound,
+  Activity, ArrowUpRight, Cable, CircleUserRound, CodeXml, Database, GitFork,
   Layers3, Leaf, LogOut, Menu, Moon, ScanLine, Settings2, Shuffle, Sun, Users, Zap,
 } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
@@ -25,7 +25,6 @@ const groups = [
   ] },
   { label: "网关配置", links: [
     { path: "upstreams", title: "上游接入", icon: Cable },
-    { path: "credentials", title: "上游凭据", icon: KeyRound },
     { path: "request-profiles", title: "请求配置", icon: Settings2 },
     { path: "gateway-keys", title: "网关 Key", icon: ScanLine },
     { path: "models", title: "模型映射", icon: GitFork },
@@ -113,11 +112,14 @@ function ThemeButton() {
   </Button>;
 }
 
-function Navigation({ onNavigate }: { onNavigate?: () => void }) {
+function Navigation({ credentialPage, onNavigate }: { credentialPage: boolean; onNavigate?: () => void }) {
   return <nav className="rail-links" aria-label="管理导航">{groups.map((group) => <div className="rail-group" key={group.label}>
     <h2>{group.label}</h2>
     {group.links.map(({ path, title, icon: Icon }) => <Link key={path} className="rail-link" to="/$category"
-      params={{ category: path }} onClick={onNavigate}><Icon size={16} aria-hidden />{title}</Link>)}
+      params={{ category: path }} onClick={onNavigate}
+      inactiveProps={credentialPage && path === "upstreams" ? { "data-status": "active", "aria-current": "location" } : undefined}>
+      <Icon size={16} aria-hidden />{title}
+    </Link>)}
   </div>)}</nav>;
 }
 
@@ -136,14 +138,16 @@ function Workspace({ session }: { session: Session }) {
   const logout = useOperation<void>();
   const menu = useRef<HTMLDetailsElement>(null);
   const location = useRouterState({ select: (state) => state.location.pathname });
-  const category = location.replace(/^\/admin\/?/, "").split("/")[0];
-  const title = groups.flatMap((group) => group.links).find((link) => link.path === category)?.title ?? "运行与发布";
+  const category = location.replace(/^\/admin(?=\/|$)/, "").split("/").filter(Boolean)[0];
+  const credentialPage = category === "credentials" || category === "replace-credential";
+  const title = credentialPage ? resourceNames.credentials.title
+    : groups.flatMap((group) => group.links).find((link) => link.path === category)?.title ?? "运行与发布";
   return <>
     <a href="#main" className="skip-link">跳到管理内容</a>
     <div className="app">
       <aside className="rail">
         <div className="rail-brand"><Brand /></div>
-        <Navigation />
+        <Navigation credentialPage={credentialPage} />
         <div className="rail-footer"><span className="rail-link"><Database size={16} />单实例 · 数据库模式</span></div>
       </aside>
       <div className="workspace">
@@ -151,7 +155,7 @@ function Workspace({ session }: { session: Session }) {
           <div className="top-title">
             <details className="mobile-menu" ref={menu}>
               <summary className="button button-quiet" aria-label="管理导航"><Menu size={19} /></summary>
-              <Navigation onNavigate={() => { if (menu.current) menu.current.open = false; }} />
+              <Navigation credentialPage={credentialPage} onNavigate={() => { if (menu.current) menu.current.open = false; }} />
             </details>
             <Layers3 size={16} aria-hidden /><span>{title}</span>
           </div>

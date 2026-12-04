@@ -1,6 +1,6 @@
 import * as AlertDialog from "@radix-ui/react-alert-dialog";
 import { AlertCircle, ArrowLeft, Check, ChevronRight, CircleAlert, Clock3, RefreshCw } from "lucide-react";
-import { useState, type ButtonHTMLAttributes, type ReactNode } from "react";
+import { useEffect, useState, type ButtonHTMLAttributes, type ReactNode } from "react";
 import { APIError, type Application, type MutationResult } from "./api";
 
 export function Button({ variant = "default", className = "", type = "button", ...props }: ButtonHTMLAttributes<HTMLButtonElement> & {
@@ -42,6 +42,21 @@ export function Field({ label, hint, children }: { label: string; hint?: string;
 
 export function Checkbox({ label, checked, onChange }: { label: string; checked: boolean; onChange: (checked: boolean) => void }) {
   return <label className="checkbox"><input type="checkbox" checked={checked} onChange={(event) => onChange(event.target.checked)} />{label}</label>;
+}
+
+export function lines(text: string) {
+  return text.split("\n").filter((line) => line !== "");
+}
+
+export function StringRows({ value, onChange }: { value: string[]; onChange: (value: string[]) => void }) {
+  const [text, setText] = useState(() => value.join("\n"));
+  useEffect(() => {
+    setText((previous) => JSON.stringify(lines(previous)) === JSON.stringify(value) ? previous : value.join("\n"));
+  }, [value]);
+  return <textarea rows={3} value={text} onChange={(event) => {
+    setText(event.target.value);
+    onChange(lines(event.target.value));
+  }} />;
 }
 
 export function Badge({ children, tone = "neutral" }: { children: ReactNode; tone?: "neutral" | "good" | "warn" | "danger" }) {

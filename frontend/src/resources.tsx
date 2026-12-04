@@ -7,14 +7,14 @@ import {
   CredentialFields, GatewayKeyFields, ProfileFields, UpstreamFields, credentialPayload,
   keyPayload, nameOf, newCredential, newKey, newProfile, newUpstream, patchCredential, patchKey,
   patchProfile, patchUpstream, profilePayload, protocols, upstreamPayload,
-  type Credential, type Item,
+  type Credential, type Item, type Protocol, type Upstream,
 } from "./configuration";
 import { Badge, Button, Confirm, Empty, ErrorNotice, Loading, MutationNotice, PageHeader, Panel, RefreshButton, SecretValue } from "./ui";
 import { modelResource, policyResource } from "./models-policy";
 
 export type ResourceCategory = "upstreams" | "credentials" | "request-profiles" | "gateway-keys" | "models" | "policies";
 export const resourceNames: Record<ResourceCategory, { title: string; noun: string; description: string }> = {
-  upstreams: { title: "上游接入", noun: "上游接入", description: "配置各原生接口的连接地址与端点路径。" },
+  upstreams: { title: "上游接入", noun: "上游接入", description: "按原生接口管理出站连接及所属凭据。" },
   credentials: { title: "上游凭据", noun: "凭据", description: "维护所属上游的认证材料、使用范围和标签。" },
   "request-profiles": { title: "请求配置", noun: "请求配置", description: "为调用方设定上游与凭据的准入范围。" },
   "gateway-keys": { title: "网关 Key", noun: "网关 Key", description: "为调用方发放 Key 并绑定独立的请求配置。" },
@@ -84,9 +84,8 @@ function Enabled({ enabled }: { enabled?: boolean }) {
 }
 
 const upstreams: Resource<typeof newUpstream> = {
-  category: "upstreams", initial: newUpstream, Editor: UpstreamFields, create: upstreamPayload, patch: patchUpstream,
+  category: "upstreams", initial: newUpstream, Editor: UpstreamEditor, create: upstreamPayload, patch: patchUpstream,
   getEnabled: (item) => item.enabled,
-  Additional: ({ item }) => <UpstreamCredentials id={item.id} />,
   Columns: [
     { title: "原生接口", display: (item) => Object.keys(item.connections ?? {}).map((key) => protocols[key as keyof typeof protocols]).join(" · ") || "—" },
     { title: "标签", display: (item) => item.labels?.join(" · ") || "—" },
@@ -135,31 +134,61 @@ export function NewUpstreamCredentialPage({ upstreamId }: { upstreamId: string }
     original={{ ...newCredential, upstream_id: upstreamId }} fixedUpstream={upstreamId} />;
 }
 
-function UpstreamCredentials({ id }: { id: string }) {
-  const query = useQuery(listQuery<Credential>("/upstreams/" + encodeURIComponent(id) + "/credentials"));
-  return <Panel title="所属凭据">
-    <div className="form">
-      {query.isLoading && <Loading />}
-      {query.error && <ErrorNotice error={query.error} reload={() => void query.refetch()} />}
-      {query.data?.length === 0 && <p>暂无所属凭据。</p>}
-      {!!query.data?.length && <ul className="grid gap-2">
-        {query.data.map((item) => <li key={item.id} className="flex flex-wrap items-center gap-2">
-          <Link className="font-medium" to="/$category/$id" params={{ category: "credentials", id: item.id }}>{nameOf(item)}</Link>
-          <Enabled enabled={item.enabled} />
-        </li>)}
-      </ul>}
-      <div className="form-actions">
-        <Link className="button button-outline" to="/upstreams/$upstreamId/credentials/new" params={{ upstreamId: id }}>
-          <Plus size={16} />新增所属凭据
-        </Link>
+function UpstreamEditor({ value, onChange }: { value: Upstream; onChange: (value: Upstream) => void }) {
+  const query = useQuery({
+    ...listQuery<Credential>("/upstreams/" + encodeURIComponent(value.id) + "/credentials"),
+    enabled: !!value.id,
+  });
+  const credentials = query.data ?? [];
+  return <>
+    {query.error && <ErrorNotice error={query.error} message="暂时无法核实所属凭据。" reload={() => void query.refetch()} />}
+    <UpstreamFields value={value} onChange={onChange} interfaceCredentials={value.id && !query.error ? (family) =>
+      <InterfaceCredentials family={family} items={query.data} /> : undefined} />
+    {value.id && <details className="field-group">
+      <summary><strong>全部所属凭据</strong><span>{query.data ? credentials.length + " 份" : "待核实"}</span></summary>
+      <div className="field-group-content">
+        {query.isLoading && <Loading />}
+        {query.data?.length === 0 && <p>暂无所属凭据。</p>}
+        <CredentialLinks items={credentials} />
       </div>
-    </div>
-  </Panel>;
+    </details>}
+  </>;
+}
+
+function InterfaceCredentials({ family, items }: { family: Protocol; items?: Credential[] }) {
+  const applicable = items?.filter((item) => !!item.authentication?.[family] || !!item.model_access?.[family]);
+  return <div className="interface-credentials">
+    <h3>接口凭据</h3>
+    {applicable === undefined ? <p role="status">正在读取所属凭据…</p> : applicable.length === 0
+      ? <p className="text-sm text-muted-foreground">暂无为此接口配置认证或模型名单的凭据。</p>
+      : <CredentialLinks items={applicable} family={family} />}
+  </div>;
+}
+
+function CredentialLinks({ items, family }: { items: Credential[]; family?: Protocol }) {
+  if (!items.length) return null;
+  return <ul className="interface-credential-list grid gap-2">
+    {items.map((item) => {
+      const auth = family ? item.authentication?.[family] : undefined;
+      const access = family ? item.model_access?.[family] : undefined;
+      return <li key={item.id} className="flex flex-wrap items-center gap-2">
+        <Link className="font-medium break-all" to="/$category/$id" params={{ category: "credentials", id: item.id }}
+          hash={family ? "interface-" + family : undefined}>{nameOf(item)}</Link>
+        <span className="text-xs text-muted-foreground">#{item.id}</span>
+        <Enabled enabled={item.enabled} />
+        {family && <span className="text-xs text-muted-foreground">
+          {auth?.mode === "header" ? auth.header_name || "自定义 Header" : auth?.mode === "bearer" ? "Bearer" : "缺少认证方式"}
+          {" · "}
+          {access ? "已配置模型名单" : "暂无模型名单"}
+        </span>}
+      </li>;
+    })}
+  </ul>;
 }
 
 function ResourceView<T extends Item>({ resource, id }: { resource: Resource<T>; id?: string }) {
   if (!id) return <ResourceList resource={resource} />;
-  if (id === "new" || (id === "new-only" && resource.category === "upstreams")) {
+  if (id === "new") {
     return <ResourceForm key={id} resource={resource} original={resource.initial} />;
   }
   return <ResourceDetail key={id} resource={resource} id={id} />;
@@ -176,7 +205,7 @@ function ResourceList<T extends Item>({ resource }: { resource: Resource<T> }) {
   return <>
     <PageHeader title={names.title} description={names.description} actions={<>
       <RefreshButton busy={query.isFetching} onClick={() => void query.refetch()} />
-      {category === "upstreams" && <Link className="button button-outline" to="/$category/$id" params={{ category, id: "new-only" }}>仅建上游</Link>}
+      {category === "upstreams" && <Link className="button button-quiet" to="/$category" params={{ category: "credentials" }}>全部上游凭据</Link>}
       <Link className="button button-default" to="/$category/$id" params={{ category, id: "new" }}><Plus size={16} />新建{names.noun}</Link>
     </>} />
     <Panel>
@@ -235,6 +264,8 @@ function ResourceForm<T extends Item>({ resource, original, marks, reload, fixed
   const category = resource.category;
   const names = resourceNames[category];
   const id = baseline.item.id;
+  const owningUpstream = fixedUpstream ?? ("upstream_id" in baseline.item && typeof baseline.item.upstream_id === "string"
+    ? baseline.item.upstream_id : undefined);
   const path = "/" + category + (id ? "/" + id : "");
   const currentId = id || operation.data?.id;
   const enabled = resource.getEnabled?.(baseline.item);
@@ -270,10 +301,15 @@ function ResourceForm<T extends Item>({ resource, original, marks, reload, fixed
   }
 
   return <>
-    <PageHeader title={id ? (resource.label ?? nameOf)(baseline.item) : category === "upstreams" ? "仅建上游" : "新建" + names.noun} description={id ? <>编号 <code>{id}</code></> : names.description}
-      parent={fixedUpstream ? <Link to="/$category/$id" params={{ category: "upstreams", id: fixedUpstream }}>所属上游</Link>
+    <PageHeader title={id ? (resource.label ?? nameOf)(baseline.item) : "新建" + names.noun} description={id ? <>编号 <code>{id}</code></> : names.description}
+      parent={owningUpstream ? <Link to="/$category/$id" params={{ category: "upstreams", id: owningUpstream }}>所属上游</Link>
         : <Link to="/$category" params={{ category }}>{names.title}</Link>}
-      actions={id && !deleted && reload && <RefreshButton busy={operation.busy} onClick={() => void reload()} />} />
+      actions={id && !deleted && <>
+        {reload && <RefreshButton busy={operation.busy} onClick={() => void reload()} />}
+        {category === "upstreams" && <Link className="button button-outline" to="/upstreams/$upstreamId/credentials/new" params={{ upstreamId: id }}>
+          <Plus size={16} />新增所属凭据
+        </Link>}
+      </>} />
     <div className="section-stack">
       <MutationNotice data={operation.data} />
       {operation.error && <ErrorNotice error={operation.error} reload={needReload ? reload : undefined} />}

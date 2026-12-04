@@ -147,12 +147,30 @@
   .form-grid { @apply grid grid-cols-2 items-start gap-4; }
   .form-fieldset { @apply grid min-w-0 gap-2; }
   .form-fieldset legend { @apply mb-2 font-semibold; }
-  .field-group { @apply rounded-md border border-border; }
-  .field-group summary { @apply px-4 py-3; }
-  .field-group summary strong { @apply ml-1 font-medium; }
-  .field-group summary span { @apply float-right text-xs leading-5 text-muted-foreground; }
-  .field-group[open] summary { @apply border-b border-border bg-muted; }
-  .field-group-content { @apply grid gap-4 p-4; }
+  .field-group { @apply min-w-0 rounded-md border border-border; }
+  .field-group > summary { @apply cursor-pointer px-4 py-3; }
+  .field-group > summary strong { @apply ml-1 font-medium; }
+  .field-group > summary span { @apply ml-2 text-xs leading-5 text-muted-foreground sm:float-right; }
+  .field-group[open] > summary { @apply border-b border-border bg-muted; }
+  .field-group-content { @apply grid min-w-0 gap-4 p-4; }
+  .setup-tabs { @apply flex flex-wrap gap-x-5 border-b border-border; }
+  .setup-tabs button { @apply -mb-px min-h-10 border-b-2 border-transparent px-1 pb-2 text-muted-foreground; }
+  .setup-tabs button[aria-selected=true] { @apply border-primary font-semibold text-primary; }
+  .setup-credential-list { @apply grid gap-2; }
+  .setup-credential-list > li { @apply grid gap-4 rounded-md border border-border p-3; }
+  .setup-credential-list [data-credential-editor]:not([hidden]) { @apply grid min-w-0 gap-4 border-t border-border pt-4; }
+  .operation-fields { @apply grid gap-3 border-t border-border pt-3; }
+  .operation-field { @apply grid min-w-0 items-start gap-x-3 gap-y-1 sm:grid-cols-[minmax(8rem,.65fr)_minmax(0,1.35fr)]; }
+  .catalog-list { @apply gap-3 rounded-md border border-border p-3; }
+  .catalog-list legend { @apply mb-0 px-1; }
+  .catalog-rows { @apply divide-y divide-border rounded-md border border-border; }
+  .catalog-rows li { @apply flex min-w-0 flex-wrap items-center justify-between gap-x-3 px-3 py-1; }
+  .catalog-rows code { @apply min-w-0 break-all py-1; }
+  .catalog-row-actions { @apply flex min-w-0 max-w-full flex-wrap items-center gap-x-3; }
+  .catalog-add-model { @apply grid items-end gap-2 sm:grid-cols-[minmax(0,1fr)_auto]; }
+  .interface-credentials { @apply grid min-w-0 gap-2 border-t border-border pt-3; }
+  .interface-credentials h3 { @apply font-medium; }
+  .interface-credentials li { @apply flex flex-wrap items-center gap-x-2 gap-y-1; }
   .condition-list { @apply grid justify-items-start gap-2; }
   .condition-list h3 { @apply font-medium; }
   .condition { @apply grid w-full gap-2 rounded-md border border-border p-3; }
@@ -210,6 +228,8 @@
   .content { padding-top: 24px; }
   .heading-row h1 { font-size: 25px; }
   .form-grid, .status-board { grid-template-columns: 1fr; }
+  .catalog-rows li { padding-inline: 8px; }
+  .catalog-row-actions { width: 100%; }
   .data-table th, .data-table td { padding-left: 14px; padding-right: 14px; }
 }
 

@@ -1,10 +1,12 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { useState } from "react";
-import { api, detailQuery, listQuery, type Marks, type MutationResult } from "./api";
+import { Plus, Save } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { api, APIError, detailQuery, listQuery, type Marks, type MutationResult } from "./api";
 import {
   CredentialFields, UpstreamFields, credentialPayload, dimensions, newCredential, newUpstream,
-  nameOf, profileConditions, protocols, upstreamPayload, type Credential, type Dimension, type Item, type Profile, type Protocol,
+  endpointPaths, nameOf, profileConditions, protocols, upstreamPayload,
+  type Credential, type Dimension, type Item, type Profile, type Protocol, type Upstream,
 } from "./configuration";
 import { refreshResources, useOperation } from "./resources";
 import { Button, Checkbox, Confirm, Empty, ErrorNotice, Field, Loading, MutationNotice, PageHeader, Panel } from "./ui";
@@ -12,31 +14,33 @@ import { Button, Checkbox, Confirm, Empty, ErrorNotice, Field, Loading, Mutation
 type Qualification = {
   state: "known" | "unknown";
   request_profiles?: Item[];
-  gaps?: { native_interface: Protocol; kind: "endpoint" | "authentication" | "model_range" }[];
+  gaps?: { native_interface: Protocol; kind: "endpoint" | "authentication" }[];
 };
 
 type UpstreamAccessResult = MutationResult & {
   upstream_id: string;
-  credential_id: string;
-  qualification: Qualification;
+  credential_ids: string[];
+  qualifications?: Record<string, Qualification>;
 };
 
-const qualificationGaps = { endpoint: "缺少端点", authentication: "缺少认证配置或材料", model_range: "缺少有效模型范围" };
+const qualificationGaps = { endpoint: "缺少端点", authentication: "缺少认证配置或材料" };
 
-function AccessQualification({ result }: { result: UpstreamAccessResult }) {
+function AccessQualification({ upstreamId, credentialId, initial }: {
+  upstreamId: string; credentialId: string; initial?: Qualification;
+}) {
   const query = useQuery({
-    queryKey: ["resources", "/credentials/" + result.credential_id + "/qualification"],
-    queryFn: ({ signal }) => api<Qualification>("/credentials/" + result.credential_id + "/qualification", { signal }),
-    initialData: result.qualification,
+    queryKey: ["resources", "/credentials/" + credentialId + "/qualification"],
+    queryFn: ({ signal }) => api<Qualification>("/credentials/" + credentialId + "/qualification", { signal }),
+    initialData: initial,
     enabled: false,
   });
   const current = query.data;
-  return <Panel title="请求配置覆盖">
+  return <Panel title={"凭据 #" + credentialId + " 的请求配置覆盖"}>
     <div className="form">
       {query.error && <ErrorNotice error={query.error} />}
       {query.error || current?.state !== "known" ? <p>当前覆盖和缺项待核实。</p> : <>
         {!!current.request_profiles?.length ? <>
-          <p>下列请求配置的上游与凭据条件均覆盖这两个对象。</p>
+          <p>这些请求配置的上游与凭据条件均匹配。</p>
           <ul className="grid gap-2">
             {current.request_profiles.map((profile) => <li key={profile.id}>
               <Link className="font-medium" to="/$category/$id" params={{ category: "request-profiles", id: profile.id }}>{nameOf(profile)}</Link>
@@ -50,8 +54,8 @@ function AccessQualification({ result }: { result: UpstreamAccessResult }) {
           {current.gaps.map(({ native_interface, kind }) => <li key={native_interface + kind}>
             {protocols[native_interface]} · {qualificationGaps[kind]} ·{" "}
             <Link className="font-medium" to="/$category/$id" params={kind === "endpoint"
-              ? { category: "upstreams", id: result.upstream_id }
-              : { category: "credentials", id: result.credential_id }}>
+              ? { category: "upstreams", id: upstreamId }
+              : { category: "credentials", id: credentialId }}>
               {kind === "endpoint" ? "编辑上游" : "编辑凭据"}
             </Link>
           </li>)}
@@ -65,46 +69,182 @@ function AccessQualification({ result }: { result: UpstreamAccessResult }) {
   </Panel>;
 }
 
+const setupTabs = { basics: "基本信息", connections: "接口连接", credentials: "凭据与模型" };
+type SetupTab = keyof typeof setupTabs;
+type SetupProblem = { tab: SetupTab; field?: string; credential?: number; message?: string };
+
+function validateSetup(upstream: Upstream, credentials: Credential[]): SetupProblem | undefined {
+  function validBase(raw: string) {
+    try {
+      const url = new URL(raw);
+      return /^https?:\/\//.test(raw) && !!url.hostname && !/[\s?#\\]/.test(raw) && !url.username && !url.password;
+    } catch {
+      return false;
+    }
+  }
+  if (upstream.default_base_url && !validBase(upstream.default_base_url)) {
+    return { tab: "basics", field: "upstream.default_base_url", message: "请填写有效的公共默认 Base URL。" };
+  }
+  for (const [family, item] of Object.entries(upstream.connections)) {
+    if (!item) continue;
+    const inherited = item.base_url === "";
+    if (!validBase((inherited ? upstream.default_base_url : item.base_url) ?? "")) {
+      return inherited ? { tab: "basics", field: "upstream.default_base_url", message: "继承地址的接口需要有效的公共默认 Base URL。" }
+        : { tab: "connections", field: "upstream.connections." + family + ".base_url", message: "请填写有效的接口 Base URL。" };
+    }
+    for (const [operation, edited] of Object.entries(item.endpoints ?? {})) {
+      const path = edited || endpointPaths[family as Protocol][operation];
+      if (/[\s?#\\]/.test(path) || path.startsWith("//") || (!path.includes("/") && path.includes(":")) ||
+          (family === "gemini" && (path.match(/\{model\}/g)?.length ?? 0) !== 1)) {
+        return { tab: "connections", field: "upstream.connections." + family + ".endpoints." + operation, message: "请检查操作端点路径。" };
+      }
+    }
+  }
+  for (const [index, credential] of credentials.entries()) {
+    if (!credential.material) return { tab: "credentials", credential: index, field: "material", message: "请填写认证材料。" };
+    for (const [family, auth] of Object.entries(credential.authentication)) {
+      if (auth?.mode === "header" && !auth.header_name) return {
+        tab: "credentials", credential: index, field: "authentication." + family + ".header_name", message: "请填写 Header 名称。",
+      };
+    }
+  }
+}
+
 export function UpstreamAccessPage() {
   const client = useQueryClient();
   const operation = useOperation<UpstreamAccessResult>();
+  const result = operation.data;
   const [upstream, setUpstream] = useState(newUpstream);
-  const [credential, setCredential] = useState(newCredential);
+  const [credentials, setCredentials] = useState<{ key: number; value: Credential }[]>([]);
+  const nextKey = useRef(1);
+  const [editor, setEditor] = useState<number>();
+  const [tab, setTab] = useState<SetupTab>("basics");
+  const [problem, setProblem] = useState<SetupProblem>();
+  const form = useRef<HTMLFormElement>(null);
+
+  function reveal(next: SetupProblem) {
+    const credential = next.credential === undefined ? undefined : credentials[next.credential];
+    setTab(next.tab);
+    setEditor(credential?.key);
+    setProblem(next);
+  }
+  useEffect(() => {
+    if (!(operation.error instanceof APIError)) return;
+    const field = operation.error.problem.field ?? "";
+    const credential = /^credentials\.(\d+)(?:\.(.+))?$/.exec(field);
+    if (credential) reveal({ tab: "credentials", credential: Number(credential[1]), field: credential[2] });
+    else if (field.startsWith("upstream")) reveal({ tab: field.includes(".connections") ? "connections" : "basics", field });
+  // Follow the result of a single submission, including the credential order it used.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [operation.error]);
+  useEffect(() => {
+    if (!problem) return;
+    const panel = form.current?.querySelector<HTMLElement>("#upstream-setup-" + problem.tab);
+    const editorScope = problem.credential === undefined ? panel : panel?.querySelector<HTMLElement>("[data-credential-editor]:not([hidden])");
+    const field = [...(editorScope?.querySelectorAll<HTMLElement>("[data-field]") ?? [])]
+      .find((element) => element.dataset.field === problem.field);
+    let detail = field?.closest("details");
+    while (detail) { detail.open = true; detail = detail.parentElement?.closest("details") ?? null; }
+    (field ?? editorScope?.querySelector<HTMLElement>("input, select, button") ?? panel)?.focus();
+  }, [problem]);
+
+  function addCredential() {
+    const key = nextKey.current++;
+    setCredentials((items) => [...items, { key, value: { ...newCredential } }]);
+    setEditor(key);
+  }
+
   return <>
-    <PageHeader title="新建上游接入" description="一次保存上游连接、首份凭据及其模型声明。"
+    <PageHeader title="新建上游接入" description="配置出站连接，按需添加凭据。"
       parent={<Link to="/$category" params={{ category: "upstreams" }}>上游接入</Link>} />
     <div className="section-stack">
       <MutationNotice data={operation.data} />
       {operation.error && <ErrorNotice error={operation.error} />}
       {operation.blocked && !operation.data && <div className="form-actions">
         <Link className="button button-outline" to="/$category" params={{ category: "upstreams" }}>核实当前上游列表</Link>
-        <Link className="button button-outline" to="/$category" params={{ category: "credentials" }}>核实当前凭据列表</Link>
       </div>}
       {operation.data && <div className="form-actions">
         <Link className="button button-default" to="/$category/$id" params={{ category: "upstreams", id: operation.data.upstream_id }}>
           打开上游 #{operation.data.upstream_id}
         </Link>
-        <Link className="button button-outline" to="/$category/$id" params={{ category: "credentials", id: operation.data.credential_id }}>
-          打开凭据 #{operation.data.credential_id}
-        </Link>
+        {operation.data.credential_ids.map((id) => <Link key={id} className="button button-outline" to="/$category/$id"
+          params={{ category: "credentials", id }}>打开凭据 #{id}</Link>)}
       </div>}
-      {operation.data && <AccessQualification result={operation.data} />}
+      {result?.credential_ids.map((id) => <AccessQualification key={id} upstreamId={result.upstream_id}
+        credentialId={id} initial={result.qualifications?.[id]} />)}
     </div>
-    {!operation.data && <form className="section-stack" onSubmit={(event) => {
+    {!operation.data && <form ref={form} className="section-stack" noValidate onSubmit={(event) => {
       event.preventDefault();
       if (operation.busy || operation.blocked) return;
+      const draft = credentials.map(({ value }) => value);
+      const invalid = validateSetup(upstream, draft);
+      if (invalid) { reveal(invalid); return; }
+      setProblem(undefined);
       void operation.run(() => api("/upstream-access", { method: "POST", body: {
-        upstream: upstreamPayload(upstream), credential: credentialPayload(credential, false),
+        upstream: upstreamPayload(upstream), credentials: draft.map((credential) => credentialPayload(credential, false)),
       } }), async () => {
-        setCredential((current) => ({ ...current, material: undefined }));
+        setCredentials([]);
         await refreshResources(client);
       });
     }}>
-      <Panel title="上游连接"><div className="form"><UpstreamFields value={upstream} onChange={setUpstream} /></div></Panel>
-      <Panel title="首份凭据"><div className="form">
-        <CredentialFields value={credential} onChange={setCredential} hideUpstream upstream={upstream} />
-        <div className="form-actions"><Button type="submit" disabled={operation.busy || operation.blocked}>保存上游和凭据</Button></div>
-      </div></Panel>
+      <fieldset className="section-stack min-w-0" disabled={operation.busy}>
+        <div className="setup-tabs" role="tablist" aria-label="上游配置分区">
+          {Object.entries(setupTabs).map(([key, label], index, entries) => <button key={key} type="button" role="tab"
+            id={"upstream-setup-tab-" + key} aria-selected={tab === key} aria-controls={"upstream-setup-" + key}
+            tabIndex={tab === key ? 0 : -1} onClick={() => { setTab(key as SetupTab); setProblem(undefined); }}
+            onKeyDown={(event) => {
+              if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+              event.preventDefault();
+              const next = event.key === "Home" ? 0 : event.key === "End" ? entries.length - 1
+                : (index + (event.key === "ArrowRight" ? 1 : -1) + entries.length) % entries.length;
+              const nextKey = entries[next][0] as SetupTab;
+              setTab(nextKey);
+              setProblem(undefined);
+              document.getElementById("upstream-setup-tab-" + nextKey)?.focus();
+            }}>{label}</button>)}
+        </div>
+        <div role="tabpanel" hidden={tab !== "basics"} id="upstream-setup-basics" aria-labelledby="upstream-setup-tab-basics">
+          <Panel><div className="form"><UpstreamFields section="basics" value={upstream} onChange={setUpstream} /></div></Panel>
+        </div>
+        <div role="tabpanel" hidden={tab !== "connections"} id="upstream-setup-connections" aria-labelledby="upstream-setup-tab-connections">
+          <Panel><div className="form"><UpstreamFields section="connections" value={upstream} onChange={setUpstream} /></div></Panel>
+        </div>
+        <div role="tabpanel" hidden={tab !== "credentials"} id="upstream-setup-credentials" aria-labelledby="upstream-setup-tab-credentials">
+          <Panel><div className="form">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <h2 className="font-semibold">上游凭据</h2>
+              <Button variant="outline" onClick={addCredential}><Plus size={16} />添加凭据</Button>
+            </div>
+            {credentials.length === 0 && <p className="text-muted-foreground">暂无凭据。创建上游后仍可添加。</p>}
+            <ul className="setup-credential-list">
+              {credentials.map(({ key, value }, index) => <li key={key}>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <strong className="break-all">{value.display_name?.trim() || "凭据 " + (index + 1)}</strong>
+                  <div className="form-actions">
+                    <Button variant="outline" aria-expanded={editor === key} aria-controls={"setup-credential-" + key}
+                      onClick={() => setEditor(editor === key ? undefined : key)}>{editor === key ? "收起" : "编辑"}</Button>
+                    <Button variant="quiet" onClick={() => {
+                      setCredentials((items) => items.filter((item) => item.key !== key));
+                      if (editor === key) setEditor(undefined);
+                      setProblem(undefined);
+                    }}>移除</Button>
+                  </div>
+                </div>
+                <div data-credential-editor id={"setup-credential-" + key} hidden={editor !== key}>
+                  <CredentialFields value={value} onChange={(updated) => setCredentials((items) =>
+                    items.map((item) => item.key === key ? { ...item, value: updated } : item))}
+                    hideUpstream upstream={upstream} />
+                </div>
+              </li>)}
+            </ul>
+          </div></Panel>
+        </div>
+        {problem?.message && <p role="alert" className="notice notice-error">{problem.message}</p>}
+        <div className="form-actions">
+          <Button type="submit" disabled={operation.busy || operation.blocked}><Save size={15} />创建上游</Button>
+          <span className="text-muted-foreground">{Object.values(upstream.connections).filter(Boolean).length} 个接口 · {credentials.length} 份凭据</span>
+        </div>
+      </fieldset>
     </form>}
   </>;
 }
@@ -272,7 +412,9 @@ export function ReplaceCredentialPage({ id }: { id: string }) {
       {(old.error || profiles.error) && <ErrorNotice error={(old.error || profiles.error)!} reload={() => { void old.refetch(); void refresh(); }} />}
       {!operation.data && old.data && references && <form className="section-stack" onSubmit={(event) => { event.preventDefault(); submit(); }}>
         <Panel title="新凭据" description={"所属上游 #" + old.data.item.upstream_id}>
-          <div className="form"><CredentialFields value={credential} onChange={setCredential} hideUpstream /></div>
+          <div className="form">
+            <CredentialFields value={{ ...credential, upstream_id: old.data.item.upstream_id }} onChange={setCredential} hideUpstream />
+          </div>
         </Panel>
         <Panel title="选择要替换的引用">
           <div className="form">
