@@ -20,7 +20,7 @@
 | `/request-profiles` | `id`, `display_name`, `target_selection`, `allow_native_passthrough`。POST、GET、PATCH、DELETE 沿资源操作。目标声明及成员编辑见下文。 |
 | `/gateway-keys` | `id`, `display_name`, `request_profile_id`, `enabled`。POST 生成材料，在成功响应另附 `material`。GET 列表或详情省略材料。`GET /gateway-keys/{id}/secret` 返回 `{material}`。支持绑定和显示名编辑及删除。 |
 | `/minimal-access` | POST `{upstream,credential,request_profile_display_name?,gateway_key_display_name?,allow_native_passthrough}`。凭据按新建凭据输入，归属由组合操作赋予。提交后返回 `{upstream_id,credential_id,request_profile_id,gateway_key_id,material,result}`。 |
-| `/upstream-access` | POST `{upstream,credential}` 创建上游与首份凭据，归属由组合操作赋予。两个对象及其配置在同一事务保存。提交后返回 `{upstream_id,credential_id,result,qualification}`。 |
+| `/upstream-access` | POST `{upstream,credentials:[...]}` 在同一事务创建上游与零至多份凭据。归属由组合操作赋予。提交后返回 `{upstream_id,credential_ids,result,qualifications}`，凭据编号按输入顺序返回。 |
 | `/upstreams/{id}/credentials` | GET 返回此上游所属凭据的普通列表 `{items:[...]}`。 |
 | `/credentials/{id}/qualification` | GET 查询已保存目标对的配置资格，返回 `{state,request_profiles,gaps}`。 |
 
@@ -30,9 +30,13 @@
 
 `PATCH` 的连接变更以接口为键，`base_url` 与各端点各自提交标记及新值。端点空路径表示未配置。将 `base_url.value` 设为空字符串恢复继承，设为 `null` 移除连接并须同时清除其剩余端点。将 `default_base_url.value` 设为 `null` 清空默认地址，同次保存须为仍配置的继承接口补齐覆盖或移除连接。默认地址与运行设置各有独立标记。
 
-`/upstream-access` 创建后依据实际相关的请求配置报告采用结果。无相关请求配置时为 `not_applicable`。组合创建或资格查询的 `qualification.state` 为 `known` 或 `unknown`。其中 `request_profiles` 为已核实的两维目标条件匹配项 `[{id,display_name}]`，`gaps` 为已核实缺项 `[{native_interface,kind}]`，`kind` 为 `endpoint`、`authentication` 或 `model_range`。资格暂不可核实时，创建仍交付已核实的保存和采用结果。该资格用于配置接续，实际调用还取决于模型、网关授权、原生接口和运行状态。
+`/upstream-access` 创建后按整组实际相关的请求配置报告采用结果。无相关请求配置时为 `not_applicable`。任一对象失败时整组不写入，组合校验错误的 `error.field` 为 `upstream` 或零起始的 `credentials.N`。
 
-请求配置的 `target_selection` 含 `upstream` 与 `credential` 两维，各为 `{allow_mode,allow:[],exclude:[]}`。`allow_mode` 为 `all` 或 `matching`。条件为 `{id?,object_mode,object_ids:[],labels}`，`object_mode` 取 `none`、`ids` 或仅适用于凭据的 `by_upstream`。`labels` 为 `null` 或 `{mode,values:[]}`，`mode` 取 `all` 或 `any`。
+组合创建的 `qualifications` 以凭据编号为键，无凭据时为空对象。每项资格与单份资格查询同形，`state` 为 `known` 或 `unknown`，`request_profiles` 为已核实的两维条件匹配项 `[{id,display_name}]`，`gaps` 为已核实缺项 `[{native_interface,kind}]`，`kind` 为 `endpoint` 或 `authentication`。资格未知时，创建仍交付已核实的保存和采用结果。
+
+请求配置的 `target_selection` 含 `upstream` 与 `credential` 两维，各为 `{allow_mode,allow:[],exclude:[]}`。`allow_mode` 为 `all` 或 `matching`。
+
+条件为 `{id?,object_mode,object_ids:[],labels}`。`object_mode` 取 `none`、`ids` 或仅适用于凭据的 `by_upstream`。`labels` 为 `null` 或 `{mode,values:[]}`，`mode` 取 `all` 或 `any`。
 
 请求配置 PATCH 可提交 `display_name`、`upstream_allow_mode`、`credential_allow_mode`、`allow_native_passthrough`，以及 `add_conditions:[{dimension,effect,input}]`、`edit_conditions:{[id]:{objects?,labels?}}`、`delete_conditions:[id]`。`objects` 的值形如 `{mode,ids}`。
 
@@ -45,7 +49,7 @@
 | 请求配置 | `{display_name:m,upstream_allow_mode:m,credential_allow_mode:m,allow_native_passthrough:m,conditions:{[id]:{objects:m,labels:m}}}` |
 | 网关 Key | `{enabled:m,display_name:m,request_profile_id:m}` |
 
-`allow_native_passthrough` 显式开启未登记模型直通，缺省为 `false`。凭据 `model_access` 以接口族为键，初始编辑字段为 `{mode:"range"|"unrestricted",models:[...]}`。`range` 仅允许该有效范围中的模型，空范围不授予模型准入。`unrestricted` 由维护者显式选择。后续模型来源和人工例外沿该结构扩充。
+`allow_native_passthrough` 显式开启未登记模型直通，缺省为 `false`。即使凭据的模型名单为空或未配置，直通仍按请求配置、接口及其他资格核验。已登记公开名按公开映射查找匹配候选。
 
 `POST /credentials/{id}/replace` 接受 `{credential,references:[{request_profile_id,condition_id,objects_baseline}]}`，原子新建同上游凭据并替换明确选择的引用。引用由 `GET /request-profiles` 的目标声明定位，选定后用请求配置详情的 `marks.conditions[id].objects` 提交。
 
@@ -91,11 +95,32 @@
 
 基准暂缺时 `base_found:false`，已保存关联与规则保持。采纳通过现有新增规则入口保存 `mode:"exact",pattern:wire_id,ignore_case:false`，仍需管理员明确提交。
 
-凭据 `model_access` 各接口族可包含 `source`、`catalog_path`、`allow` 和 `deny`。`source` 默认为 `manual`，可选择 `follow` 或 `augment`。`POST /credentials/{id}/refresh-models` 接收 `{native_interface}`。手工模式仅返回 `{models}` 供明确采纳。跟随及增广模式更新观察快照，保留人工输入，并返回 `{models,result}`。
+凭据 `model_access` 以接口族为键。当前声明为 `{mode:"discovery",models:[...],catalog_path?,catalog_filter?,catalog_exclude?,auto_update?,response_scope?}`。这些字段随 `model_access` 的字段标记编辑。目录筛选支持以下声明。
+
+| 声明 | 目录贡献 |
+| --- | --- |
+| 省略 | 没有目录贡献。 |
+| `{mode:"all"}` | 完整快照中的所有 ID。 |
+| `{mode:"selected",selected:[...]}` | 已选择的完整 ID 与完整快照的交集。空选择产生空结果，暂缺 ID 保留在声明中。 |
+| `{mode:"regex",include?,exclude?}` | 先保留 `include` 命中的 ID，再删除 `exclude` 命中的 ID。两个条件分别可空。Go 正则默认对原始 ID 进行区分大小写的局部搜索，`(?i)` 可忽略大小写。无效表达式返回 `400 invalid_input`。 |
+
+先从筛选结果扣除 `catalog_exclude`，再与手工 `models` 取并集。手工填写的同一 ID 仍参与公开映射。开启 `auto_update` 须保存明确的 `catalog_filter`，关闭时保留最近完整目录及其贡献。
+
+有效凭据启用自动更新后，后台安排首次获取，随后每小时更新。服务启动时也安排已启用凭据的首轮获取。保存回复独立于后台获取结果。
+
+`POST /credentials/{id}/refresh-models` 接收 `{native_interface,adopt_catalog?}`。缺省返回完整 `{models}` 供勾选手工采纳。显式传入 `adopt_catalog:true` 时要求已有保存的目录筛选，完整成功后替换快照并返回 `{models,result}`。获取失败或结果不完整时保留最近完整快照。
 
 `POST /upstream-models/preview` 接收 `{native_interface,base_url,catalog_path?,authentication,material}`，其中地址为客户端按本次草稿解析的有效 Base URL。完整成功返回 `{models:[...]}`，空名单返回空数组。此读操作只返回预览候选。客户端在结果到达及采纳时检查获取顺序和当前来源，明确选中的 ID 作为手工输入随配置提交。
 
-`GET /credentials/{id}/catalog-models?native_interface=...` 返回 `{state:"absent"|"available",models:[...],refresh}`。存在完整快照时为 `available`，成功空名单也为该状态。`refresh` 同下述刷新状态，独立于已存的快照。
+`GET /credentials/{id}/catalog-models?native_interface=...` 返回 `{state:"absent"|"available",models:[...],total?,snapshot_id?,refresh}`。`models` 包含未筛选的完整快照，可用于本地搜索和分批显示。
+
+完整空名单的状态为 `available`，同时有 `total:0` 和 `snapshot_id`。`absent` 时省略 `total` 和 `snapshot_id`。`refresh` 同下述刷新状态，独立于已存的快照。
+
+`POST /upstream-models/filter-preview` 接收 `{native_interface,model_access,credential_id?,snapshot_id?,models?,include_models?}`。已有凭据可用 `credential_id` 指定保存的来源快照。附带列表查询的 `snapshot_id` 可固定浏览时的名单，快照内容已变时返回 `409 conflict`。
+
+草稿可使用保存前获取成功的完整 `models`，`[]` 表示完整空名单。`models` 与 `credential_id` 只能提供其一。草稿输入沿用管理 JSON 请求体的 2 MiB 上限。
+
+此接口使用同一个完整快照计算 `{state:"available",matched_total,effective_total}`。`include_models:true` 时同时返回 `matched_models` 与 `effective_models`。来源尚无完整快照时仅返回 `{state:"absent"}`。成功预览只交付本次计算结果。
 
 `GET /credentials/{id}/catalog-status?native_interface=...` 返回当前运行期 `{state:"unknown"|"current"|"refresh_failed",last_attempt_at?,last_success_at?}`。刷新失败保留已有完整名单及最近成功证据；重启后无证据返回 unknown，不把未知当作成功或清空模型范围。
 

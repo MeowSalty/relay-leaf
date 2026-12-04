@@ -41,7 +41,7 @@ Starlark 默认每次回调的输入与输出额度各为 256 KiB。显式申请
 
 本节索引当前实现的调用入口，便于定位代码。对象职责、关系与业务约束的权威在[数据库专题的对象职责导航](../design/database-editing.md#对象职责导航)。下游调用方使用 `internal/database` 的 `Open` 打开数据库，再调用 `Store.CreateUpstream` 独立保存接入，按提交成功后返回的编号调用 `Store.GetUpstream`。接入可留空或使用重复显示名。已配置的原生接口继承公共默认 Base URL 或显式覆盖，并以版本和 operation 指定端点。省略的接口和端点保留为缺项。
 
-`Store.CreateUpstreamAccess` 原子保存上游及首份凭据，并交付稳定编号。管理 API `POST /upstream-access` 进一步返回运行采用与配置资格，`GET /upstreams/{id}/credentials` 按归属列出凭据。`POST /upstream-models/preview` 使用草稿来源列举候选，已保存凭据的完整名单走 `GET /credentials/{id}/catalog-models`。字段与结果见[管理 API](../api/management.md)。
+`Store.CreateUpstreamAccessGroup` 原子保存上游及零至多份凭据，并按输入顺序交付稳定编号。管理 API `POST /upstream-access` 进一步返回运行采用与配置资格，`GET /upstreams/{id}/credentials` 按归属列出凭据。`POST /upstream-models/preview` 使用草稿来源列举候选，已保存凭据的完整目录走 `GET /credentials/{id}/catalog-models`。字段与结果见[管理 API](../api/management.md)。
 
 初始化后可调用 `Store.CreateUpstreamCredential` 为已有上游保存凭据和各原生接口的认证方式，调用 `Store.CreateRequestProfile` 保存带明确目标选择声明的请求配置，调用 `Store.CreateGatewayKey` 为已有请求配置产生独立调用方 Key。各对象的 `Get` 入口按编号读取元信息和已保存的配置。普通查询省略上游凭据材料和网关 Key 材料。
 
@@ -52,6 +52,8 @@ Starlark 默认每次回调的输入与输出额度各为 256 KiB。显式申请
 当前开发库以可回读原文保存上游凭据和网关 Key。新建网关 Key 使用 32 字节密码学随机数，以无填充 base64url 编码，并用 SHA-256 摘要约束唯一性。
 
 首发前开发环境只维护当前 ent Schema。遇到不兼容的已有数据库，程序报错并保留原库。开发时可另选空库并显式执行 `admin init`。首次发布且需要长期保留数据的版本建立正式数据库基线 1，后续正式版本从该基线维护迁移，版本约定以[管理专题的自动迁移契约](../design/management-operations.md#受支持版本的自动迁移已确认)为准。
+
+当前凭据模型 JSON 采用 `mode:"discovery"`。读取旧开发库的 `range` 或 `unrestricted` 声明会返回不兼容错误。旧开发库的处理沿上文。
 
 ## 已有配置维护
 
