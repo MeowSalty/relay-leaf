@@ -55,12 +55,7 @@ func (s *Store) CreateMinimalAccess(ctx context.Context, input NewMinimalAccess)
 			return ErrDatabaseUninitialized
 		}
 
-		ids.UpstreamID, err = createUpstream(ctx, tx, input.Upstream)
-		if err != nil {
-			return err
-		}
-		ids.UpstreamCredentialID, err = createUpstreamCredential(ctx, tx, NewUpstreamCredential{
-			UpstreamID:       ids.UpstreamID,
+		access, err := createUpstreamAccess(ctx, tx, input.Upstream, NewUpstreamCredential{
 			DisplayName:      input.Credential.DisplayName,
 			Labels:           input.Credential.Labels,
 			Authentication:   input.Credential.Authentication,
@@ -73,6 +68,7 @@ func (s *Store) CreateMinimalAccess(ctx context.Context, input NewMinimalAccess)
 		if err != nil {
 			return err
 		}
+		ids.UpstreamID, ids.UpstreamCredentialID = access.UpstreamID, access.CredentialID
 		ids.RequestProfileID, err = createRequestProfile(ctx, tx, NewRequestProfile{
 			DisplayName:            input.RequestProfileDisplayName,
 			AllowNativePassthrough: input.AllowNativePassthrough,
@@ -98,8 +94,13 @@ func (s *Store) CreateMinimalAccess(ctx context.Context, input NewMinimalAccess)
 
 func hasAuthenticatedEndpoint(upstream UpstreamConfig, credential NewMinimalAccessCredential) bool {
 	for native, connection := range upstream.Connections {
-		if _, ok := credential.Authentication[native]; ok && len(connection.Endpoints) > 0 {
-			return true
+		if _, ok := credential.Authentication[native]; !ok {
+			continue
+		}
+		for _, path := range connection.Endpoints {
+			if path != "" {
+				return true
+			}
 		}
 	}
 	return false
