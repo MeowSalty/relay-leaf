@@ -17,6 +17,7 @@ type UpstreamEditMarks struct {
 	PolicyID        EditMark                                    `json:"policy_id"`
 	DisplayName     EditMark                                    `json:"display_name"`
 	Labels          EditMark                                    `json:"labels"`
+	DefaultBaseURL  EditMark                                    `json:"default_base_url"`
 	Connections     map[NativeInterface]UpstreamConnectionMarks `json:"connections"`
 }
 
@@ -30,11 +31,12 @@ type UpstreamEdit struct {
 	PolicyID        *FieldEdit[*string]                        `json:"policy_id"`
 	DisplayName     *FieldEdit[*string]                        `json:"display_name"`
 	Labels          *FieldEdit[[]string]                       `json:"labels"`
+	DefaultBaseURL  *FieldEdit[*string]                        `json:"default_base_url"`
 	Connections     map[NativeInterface]UpstreamConnectionEdit `json:"connections"`
 }
 
-// A nil Value clears an address or endpoint. Clearing an address requires
-// clearing its remaining endpoint paths in the same edit.
+// A nil base URL removes the connection. An empty string makes it inherit the
+// default address. Removing a connection also requires clearing its endpoints.
 type UpstreamConnectionEdit struct {
 	BaseURL   *FieldEdit[*string]                   `json:"base_url"`
 	Endpoints map[NativeEndpoint]FieldEdit[*string] `json:"endpoints"`
@@ -62,6 +64,7 @@ func (s *Store) GetUpstreamForEdit(ctx context.Context, id int64) (Upstream, Ups
 		PolicyID:        editSigningKey.mark("upstream", id, "policy_id", current.PolicyID),
 		DisplayName:     editSigningKey.mark("upstream", id, "display_name", current.DisplayName),
 		Labels:          editSigningKey.mark("upstream", id, "labels", current.Labels),
+		DefaultBaseURL:  editSigningKey.mark("upstream", id, "default_base_url", current.DefaultBaseURL),
 		Connections:     make(map[NativeInterface]UpstreamConnectionMarks, len(nativeInterfaces)),
 	}
 	for _, native := range nativeInterfaces {
@@ -101,10 +104,14 @@ func (s *Store) UpdateUpstream(ctx context.Context, id int64, edit UpstreamEdit)
 		if err := checkEdit(edit.RuntimeSettings, "upstream", id, "runtime_settings", current.RuntimeSettings); err != nil {
 			return err
 		}
-		if edit.DisplayName != nil || edit.Labels != nil || edit.PolicyID != nil || edit.RuntimeSettings != nil {
+		if edit.DisplayName != nil || edit.Labels != nil || edit.PolicyID != nil || edit.RuntimeSettings != nil || edit.DefaultBaseURL != nil {
 			update := tx.Upstream.UpdateOneID(id)
-			if edit.RuntimeSettings != nil {
-				settings, err := encodeUpstreamRuntime(edit.RuntimeSettings.Value)
+			if edit.RuntimeSettings != nil || edit.DefaultBaseURL != nil {
+				runtime := current.RuntimeSettings
+				if edit.RuntimeSettings != nil {
+					runtime = edit.RuntimeSettings.Value
+				}
+				settings, err := encodeUpstreamSettings(storedUpstreamSettings{runtime, after.DefaultBaseURL})
 				if err != nil {
 					return err
 				}
@@ -154,6 +161,12 @@ func applyUpstreamEdit(current Upstream, edit UpstreamEdit) (UpstreamConfig, err
 		return UpstreamConfig{}, err
 	}
 	after := current.UpstreamConfig
+	if err := checkEdit(edit.DefaultBaseURL, "upstream", id, "default_base_url", current.DefaultBaseURL); err != nil {
+		return UpstreamConfig{}, err
+	}
+	if edit.DefaultBaseURL != nil {
+		after.DefaultBaseURL = edit.DefaultBaseURL.Value
+	}
 	if edit.DisplayName != nil {
 		after.DisplayName = edit.DisplayName.Value
 	}
@@ -190,7 +203,7 @@ func applyUpstreamEdit(current Upstream, edit UpstreamEdit) (UpstreamConfig, err
 			if err := checkEdit(&field, "upstream", id, upstreamEndpointField(native, endpoint), configuredValue(old, set)); err != nil {
 				return UpstreamConfig{}, err
 			}
-			if field.Value == nil {
+			if field.Value == nil || *field.Value == "" {
 				delete(paths, endpoint)
 			} else {
 				paths[endpoint] = *field.Value
@@ -217,9 +230,9 @@ func writeUpstreamConnectionEdit(ctx context.Context, tx transaction, id int64, 
 	case ent.IsNotFound(err) && !present:
 		return nil
 	case ent.IsNotFound(err):
-		conn, err = tx.UpstreamConnection.Create().SetUpstreamID(id).SetNativeInterface(string(native)).SetBaseURL(after.BaseURL).Save(ctx)
+		conn, err = tx.UpstreamConnection.Create().SetUpstreamID(id).SetNativeInterface(string(native)).SetBaseURL(after.storedBaseURL()).Save(ctx)
 	case err == nil && present && change.BaseURL != nil:
-		err = tx.UpstreamConnection.UpdateOneID(conn.ID).SetBaseURL(after.BaseURL).Exec(ctx)
+		err = tx.UpstreamConnection.UpdateOneID(conn.ID).SetBaseURL(after.storedBaseURL()).Exec(ctx)
 	}
 	if err != nil {
 		return dbError("edit upstream interface address", err)
@@ -241,7 +254,7 @@ func writeUpstreamEndpointEdit(ctx context.Context, tx transaction, connID int64
 	byConnection := upstreamendpoint.ConnectionIDEQ(connID)
 	byVersion := upstreamendpoint.NativeVersionEQ(endpoint.Version)
 	byOperation := upstreamendpoint.OperationEQ(string(endpoint.Operation))
-	if path == nil {
+	if path == nil || *path == "" {
 		_, err := tx.UpstreamEndpoint.Delete().Where(byConnection, byVersion, byOperation).Exec(ctx)
 		if err != nil {
 			return dbError("clear upstream endpoint", err)

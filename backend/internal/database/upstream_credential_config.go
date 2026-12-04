@@ -16,17 +16,21 @@ func validateUpstreamCredential(input NewUpstreamCredential) error {
 	if !validDisplayName(input.DisplayName) {
 		return fmt.Errorf("%w: display name must be valid UTF-8 without NUL bytes", ErrInvalidUpstreamCredential)
 	}
-	if input.Material == "" || strings.Trim(input.Material, " \t") != input.Material || !validAuthHeaderValue(input.Material) {
+	return validateUpstreamAuthentication(input.Material, input.Authentication)
+}
+
+func validateUpstreamAuthentication(material string, authentication map[NativeInterface]UpstreamAuth) error {
+	if material == "" || strings.Trim(material, " \t") != material || !validAuthHeaderValue(material) {
 		return fmt.Errorf("%w: material must be nonempty and safe to send in an HTTP header", ErrInvalidUpstreamCredential)
 	}
-	for native, auth := range input.Authentication {
+	for native, auth := range authentication {
 		if !supportsNativeInterface(native) {
 			return fmt.Errorf("%w: unsupported native interface", ErrInvalidUpstreamCredential)
 		}
 		if !validUpstreamAuth(auth) {
 			return fmt.Errorf("%w: invalid authentication mode for %s", ErrInvalidUpstreamCredential, native)
 		}
-		if auth.Mode == UpstreamAuthBearer && strings.ContainsAny(input.Material, " \t") {
+		if auth.Mode == UpstreamAuthBearer && strings.ContainsAny(material, " \t") {
 			return fmt.Errorf("%w: Bearer material must be a single token", ErrInvalidUpstreamCredential)
 		}
 	}

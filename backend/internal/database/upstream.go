@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"maps"
 	"strings"
 
 	entsql "entgo.io/ent/dialect/sql"
@@ -27,7 +28,40 @@ type UpstreamConfig struct {
 	PolicyID        *string                                `json:"policy_id"`
 	DisplayName     *string                                `json:"display_name"`
 	Labels          []string                               `json:"labels"`
+	DefaultBaseURL  *string                                `json:"default_base_url"`
 	Connections     map[NativeInterface]UpstreamConnection `json:"connections"`
+}
+
+// This sentinel fits existing databases' nonempty address constraint and
+// cannot be confused with a previously valid explicit HTTP(S) address.
+const inheritedBaseURL = "inherit"
+
+func (connection UpstreamConnection) storedBaseURL() string {
+	if connection.BaseURL == "" {
+		return inheritedBaseURL
+	}
+	return connection.BaseURL
+}
+
+// EffectiveConnection resolves the address using the same upstream config
+// snapshot as the connection and its endpoints.
+func (config UpstreamConfig) EffectiveConnection(native NativeInterface) (UpstreamConnection, bool) {
+	connection, configured := config.Connections[native]
+	if configured && connection.BaseURL == "" && config.DefaultBaseURL != nil {
+		connection.BaseURL = *config.DefaultBaseURL
+	}
+	return connection, configured
+}
+
+// ExecutionView fixes the effective addresses for one runtime snapshot.
+func (upstream Upstream) ExecutionView() Upstream {
+	upstream.Connections = maps.Clone(upstream.Connections)
+	for native := range upstream.Connections {
+		connection, _ := upstream.EffectiveConnection(native)
+		upstream.Connections[native] = connection
+	}
+	upstream.DefaultBaseURL = nil
+	return upstream
 }
 
 type UpstreamConnection struct {
@@ -76,7 +110,7 @@ func createUpstream(ctx context.Context, tx transaction, input UpstreamConfig) (
 	if err != nil {
 		return 0, err
 	}
-	settings, err := encodeUpstreamRuntime(input.RuntimeSettings)
+	settings, err := encodeUpstreamSettings(storedUpstreamSettings{input.RuntimeSettings, input.DefaultBaseURL})
 	if err != nil {
 		return 0, err
 	}
@@ -90,11 +124,14 @@ func createUpstream(ctx context.Context, tx transaction, input UpstreamConfig) (
 	}
 	for native, conn := range input.Connections {
 		row, err := tx.UpstreamConnection.Create().SetUpstreamID(root.ID).
-			SetNativeInterface(string(native)).SetBaseURL(conn.BaseURL).Save(ctx)
+			SetNativeInterface(string(native)).SetBaseURL(conn.storedBaseURL()).Save(ctx)
 		if err != nil {
 			return 0, dbError("insert upstream connection", err)
 		}
 		for endpoint, path := range conn.Endpoints {
+			if path == "" {
+				continue
+			}
 			if err := tx.UpstreamEndpoint.Create().SetConnectionID(row.ID).
 				SetNativeVersion(endpoint.Version).SetOperation(string(endpoint.Operation)).SetPath(path).Exec(ctx); err != nil {
 				return 0, dbError("insert upstream endpoint", err)
@@ -153,12 +190,13 @@ func readUpstream(ctx context.Context, tx transaction, id int64) (Upstream, erro
 		if err != nil {
 			return err
 		}
-		settings, err := decodeUpstreamRuntime(rows[0].RuntimeSettings)
+		settings, err := decodeUpstreamSettings(rows[0].RuntimeSettings)
 		if err != nil {
 			return err
 		}
 		result = Upstream{ID: id, Enabled: rows[0].Enabled, Generation: rows[0].Generation, UpstreamConfig: UpstreamConfig{
-			RuntimeSettings: settings,
+			RuntimeSettings: settings.UpstreamRuntime,
+			DefaultBaseURL:  settings.DefaultBaseURL,
 			PolicyID:        stringID(rows[0].PolicyID),
 			DisplayName:     rows[0].DisplayName,
 			Labels:          labels,
@@ -167,6 +205,7 @@ func readUpstream(ctx context.Context, tx transaction, id int64) (Upstream, erro
 			if (row.NativeInterface == nil) != (row.BaseURL == nil) ||
 				(row.Version == nil) != (row.Operation == nil) ||
 				(row.Version == nil) != (row.Path == nil) ||
+				(row.Path != nil && *row.Path == "") ||
 				(row.NativeInterface == nil && row.Version != nil) {
 				return ErrUnverifiedDatabase
 			}
@@ -179,6 +218,9 @@ func readUpstream(ctx context.Context, tx transaction, id int64) (Upstream, erro
 			native := NativeInterface(*row.NativeInterface)
 			conn := result.Connections[native]
 			conn.BaseURL = *row.BaseURL
+			if conn.BaseURL == inheritedBaseURL {
+				conn.BaseURL = ""
+			}
 			if row.Version != nil {
 				if conn.Endpoints == nil {
 					conn.Endpoints = make(map[NativeEndpoint]string)

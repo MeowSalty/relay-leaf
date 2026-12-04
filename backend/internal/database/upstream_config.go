@@ -55,10 +55,14 @@ func validateUpstream(input UpstreamConfig) error {
 	if !validDisplayName(input.DisplayName) {
 		return fmt.Errorf("%w: display name must be valid UTF-8 without NUL bytes", ErrInvalidUpstream)
 	}
-	for native, conn := range input.Connections {
+	if input.DefaultBaseURL != nil && !validUpstreamBaseURL(*input.DefaultBaseURL) {
+		return fmt.Errorf("%w: default base URL must be an HTTP(S) URL with a host and optional path prefix", ErrInvalidUpstream)
+	}
+	for native := range input.Connections {
 		if !supportsNativeInterface(native) {
 			return fmt.Errorf("%w: unsupported native interface", ErrInvalidUpstream)
 		}
+		conn, _ := input.EffectiveConnection(native)
 		if !validUpstreamBaseURL(conn.BaseURL) {
 			return fmt.Errorf("%w: %s requires an HTTP(S) base URL with a host and optional path prefix", ErrInvalidUpstream, native)
 		}
@@ -66,7 +70,7 @@ func validateUpstream(input UpstreamConfig) error {
 			if !supportsNativeEndpoint(native, endpoint) {
 				return fmt.Errorf("%w: unsupported version or operation for %s", ErrInvalidUpstream, native)
 			}
-			if !validUpstreamEndpointPath(path, native == NativeGemini) {
+			if path != "" && !validUpstreamEndpointPath(path, native == NativeGemini) {
 				return fmt.Errorf("%w: invalid path for %s %s %s", ErrInvalidUpstream, native, endpoint.Version, endpoint.Operation)
 			}
 		}
@@ -120,6 +124,46 @@ func validUpstreamBaseURL(raw string) bool {
 		}
 	}
 	return validPathSegments(base.Path)
+}
+
+// UpstreamEndpointURL appends an already validated endpoint path, preserving
+// path escaping and joining exactly one boundary slash.
+func UpstreamEndpointURL(baseURL, endpointPath string) (*url.URL, error) {
+	address, err := url.Parse(baseURL)
+	if err != nil {
+		return nil, err
+	}
+	address.RawPath = strings.TrimSuffix(address.EscapedPath(), "/") + "/" + strings.TrimPrefix(endpointPath, "/")
+	address.Path, err = url.PathUnescape(address.RawPath)
+	if err != nil {
+		return nil, err
+	}
+	return address, nil
+}
+
+// UpstreamEndpointDisplayURL leaves a configured Gemini model placeholder
+// visible while applying the same URL composition as dispatch.
+func UpstreamEndpointDisplayURL(baseURL, endpointPath string) (string, error) {
+	if !strings.Contains(endpointPath, "{model}") {
+		address, err := UpstreamEndpointURL(baseURL, endpointPath)
+		if err != nil {
+			return "", err
+		}
+		return address.String(), nil
+	}
+	decoded, err := url.PathUnescape(baseURL + endpointPath)
+	if err != nil {
+		return "", err
+	}
+	placeholder := "relay-leaf-model"
+	for strings.Contains(decoded, placeholder) {
+		placeholder += "-"
+	}
+	address, err := UpstreamEndpointURL(baseURL, strings.Replace(endpointPath, "{model}", placeholder, 1))
+	if err != nil {
+		return "", err
+	}
+	return strings.Replace(address.String(), placeholder, "{model}", 1), nil
 }
 
 func validUpstreamEndpointPath(raw string, gemini bool) bool {
