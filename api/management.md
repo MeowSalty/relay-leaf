@@ -15,13 +15,22 @@
 
 | 资源 | 字段与操作 |
 | --- | --- |
-| `/upstreams` | `id`, `display_name`, `labels`, `connections`。连接以接口族为键，内容为 `{base_url,endpoints}`，`endpoints` 以 `版本/operation` 为键并使用路径值。POST 创建，GET 列表或详情，PATCH 逐字段，DELETE 删除。`PATCH` 的连接变更以接口族为键，按 `base_url` 与各端点分别提交标记及新值。 |
+| `/upstreams` | `id`, `display_name`, `labels`, `default_base_url`, `connections`。连接以接口族为键，内容为 `{base_url,endpoints}`，`endpoints` 以 `版本/operation` 为键并使用路径值。POST 创建，GET 列表或详情，PATCH 逐字段，DELETE 删除。 |
 | `/credentials` | `id`, `upstream_id`, `display_name`, `labels`, `authentication`, `model_access`, `enabled`。`authentication` 以接口族为键，值为 `{mode:"bearer"}` 或 `{mode:"header",header_name,prefix}`。POST 及替换材料可提交 `material`。GET 列表或详情返回 `material_set`。`GET /credentials/{id}/secret` 返回 `{material}`。POST、PATCH、DELETE、GET 沿资源操作。 |
 | `/request-profiles` | `id`, `display_name`, `target_selection`, `allow_native_passthrough`。POST、GET、PATCH、DELETE 沿资源操作。目标声明及成员编辑见下文。 |
 | `/gateway-keys` | `id`, `display_name`, `request_profile_id`, `enabled`。POST 生成材料，在成功响应另附 `material`。GET 列表或详情省略材料。`GET /gateway-keys/{id}/secret` 返回 `{material}`。支持绑定和显示名编辑及删除。 |
 | `/minimal-access` | POST `{upstream,credential,request_profile_display_name?,gateway_key_display_name?,allow_native_passthrough}`。凭据按新建凭据输入，归属由组合操作赋予。提交后返回 `{upstream_id,credential_id,request_profile_id,gateway_key_id,material,result}`。 |
+| `/upstream-access` | POST `{upstream,credential}` 创建上游与首份凭据，归属由组合操作赋予。两个对象及其配置在同一事务保存。提交后返回 `{upstream_id,credential_id,result,qualification}`。 |
+| `/upstreams/{id}/credentials` | GET 返回此上游所属凭据的普通列表 `{items:[...]}`。 |
+| `/credentials/{id}/qualification` | GET 查询已保存目标对的配置资格，返回 `{state,request_profiles,gaps}`。 |
 
 接口族取值为 `responses`、`chat_completions`、`messages`、`gemini`。端点 key 使用 `版本/operation`。所有接口族支持 `v1/generate`，Responses 另支持 `v1/compact`，Messages 另支持 `v1/count_tokens`。Gemini 使用 `v1` 或 `v1beta` 与 `generate`、`stream_generate_content`、`count_tokens` 组合。
+
+`default_base_url` 是可选的公共默认地址。创建时在 `connections` 中列出的接口为已配置接口，`base_url` 非空表示显式覆盖，空字符串或省略表示继承默认地址。已保存的连接回读用空字符串表示继承。不存在连接项的接口保持未配置。上游结果中的 `effective_connections` 按接口返回 `{base_url,inherited,urls}`，`urls` 按端点键给出最终出站地址。Gemini 路径保留 `{model}` 占位。
+
+`PATCH` 的连接变更以接口为键，`base_url` 与各端点各自提交标记及新值。端点空路径表示未配置。将 `base_url.value` 设为空字符串恢复继承，设为 `null` 移除连接并须同时清除其剩余端点。将 `default_base_url.value` 设为 `null` 清空默认地址，同次保存须为仍配置的继承接口补齐覆盖或移除连接。默认地址与运行设置各有独立标记。
+
+`/upstream-access` 创建后依据实际相关的请求配置报告采用结果。无相关请求配置时为 `not_applicable`。组合创建或资格查询的 `qualification.state` 为 `known` 或 `unknown`。其中 `request_profiles` 为已核实的两维目标条件匹配项 `[{id,display_name}]`，`gaps` 为已核实缺项 `[{native_interface,kind}]`，`kind` 为 `endpoint`、`authentication` 或 `model_range`。资格暂不可核实时，创建仍交付已核实的保存和采用结果。该资格用于配置接续，实际调用还取决于模型、网关授权、原生接口和运行状态。
 
 请求配置的 `target_selection` 含 `upstream` 与 `credential` 两维，各为 `{allow_mode,allow:[],exclude:[]}`。`allow_mode` 为 `all` 或 `matching`。条件为 `{id?,object_mode,object_ids:[],labels}`，`object_mode` 取 `none`、`ids` 或仅适用于凭据的 `by_upstream`。`labels` 为 `null` 或 `{mode,values:[]}`，`mode` 取 `all` 或 `any`。
 
@@ -31,7 +40,7 @@
 
 | 资源 | 标记结构 |
 | --- | --- |
-| 上游 | `{enabled:m,display_name:m,labels:m,connections:{responses:{base_url:m,endpoints:{"v1/generate":m,"v1/compact":m}},...}}` |
+| 上游 | `{enabled:m,display_name:m,labels:m,default_base_url:m,connections:{responses:{base_url:m,endpoints:{"v1/generate":m,"v1/compact":m}},...}}` |
 | 凭据 | `{enabled:m,display_name:m,labels:m,material:m,authentication:{responses:m,...},model_access:m}`。认证 PATCH 按接口提交各自标记。`model_access` 作为整体编辑字段。 |
 | 请求配置 | `{display_name:m,upstream_allow_mode:m,credential_allow_mode:m,allow_native_passthrough:m,conditions:{[id]:{objects:m,labels:m}}}` |
 | 网关 Key | `{enabled:m,display_name:m,request_profile_id:m}` |
@@ -82,7 +91,11 @@
 
 基准暂缺时 `base_found:false`，已保存关联与规则保持。采纳通过现有新增规则入口保存 `mode:"exact",pattern:wire_id,ignore_case:false`，仍需管理员明确提交。
 
-凭据 `model_access` 各接口族可包含 `source`、`catalog_path`、`allow` 和 `deny`。`source` 默认为 `manual`，可选择 `follow` 或 `augment`。`POST /credentials/{id}/refresh-models` 接收 `{native_interface}`，返回 `{models,result}`。手工模式返回列表供明确采纳。跟随及增广模式更新观察快照，并保留人工输入。
+凭据 `model_access` 各接口族可包含 `source`、`catalog_path`、`allow` 和 `deny`。`source` 默认为 `manual`，可选择 `follow` 或 `augment`。`POST /credentials/{id}/refresh-models` 接收 `{native_interface}`。手工模式仅返回 `{models}` 供明确采纳。跟随及增广模式更新观察快照，保留人工输入，并返回 `{models,result}`。
+
+`POST /upstream-models/preview` 接收 `{native_interface,base_url,catalog_path?,authentication,material}`，其中地址为客户端按本次草稿解析的有效 Base URL。完整成功返回 `{models:[...]}`，空名单返回空数组。此读操作只返回预览候选。客户端在结果到达及采纳时检查获取顺序和当前来源，明确选中的 ID 作为手工输入随配置提交。
+
+`GET /credentials/{id}/catalog-models?native_interface=...` 返回 `{state:"absent"|"available",models:[...],refresh}`。存在完整快照时为 `available`，成功空名单也为该状态。`refresh` 同下述刷新状态，独立于已存的快照。
 
 `GET /credentials/{id}/catalog-status?native_interface=...` 返回当前运行期 `{state:"unknown"|"current"|"refresh_failed",last_attempt_at?,last_success_at?}`。刷新失败保留已有完整名单及最近成功证据；重启后无证据返回 unknown，不把未知当作成功或清空模型范围。
 

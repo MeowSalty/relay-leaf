@@ -39,7 +39,9 @@ Starlark 默认每次回调的输入与输出额度各为 256 KiB。显式申请
 
 ## 上游接入和数据库结构
 
-本节索引当前实现的调用入口，便于定位代码；对象职责、关系与业务约束的权威在[数据库专题的对象职责导航](../design/database-editing.md#对象职责导航)。下游调用方使用 `internal/database` 的 `Open` 打开数据库，再调用 `Store.CreateUpstream` 独立保存接入，按提交成功后返回的编号调用 `Store.GetUpstream`。接入可留空或使用重复显示名。每个原生接口分别提供 base URL，并以版本和 operation 指定所配置的端点。省略的接口和端点保留为缺项。业务配置的建立不需要预先创建上游凭据、请求配置或网关访问 Key。
+本节索引当前实现的调用入口，便于定位代码。对象职责、关系与业务约束的权威在[数据库专题的对象职责导航](../design/database-editing.md#对象职责导航)。下游调用方使用 `internal/database` 的 `Open` 打开数据库，再调用 `Store.CreateUpstream` 独立保存接入，按提交成功后返回的编号调用 `Store.GetUpstream`。接入可留空或使用重复显示名。已配置的原生接口继承公共默认 Base URL 或显式覆盖，并以版本和 operation 指定端点。省略的接口和端点保留为缺项。
+
+`Store.CreateUpstreamAccess` 原子保存上游及首份凭据，并交付稳定编号。管理 API `POST /upstream-access` 进一步返回运行采用与配置资格，`GET /upstreams/{id}/credentials` 按归属列出凭据。`POST /upstream-models/preview` 使用草稿来源列举候选，已保存凭据的完整名单走 `GET /credentials/{id}/catalog-models`。字段与结果见[管理 API](../api/management.md)。
 
 初始化后可调用 `Store.CreateUpstreamCredential` 为已有上游保存凭据和各原生接口的认证方式，调用 `Store.CreateRequestProfile` 保存带明确目标选择声明的请求配置，调用 `Store.CreateGatewayKey` 为已有请求配置产生独立调用方 Key。各对象的 `Get` 入口按编号读取元信息和已保存的配置。普通查询省略上游凭据材料和网关 Key 材料。
 
@@ -57,7 +59,7 @@ Starlark 默认每次回调的输入与输出额度各为 256 KiB。显式申请
 
 上游、凭据和网关 Key 的管理启停入口须回传详情中的 `marks.enabled`，在同一事务校验当前内容后再安装运行限制。缺失或失效的标记不会触发启停；客户端先重新读取当前状态，见[管理 API](../api/management.md)。
 
-- `UpdateUpstream` 支持显示名、标签和各原生接口的地址及端点编辑。移除接口地址时，在同一请求明确移除其剩余端点。
+- `UpdateUpstream` 支持显示名、标签、公共默认地址和各原生接口的地址及端点编辑。清除接口覆盖可以恢复继承。移除接口时，在同一请求明确移除其剩余端点。
 - `UpdateUpstreamCredential` 支持显示名、标签、认证方式和材料轮换。跨对象维护用 `CreateUpstreamCredentialAndReplace` 原子新建同所属上游的凭据并替换所选显式引用，传入配置编号、条件编号和对象输入标记。
 - `UpdateRequestProfile` 可在一次事务编辑显示名、两维允许模式，并新增、编辑或删除 owned 条件。已有条件按编号定位，对象输入和标签输入各有标记。新增条件编号按输入顺序返回。
 - `UpdateGatewayKey` 支持编辑显示名和改绑，`DeleteGatewayKey` 删除单个 Key。`DeleteRequestProfile` 遇到仍有 Key 引用的请求配置时返回 `RequestProfileInUseError`，其中包含当前引用 Key 的编号。
