@@ -9,10 +9,10 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"path"
 	"sort"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -111,18 +111,38 @@ func listURL(request Request) (*url.URL, error) {
 	endpoint := request.Path
 	if endpoint == "" {
 		endpoint = "/" + version + "/models"
+	} else if !strings.HasPrefix(endpoint, "/") {
+		endpoint = "/" + endpoint
 	}
-	if !safeAbsolutePath(endpoint) || (address.Path != "" && !safeAbsolutePath(strings.TrimSuffix(address.Path, "/")) && address.Path != "/") {
+	prefix := strings.TrimSuffix(address.EscapedPath(), "/")
+	decodedPrefix, validPrefix := decodeCatalogPath(prefix)
+	decodedEndpoint, validEndpoint := decodeCatalogPath(endpoint)
+	if !validPrefix || !validEndpoint {
 		return nil, errors.New("invalid upstream catalog path")
 	}
-	address.Path = strings.TrimSuffix(address.Path, "/") + endpoint
-	address.RawPath = ""
+	address.RawPath = prefix + endpoint
+	address.Path = decodedPrefix + decodedEndpoint
 	return address, nil
 }
 
-func safeAbsolutePath(value string) bool {
-	return strings.HasPrefix(value, "/") && value != "/" && path.Clean(value) == value &&
-		!strings.ContainsAny(value, "?#%\\\x00\r\n")
+func decodeCatalogPath(value string) (string, bool) {
+	if value == "" {
+		return "", true
+	}
+	if !strings.HasPrefix(value, "/") || strings.HasPrefix(value, "//") || strings.ContainsAny(value, "?#\\") ||
+		strings.ContainsFunc(value, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) {
+		return "", false
+	}
+	decoded, err := url.PathUnescape(value)
+	if err != nil || strings.ContainsAny(decoded, "\\\x00\r\n") {
+		return "", false
+	}
+	for segment := range strings.SplitSeq(decoded, "/") {
+		if segment == "." || segment == ".." {
+			return "", false
+		}
+	}
+	return decoded, true
 }
 
 func parsePage(format Format, raw []byte) ([]string, string, error) {

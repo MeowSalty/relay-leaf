@@ -61,8 +61,8 @@ func TestAnthropicFetchRequiresEveryPageAndKeepsExactIDs(t *testing.T) {
 	calls := 0
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
 		calls++
-		if request.Method != "GET" || request.URL.Path != "/prefix/v1/models" || request.Header.Get("X-Api-Key") != "test" {
-			t.Errorf("unexpected authorized request: %s %s", request.Method, request.URL.Path)
+		if request.Method != "GET" || request.URL.EscapedPath() != "/proxy%2Ftenant/models%2Dlist" || request.Header.Get("X-Api-Key") != "test" {
+			t.Errorf("unexpected authorized request: %s %s", request.Method, request.URL.EscapedPath())
 		}
 		switch request.URL.Query().Get("after_id") {
 		case "":
@@ -74,7 +74,7 @@ func TestAnthropicFetchRequiresEveryPageAndKeepsExactIDs(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	request := Request{BaseURL: server.URL + "/prefix", Format: Anthropic, Header: http.Header{"X-Api-Key": {"test"}}}
+	request := Request{BaseURL: server.URL + "/proxy%2Ftenant/", Path: "/models%2Dlist", Format: Anthropic, Header: http.Header{"X-Api-Key": {"test"}}}
 	values, err := FetchUpstream(context.Background(), server.Client(), request)
 	if err != nil || calls != 2 || !reflect.DeepEqual(values, []string{"Family/m+", "Other@x"}) {
 		t.Fatalf("values=%v calls=%d error=%v", values, calls, err)
@@ -96,7 +96,7 @@ func TestAnthropicFetchRequiresEveryPageAndKeepsExactIDs(t *testing.T) {
 func TestGeminiPaginationTreatsTokenOnlyAsQueryValue(t *testing.T) {
 	const cursor = "https://unrelated.example/list?x=1&y=2"
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
-		if request.URL.Path != "/v1beta/models" {
+		if request.URL.EscapedPath() != "/proxy%2Ftenant/v1beta/models" {
 			t.Error("wrong listing route")
 		}
 		switch request.URL.Query().Get("pageToken") {
@@ -109,9 +109,20 @@ func TestGeminiPaginationTreatsTokenOnlyAsQueryValue(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	values, err := FetchUpstream(context.Background(), nil, Request{BaseURL: server.URL, Format: Gemini})
+	values, err := FetchUpstream(context.Background(), nil, Request{BaseURL: server.URL + "/proxy%2Ftenant", Format: Gemini})
 	if err != nil || !reflect.DeepEqual(values, []string{"Exact/Model", "other"}) {
 		t.Fatalf("catalog values %v, error %v", values, err)
+	}
+}
+
+func TestRejectInvalidEscapedCatalogPaths(t *testing.T) {
+	for _, path := range []string{"/broken%", "/prefix/%2e%2e/models", "/prefix%2f..%2fmodels", "/invalid%5Cmodels", "/invalid%0D%0Amodels", "//models"} {
+		if _, err := listURL(Request{BaseURL: "https://catalog.test", Format: OpenAI, Path: path}); err == nil {
+			t.Errorf("invalid listing path accepted: %s", path)
+		}
+	}
+	if _, err := listURL(Request{BaseURL: "https://catalog.test/invalid%0D%0Aprefix", Format: OpenAI}); err == nil {
+		t.Fatal("catalog base URL with an invalid escaped prefix was accepted")
 	}
 }
 
