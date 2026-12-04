@@ -230,7 +230,7 @@ def response_frame(ctx):
 		}},
 		Credential: database.NewMinimalAccessCredential{Material: "test-token", Authentication: map[database.NativeInterface]database.UpstreamAuth{
 			database.NativeMessages: {Mode: database.UpstreamAuthBearer}}, ModelAccess: map[database.NativeInterface]database.ModelAccess{
-			database.NativeMessages: {Mode: database.ModelAccessUnrestricted}}},
+			database.NativeMessages: {Mode: database.ModelAccessDiscovery}}},
 		AllowNativePassthrough: true,
 	})
 	if err != nil {

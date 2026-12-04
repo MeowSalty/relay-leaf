@@ -291,7 +291,7 @@ func (r *Runtime) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 
 func (r *Runtime) modelCandidates(key database.ExecutionKey, profile *plan, op operation, model string, usable bool) []candidateModel {
 	matches, registered := profile.models[model]
-	if !registered && !profile.passthrough {
+	if !registered && (!profile.passthrough || (!usable && !profile.routing.AllowModelIndependent)) {
 		return nil
 	}
 	var candidates []candidateModel
@@ -302,13 +302,11 @@ func (r *Runtime) modelCandidates(key database.ExecutionKey, profile *plan, op o
 		if _, ok := candidate.credential.Authentication[op.native]; !ok || !r.permitted(key, candidate) {
 			continue
 		}
-		access := candidate.credential.ModelAccess[op.native]
 		if !registered {
-			if access.AllowsNative(model, usable) {
-				candidates = append(candidates, candidateModel{candidate, model})
-			}
+			candidates = append(candidates, candidateModel{candidate, model})
 			continue
 		}
+		access := candidate.credential.ModelAccess[op.native]
 		for _, wire := range access.Models {
 			for _, match := range matches {
 				if match(wire) {
@@ -392,16 +390,15 @@ func (r *Runtime) prepareSend(w http.ResponseWriter, req *http.Request, key data
 	}
 	if wireModel != selected.wire {
 		_, mapped := profile.models[model]
-		access := selected.credential.ModelAccess[op.native]
-		eligible := !mapped && profile.passthrough && (wireModel != "" || profile.routing.AllowModelIndependent) &&
-			access.AllowsNative(wireModel, wireModel != "")
+		passthrough := !mapped && profile.passthrough && (wireModel != "" || profile.routing.AllowModelIndependent)
+		eligible := passthrough
 		if mapped || previous != nil {
 			eligible = slices.ContainsFunc(candidates, func(candidate candidateModel) bool {
 				return candidate.credential.ID == selected.credential.ID && candidate.wire == wireModel
 			})
 		}
-		if !eligible && !mapped && previous != nil && previous.action == policy.RetrySame {
-			eligible = access.AllowsNative(wireModel, wireModel != "") && attempted[securityKey(selected.target, op, wireModel)]
+		if !eligible && passthrough && previous != nil && previous.action == policy.RetrySame {
+			eligible = attempted[securityKey(selected.target, op, wireModel)]
 		}
 		if !eligible {
 			gatewayError(w, http.StatusBadRequest, "policy_failure", "target policy changed the model outside the eligible range")

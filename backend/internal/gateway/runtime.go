@@ -32,6 +32,8 @@ type Runtime struct {
 	memory                        *recovery.Store
 	catalogGate                   [64]sync.Mutex
 	catalogStatuses               map[catalogSource]catalogRefresh
+	catalogPending                map[catalogSource]struct{}
+	catalogWake                   chan struct{}
 	store                         *database.Store
 	transport                     *http.Transport
 	update                        sync.Mutex
@@ -109,8 +111,9 @@ func NewRuntime(store *database.Store) *Runtime {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.DisableCompression = true
 	runtime := &Runtime{store: store, transport: transport, temporary: make(map[database.Restriction]bool), invocations: make(map[*invocation]struct{}),
-		catalogStatuses: make(map[catalogSource]catalogRefresh),
-		affinity:        make(map[[sha256.Size]byte]affinityRecord), observations: make(chan observation.Request, 256),
+		catalogStatuses: make(map[catalogSource]catalogRefresh), catalogPending: make(map[catalogSource]struct{}),
+		catalogWake: make(chan struct{}, 1),
+		affinity:    make(map[[sha256.Size]byte]affinityRecord), observations: make(chan observation.Request, 256),
 		occupied: make(map[database.Restriction]int), cooldowns: make(map[cooldownKey]cooldownState), memory: recovery.New(),
 		invalidReferences: make(map[invalidReferenceKey]time.Time), verifiedReferences: make(map[referenceKey][]database.ResponseBinding)}
 	rand.Read(runtime.revisionKey[:])
@@ -165,11 +168,14 @@ func (r *Runtime) apply(ctx context.Context, affected []PublicationTarget) Apply
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	state := Applied
+	onlyAccess := true
+	accessUsed := false
 	failedDependency := func(dependency string) bool {
 		blocked, failed := r.failedDependencies[dependency]
 		return blocked || (failed && (oldVersions == nil || oldVersions[dependency] != r.dependencyVersions[dependency]))
 	}
 	for _, change := range affected {
+		onlyAccess = onlyAccess && change.Kind == "upstream_access"
 		switch change.Kind {
 		case "profile":
 			if r.failed[change.ID] {
@@ -193,18 +199,17 @@ func (r *Runtime) apply(ctx context.Context, affected []PublicationTarget) Apply
 					state = Pending
 					continue
 				}
-				used := false
 				for _, profile := range r.profiles {
 					if _, ok := profile.dependencies[dependency]; ok {
-						used = true
+						accessUsed = true
 						break
 					}
 				}
-				if !used {
-					state = NotApplicable
-				}
 			}
 		}
+	}
+	if onlyAccess && !accessUsed && state == Applied {
+		return NotApplicable
 	}
 	return state
 }
@@ -416,6 +421,7 @@ func (r *Runtime) refresh(ctx context.Context) error {
 		}
 	}
 	r.limits = limits
+	r.queueNewCatalogSources(currentTargets)
 	r.currentTargets = currentTargets
 	for key, entry := range r.catalogStatuses {
 		if identity, ok := r.currentCatalogIdentity(key); !ok || identity != entry.identity {

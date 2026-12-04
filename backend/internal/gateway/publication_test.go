@@ -35,7 +35,7 @@ func TestColdStartServesIndependentProfileWithInvalidTarget(t *testing.T) {
 			}},
 			Credential: database.NewMinimalAccessCredential{Material: "fixture-token", Authentication: map[database.NativeInterface]database.UpstreamAuth{
 				database.NativeMessages: {Mode: database.UpstreamAuthBearer},
-			}, ModelAccess: map[database.NativeInterface]database.ModelAccess{database.NativeMessages: {Mode: database.ModelAccessUnrestricted}}},
+			}, ModelAccess: map[database.NativeInterface]database.ModelAccess{database.NativeMessages: {Mode: database.ModelAccessDiscovery}}},
 			AllowNativePassthrough: true,
 		})
 		if err != nil {
@@ -186,7 +186,7 @@ func TestDefaultAddressPublishesIndependentlyOfUnrelatedOverride(t *testing.T) {
 		id, err := store.CreateUpstreamCredential(ctx, database.NewUpstreamCredential{
 			UpstreamID: upstream, Material: "fixture-token",
 			Authentication: map[database.NativeInterface]database.UpstreamAuth{native: {Mode: database.UpstreamAuthBearer}},
-			ModelAccess:    map[database.NativeInterface]database.ModelAccess{native: {Mode: database.ModelAccessUnrestricted}},
+			ModelAccess:    map[database.NativeInterface]database.ModelAccess{native: {Mode: database.ModelAccessDiscovery}},
 		})
 		if err != nil {
 			t.Fatal(err)

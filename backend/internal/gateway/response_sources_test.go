@@ -39,7 +39,7 @@ func TestResponseSourcesUseCurrentLegalCandidates(t *testing.T) {
 			Credential: database.NewMinimalAccessCredential{Material: "upstream-token",
 				Authentication: map[database.NativeInterface]database.UpstreamAuth{native: {Mode: database.UpstreamAuthBearer}},
 				ModelAccess: map[database.NativeInterface]database.ModelAccess{
-					native: {Mode: database.ModelAccessRange, Models: []string{model, "either"}},
+					native: {Mode: database.ModelAccessDiscovery, Models: []string{model, "either"}},
 				},
 			},
 		})
@@ -49,6 +49,13 @@ func TestResponseSourcesUseCurrentLegalCandidates(t *testing.T) {
 		return ids
 	}
 	first, second := start(0, "first-model"), start(1, "second-model")
+	for _, model := range []string{"first-model", "second-model", "either"} {
+		_, err := store.CreatePublicModel(ctx, database.NewPublicModel{RequestName: model,
+			Rules: []database.NewModelRule{{ModelMatch: database.ModelMatch{Mode: "exact", Pattern: model}, Enabled: new(true)}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
 	routing := database.Routing{TrackResponses: true, Selection: "priority", SessionHeader: "X-Session",
 		UpstreamPriorities: map[int64]int{first.UpstreamID: 1, second.UpstreamID: 0}}
 	profileID, err := store.CreateRequestProfile(ctx, database.NewRequestProfile{AllowNativePassthrough: true,

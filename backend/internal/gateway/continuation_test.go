@@ -53,7 +53,7 @@ func TestBuiltInFailoverUsesSendingFactsAndAttemptLimit(t *testing.T) {
 			}},
 			Credential: database.NewMinimalAccessCredential{Material: "fixture-token",
 				Authentication: map[database.NativeInterface]database.UpstreamAuth{database.NativeMessages: {Mode: database.UpstreamAuthBearer}},
-				ModelAccess:    map[database.NativeInterface]database.ModelAccess{database.NativeMessages: {Mode: database.ModelAccessUnrestricted}},
+				ModelAccess:    map[database.NativeInterface]database.ModelAccess{database.NativeMessages: {Mode: database.ModelAccessDiscovery}},
 			},
 		})
 		if err != nil {
@@ -173,7 +173,7 @@ func TestExplicitContinuation(t *testing.T) {
 		}},
 		Credential: database.NewMinimalAccessCredential{Material: "fixture token",
 			Authentication: map[database.NativeInterface]database.UpstreamAuth{database.NativeMessages: {Mode: database.UpstreamAuthHeader, HeaderName: "X-Api-Key"}},
-			ModelAccess:    map[database.NativeInterface]database.ModelAccess{database.NativeMessages: {Mode: database.ModelAccessUnrestricted}},
+			ModelAccess:    map[database.NativeInterface]database.ModelAccess{database.NativeMessages: {Mode: database.ModelAccessDiscovery}},
 		}, AllowNativePassthrough: true,
 	})
 	if err != nil {

@@ -47,7 +47,7 @@ def response_headers(ctx):
 		}},
 		Credential: database.NewMinimalAccessCredential{Material: "test token",
 			Authentication: map[database.NativeInterface]database.UpstreamAuth{database.NativeMessages: {Mode: database.UpstreamAuthHeader, HeaderName: "X-Api-Key"}},
-			ModelAccess:    map[database.NativeInterface]database.ModelAccess{database.NativeMessages: {Mode: database.ModelAccessUnrestricted}},
+			ModelAccess:    map[database.NativeInterface]database.ModelAccess{database.NativeMessages: {Mode: database.ModelAccessDiscovery}},
 		}, AllowNativePassthrough: true,
 	})
 	if err != nil {

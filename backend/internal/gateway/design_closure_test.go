@@ -30,7 +30,7 @@ func closureRuntime(native database.NativeInterface, ep database.NativeEndpoint,
 	credential := database.ExecutionCredential{
 		UpstreamCredential: database.UpstreamCredential{ID: 20, Enabled: true,
 			Authentication: map[database.NativeInterface]database.UpstreamAuth{native: {Mode: database.UpstreamAuthBearer}},
-			ModelAccess:    map[database.NativeInterface]database.ModelAccess{native: {Mode: database.ModelAccessRange, Models: []string{"initial", "mine"}}}},
+			ModelAccess:    map[database.NativeInterface]database.ModelAccess{native: {Mode: database.ModelAccessDiscovery, Models: []string{"initial", "mine"}}}},
 		Material: "fixture-upstream-key",
 	}
 	selected := target{upstream: upstream, credential: credential}
@@ -100,6 +100,7 @@ func TestTargetPolicyUsesCurrentAndOriginalModel(t *testing.T) {
 	}
 	selected.policies = selected.policies[:1]
 	active.targets[0] = selected
+	active.models = map[string][]func(string) bool{"initial": {func(wire string) bool { return wire == "initial" }}}
 	response = httptest.NewRecorder()
 	runtime.ServeHTTP(response, closureRequest("/v1/messages", strings.NewReader("{}")))
 	record = <-runtime.observations
@@ -404,7 +405,7 @@ func TestCredentialCatalogRefreshState(t *testing.T) {
 	ep := database.NativeEndpoint{Version: "v1", Operation: database.OperationGenerate}
 	runtime, _, selected := closureRuntime(database.NativeMessages, ep, "http://example.test", "/messages", database.Routing{})
 	source := database.UpstreamCatalogSource{ID: selected.credential.ID, Native: database.NativeMessages, BaseURL: "http://example.test", Material: selected.credential.Material,
-		Authentication: selected.credential.Authentication[database.NativeMessages], Declaration: database.ModelAccess{Source: "follow"}}
+		Authentication: selected.credential.Authentication[database.NativeMessages], Declaration: database.ModelAccess{Mode: database.ModelAccessDiscovery, CatalogFilter: &database.CatalogFilter{Mode: "all"}}}
 	selected.credential.ModelAccess[database.NativeMessages] = source.Declaration
 	runtime.currentTargets = map[int64]target{selected.credential.ID: selected}
 	runtime.noteCatalogRefresh(source, true)

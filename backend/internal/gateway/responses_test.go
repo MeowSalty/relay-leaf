@@ -31,7 +31,7 @@ func TestResponsesBindingSurvivesRestart(t *testing.T) {
 		}},
 		Credential: database.NewMinimalAccessCredential{Material: "upstream-token",
 			Authentication: map[database.NativeInterface]database.UpstreamAuth{database.NativeResponses: {Mode: database.UpstreamAuthBearer}},
-			ModelAccess:    map[database.NativeInterface]database.ModelAccess{database.NativeResponses: {Mode: database.ModelAccessUnrestricted}},
+			ModelAccess:    map[database.NativeInterface]database.ModelAccess{database.NativeResponses: {Mode: database.ModelAccessDiscovery}},
 		}, AllowNativePassthrough: true,
 	})
 	if err != nil {

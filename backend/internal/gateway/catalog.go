@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"os"
+	"reflect"
 	"time"
 
 	"relay-leaf/backend/internal/catalog"
@@ -48,7 +49,11 @@ func (r *Runtime) RefreshCatalog(ctx context.Context) (ApplyState, error) {
 		func() []PublicationTarget { return []PublicationTarget{{Kind: "models"}} })
 }
 
-func (r *Runtime) FetchUpstreamCatalog(ctx context.Context, id int64, native database.NativeInterface) ([]string, ApplyState, error) {
+func (r *Runtime) FetchUpstreamCatalog(ctx context.Context, id int64, native database.NativeInterface, adopt bool) ([]string, ApplyState, error) {
+	return r.fetchUpstreamCatalog(ctx, id, native, adopt, false)
+}
+
+func (r *Runtime) fetchUpstreamCatalog(ctx context.Context, id int64, native database.NativeInterface, adopt, automatic bool) ([]string, ApplyState, error) {
 	gate := &r.catalogGate[uint64(id)%uint64(len(r.catalogGate))]
 	gate.Lock()
 	defer gate.Unlock()
@@ -56,15 +61,26 @@ func (r *Runtime) FetchUpstreamCatalog(ctx context.Context, id int64, native dat
 	if err != nil {
 		return nil, "", err
 	}
+	if automatic && !source.Declaration.UpdatesCatalogAutomatically() {
+		return nil, "", database.ErrCatalogChanged
+	}
+	if adopt && !source.Declaration.AdoptsCatalog() {
+		return nil, "", database.ErrInvalidUpstreamCredential
+	}
 	models, err := fetchUpstreamModels(ctx, database.UpstreamCatalogPreview{
 		Native: source.Native, BaseURL: source.BaseURL, CatalogPath: source.Declaration.CatalogPath,
 		Authentication: source.Authentication, Material: source.Material,
 	})
 	if err != nil {
-		r.noteCatalogRefresh(source, false)
+		if adopt {
+			current, readErr := r.store.UpstreamCatalogSource(ctx, id, native)
+			if readErr == nil && reflect.DeepEqual(current, source) {
+				r.noteCatalogRefresh(source, false)
+			}
+		}
 		return nil, "", err
 	}
-	if source.Declaration.Source != "follow" && source.Declaration.Source != "augment" {
+	if !adopt {
 		current, err := r.store.UpstreamCatalogSource(ctx, id, native)
 		if err != nil {
 			return nil, "", err
@@ -117,17 +133,26 @@ func (r *Runtime) syncCatalogs(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			return
+		case <-r.catalogWake:
+			r.refreshUpstreamCatalogs(ctx, r.takeCatalogSources(false))
 		case <-tick.C:
+			r.refreshUpstreamCatalogs(ctx, r.takeCatalogSources(true))
 			// Local editing remains available if either observation source fails.
 			limited, cancel := context.WithTimeout(ctx, 45*time.Second)
 			_, _ = r.RefreshCatalog(limited)
 			cancel()
-			for _, source := range r.catalogSources() {
-				limited, cancel := context.WithTimeout(ctx, 35*time.Second)
-				_, _, _ = r.FetchUpstreamCatalog(limited, source.id, source.native)
-				cancel()
-			}
 		}
+	}
+}
+
+func (r *Runtime) refreshUpstreamCatalogs(ctx context.Context, sources []catalogSource) {
+	for _, source := range sources {
+		if ctx.Err() != nil {
+			return
+		}
+		limited, cancel := context.WithTimeout(ctx, 35*time.Second)
+		_, _, _ = r.fetchUpstreamCatalog(limited, source.id, source.native, true, true)
+		cancel()
 	}
 }
 
@@ -148,7 +173,7 @@ type catalogRefresh struct {
 }
 
 func catalogIdentity(baseURL, material string, auth database.UpstreamAuth, declaration database.ModelAccess) [sha256.Size]byte {
-	data, _ := json.Marshal([]any{baseURL, material, auth, declaration.Source, declaration.CatalogPath})
+	data, _ := json.Marshal([]any{baseURL, material, auth, declaration.CatalogPath})
 	return sha256.Sum256(data)
 }
 
@@ -160,7 +185,7 @@ func (r *Runtime) currentCatalogIdentity(key catalogSource) ([sha256.Size]byte, 
 	connection, connected := current.upstream.Connections[key.native]
 	auth, authenticated := current.credential.Authentication[key.native]
 	declaration := current.credential.ModelAccess[key.native]
-	if !connected || !authenticated || (declaration.Source != "follow" && declaration.Source != "augment") {
+	if !connected || !authenticated || !declaration.AdoptsCatalog() {
 		return [sha256.Size]byte{}, false
 	}
 	return catalogIdentity(connection.BaseURL, current.credential.Material, auth, declaration), true
@@ -199,19 +224,51 @@ func (r *Runtime) CredentialCatalogStatus(id int64, native database.NativeInterf
 	return CatalogStatus{State: "unknown"}
 }
 
-func (r *Runtime) catalogSources() []catalogSource {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	var result []catalogSource
-	for id, target := range r.currentTargets {
-		if !target.upstream.Enabled || !target.credential.Enabled {
-			continue
-		}
-		for native, declaration := range target.credential.ModelAccess {
-			if declaration.Source == "follow" || declaration.Source == "augment" {
-				result = append(result, catalogSource{id, native})
+func catalogSourceAutomatic(target target, native database.NativeInterface) bool {
+	_, connected := target.upstream.Connections[native]
+	_, authenticated := target.credential.Authentication[native]
+	return target.upstream.Enabled && target.credential.Enabled && connected && authenticated &&
+		target.credential.ModelAccess[native].UpdatesCatalogAutomatically()
+}
+
+// Called with r.mu held before replacing the current targets.
+func (r *Runtime) queueNewCatalogSources(next map[int64]target) {
+	queued := false
+	for id, current := range next {
+		for native := range current.credential.ModelAccess {
+			if catalogSourceAutomatic(current, native) && !catalogSourceAutomatic(r.currentTargets[id], native) {
+				r.catalogPending[catalogSource{id, native}] = struct{}{}
+				queued = true
 			}
 		}
 	}
+	if queued {
+		select {
+		case r.catalogWake <- struct{}{}:
+		default:
+		}
+	}
+}
+
+func (r *Runtime) takeCatalogSources(periodic bool) []catalogSource {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var result []catalogSource
+	if periodic {
+		for id, current := range r.currentTargets {
+			for native := range current.credential.ModelAccess {
+				if catalogSourceAutomatic(current, native) {
+					result = append(result, catalogSource{id, native})
+				}
+			}
+		}
+	} else {
+		for source := range r.catalogPending {
+			if catalogSourceAutomatic(r.currentTargets[source.id], source.native) {
+				result = append(result, source)
+			}
+		}
+	}
+	clear(r.catalogPending)
 	return result
 }
