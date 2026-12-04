@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowDown, ArrowUp, Minus, Plus } from "lucide-react";
-import { useEffect, useState, type ReactNode } from "react";
-import { api, APIError, change, listQuery, type Marks, type MutationResult } from "./api";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { api, APIError, change, detailQuery, listQuery, type Marks, type MutationResult } from "./api";
 import { Button, Checkbox, DateTime, ErrorNotice, Field, MutationNotice } from "./ui";
 
 export const protocols = {
@@ -10,13 +10,23 @@ export const protocols = {
   messages: "Anthropic Messages",
   gemini: "Gemini",
 } as const;
-type Protocol = keyof typeof protocols;
+export type Protocol = keyof typeof protocols;
 const families = Object.keys(protocols) as Protocol[];
-const endpointKeys: Record<Protocol, string[]> = {
-  responses: ["v1/generate", "v1/compact"],
-  chat_completions: ["v1/generate"],
-  messages: ["v1/generate", "v1/count_tokens"],
-  gemini: ["v1", "v1beta"].flatMap((version) => ["generate", "stream_generate_content", "count_tokens"].map((op) => version + "/" + op)),
+const endpointPaths: Record<Protocol, Record<string, string>> = {
+  responses: { "v1/generate": "/v1/responses", "v1/compact": "/v1/responses/compact" },
+  chat_completions: { "v1/generate": "/v1/chat/completions" },
+  messages: { "v1/generate": "/v1/messages", "v1/count_tokens": "/v1/messages/count_tokens" },
+  gemini: Object.fromEntries(["v1", "v1beta"].flatMap((version) => {
+    const model = "/" + version + "/models/{model}";
+    return [
+      [version + "/generate", model + ":generateContent"],
+      [version + "/stream_generate_content", model + ":streamGenerateContent"],
+      [version + "/count_tokens", model + ":countTokens"],
+    ];
+  })),
+};
+const operationNames: Record<string, string> = {
+  generate: "生成", compact: "压缩上下文", count_tokens: "计算 token", stream_generate_content: "流式生成",
 };
 type PerProtocol<T> = Partial<Record<Protocol, T>>;
 
@@ -26,9 +36,9 @@ export interface Item {
 }
 type PolicyLink = { policy_id?: string | null };
 type ConfigItem = Item & PolicyLink & { labels?: string[]; enabled?: boolean };
-export type Connection = { base_url: string; endpoints: Record<string, string> };
+export type Connection = { base_url: string | null; endpoints: Record<string, string> };
 type UpstreamRuntime = { concurrency_limit?: number; cooldown_ms?: number; cooldown_statuses?: number[]; cooldown_transport_failure?: boolean; recovery_memory?: boolean };
-export type Upstream = ConfigItem & { connections: PerProtocol<Connection>; runtime_settings?: UpstreamRuntime };
+export type Upstream = ConfigItem & { default_base_url?: string | null; connections: PerProtocol<Connection>; runtime_settings?: UpstreamRuntime };
 type Authentication = { mode: "bearer" | "header"; header_name?: string; prefix?: string };
 type ModelAccess = {
   mode: "range" | "unrestricted";
@@ -145,24 +155,25 @@ export function upstreamPayload(value: Upstream) {
     display_name: value.display_name,
     labels: value.labels ?? [],
     policy_id: value.policy_id ?? undefined,
+    default_base_url: value.default_base_url || undefined,
     runtime_settings: value.runtime_settings,
     connections: entries(Object.fromEntries(families.map((family) => {
       const item = value.connections[family];
       if (!item) return [family, undefined];
       const endpoints = Object.fromEntries(Object.entries(item.endpoints).filter(([, path]) => path.length > 0));
-      if (!item.base_url && !Object.keys(endpoints).length) return [family, undefined];
       return [family, { base_url: item.base_url, endpoints }];
     }))),
   };
 }
 
 export function patchUpstream(original: Upstream, edited: Upstream, marks: Marks) {
+  const defaultAddress = change(original.default_base_url || null, edited.default_base_url || null, marks.default_base_url);
   const connectionChanges = Object.fromEntries(families.flatMap((family) => {
     const earlier = original.connections?.[family];
     const later = edited.connections?.[family];
     const familyMarks = nested(nested(marks, "connections"), family);
-    const base_url = change(earlier?.base_url || null, later?.base_url || null, familyMarks.base_url);
-    const endpoints = entries(Object.fromEntries(endpointKeys[family].map((operation) => [
+    const base_url = change(earlier?.base_url ?? null, later?.base_url ?? null, familyMarks.base_url);
+    const endpoints = entries(Object.fromEntries(Object.keys(endpointPaths[family]).map((operation) => [
       operation,
       change(earlier?.endpoints?.[operation] || null, later?.endpoints?.[operation] || null, nested(familyMarks, "endpoints")[operation]),
     ])));
@@ -170,6 +181,7 @@ export function patchUpstream(original: Upstream, edited: Upstream, marks: Marks
   }));
   return {
     ...compare(original, edited, ["display_name", "labels", "policy_id", "runtime_settings"], marks),
+    ...(defaultAddress ? { default_base_url: defaultAddress } : {}),
     ...(Object.keys(connectionChanges).length ? { connections: connectionChanges } : {}),
   };
 }
@@ -302,24 +314,58 @@ function ProtocolDetails({ name, summary, children }: { name: string; summary: s
   </details>;
 }
 
+function effectiveBaseURL(value: Upstream, family: Protocol) {
+  const connection = value.connections?.[family];
+  if (!connection || connection.base_url === null) return "";
+  return connection.base_url || value.default_base_url || "";
+}
+
 export function UpstreamFields({ value, onChange, hidePolicy = false }: EditorProps<Upstream> & { hidePolicy?: boolean }) {
-  function update(family: Protocol, connection: Connection) {
+  function update(family: Protocol, connection: Connection | undefined) {
     onChange({ ...value, connections: property(value.connections, family, connection) });
   }
+  const inheriting = families.filter((family) => value.connections?.[family]?.base_url === "");
   return <>
     <Identity value={value} onChange={(next) => onChange({ ...value, ...next })} showLabels />
     {!hidePolicy && <PolicyPicker value={value.policy_id} onChange={(policy_id) => onChange({ ...value, policy_id })} />}
+    <Field label="公共默认 Base URL" hint={inheriting.length
+      ? "修改此地址会影响 " + inheriting.map((family) => protocols[family]).join("、") + "。"
+      : "启用接口后，可选择继承此地址或填写接口自己的地址。"}>
+      <input type="url" placeholder="https://" value={value.default_base_url ?? ""} onChange={(event) =>
+        onChange({ ...value, default_base_url: event.target.value })} />
+    </Field>
     <fieldset className="form-fieldset"><legend>原生接口</legend>
       {families.map((family) => {
-        const item = value.connections?.[family] ?? { base_url: "", endpoints: {} };
-        const endpointCount = Object.values(item.endpoints ?? {}).filter(Boolean).length;
-        return <ProtocolDetails key={family} name={protocols[family]} summary={item.base_url ? endpointCount + " 个端点" : "未配置"}>
-          <Field label="上游 Base URL"><input type="url" placeholder="https://" value={item.base_url} onChange={(event) => update(family, { ...item, base_url: event.target.value })} /></Field>
-          <div className="form-grid">
-            {endpointKeys[family].map((operation) => <Field key={operation} label={operation}>
-              <input value={item.endpoints?.[operation] ?? ""} onChange={(event) => update(family, { ...item, endpoints: property(item.endpoints ?? {}, operation, event.target.value) })} />
-            </Field>)}
-          </div>
+        const item = value.connections?.[family];
+        const mode = !item ? "off" : item.base_url === "" ? "inherit" : "override";
+        const endpointCount = Object.values(item?.endpoints ?? {}).filter(Boolean).length;
+        const baseURL = effectiveBaseURL(value, family);
+        return <ProtocolDetails key={family} name={protocols[family]} summary={item ? endpointCount + " 个端点" : "未配置"}>
+          <Field label="地址来源"><select value={mode} onChange={(event) => {
+            const next = event.target.value;
+            update(family, next === "off" ? undefined
+              : { base_url: next === "inherit" ? "" : baseURL || null, endpoints: item?.endpoints ?? {} });
+          }}><option value="off">未配置</option><option value="inherit">继承公共默认地址</option>
+            <option value="override">覆盖接口地址</option></select></Field>
+          {mode === "inherit" && <p className="text-sm text-muted-foreground">{baseURL || "请填写公共默认 Base URL。"}</p>}
+          {mode === "override" && item && <Field label="接口 Base URL"><input type="url" required placeholder="https://"
+            value={item.base_url ?? ""} onChange={(event) => update(family, { ...item, base_url: event.target.value || null })} /></Field>}
+          {item && <div className="form-grid">
+            {Object.entries(endpointPaths[family]).map(([operation, standardPath]) => {
+              const [version, name] = operation.split("/");
+              const path = item.endpoints?.[operation] ?? "";
+              const updatePath = (next: string) => update(family, { ...item, endpoints: property(item.endpoints ?? {}, operation, next) });
+              return <div key={operation} className="grid min-w-0 gap-2">
+                <Field label={operationNames[name] + " · " + version} hint="留空时不启用此操作。">
+                  <input value={path} onChange={(event) => updatePath(event.target.value)} />
+                </Field>
+                {!path && <div><Button variant="outline" onClick={() => updatePath(standardPath)}>填入常用路径</Button></div>}
+                {path && baseURL && <p className="text-xs text-muted-foreground">
+                  出站地址 <code className="break-all">{baseURL.replace(/\/$/, "") + "/" + path.replace(/^\//, "")}</code>
+                </p>}
+              </div>;
+            })}
+          </div>}
         </ProtocolDetails>;
       })}
     </fieldset>
@@ -376,12 +422,19 @@ function PolicyPicker({ value, onChange }: EditorProps<string | null | undefined
   </Field>;
 }
 
-export function CredentialFields({ value, onChange, hideUpstream = false }: EditorProps<Credential> & { hideUpstream?: boolean }) {
+export function CredentialFields({ value, onChange, hideUpstream = false, upstream, fixedUpstream }: EditorProps<Credential> & {
+  hideUpstream?: boolean; upstream?: Upstream; fixedUpstream?: string;
+}) {
+  const upstreamQuery = useQuery({
+    ...detailQuery<Upstream>("/upstreams/" + encodeURIComponent(value.upstream_id)),
+    enabled: !upstream && !!value.upstream_id && (!value.id || !!value.material),
+  });
+  const connectionSource = upstream ?? upstreamQuery.data?.item;
   return <>
     <Identity value={value} onChange={(next) => onChange({ ...value, ...next })} showLabels />
     {!hideUpstream && <PolicyPicker value={value.policy_id} onChange={(policy_id) => onChange({ ...value, policy_id })} />}
-    {!hideUpstream && (value.id
-      ? <Field label="所属上游"><input readOnly value={"#" + value.upstream_id} /></Field>
+    {!hideUpstream && (value.id || fixedUpstream
+      ? <Field label="所属上游"><input readOnly value={connectionSource ? nameOf(connectionSource) : "#" + value.upstream_id} /></Field>
       : <ResourcePicker path="/upstreams" label="所属上游" value={value.upstream_id} onChange={(upstream_id) => onChange({ ...value, upstream_id })} />)}
     <Field label="认证材料" hint={value.id ? "留空保留现有材料。" : undefined}>
       <input type="password" autoComplete="new-password" value={value.material ?? ""} onChange={(event) => onChange({ ...value, material: event.target.value })} />
@@ -423,15 +476,22 @@ export function CredentialFields({ value, onChange, hideUpstream = false }: Edit
             {access.source !== "follow" && <Field label="手工模型 ID" hint="每行输入一个完整模型 ID。">
               <StringRows value={access.models ?? []} onChange={(models) => updateAccess({ ...access, models })} />
             </Field>}
-            {access.source && access.source !== "manual" && <>
+            {((access.source && access.source !== "manual") || !value.id || !!value.material) &&
               <Field label="模型列举路径" hint="留空使用当前接口族的标准列表路径。"><input value={access.catalog_path ?? ""} onChange={(event) =>
-                updateAccess({ ...access, catalog_path: event.target.value || undefined })} /></Field>
+                updateAccess({ ...access, catalog_path: event.target.value || undefined })} /></Field>}
+            {(access.source === "follow" || access.source === "augment") && <>
               <div className="form-grid">
                 <Field label="人工允许" hint="每行一个完整模型 ID。"><StringRows value={access.allow ?? []} onChange={(allow) => updateAccess({ ...access, allow })} /></Field>
                 <Field label="人工禁止" hint="每行一个完整模型 ID。"><StringRows value={access.deny ?? []} onChange={(deny) => updateAccess({ ...access, deny })} /></Field>
               </div>
-              {value.id && <RefreshCredentialCatalog id={value.id} family={family} access={access} />}
             </>}
+            {access.source !== "follow" && (!value.id || !!value.material) && <PreviewCredentialCatalog
+              family={family} authentication={auth} material={value.material} catalogPath={access.catalog_path}
+              baseURL={connectionSource ? effectiveBaseURL(connectionSource, family) : ""}
+              adopted={access.models ?? []} onAdopt={(models) =>
+                updateAccess({ ...access, models: [...new Set([...(access.models ?? []), ...models])] })} />}
+            {value.id && <RefreshCredentialCatalog id={value.id} family={family} access={access}
+              onAdopt={(models) => updateAccess({ ...access, models: [...new Set([...(access.models ?? []), ...models])] })} />}
           </>}
           {family === "responses" && access && <Field label="Responses 续接共享作用域"
             hint="同一上游中，设置相同作用域的有效凭据可以按当前准入续接。留空时按单个凭据隔离。">
@@ -443,7 +503,98 @@ export function CredentialFields({ value, onChange, hideUpstream = false }: Edit
   </>;
 }
 
-function RefreshCredentialCatalog({ id, family, access }: { id: string; family: Protocol; access: ModelAccess }) {
+function CatalogCandidates({ models, adopted, onAdopt }: { models: string[]; adopted: string[]; onAdopt: (models: string[]) => void }) {
+  const [search, setSearch] = useState("");
+  const [selected, setSelected] = useState<string[]>([]);
+  const matches = models.filter((model) => model.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()));
+  const pending = selected.filter((model) => !adopted.includes(model));
+  if (!models.length) return <p role="status">获取成功，名单为空。</p>;
+  return <fieldset className="form-fieldset">
+    <legend>模型候选（{models.length}）</legend>
+    {models.length > 10 && <Field label="筛选模型 ID"><input value={search} onChange={(event) => setSearch(event.target.value)} /></Field>}
+    <div className="max-h-56 space-y-2 overflow-y-auto rounded-md border border-border p-3">
+      {!matches.length && <p>没有匹配的模型 ID。</p>}
+      {matches.map((model) => <label className="flex min-w-0 items-start gap-2" key={model}>
+        <input type="checkbox" checked={adopted.includes(model) || selected.includes(model)} disabled={adopted.includes(model)}
+          onChange={(event) => setSelected((previous) => event.target.checked ? [...previous, model] : previous.filter((id) => id !== model))} />
+        <code className="break-all">{model}</code>{adopted.includes(model) && <span className="text-xs text-muted-foreground">已选入</span>}
+      </label>)}
+    </div>
+    <div><Button variant="outline" disabled={!pending.length} onClick={() => { onAdopt(pending); setSelected([]); }}>
+      采纳所选模型{pending.length > 0 ? "（" + pending.length + "）" : ""}
+    </Button></div>
+  </fieldset>;
+}
+
+function catalogErrorMessage(error: Error, fallback: string) {
+  if (error instanceof APIError) {
+    switch (error.problem.code) {
+      case "authentication_required": return "请重新登录管理账号。";
+      case "invalid_input": return "请检查接口地址、列举路径和认证设置。";
+      case "conflict": return "目录来源已变化，请重新读取。";
+      case "not_found": return "找不到所属凭据。";
+      case "network": return "无法连接管理服务。";
+    }
+  }
+  return fallback;
+}
+
+function PreviewCredentialCatalog({ family, authentication, material, catalogPath, baseURL, adopted, onAdopt }: {
+  family: Protocol; authentication?: Authentication; material?: string; catalogPath?: string; baseURL: string;
+  adopted: string[]; onAdopt: (models: string[]) => void;
+}) {
+  const client = useQueryClient();
+  const request = useMemo(() => ({ native_interface: family, base_url: baseURL, catalog_path: catalogPath, authentication, material }),
+    [family, baseURL, catalogPath, authentication, material]);
+  const controller = useRef<AbortController | null>(null);
+  const [result, setResult] = useState<{ source: typeof request; models?: string[]; error?: Error }>();
+  const [loadingSource, setLoadingSource] = useState<typeof request>();
+  const current = result?.source === request ? result : undefined;
+  useEffect(() => () => controller.current?.abort(), [request]);
+  async function load() {
+    controller.current?.abort();
+    const active = new AbortController();
+    controller.current = active;
+    setResult(undefined);
+    setLoadingSource(request);
+    try {
+      const data = await api<{ models: string[] }>("/upstream-models/preview", {
+        method: "POST", body: request, readOnly: true, signal: active.signal,
+      });
+      if (!active.signal.aborted) setResult({ source: request, models: data.models });
+    } catch (error) {
+      if (!active.signal.aborted) setResult({ source: request, error: error as Error });
+      if (error instanceof APIError && error.status === 401) void client.invalidateQueries({ queryKey: ["session"] });
+    } finally {
+      if (!active.signal.aborted) setLoadingSource(undefined);
+    }
+  }
+
+  const ready = !!baseURL && !!material && !!authentication && (authentication.mode === "bearer" || !!authentication.header_name);
+  const loading = loadingSource === request;
+  return <div className="grid min-w-0 gap-2">
+    <div><Button variant="outline" disabled={!ready} onClick={() => void load()}>
+      {loading ? "重新获取模型候选" : "获取模型候选"}
+    </Button></div>
+    {!ready && <p className="text-sm text-muted-foreground">获取前请填写此接口的有效地址、认证方式和材料。</p>}
+    {loading && <p role="status" className="text-sm text-muted-foreground">正在获取模型候选…</p>}
+    {current?.error && <><ErrorNotice error={current.error} message={catalogErrorMessage(current.error, "未能获取完整模型候选。")} />
+      <p>可继续手工填写模型 ID 并保存。</p></>}
+    {current?.models && <CatalogCandidates models={current.models} adopted={adopted} onAdopt={(models) => {
+      if (result?.source === request && !controller.current?.signal.aborted) onAdopt(models);
+    }} />}
+  </div>;
+}
+
+type CredentialCatalog = {
+  state: "absent" | "available";
+  models: string[];
+  refresh: { state: "unknown" | "current" | "refresh_failed"; last_attempt_at?: string; last_success_at?: string };
+};
+
+function RefreshCredentialCatalog({ id, family, access, onAdopt }: {
+  id: string; family: Protocol; access: ModelAccess; onAdopt: (models: string[]) => void;
+}) {
   const client = useQueryClient();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<Error>();
@@ -451,6 +602,7 @@ function RefreshCredentialCatalog({ id, family, access }: { id: string; family: 
   async function load() {
     setBusy(true);
     setError(undefined);
+    setData(undefined);
     try {
       const result = await api<MutationResult & { models?: string[]; fetched_at?: string }>("/credentials/" + id + "/refresh-models", {
         method: "POST", body: { native_interface: family },
@@ -461,30 +613,35 @@ function RefreshCredentialCatalog({ id, family, access }: { id: string; family: 
       setError(error as Error);
     } finally {
       setBusy(false);
-      void client.invalidateQueries({ queryKey: ["credential-catalog-status", id, family] });
+      void snapshot.refetch();
     }
   }
-  const status = useQuery({
-    queryKey: ["credential-catalog-status", id, family],
-    queryFn: ({ signal }) => api<{ state: string; last_attempt_at?: string; last_success_at?: string }>(
-      "/credentials/" + id + "/catalog-status?native_interface=" + family, { signal }),
+  const snapshot = useQuery({
+    queryKey: ["resources", "/credentials/" + id + "/catalog-models", family],
+    queryFn: ({ signal }) => api<CredentialCatalog>(
+      "/credentials/" + id + "/catalog-models?native_interface=" + family, { signal }),
   });
-  const fetchedAt = status.data?.last_success_at ?? data?.fetched_at ?? access.fetched_at;
-  const listed = data?.models ?? access.listed_models;
+  const status = snapshot.data?.refresh;
+  const listed = snapshot.data?.state === "available" ? snapshot.data.models : undefined;
+  const manual = !access.source || access.source === "manual";
   return <div className="grid gap-2">
-    <MutationNotice data={data} />
-    {error && <ErrorNotice error={error} reload={error instanceof APIError && error.problem.code === "commit_unknown"
+    <MutationNotice data={data?.result ? data : undefined} />
+    {error && <ErrorNotice error={error} message={catalogErrorMessage(error, "未能读取完整模型名单。")}
+      reload={error instanceof APIError && error.problem.code === "commit_unknown"
       ? () => {
-          void client.invalidateQueries({ queryKey: ["resources", "/credentials/" + id] });
+          void snapshot.refetch();
           void client.invalidateQueries({ queryKey: ["publication"] });
         }
       : undefined} />}
-    {status.error && <ErrorNotice error={status.error} />}
-    {status.data?.state === "unknown" && <p>目录刷新状态待核实</p>}
-    {status.data?.state === "refresh_failed" && <p role="status">目录刷新失败，已有完整名单继续有效。</p>}
-    {status.data?.last_attempt_at && <p className="text-muted-foreground">最近尝试 <DateTime value={status.data.last_attempt_at} /></p>}
-    {fetchedAt && <p className="text-muted-foreground">最近完整成功 <DateTime value={fetchedAt} /></p>}
+    {snapshot.error && <ErrorNotice error={snapshot.error} message={catalogErrorMessage(snapshot.error, "暂时无法核实已保存的模型名单。")}
+      reload={() => void snapshot.refetch()} />}
+    {status?.state === "unknown" && !manual && <p>目录刷新状态待核实</p>}
+    {status?.state === "refresh_failed" && <p role="status">{listed ? "目录刷新失败，保留上次完整名单。" : "目录刷新失败。"}</p>}
+    {status?.last_attempt_at && <p className="text-muted-foreground">最近尝试 <DateTime value={status.last_attempt_at} /></p>}
+    {status?.last_success_at && <p className="text-muted-foreground">最近完整成功 <DateTime value={status.last_success_at} /></p>}
+    {snapshot.data?.state === "absent" && <p>尚无已保存的完整名单。</p>}
     {listed && <details><summary>查看完整名单（{listed.length}）</summary><pre className="json-view">{listed.join("\n") || "空名单"}</pre></details>}
+    {manual && data?.models && <CatalogCandidates models={data.models} adopted={access.models ?? []} onAdopt={onAdopt} />}
     <div><Button variant="outline" disabled={busy || (error instanceof APIError && error.problem.code === "commit_unknown")}
       onClick={() => void load()}>按已保存配置读取名单</Button></div>
   </div>;

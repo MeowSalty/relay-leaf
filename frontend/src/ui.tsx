@@ -97,14 +97,14 @@ export function SecretValue({ value }: { value: string }) {
   </div>;
 }
 
-export function ErrorNotice({ error, reload }: { error: Error; reload?: () => void }) {
+export function ErrorNotice({ error, reload, message }: { error: Error; reload?: () => void; message?: string }) {
   const problem = error instanceof APIError ? error.problem : undefined;
   const unknown = problem?.code === "commit_unknown";
   const stale = problem?.code === "edit_baseline";
   return <div role="alert" className={"notice " + (unknown ? "notice-warn" : "notice-error")}>
     {unknown ? <CircleAlert size={18} /> : <AlertCircle size={18} />}
     <div>
-      <strong>{unknown ? "提交结果未知" : stale ? "编辑基线不匹配或已失效" : error.message}</strong>
+      <strong>{unknown ? "提交结果未知" : stale ? "编辑基线不匹配或已失效" : (message ?? error.message)}</strong>
       {(unknown || stale) && <p>{unknown ? "先查看当前状态核实本次操作。创建操作需要人工确认后重试。" : "本次未保存。请重新获取当前内容后再提交。"}</p>}
       {problem?.field && <p>字段 <code>{problem.field}</code></p>}
       {problem?.line && <p>第 {problem.line} 行，第 {problem.column ?? 1} 列</p>}

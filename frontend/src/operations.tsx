@@ -4,10 +4,110 @@ import { useState } from "react";
 import { api, detailQuery, listQuery, type Marks, type MutationResult } from "./api";
 import {
   CredentialFields, UpstreamFields, credentialPayload, dimensions, newCredential, newUpstream,
-  nameOf, profileConditions, upstreamPayload, type Credential, type Dimension, type Profile,
+  nameOf, profileConditions, protocols, upstreamPayload, type Credential, type Dimension, type Item, type Profile, type Protocol,
 } from "./configuration";
 import { refreshResources, useOperation } from "./resources";
 import { Button, Checkbox, Confirm, Empty, ErrorNotice, Field, Loading, MutationNotice, PageHeader, Panel } from "./ui";
+
+type Qualification = {
+  state: "known" | "unknown";
+  request_profiles?: Item[];
+  gaps?: { native_interface: Protocol; kind: "endpoint" | "authentication" | "model_range" }[];
+};
+
+type UpstreamAccessResult = MutationResult & {
+  upstream_id: string;
+  credential_id: string;
+  qualification: Qualification;
+};
+
+const qualificationGaps = { endpoint: "缺少端点", authentication: "缺少认证配置或材料", model_range: "缺少有效模型范围" };
+
+function AccessQualification({ result }: { result: UpstreamAccessResult }) {
+  const query = useQuery({
+    queryKey: ["resources", "/credentials/" + result.credential_id + "/qualification"],
+    queryFn: ({ signal }) => api<Qualification>("/credentials/" + result.credential_id + "/qualification", { signal }),
+    initialData: result.qualification,
+    enabled: false,
+  });
+  const current = query.data;
+  return <Panel title="请求配置覆盖">
+    <div className="form">
+      {query.error && <ErrorNotice error={query.error} />}
+      {query.error || current?.state !== "known" ? <p>当前覆盖和缺项待核实。</p> : <>
+        {!!current.request_profiles?.length ? <>
+          <p>下列请求配置的上游与凭据条件均覆盖这两个对象。</p>
+          <ul className="grid gap-2">
+            {current.request_profiles.map((profile) => <li key={profile.id}>
+              <Link className="font-medium" to="/$category/$id" params={{ category: "request-profiles", id: profile.id }}>{nameOf(profile)}</Link>
+            </li>)}
+          </ul>
+        </> : <div className="grid gap-2">
+          <p>暂无请求配置同时覆盖该上游和凭据。</p>
+          <div><Link className="button button-outline" to="/$category" params={{ category: "request-profiles" }}>打开请求配置</Link></div>
+        </div>}
+        {!!current.gaps?.length && <ul className="grid gap-2">
+          {current.gaps.map(({ native_interface, kind }) => <li key={native_interface + kind}>
+            {protocols[native_interface]} · {qualificationGaps[kind]} ·{" "}
+            <Link className="font-medium" to="/$category/$id" params={kind === "endpoint"
+              ? { category: "upstreams", id: result.upstream_id }
+              : { category: "credentials", id: result.credential_id }}>
+              {kind === "endpoint" ? "编辑上游" : "编辑凭据"}
+            </Link>
+          </li>)}
+        </ul>}
+      </>}
+      <div className="form-actions">
+        <Button variant="outline" disabled={query.isFetching} onClick={() => void query.refetch()}>查询当前覆盖和缺项</Button>
+        <Link className="button button-outline" to="/$category" params={{ category: "publication" }}>查看当前发布状态</Link>
+      </div>
+    </div>
+  </Panel>;
+}
+
+export function UpstreamAccessPage() {
+  const client = useQueryClient();
+  const operation = useOperation<UpstreamAccessResult>();
+  const [upstream, setUpstream] = useState(newUpstream);
+  const [credential, setCredential] = useState(newCredential);
+  return <>
+    <PageHeader title="新建上游接入" description="一次保存上游连接、首份凭据及其模型声明。"
+      parent={<Link to="/$category" params={{ category: "upstreams" }}>上游接入</Link>} />
+    <div className="section-stack">
+      <MutationNotice data={operation.data} />
+      {operation.error && <ErrorNotice error={operation.error} />}
+      {operation.blocked && !operation.data && <div className="form-actions">
+        <Link className="button button-outline" to="/$category" params={{ category: "upstreams" }}>核实当前上游列表</Link>
+        <Link className="button button-outline" to="/$category" params={{ category: "credentials" }}>核实当前凭据列表</Link>
+      </div>}
+      {operation.data && <div className="form-actions">
+        <Link className="button button-default" to="/$category/$id" params={{ category: "upstreams", id: operation.data.upstream_id }}>
+          打开上游 #{operation.data.upstream_id}
+        </Link>
+        <Link className="button button-outline" to="/$category/$id" params={{ category: "credentials", id: operation.data.credential_id }}>
+          打开凭据 #{operation.data.credential_id}
+        </Link>
+      </div>}
+      {operation.data && <AccessQualification result={operation.data} />}
+    </div>
+    {!operation.data && <form className="section-stack" onSubmit={(event) => {
+      event.preventDefault();
+      if (operation.busy || operation.blocked) return;
+      void operation.run(() => api("/upstream-access", { method: "POST", body: {
+        upstream: upstreamPayload(upstream), credential: credentialPayload(credential, false),
+      } }), async () => {
+        setCredential((current) => ({ ...current, material: undefined }));
+        await refreshResources(client);
+      });
+    }}>
+      <Panel title="上游连接"><div className="form"><UpstreamFields value={upstream} onChange={setUpstream} /></div></Panel>
+      <Panel title="首份凭据"><div className="form">
+        <CredentialFields value={credential} onChange={setCredential} hideUpstream upstream={upstream} />
+        <div className="form-actions"><Button type="submit" disabled={operation.busy || operation.blocked}>保存上游和凭据</Button></div>
+      </div></Panel>
+    </form>}
+  </>;
+}
 
 export function MinimalAccessPage() {
   const client = useQueryClient();
@@ -36,7 +136,7 @@ export function MinimalAccessPage() {
       } }), async () => { await refreshResources(client); });
     }}>
       <Panel title="上游接入"><div className="form"><UpstreamFields value={upstream} onChange={setUpstream} hidePolicy /></div></Panel>
-      <Panel title="上游凭据"><div className="form"><CredentialFields value={credential} onChange={setCredential} hideUpstream /></div></Panel>
+      <Panel title="上游凭据"><div className="form"><CredentialFields value={credential} onChange={setCredential} hideUpstream upstream={upstream} /></div></Panel>
       <Panel title="请求配置和网关 Key">
         <div className="form">
           <div className="form-grid">

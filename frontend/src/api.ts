@@ -61,8 +61,9 @@ export async function api<T>(path: string, init: {
   method?: "POST" | "PATCH" | "DELETE";
   body?: unknown;
   signal?: AbortSignal;
+  readOnly?: boolean;
 } = {}): Promise<T> {
-  const changesState = !!init.method;
+  const changesState = !!init.method && !init.readOnly;
   const noResponse: Problem = changesState
     ? { code: "commit_unknown", message: "未收到可核实的操作结果。" }
     : { code: "network", message: "无法连接管理服务。" };

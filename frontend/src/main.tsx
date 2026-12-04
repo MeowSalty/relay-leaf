@@ -10,10 +10,10 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { createRoot } from "react-dom/client";
 import { api, clearPrivateQueries, clearSession, sessionQuery, statusQuery, type Session } from "./api";
 import { AccountsPage, PasswordPage } from "./accounts";
-import { LabelRenamePage, MinimalAccessPage, ReplaceCredentialPage } from "./operations";
+import { LabelRenamePage, MinimalAccessPage, ReplaceCredentialPage, UpstreamAccessPage } from "./operations";
 import { PublicationPage } from "./publication";
 import { ObservationsPage } from "./observations";
-import { ResourcePage, resourceNames, useOperation, type ResourceCategory } from "./resources";
+import { NewUpstreamCredentialPage, ResourcePage, resourceNames, useOperation, type ResourceCategory } from "./resources";
 import { Button, Confirm, Empty, ErrorNotice, Field, Loading, PageHeader, Panel } from "./ui";
 import "./styles.css";
 
@@ -42,8 +42,12 @@ const rootRoute = createRootRoute({ component: Root });
 const indexRoute = createRoute({ getParentRoute: () => rootRoute, path: "/", component: PublicationPage });
 const categoryRoute = createRoute({ getParentRoute: () => rootRoute, path: "/$category", component: CategoryPage });
 const recordRoute = createRoute({ getParentRoute: () => rootRoute, path: "/$category/$id", component: RecordPage });
+const newCredentialRoute = createRoute({
+  getParentRoute: () => rootRoute, path: "/upstreams/$upstreamId/credentials/new",
+  component: () => <NewUpstreamCredentialPage upstreamId={newCredentialRoute.useParams().upstreamId} />,
+});
 const router = createRouter({
-  routeTree: rootRoute.addChildren([indexRoute, categoryRoute, recordRoute]),
+  routeTree: rootRoute.addChildren([indexRoute, categoryRoute, recordRoute, newCredentialRoute]),
   basepath: "/admin",
 });
 declare module "@tanstack/react-router" {
@@ -70,6 +74,7 @@ function CategoryPage() {
 
 function RecordPage() {
   const { category, id } = recordRoute.useParams();
+  if (category === "upstreams" && id === "new") return <UpstreamAccessPage />;
   if (isResource(category)) return <ResourcePage category={category} id={id} />;
   if (category === "replace-credential") return <ReplaceCredentialPage id={id} />;
   return <NotFound />;

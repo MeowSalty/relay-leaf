@@ -7,7 +7,7 @@ import {
   CredentialFields, GatewayKeyFields, ProfileFields, UpstreamFields, credentialPayload,
   keyPayload, nameOf, newCredential, newKey, newProfile, newUpstream, patchCredential, patchKey,
   patchProfile, patchUpstream, profilePayload, protocols, upstreamPayload,
-  type Item,
+  type Credential, type Item,
 } from "./configuration";
 import { Badge, Button, Confirm, Empty, ErrorNotice, Loading, MutationNotice, PageHeader, Panel, RefreshButton, SecretValue } from "./ui";
 import { modelResource, policyResource } from "./models-policy";
@@ -22,7 +22,7 @@ export const resourceNames: Record<ResourceCategory, { title: string; noun: stri
   policies: { title: "策略源码", noun: "策略", description: "维护可挂接到请求配置、上游与凭据的 Starlark 源码。" },
 };
 
-type Editor<T> = (props: { value: T; onChange: (value: T) => void; error?: Error }) => ReactNode;
+type Editor<T> = (props: { value: T; onChange: (value: T) => void; error?: Error; fixedUpstream?: string }) => ReactNode;
 export interface Resource<T extends Item> {
   category: ResourceCategory;
   initial: T;
@@ -86,6 +86,7 @@ function Enabled({ enabled }: { enabled?: boolean }) {
 const upstreams: Resource<typeof newUpstream> = {
   category: "upstreams", initial: newUpstream, Editor: UpstreamFields, create: upstreamPayload, patch: patchUpstream,
   getEnabled: (item) => item.enabled,
+  Additional: ({ item }) => <UpstreamCredentials id={item.id} />,
   Columns: [
     { title: "原生接口", display: (item) => Object.keys(item.connections ?? {}).map((key) => protocols[key as keyof typeof protocols]).join(" · ") || "—" },
     { title: "标签", display: (item) => item.labels?.join(" · ") || "—" },
@@ -125,9 +126,42 @@ export function ResourcePage({ category, id }: { category: ResourceCategory; id?
   }
 }
 
+export function NewUpstreamCredentialPage({ upstreamId }: { upstreamId: string }) {
+  const query = useQuery(detailQuery("/upstreams/" + encodeURIComponent(upstreamId)));
+  if (query.isLoading) return <Loading />;
+  if (query.error) return <ErrorNotice error={query.error} reload={() => void query.refetch()} />;
+  if (!query.data) return null;
+  return <ResourceForm key={upstreamId} resource={credentials}
+    original={{ ...newCredential, upstream_id: upstreamId }} fixedUpstream={upstreamId} />;
+}
+
+function UpstreamCredentials({ id }: { id: string }) {
+  const query = useQuery(listQuery<Credential>("/upstreams/" + encodeURIComponent(id) + "/credentials"));
+  return <Panel title="所属凭据">
+    <div className="form">
+      {query.isLoading && <Loading />}
+      {query.error && <ErrorNotice error={query.error} reload={() => void query.refetch()} />}
+      {query.data?.length === 0 && <p>暂无所属凭据。</p>}
+      {!!query.data?.length && <ul className="grid gap-2">
+        {query.data.map((item) => <li key={item.id} className="flex flex-wrap items-center gap-2">
+          <Link className="font-medium" to="/$category/$id" params={{ category: "credentials", id: item.id }}>{nameOf(item)}</Link>
+          <Enabled enabled={item.enabled} />
+        </li>)}
+      </ul>}
+      <div className="form-actions">
+        <Link className="button button-outline" to="/upstreams/$upstreamId/credentials/new" params={{ upstreamId: id }}>
+          <Plus size={16} />新增所属凭据
+        </Link>
+      </div>
+    </div>
+  </Panel>;
+}
+
 function ResourceView<T extends Item>({ resource, id }: { resource: Resource<T>; id?: string }) {
   if (!id) return <ResourceList resource={resource} />;
-  if (id === "new") return <ResourceForm key={id} resource={resource} original={resource.initial} />;
+  if (id === "new" || (id === "new-only" && resource.category === "upstreams")) {
+    return <ResourceForm key={id} resource={resource} original={resource.initial} />;
+  }
   return <ResourceDetail key={id} resource={resource} id={id} />;
 }
 
@@ -142,6 +176,7 @@ function ResourceList<T extends Item>({ resource }: { resource: Resource<T> }) {
   return <>
     <PageHeader title={names.title} description={names.description} actions={<>
       <RefreshButton busy={query.isFetching} onClick={() => void query.refetch()} />
+      {category === "upstreams" && <Link className="button button-outline" to="/$category/$id" params={{ category, id: "new-only" }}>仅建上游</Link>}
       <Link className="button button-default" to="/$category/$id" params={{ category, id: "new" }}><Plus size={16} />新建{names.noun}</Link>
     </>} />
     <Panel>
@@ -182,11 +217,12 @@ function ResourceDetail<T extends Item>({ resource, id }: { resource: Resource<T
   </>;
 }
 
-function ResourceForm<T extends Item>({ resource, original, marks, reload }: {
+function ResourceForm<T extends Item>({ resource, original, marks, reload, fixedUpstream }: {
   resource: Resource<T>;
   original: T;
   marks?: Marks;
   reload?: () => Promise<void>;
+  fixedUpstream?: string;
 }) {
   const client = useQueryClient();
   const [baseline, setBaseline] = useState({ item: original, marks });
@@ -234,8 +270,9 @@ function ResourceForm<T extends Item>({ resource, original, marks, reload }: {
   }
 
   return <>
-    <PageHeader title={id ? (resource.label ?? nameOf)(baseline.item) : "新建" + names.noun} description={id ? <>编号 <code>{id}</code></> : names.description}
-      parent={<Link to="/$category" params={{ category }}>{names.title}</Link>}
+    <PageHeader title={id ? (resource.label ?? nameOf)(baseline.item) : category === "upstreams" ? "仅建上游" : "新建" + names.noun} description={id ? <>编号 <code>{id}</code></> : names.description}
+      parent={fixedUpstream ? <Link to="/$category/$id" params={{ category: "upstreams", id: fixedUpstream }}>所属上游</Link>
+        : <Link to="/$category" params={{ category }}>{names.title}</Link>}
       actions={id && !deleted && reload && <RefreshButton busy={operation.busy} onClick={() => void reload()} />} />
     <div className="section-stack">
       <MutationNotice data={operation.data} />
@@ -244,7 +281,7 @@ function ResourceForm<T extends Item>({ resource, original, marks, reload }: {
       {!id && currentId ? <div><Link className="button button-outline" to="/$category/$id" params={{ category, id: currentId }}>打开新建{names.noun}</Link></div>
         : !deleted && <Panel title={id ? "配置字段" : "基本设置"}>
           <form className="form" onSubmit={(event) => { event.preventDefault(); if (maySubmit) save(); }}>
-            <resource.Editor key={inputVersion} value={draft} onChange={setDraft} error={operation.error} />
+            <resource.Editor key={inputVersion} value={draft} onChange={setDraft} error={operation.error} fixedUpstream={fixedUpstream} />
             <div className="form-actions"><Button type="submit" disabled={!maySubmit}><Save size={15} />{id ? "保存修改" : "创建" + names.noun}</Button></div>
           </form>
         </Panel>}
