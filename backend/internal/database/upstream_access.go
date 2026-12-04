@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 
 	"relay-leaf/backend/internal/database/ent/requestprofile"
 	"relay-leaf/backend/internal/database/ent/upstreamcredential"
@@ -14,36 +15,73 @@ type UpstreamAccessIDs struct {
 	CredentialID int64 `json:"credential_id,string"`
 }
 
+type UpstreamAccessGroup struct {
+	UpstreamID    int64
+	CredentialIDs []int64
+}
+
+type UpstreamAccessInputError struct {
+	Field string
+	Err   error
+}
+
+func (err *UpstreamAccessInputError) Error() string { return err.Err.Error() }
+func (err *UpstreamAccessInputError) Unwrap() error { return err.Err }
+
 func (s *Store) CreateUpstreamAccess(ctx context.Context, upstream UpstreamConfig, credential NewUpstreamCredential) (UpstreamAccessIDs, error) {
-	if err := validateUpstream(upstream); err != nil {
+	group, err := s.CreateUpstreamAccessGroup(ctx, upstream, []NewUpstreamCredential{credential})
+	if err != nil {
 		return UpstreamAccessIDs{}, err
 	}
-	var ids UpstreamAccessIDs
+	return UpstreamAccessIDs{group.UpstreamID, group.CredentialIDs[0]}, nil
+}
+
+func (s *Store) CreateUpstreamAccessGroup(ctx context.Context, upstream UpstreamConfig, credentials []NewUpstreamCredential) (UpstreamAccessGroup, error) {
+	if err := validateUpstream(upstream); err != nil {
+		return UpstreamAccessGroup{}, &UpstreamAccessInputError{Field: "upstream", Err: err}
+	}
+	var group UpstreamAccessGroup
 	err := s.transact(ctx, sql.TxOptions{}, "commit upstream access creation", func(tx transaction) error {
 		if err := requireInitialized(ctx, tx); err != nil {
 			return err
 		}
 		var err error
-		ids, err = createUpstreamAccess(ctx, tx, upstream, credential)
+		group, err = createUpstreamAccessGroup(ctx, tx, upstream, credentials)
 		return err
 	})
 	if err != nil {
-		return UpstreamAccessIDs{}, err
+		return UpstreamAccessGroup{}, err
 	}
-	return ids, nil
+	return group, nil
 }
 
 func createUpstreamAccess(ctx context.Context, tx transaction, upstream UpstreamConfig, credential NewUpstreamCredential) (UpstreamAccessIDs, error) {
+	group, err := createUpstreamAccessGroup(ctx, tx, upstream, []NewUpstreamCredential{credential})
+	if err != nil {
+		return UpstreamAccessIDs{}, err
+	}
+	return UpstreamAccessIDs{group.UpstreamID, group.CredentialIDs[0]}, nil
+}
+
+func createUpstreamAccessGroup(ctx context.Context, tx transaction, upstream UpstreamConfig, credentials []NewUpstreamCredential) (UpstreamAccessGroup, error) {
 	upstreamID, err := createUpstream(ctx, tx, upstream)
 	if err != nil {
-		return UpstreamAccessIDs{}, err
+		return UpstreamAccessGroup{}, &UpstreamAccessInputError{Field: "upstream", Err: err}
 	}
-	credential.UpstreamID = upstreamID
-	credentialID, err := createUpstreamCredential(ctx, tx, credential)
-	if err != nil {
-		return UpstreamAccessIDs{}, err
+	ids := make([]int64, 0, len(credentials))
+	for index, credential := range credentials {
+		if credential.UpstreamID != 0 {
+			err := fmt.Errorf("%w: credential owner is assigned by the combined operation", ErrInvalidUpstreamCredential)
+			return UpstreamAccessGroup{}, &UpstreamAccessInputError{Field: fmt.Sprintf("credentials.%d", index), Err: err}
+		}
+		credential.UpstreamID = upstreamID
+		credentialID, err := createUpstreamCredential(ctx, tx, credential)
+		if err != nil {
+			return UpstreamAccessGroup{}, &UpstreamAccessInputError{Field: fmt.Sprintf("credentials.%d", index), Err: err}
+		}
+		ids = append(ids, credentialID)
 	}
-	return UpstreamAccessIDs{UpstreamID: upstreamID, CredentialID: credentialID}, nil
+	return UpstreamAccessGroup{upstreamID, ids}, nil
 }
 
 func (s *Store) UpstreamCredentials(ctx context.Context, upstreamID int64) ([]UpstreamCredential, error) {
@@ -135,7 +173,7 @@ func accessGaps(upstream Upstream, credential UpstreamCredential) []UpstreamAcce
 	for _, native := range nativeInterfaces {
 		conn, connected := upstream.Connections[native]
 		_, authenticated := credential.Authentication[native]
-		access, hasAccess := credential.ModelAccess[native]
+		_, hasAccess := credential.ModelAccess[native]
 		if !empty && !connected && !authenticated && !hasAccess {
 			continue
 		}
@@ -144,9 +182,6 @@ func accessGaps(upstream Upstream, credential UpstreamCredential) []UpstreamAcce
 		}
 		if !authenticated {
 			gaps = append(gaps, UpstreamAccessGap{native, "authentication"})
-		}
-		if access.Mode != ModelAccessUnrestricted && len(access.Models) == 0 {
-			gaps = append(gaps, UpstreamAccessGap{native, "model_range"})
 		}
 	}
 	return gaps

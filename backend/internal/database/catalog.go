@@ -2,11 +2,14 @@ package database
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
+
 	"relay-leaf/backend/internal/catalog"
 	"relay-leaf/backend/internal/database/ent"
 	"relay-leaf/backend/internal/database/ent/directorysnapshot"
@@ -15,7 +18,6 @@ import (
 	"relay-leaf/backend/internal/database/ent/upstreamconnection"
 	"relay-leaf/backend/internal/database/ent/upstreamcredential"
 	"relay-leaf/backend/internal/database/ent/upstreamcredentialauth"
-	"slices"
 )
 
 const modelsDev = "models.dev"
@@ -155,8 +157,10 @@ func (s *Store) UpstreamCatalogSource(ctx context.Context, id int64, native Nati
 }
 
 type UpstreamCatalogModels struct {
-	State  string   `json:"state"`
-	Models []string `json:"models"`
+	State      string   `json:"state"`
+	Models     []string `json:"models"`
+	Total      *int     `json:"total,omitempty"`
+	SnapshotID string   `json:"snapshot_id,omitempty"`
 }
 
 func (s *Store) ReadUpstreamCatalogModels(ctx context.Context, id int64, native NativeInterface) (UpstreamCatalogModels, error) {
@@ -184,9 +188,51 @@ func (s *Store) ReadUpstreamCatalogModels(ctx context.Context, id int64, native 
 			return ErrUnverifiedDatabase
 		}
 		result.State, result.Models = "available", models
+		total := len(models)
+		result.Total = &total
+		// Sorted IDs have no NUL bytes, so the separator preserves ID boundaries.
+		hash := sha256.New()
+		for _, model := range models {
+			hash.Write([]byte(model))
+			hash.Write([]byte{0})
+		}
+		result.SnapshotID = fmt.Sprintf("%x", hash.Sum(nil))
 		return nil
 	})
 	return result, err
+}
+
+type CatalogFilterPreview struct {
+	State           string    `json:"state"`
+	MatchedTotal    *int      `json:"matched_total,omitempty"`
+	EffectiveTotal  *int      `json:"effective_total,omitempty"`
+	MatchedModels   *[]string `json:"matched_models,omitempty"`
+	EffectiveModels *[]string `json:"effective_models,omitempty"`
+}
+
+// PreviewCatalogFilter computes both results from one complete snapshot. A nil
+// snapshot means there is no complete source, while an empty slice is complete.
+func PreviewCatalogFilter(native NativeInterface, access ModelAccess, snapshot []string, includeModels bool) (CatalogFilterPreview, error) {
+	preview := CatalogFilterPreview{State: "absent"}
+	access, err := normalizeModelDeclaration(native, access)
+	if err != nil || snapshot == nil {
+		return preview, err
+	}
+	snapshot, err = normalizeModels(snapshot)
+	if err != nil {
+		return preview, err
+	}
+	matched, err := access.catalogModels(snapshot)
+	if err != nil {
+		return preview, err
+	}
+	effective := access.effectiveModels(matched)
+	matchedTotal, effectiveTotal := len(matched), len(effective)
+	preview.State, preview.MatchedTotal, preview.EffectiveTotal = "available", &matchedTotal, &effectiveTotal
+	if includeModels {
+		preview.MatchedModels, preview.EffectiveModels = &matched, &effective
+	}
+	return preview, nil
 }
 
 func (s *Store) SaveUpstreamCatalog(ctx context.Context, source UpstreamCatalogSource, models []string) error {
@@ -199,7 +245,7 @@ func (s *Store) SaveUpstreamCatalog(ctx context.Context, source UpstreamCatalogS
 		if err != nil {
 			return err
 		}
-		if !reflect.DeepEqual(current, source) || (current.Declaration.Source != "follow" && current.Declaration.Source != "augment") {
+		if !reflect.DeepEqual(current, source) || !current.Declaration.AdoptsCatalog() {
 			return ErrCatalogChanged
 		}
 		row, err := tx.UpstreamCredential.Get(ctx, source.ID)
@@ -234,30 +280,47 @@ type CatalogMatch struct {
 
 func (s *Store) CatalogCandidates(ctx context.Context, members []string) ([]CatalogCandidate, error) {
 	result := make([]CatalogCandidate, 0, len(members))
+	for _, member := range members {
+		result = append(result, CatalogCandidate{WireID: member, Matches: []CatalogMatch{}})
+	}
+	if len(members) == 0 {
+		return result, nil
+	}
 	err := s.readConfig(ctx, func(tx transaction) error {
-		rows, err := tx.UpstreamCredential.Query().All(ctx)
+		rows, err := tx.UpstreamCredential.Query().Order(upstreamcredential.ByID()).
+			Select(upstreamcredential.FieldID, upstreamcredential.FieldUpstreamID, upstreamcredential.FieldModelAccess, upstreamcredential.FieldModelSnapshot).All(ctx)
 		if err != nil {
 			return dbError("read credential catalog ranges", err)
 		}
-		for _, member := range members {
-			candidate := CatalogCandidate{WireID: member, Matches: []CatalogMatch{}}
-			for _, row := range rows {
-				encoded, err := json.Marshal(row.ModelAccess)
-				if err != nil {
-					return err
+		for _, row := range rows {
+			encoded, err := json.Marshal(row.ModelAccess)
+			if err != nil {
+				return err
+			}
+			access, err := decodeModelAccess(encoded)
+			if err != nil {
+				return err
+			}
+			for _, native := range nativeInterfaces {
+				declaration, found := access[native]
+				if !found {
+					continue
 				}
-				access, err := decodeModelAccess(encoded)
+				snapshot, err := normalizeModels(row.ModelSnapshot[string(native)])
 				if err != nil {
-					return err
+					return ErrUnverifiedDatabase
 				}
-				for _, native := range nativeInterfaces {
-					declaration, found := access[native]
-					if found && slices.Contains(declaration.Effective(row.ModelSnapshot[string(native)]).Models, member) {
-						candidate.Matches = append(candidate.Matches, CatalogMatch{CredentialID: row.ID, UpstreamID: row.UpstreamID, Native: native})
+				effective, err := declaration.Effective(snapshot)
+				if err != nil {
+					return ErrUnverifiedDatabase
+				}
+				match := CatalogMatch{CredentialID: row.ID, UpstreamID: row.UpstreamID, Native: native}
+				for i := range result {
+					if _, found := slices.BinarySearch(effective.Models, result[i].WireID); found {
+						result[i].Matches = append(result[i].Matches, match)
 					}
 				}
 			}
-			result = append(result, candidate)
 		}
 		return nil
 	})

@@ -2,6 +2,7 @@ package database
 
 import (
 	"context"
+	"crypto/rand"
 	"fmt"
 	"maps"
 
@@ -120,6 +121,12 @@ func (s *Store) UpdateUpstreamCredential(ctx context.Context, id int64, edit Ups
 				update.SetMaterial(after.Material)
 			}
 			if edit.ModelAccess != nil {
+				for native, declaration := range after.ModelAccess {
+					// Bind an in-flight refresh to the saved declaration, even
+					// if automation is paused and re-enabled before it returns.
+					declaration.catalogRevision = rand.Text()
+					after.ModelAccess[native] = declaration
+				}
 				access, err := encodeModelAccess(after.ModelAccess)
 				if err != nil {
 					return err
@@ -177,7 +184,7 @@ func applyCredentialEdit(current UpstreamCredential, material string, edit Upstr
 		after.Material = edit.Material.Value
 	}
 	if edit.ModelAccess != nil {
-		after.ModelAccess = edit.ModelAccess.Value
+		after.ModelAccess = maps.Clone(edit.ModelAccess.Value)
 	}
 	for native, field := range edit.Authentication {
 		if !supportsNativeInterface(native) {

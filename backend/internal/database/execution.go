@@ -183,7 +183,11 @@ func readExecutionCredential(ctx context.Context, tx transaction, id int64) (Exe
 		if err != nil {
 			return ExecutionCredential{}, fmt.Errorf("%w: invalid snapshot model", ErrUnverifiedDatabase)
 		}
-		credential.ModelAccess[native] = access.Effective(models)
+		effective, err := access.Effective(models)
+		if err != nil {
+			return ExecutionCredential{}, fmt.Errorf("%w: invalid snapshot filter", ErrUnverifiedDatabase)
+		}
+		credential.ModelAccess[native] = effective
 	}
 	return ExecutionCredential{credential, material}, nil
 }
