@@ -65,7 +65,11 @@ func (r *Runtime) fetchUpstreamCatalog(ctx context.Context, id int64, native dat
 		return nil, "", database.ErrCatalogChanged
 	}
 	if adopt && !source.Declaration.AdoptsCatalog() {
-		return nil, "", database.ErrInvalidUpstreamCredential
+		return nil, "", &database.CatalogInputError{
+			Field:   "model_access." + string(native) + ".catalog_filter",
+			Reason:  "missing_catalog_filter",
+			Message: "save a directory filter before adopting the upstream model list",
+		}
 	}
 	models, err := fetchUpstreamModels(ctx, database.UpstreamCatalogPreview{
 		Native: source.Native, BaseURL: source.BaseURL, CatalogPath: source.Declaration.CatalogPath,
