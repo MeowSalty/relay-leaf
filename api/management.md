@@ -6,7 +6,7 @@
 
 - 请求与响应采用 UTF-8 JSON。对象及独立成员编号为十进制字符串，管理账号编号为不透明字符串。资源的普通读取均需会话，返回 `Cache-Control: no-store`。
 - `POST /session` 接受 `{username,password}`，返回 `{account:{id,username,enabled},expires_at}` 并设置 HttpOnly、SameSite=Strict 会话 Cookie。API 客户端保留同一 Cookie。会话有固定期限，重启后须重新登录。`GET /session` 返回相同结构，`DELETE /session` 注销当前会话，成功返回 204。浏览器修改请求应带同源 Origin（浏览器自动发送）。
-- `GET /status` 返回 `{initialization:"initialized"|"uninitialized",publication:"ready"|"pending"|"unavailable"}`。未登录仅可调用此接口查询可核实的初始化状态，`publication` 需要会话。状态未知返回可核实的服务错误。
+- `GET /status` 返回 `{initialization:"initialized"|"uninitialized",publication:"not_configured"|"ready"|"pending"|"unavailable"}`。未登录时只返回可核实的初始化状态。`not_configured` 表示已初始化的数据库中没有保存的请求配置。存在请求配置时，有活动配置返回 `ready`，已有发布记录但无活动配置返回 `pending`，无发布记录返回 `unavailable`。`ready` 和 `pending` 表示本地发布状态，上游可达性需要独立核实。数据库状态无法核实时返回服务错误。
 - HTTP 错误统一为 `{error:{code,message,field?,line?,column?,details?}}`。`line` 和 `column` 是从 1 起计的策略源码位置，附在校验失败返回上。`details` 可携带 `gateway_key_ids` 等当前冲突证据。常用错误码为 `invalid_input`（400）、`authentication_required`（401）、`forbidden`（403）、`not_found`（404）、`conflict`/`edit_baseline`/`commit_unknown`（409）、`unavailable`（503）。`commit_unknown` 表示不能判断持久结果，客户端读取当前状态供人工核实，避免自动重发创建。
 - 创建/更新返回 `{result:{persistence:"saved",application:"applied"|"pending"|"failed"|"not_applicable"}, ...}`。创建另含 `id`，多对象创建各自返回编号。删除采用同一结果回报格式。明确未保存与提交未知采用不同错误。`application` 指本次已知应用状态，列表/详情和发布查询显示当前状态。`failed` 可随后在自动准备恢复后转为 `applied`。
 - 列表返回 `{items:[...]}`。详情与编辑读取使用 `GET /资源/{id}`，返回 `{item,marks}`。`marks` 是按逻辑字段组织的不透明内容标记。`PATCH /资源/{id}` 仅提交本次变动字段，每项为 `{baseline,value}`，用 `null` 清除可选值。缺省省略该字段。对需维护的数组成员有独立编号的资源，PATCH 附带显式增加、修改与删除操作。`edit_baseline` 需要重新读取。
@@ -89,7 +89,7 @@
 
 既有配置中的 `failover_transport_failure` 继续表达全类别触发，`allow_possible_duplicate` 继续授权脚本计划。既有配置可通过新增的类别或状态列表明确授予内置故障转移的重复执行许可。
 
-`GET /catalog?q=...&limit=...` 查询已保存的 Models.dev 目录，返回 `{items:[{id,name}],fetched_at?}`。`POST /catalog/refresh` 接收 `{}` 并显式刷新。
+`GET /catalog?q=...&limit=...` 查询已保存的 Models.dev 目录，返回 `{items:[{id,name}],fetched_at?}`。`POST /catalog/refresh` 接收 `{}` 并显式刷新。下载失败使用下述 `catalog_fetch_failed` 格式。
 
 `GET /catalog?base_id=完整基准ID` 额外返回 `base_found` 与 `candidates:[{wire_id,matches:[{credential_id,upstream_id,native_interface}]}]`。候选保留目录原始完整调用 ID，matches 按各凭据当前有效名单精确对照；无匹配不等于禁止手工采纳。该对照不表示全部运行资格或供应商实时可调用。
 
@@ -111,6 +111,31 @@
 `POST /credentials/{id}/refresh-models` 接收 `{native_interface,adopt_catalog?}`。缺省返回完整 `{models}` 供勾选手工采纳。显式传入 `adopt_catalog:true` 时要求已有保存的目录筛选，完整成功后替换快照并返回 `{models,result}`。获取失败或结果不完整时保留最近完整快照。
 
 `POST /upstream-models/preview` 接收 `{native_interface,base_url,catalog_path?,authentication,material}`，其中地址为客户端按本次草稿解析的有效 Base URL。完整成功返回 `{models:[...]}`，空名单返回空数组。此读操作只返回预览候选。客户端在结果到达及采纳时检查获取顺序和当前来源，明确选中的 ID 作为手工输入随配置提交。
+
+以上两个入口的目录获取失败返回 `catalog_fetch_failed`。`error.details.kind` 的取值如下。
+
+| `kind` | HTTP | 含义 |
+| --- | --- | --- |
+| `upstream_http_status` | 502 | 上游返回非 200，`details.upstream_status` 保存其数字状态。上游 401、403 或 404 也使用此格式 |
+| `upstream_unreachable` | 502 | 请求上游失败，例如连接失败 |
+| `timeout` | 504 | 目录请求或正文读取超时。出站分页共享同一截止时间，并受更早的请求截止时间约束 |
+| `invalid_response` | 502 | 响应格式无效或目录不完整 |
+| `response_too_large` | 502 | 达到响应字节数、模型数、分页或游标上限 |
+| `canceled` | 408 | 出站获取被取消且仍可交付错误响应 |
+
+错误只携带可公开的失败类别和状态码，管理会话鉴权沿通用错误约定。取消只读获取后可以重新发起。采纳操作的回复丢失时，通过已保存目录和发布状态核实当前结果。
+
+本地验证失败返回 `400 invalid_input`。下表列出的校验随错误返回 `field` 和 `details.reason`，其中 `<interface>` 取所选原生接口。
+
+| `details.reason` | `field` |
+| --- | --- |
+| `invalid_native_interface` | `native_interface` |
+| `invalid_base_url` | `base_url`、`default_base_url` 或 `connections.<interface>.base_url` |
+| `invalid_catalog_path` | `catalog_path` 或 `model_access.<interface>.catalog_path` |
+| `invalid_authentication`、`invalid_material` | `authentication`、`material` |
+| `missing_connection`、`missing_authentication` | `connections.<interface>`、`authentication.<interface>` |
+| `upstream_disabled`、`credential_disabled` | `upstream.enabled`、`enabled` |
+| `missing_catalog_filter` | `model_access.<interface>.catalog_filter` |
 
 `GET /credentials/{id}/catalog-models?native_interface=...` 返回 `{state:"absent"|"available",models:[...],total?,snapshot_id?,refresh}`。`models` 包含未筛选的完整快照，可用于本地搜索和分批显示。
 
