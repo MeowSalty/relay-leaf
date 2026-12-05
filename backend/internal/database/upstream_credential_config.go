@@ -20,7 +20,7 @@ func validateUpstreamCredential(input NewUpstreamCredential) error {
 }
 
 func validateUpstreamAuthentication(material string, authentication map[NativeInterface]UpstreamAuth) error {
-	if material == "" || strings.Trim(material, " \t") != material || !validAuthHeaderValue(material) {
+	if !validUpstreamMaterial(material) {
 		return fmt.Errorf("%w: material must be nonempty and safe to send in an HTTP header", ErrInvalidUpstreamCredential)
 	}
 	for native, auth := range authentication {
@@ -35,6 +35,10 @@ func validateUpstreamAuthentication(material string, authentication map[NativeIn
 		}
 	}
 	return nil
+}
+
+func validUpstreamMaterial(material string) bool {
+	return material != "" && strings.Trim(material, " \t") == material && validAuthHeaderValue(material)
 }
 
 func validUpstreamAuth(auth UpstreamAuth) bool {

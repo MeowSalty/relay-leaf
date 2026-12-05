@@ -33,6 +33,24 @@ func (s *Store) InitializationStatus(ctx context.Context) (InitializationState, 
 	return state, err
 }
 
+func (s *Store) ConfigurationStatus(ctx context.Context) (InitializationState, bool, error) {
+	var state InitializationState
+	var hasProfiles bool
+	err := s.transact(ctx, sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead}, "", func(tx transaction) error {
+		var err error
+		state, err = readInitializationState(ctx, tx)
+		if err != nil || state != Initialized {
+			return err
+		}
+		hasProfiles, err = tx.RequestProfile.Query().Exist(ctx)
+		if err != nil {
+			return dbError("check for saved request profiles", err)
+		}
+		return nil
+	})
+	return state, hasProfiles, err
+}
+
 func (s *Store) Initialize(ctx context.Context, username string, password []byte) error {
 	if err := admin.ValidateUsername(username); err != nil {
 		return err

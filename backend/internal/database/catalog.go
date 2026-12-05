@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
+	"strings"
 
 	"relay-leaf/backend/internal/catalog"
 	"relay-leaf/backend/internal/database/ent"
@@ -114,14 +115,47 @@ type UpstreamCatalogPreview struct {
 	Material       string          `json:"material"`
 }
 
+type CatalogInputError struct {
+	Field   string
+	Reason  string
+	Message string
+}
+
+func (err *CatalogInputError) Error() string { return err.Message }
+
+func (err *CatalogInputError) Unwrap() error { return ErrInvalidUpstreamCredential }
+
+func validateCatalogNative(native NativeInterface) error {
+	if !supportsNativeInterface(native) {
+		return &CatalogInputError{"native_interface", "invalid_native_interface", "unsupported native interface"}
+	}
+	return nil
+}
+
+func validateCatalogAddress(baseURL, path, baseField, pathField string) error {
+	if !validUpstreamBaseURL(baseURL) || !catalog.ValidUpstreamBaseURL(baseURL) {
+		return &CatalogInputError{baseField, "invalid_base_url", "invalid model list base URL"}
+	}
+	if path != "" && (!validUpstreamEndpointPath(path, false) || !catalog.ValidUpstreamPath(path)) {
+		return &CatalogInputError{pathField, "invalid_catalog_path", "invalid model list path"}
+	}
+	return nil
+}
+
 func (input UpstreamCatalogPreview) Validate() error {
-	if !validUpstreamBaseURL(input.BaseURL) {
-		return fmt.Errorf("%w: invalid model list base URL", ErrInvalidUpstream)
+	if err := validateCatalogNative(input.Native); err != nil {
+		return err
 	}
-	if input.CatalogPath != "" && !validUpstreamEndpointPath(input.CatalogPath, false) {
-		return fmt.Errorf("%w: invalid model list path", ErrInvalidUpstream)
+	if err := validateCatalogAddress(input.BaseURL, input.CatalogPath, "base_url", "catalog_path"); err != nil {
+		return err
 	}
-	return validateUpstreamAuthentication(input.Material, map[NativeInterface]UpstreamAuth{input.Native: input.Authentication})
+	if !validUpstreamAuth(input.Authentication) {
+		return &CatalogInputError{"authentication", "invalid_authentication", "invalid model list authentication"}
+	}
+	if !validUpstreamMaterial(input.Material) || (input.Authentication.Mode == UpstreamAuthBearer && strings.ContainsAny(input.Material, " \t")) {
+		return &CatalogInputError{"material", "invalid_material", "invalid material for model list authentication"}
+	}
+	return nil
 }
 
 func readUpstreamCatalogSource(ctx context.Context, tx transaction, id int64, native NativeInterface) (UpstreamCatalogSource, error) {
@@ -134,16 +168,37 @@ func readUpstreamCatalogSource(ctx context.Context, tx transaction, id int64, na
 	if err != nil {
 		return UpstreamCatalogSource{}, err
 	}
+	if !upstream.Enabled {
+		return UpstreamCatalogSource{}, &CatalogInputError{"upstream.enabled", "upstream_disabled", "upstream is disabled"}
+	}
+	if !credential.Enabled {
+		return UpstreamCatalogSource{}, &CatalogInputError{"enabled", "credential_disabled", "credential is disabled"}
+	}
+	connectionField := "connections." + string(native)
 	connection, connected := upstream.EffectiveConnection(native)
+	if !connected {
+		return UpstreamCatalogSource{}, &CatalogInputError{connectionField, "missing_connection", "saved connection is missing for this native interface"}
+	}
 	auth, authenticated := credential.Authentication[native]
-	if !upstream.Enabled || !credential.Enabled || !connected || !authenticated {
-		return UpstreamCatalogSource{}, ErrInvalidUpstreamCredential
+	if !authenticated {
+		return UpstreamCatalogSource{}, &CatalogInputError{"authentication." + string(native), "missing_authentication", "saved authentication is missing for this native interface"}
+	}
+	declaration := credential.ModelAccess[native]
+	baseField := connectionField + ".base_url"
+	if upstream.Connections[native].BaseURL == "" {
+		baseField = "default_base_url"
+	}
+	if err := validateCatalogAddress(connection.BaseURL, declaration.CatalogPath, baseField, "model_access."+string(native)+".catalog_path"); err != nil {
+		return UpstreamCatalogSource{}, err
 	}
 	return UpstreamCatalogSource{ID: id, Native: native, BaseURL: connection.BaseURL, Material: material,
-		Authentication: auth, Declaration: credential.ModelAccess[native]}, nil
+		Authentication: auth, Declaration: declaration}, nil
 }
 
 func (s *Store) UpstreamCatalogSource(ctx context.Context, id int64, native NativeInterface) (UpstreamCatalogSource, error) {
+	if err := validateCatalogNative(native); err != nil {
+		return UpstreamCatalogSource{}, err
+	}
 	var source UpstreamCatalogSource
 	err := s.transact(ctx, sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead}, "", func(tx transaction) error {
 		if err := requireInitialized(ctx, tx); err != nil {
@@ -165,8 +220,8 @@ type UpstreamCatalogModels struct {
 
 func (s *Store) ReadUpstreamCatalogModels(ctx context.Context, id int64, native NativeInterface) (UpstreamCatalogModels, error) {
 	result := UpstreamCatalogModels{State: "absent", Models: []string{}}
-	if !supportsNativeInterface(native) {
-		return result, ErrInvalidUpstreamCredential
+	if err := validateCatalogNative(native); err != nil {
+		return result, err
 	}
 	err := s.readConfig(ctx, func(tx transaction) error {
 		row, err := tx.UpstreamCredential.Query().Where(upstreamcredential.IDEQ(id)).Select(upstreamcredential.FieldModelSnapshot).Only(ctx)
