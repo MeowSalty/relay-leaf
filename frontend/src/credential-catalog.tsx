@@ -102,11 +102,53 @@ type FilterPreview = {
 };
 type DraftCatalog = { models: string[] };
 
+const catalogInputMessages = new Map([
+  ["invalid_native_interface", "请选择支持模型列举的原生接口。"],
+  ["invalid_base_url", "请填写有效的接口 Base URL。"],
+  ["invalid_catalog_path", "请检查模型列举路径，或留空使用默认路径。"],
+  ["invalid_authentication", "请检查接口认证方式。使用自定义 Header 时，请填写有效的名称和前缀。"],
+  ["invalid_material", "请填写有效的认证材料。Bearer 材料应为单个 token。"],
+  ["missing_connection", "请在所属上游配置此接口的连接地址。"],
+  ["missing_authentication", "请在此凭据中配置该接口的认证方式并保存。"],
+  ["upstream_disabled", "所属上游已停用。请启用后再获取模型列表。"],
+  ["credential_disabled", "此凭据已停用。请启用后再获取模型列表。"],
+  ["missing_catalog_filter", "请先选择目录采纳方式并保存，再更新目录。"],
+]);
+
+function catalogDetails(error: APIError) {
+  const details = error.problem.details;
+  return details && typeof details === "object" ? details as Record<string, unknown> : undefined;
+}
+
+function catalogFetchMessage(details: Record<string, unknown> | undefined, fallback: string) {
+  switch (details?.kind) {
+    case "upstream_http_status": {
+      const status = details.upstream_status;
+      if (typeof status !== "number" || !Number.isInteger(status) || status < 100 || status > 599) return fallback;
+      if (status === 401 || status === 403) return "上游拒绝了目录请求（HTTP " + status + "）。请检查认证方式、凭据和模型列举权限。";
+      if (status === 404) return "上游找不到模型列举地址（HTTP 404）。请检查接口地址和列举路径。";
+      return "上游目录返回 HTTP " + status + "。请检查上游服务和列举地址，稍后可重试。";
+    }
+    case "upstream_unreachable": return "无法连接上游目录。请检查接口地址、网络和 TLS 证书。";
+    case "timeout": return "等待上游目录响应超时。请检查上游服务或稍后重试。";
+    case "invalid_response": return "上游返回的模型列表无效或不完整。请检查列举接口和响应格式。";
+    case "response_too_large": return "上游模型列表超过读取限额。请检查列举地址或使用返回较小目录的接口。";
+    case "canceled": return "本次目录获取已取消，可重新获取。";
+    default: return fallback;
+  }
+}
+
 function catalogError(error: Error, fallback: string, filter = false) {
   if (error instanceof APIError) {
+    const details = catalogDetails(error);
     switch (error.problem.code) {
       case "authentication_required": return "请重新登录管理账号。";
-      case "invalid_input": return filter ? "请检查目录筛选声明、正则和人工例外。" : "请检查接口地址、列举路径和认证设置。";
+      case "catalog_fetch_failed": return catalogFetchMessage(details, fallback);
+      case "invalid_input": {
+        const reason = details?.reason;
+        return (typeof reason === "string" ? catalogInputMessages.get(reason) : undefined)
+          ?? (filter ? "请检查目录筛选声明、正则和人工例外。" : fallback);
+      }
       case "conflict": return "目录已更新，请重新读取后预览。";
       case "not_found": return "找不到所属凭据。";
       case "network": return "无法连接管理服务。";
@@ -115,35 +157,45 @@ function catalogError(error: Error, fallback: string, filter = false) {
   return fallback;
 }
 
+function showCatalogErrorDetails(error: Error) {
+  if (!(error instanceof APIError)) return true;
+  if (error.problem.code === "catalog_fetch_failed") return false;
+  const reason = catalogDetails(error)?.reason;
+  return error.problem.code !== "invalid_input" || typeof reason !== "string" || !catalogInputMessages.has(reason);
+}
+
 // Invalidate data as soon as its input changes, including changes before the abort effect runs.
 function useReadPreview<Input extends object, Result>(path: string, input: Input, source: object = input) {
   const client = useQueryClient();
   const controller = useRef<AbortController | null>(null);
-  const [response, setResponse] = useState<{ source: object; data?: Result; error?: Error }>();
-  const [pending, setPending] = useState<object>();
-  useEffect(() => () => controller.current?.abort(), [input, source]);
+  const [response, setResponse] = useState<{ source: object; data?: Result; error?: Error; pending?: boolean; canceled?: boolean }>();
+  useEffect(() => () => controller.current?.abort(), [path, input, source]);
   async function load() {
     controller.current?.abort();
     const active = new AbortController();
     controller.current = active;
-    setResponse(undefined);
-    setPending(source);
+    setResponse({ source, pending: true });
     try {
       const data = await api<Result>(path, { method: "POST", body: input, readOnly: true, signal: active.signal });
       if (!active.signal.aborted) setResponse({ source, data });
     } catch (error) {
-      if (!active.signal.aborted) setResponse({ source, error: error as Error });
+      if (active.signal.aborted) return;
+      setResponse({ source, error: error as Error });
       if (error instanceof APIError && error.status === 401) void client.invalidateQueries({ queryKey: ["session"] });
     } finally {
-      if (!active.signal.aborted) setPending(undefined);
+      if (controller.current === active) controller.current = null;
     }
   }
-  const current = response?.source === source ? response : undefined;
-  return { ...current, pending: pending === source, load, clear: () => {
+  function stop() {
     controller.current?.abort();
-    setPending(undefined);
-    setResponse(undefined);
-  } };
+    controller.current = null;
+  }
+  const current = response?.source === source ? response : undefined;
+  return {
+    ...current, load,
+    cancel: () => { stop(); setResponse({ source, canceled: true }); },
+    clear: () => { stop(); setResponse(undefined); },
+  };
 }
 
 export function CredentialCatalogFields({ id, family, access, onChange, authentication, material, baseURL }: {
@@ -155,6 +207,7 @@ export function CredentialCatalogFields({ id, family, access, onChange, authenti
   const [updateError, setUpdateError] = useState<Error>();
   const [updating, setUpdating] = useState(false);
   const [manualID, setManualID] = useState("");
+  const fetchButton = useRef<HTMLButtonElement>(null);
   const [canUpdateSaved] = useState(!!id && !!access.catalog_filter);
   const filter = access.catalog_filter;
   const manual = access.models ?? empty;
@@ -167,8 +220,9 @@ export function CredentialCatalogFields({ id, family, access, onChange, authenti
   const draftRequest = useMemo(() => ({ native_interface: family, base_url: baseURL, catalog_path: access.catalog_path, authentication, material }),
     [family, baseURL, access.catalog_path, authentication, material]);
   const storedRequest = useMemo(() => ({ native_interface: family }), [family]);
+  const storedSource = useMemo(() => ({ id, draftRequest }), [id, draftRequest]);
   const draft = useReadPreview<typeof draftRequest, DraftCatalog>("/upstream-models/preview", draftRequest);
-  const stored = useReadPreview<typeof storedRequest, DraftCatalog>(path + "/refresh-models", storedRequest, draftRequest);
+  const stored = useReadPreview<typeof storedRequest, DraftCatalog>(path + "/refresh-models", storedRequest, storedSource);
   const snapshot = useQuery({
     queryKey: ["resources", path + "/catalog-models", family],
     queryFn: ({ signal }) => api<CatalogSnapshot>(path + "/catalog-models?native_interface=" + family, { signal }),
@@ -239,22 +293,30 @@ export function CredentialCatalogFields({ id, family, access, onChange, authenti
             onChange({ ...access, catalog_path: event.target.value || undefined })} />
         </Field>
         <div className="form-actions">
-          <Button variant="outline" disabled={!ready || updating} onClick={() => void candidates.load()}>
+          <Button ref={fetchButton} variant="outline" disabled={!ready || updating} onClick={() => void candidates.load()}>
             {candidates.pending ? "重新获取模型列表" : "获取模型列表"}
           </Button>
+          {candidates.pending && <Button variant="outline" onClick={() => {
+            candidates.cancel();
+            fetchButton.current?.focus();
+          }}>取消获取</Button>}
           {canUpdateSaved && <Button variant="outline" disabled={updating || updateUnknown || candidates.pending}
             onClick={() => void updateSaved()}>{updating ? "正在更新目录…" : "按已保存配置更新目录"}</Button>}
         </div>
         {!ready && <p className="text-sm text-muted-foreground">获取前请填写接口地址、认证方式和材料。</p>}
         {id && !usesDraft && <p className="text-sm text-muted-foreground">获取使用已保存的连接和认证。</p>}
-        {candidates.pending && <p role="status">正在获取模型列表…</p>}
-        {candidates.error && <ErrorNotice error={candidates.error} message={catalogError(candidates.error, "未能获取完整模型列表。")} />}
+        {candidates.pending && <p role="status">正在等待上游返回完整模型列表。你可以取消后重新获取。</p>}
+        {candidates.canceled && <p role="status">已取消获取模型列表，可以重新获取。</p>}
+        {candidates.error && <ErrorNotice error={candidates.error} message={catalogError(candidates.error, "未能获取完整模型列表。")}
+          showDetails={showCatalogErrorDetails(candidates.error)} />}
         <MutationNotice data={updated} />
         {updateError && <ErrorNotice error={updateError} message={catalogError(updateError, "未能更新完整目录。")}
+          showDetails={showCatalogErrorDetails(updateError)}
           reload={updateUnknown ? () => { void snapshot.refetch(); void client.invalidateQueries({ queryKey: ["publication"] }); } : undefined} />}
         {snapshot.error && <ErrorNotice error={snapshot.error} message={catalogError(snapshot.error, "暂时无法核实已存目录。")}
           reload={() => void snapshot.refetch()} />}
-        {snapshot.data?.refresh.state === "refresh_failed" && <p role="status">
+        {(snapshot.data?.refresh.state === "refresh_failed" ||
+          (saved && updateError instanceof APIError && updateError.problem.code === "catalog_fetch_failed")) && <p role="status">
           {saved ? "目录刷新失败，保留上次完整名单。" : "目录刷新失败。"}
         </p>}
         {snapshot.data?.refresh.last_success_at && <p className="text-muted-foreground">

@@ -1,9 +1,9 @@
 import * as AlertDialog from "@radix-ui/react-alert-dialog";
 import { AlertCircle, ArrowLeft, Check, ChevronRight, CircleAlert, Clock3, RefreshCw } from "lucide-react";
-import { useEffect, useState, type ButtonHTMLAttributes, type ReactNode } from "react";
+import { useEffect, useState, type ComponentPropsWithRef, type ReactNode } from "react";
 import { APIError, type Application, type MutationResult } from "./api";
 
-export function Button({ variant = "default", className = "", type = "button", ...props }: ButtonHTMLAttributes<HTMLButtonElement> & {
+export function Button({ variant = "default", className = "", type = "button", ...props }: ComponentPropsWithRef<"button"> & {
   variant?: "default" | "outline" | "quiet" | "danger";
 }) {
   return <button type={type} className={"button button-" + variant + " " + className} {...props} />;
@@ -112,7 +112,9 @@ export function SecretValue({ value }: { value: string }) {
   </div>;
 }
 
-export function ErrorNotice({ error, reload, message }: { error: Error; reload?: () => void; message?: string }) {
+export function ErrorNotice({ error, reload, message, showDetails = true }: {
+  error: Error; reload?: () => void; message?: string; showDetails?: boolean;
+}) {
   const problem = error instanceof APIError ? error.problem : undefined;
   const unknown = problem?.code === "commit_unknown";
   const stale = problem?.code === "edit_baseline";
@@ -123,7 +125,7 @@ export function ErrorNotice({ error, reload, message }: { error: Error; reload?:
       {(unknown || stale) && <p>{unknown ? "先查看当前状态核实本次操作。创建操作需要人工确认后重试。" : "本次未保存。请重新获取当前内容后再提交。"}</p>}
       {problem?.field && <p>字段 <code>{problem.field}</code></p>}
       {problem?.line && <p>第 {problem.line} 行，第 {problem.column ?? 1} 列</p>}
-      {problem?.details != null && <pre className="json-view mt-2">{JSON.stringify(problem.details, null, 2)}</pre>}
+      {showDetails && problem?.details != null && <pre className="json-view mt-2">{JSON.stringify(problem.details, null, 2)}</pre>}
       {reload && <Button className="mt-3" variant="outline" onClick={reload}><RefreshCw size={14} />{unknown ? "核实当前状态" : "重新读取"}</Button>}
     </div>
   </div>;

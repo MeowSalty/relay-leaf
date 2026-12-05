@@ -49,7 +49,7 @@ export interface Session {
 }
 export interface Status {
   initialization: "initialized" | "uninitialized";
-  publication?: "ready" | "pending" | "unavailable";
+  publication?: "ready" | "pending" | "unavailable" | "not_configured";
 }
 export type Marks = { [key: string]: string | Marks };
 export interface Detail<T> {
