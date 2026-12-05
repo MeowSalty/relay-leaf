@@ -9,6 +9,39 @@ export function Button({ variant = "default", className = "", type = "button", .
   return <button type={type} className={"button button-" + variant + " " + className} {...props} />;
 }
 
+export function CredentialLayout({ items, active, onSelect, actions, children }: {
+  items: { key: string; title: string; detail?: ReactNode }[];
+  active?: string;
+  onSelect: (key: string) => void;
+  actions?: ReactNode;
+  children: ReactNode;
+}) {
+  return <div className="credential-layout">
+    <div className="credential-index">
+      <div className="credential-index-heading"><h2>上游凭据</h2>{actions}</div>
+      {items.length > 0 && <ul aria-label="上游凭据">{items.map((item) => <li key={item.key}>
+        <Button variant="quiet" aria-pressed={item.key === active} onClick={() => onSelect(item.key)}>
+          <strong>{item.title}</strong>{item.detail && <small>{item.detail}</small>}
+        </Button>
+      </li>)}</ul>}
+    </div>
+    <div className="credential-work">{children}</div>
+  </div>;
+}
+
+export function revealInvalid(form: HTMLFormElement): boolean {
+  const control = Array.from(form.elements).find((element): element is HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement =>
+    (element instanceof HTMLInputElement || element instanceof HTMLSelectElement || element instanceof HTMLTextAreaElement) &&
+    element.willValidate && !element.validity.valid);
+  if (!control) return false;
+  for (let detail = control.closest("details"); detail; detail = detail.parentElement?.closest("details") ?? null) {
+    detail.open = true;
+  }
+  control.focus();
+  control.reportValidity();
+  return true;
+}
+
 export function PageHeader({ title, description, actions, parent }: {
   title: string;
   description?: ReactNode;

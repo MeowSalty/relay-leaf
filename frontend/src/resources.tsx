@@ -1,15 +1,15 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { ChevronRight, Eye, EyeOff, Plus, Save, Search, Trash2 } from "lucide-react";
-import { useState, type ReactNode } from "react";
-import { APIError, api, detailQuery, listQuery, type Marks, type MutationResult } from "./api";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { APIError, api, detailQuery, listQuery, type Detail, type Marks, type MutationResult } from "./api";
 import {
-  CredentialFields, GatewayKeyFields, ProfileFields, UpstreamFields, credentialPayload,
+  CredentialFields, GatewayKeyFields, ProfileFields, UpstreamFields, credentialAuthenticationCount, credentialPayload,
   keyPayload, nameOf, newCredential, newKey, newProfile, newUpstream, patchCredential, patchKey,
   patchProfile, patchUpstream, profilePayload, protocols, upstreamPayload,
   type Credential, type Item, type Protocol, type Upstream,
 } from "./configuration";
-import { Badge, Button, Confirm, Empty, ErrorNotice, Loading, MutationNotice, PageHeader, Panel, RefreshButton, SecretValue } from "./ui";
+import { Badge, Button, Confirm, CredentialLayout, Empty, ErrorNotice, Loading, MutationNotice, PageHeader, Panel, RefreshButton, SecretValue, applicationLabels, revealInvalid } from "./ui";
 import { modelResource, policyResource } from "./models-policy";
 
 export type ResourceCategory = "upstreams" | "credentials" | "request-profiles" | "gateway-keys" | "models" | "policies";
@@ -22,7 +22,7 @@ export const resourceNames: Record<ResourceCategory, { title: string; noun: stri
   policies: { title: "策略源码", noun: "策略", description: "维护可挂接到请求配置、上游与凭据的 Starlark 源码。" },
 };
 
-type Editor<T> = (props: { value: T; onChange: (value: T) => void; error?: Error; fixedUpstream?: string }) => ReactNode;
+type Editor<T> = (props: { value: T; saved?: T; onChange: (value: T) => void; error?: Error; fixedUpstream?: string; problem?: { field?: string } }) => ReactNode;
 export interface Resource<T extends Item> {
   category: ResourceCategory;
   initial: T;
@@ -43,7 +43,10 @@ export function useOperation<T>() {
   const [error, setError] = useState<Error>();
   const [data, setData] = useState<T>();
   const [cannotRead, setCannotRead] = useState(false);
+  const running = useRef(false);
   async function run(action: () => Promise<T>, onSuccess?: (value: T) => Promise<void> | void) {
+    if (running.current) return;
+    running.current = true;
     setBusy(true);
     setError(undefined);
     setData(undefined);
@@ -63,6 +66,7 @@ export function useOperation<T>() {
         await queryClient.invalidateQueries({ queryKey: ["session"] });
       }
     } finally {
+      running.current = false;
       setBusy(false);
     }
   }
@@ -117,7 +121,8 @@ const keys: Resource<typeof newKey> = {
 export function ResourcePage({ category, id }: { category: ResourceCategory; id?: string }) {
   switch (category) {
     case "upstreams": return <ResourceView key={category} resource={upstreams} id={id} />;
-    case "credentials": return <ResourceView key={category} resource={credentials} id={id} />;
+    case "credentials": return id && id !== "new" ? <CredentialDetail key={id} id={id} />
+      : <ResourceView key={category} resource={credentials} id={id} />;
     case "request-profiles": return <ResourceView key={category} resource={profiles} id={id} />;
     case "gateway-keys": return <ResourceView key={category} resource={keys} id={id} />;
     case "models": return <ResourceView key={category} resource={modelResource} id={id} />;
@@ -139,20 +144,56 @@ function UpstreamEditor({ value, onChange }: { value: Upstream; onChange: (value
     ...listQuery<Credential>("/upstreams/" + encodeURIComponent(value.id) + "/credentials"),
     enabled: !!value.id,
   });
-  const credentials = query.data ?? [];
   return <>
     {query.error && <ErrorNotice error={query.error} message="暂时无法核实所属凭据。" reload={() => void query.refetch()} />}
     <UpstreamFields value={value} onChange={onChange} interfaceCredentials={value.id && !query.error ? (family) =>
       <InterfaceCredentials family={family} items={query.data} /> : undefined} />
-    {value.id && <details className="field-group">
-      <summary><strong>全部所属凭据</strong><span>{query.data ? credentials.length + " 份" : "待核实"}</span></summary>
-      <div className="field-group-content">
-        {query.isLoading && <Loading />}
-        {query.data?.length === 0 && <p>暂无所属凭据。</p>}
-        <CredentialLinks items={credentials} />
-      </div>
-    </details>}
   </>;
+}
+
+function CredentialDetail({ id }: { id: string }) {
+  const query = useQuery(detailQuery<Credential>("/credentials/" + encodeURIComponent(id)));
+  if (!query.data) return query.error ? <ErrorNotice error={query.error} reload={() => void query.refetch()} /> : <Loading />;
+  const item = query.data.item;
+  return <>
+    <PageHeader title="凭据与模型" parent={<Link to="/$category/$id"
+      params={{ category: "upstreams", id: item.upstream_id }}>所属上游 #{item.upstream_id}</Link>} />
+    <CredentialWorkspace upstreamId={item.upstream_id} initial={item} />
+  </>;
+}
+
+function CredentialWorkspace({ upstreamId, initial }: { upstreamId: string; initial?: Credential }) {
+  const query = useQuery(listQuery<Credential>("/upstreams/" + encodeURIComponent(upstreamId) + "/credentials"));
+  const items = query.data ?? (initial ? [initial] : []);
+  const [selection, setSelection] = useState(initial?.id);
+  const [opened, setOpened] = useState<string[]>(initial ? [initial.id] : []);
+  const [summaries, setSummaries] = useState<Record<string, { authenticationCount: number; dirty: boolean }>>({});
+  const active = items.some((item) => item.id === selection) ? selection : items[0]?.id;
+  const activeItems = new Set([...opened, ...(active ? [active] : [])]);
+  function select(key: string) {
+    setOpened((ids) => [...new Set([...ids, ...(active ? [active] : []), key])]);
+    setSelection(key);
+  }
+
+  return <CredentialLayout items={items.map((item) => ({
+    key: item.id, title: nameOf(item),
+    detail: <>{summaries[item.id]?.authenticationCount ?? credentialAuthenticationCount(item)} 个接口已配置认证
+      <br />#{item.id} · {item.enabled === true ? "启用" : item.enabled === false ? "停用" : "状态未知"}
+      {summaries[item.id]?.dirty && " · 未保存"}</>,
+  }))} active={active} onSelect={select}
+    actions={<Link className="button button-outline" to="/upstreams/$upstreamId/credentials/new"
+      params={{ upstreamId }}><Plus size={15} />新增</Link>}>
+    {query.isLoading && !initial && <Loading />}
+    {query.error && <ErrorNotice error={query.error} message="暂时无法核实所属凭据。" reload={() => void query.refetch()} />}
+    {query.isSuccess && items.length === 0 && <Empty>暂无所属凭据。</Empty>}
+    {[...activeItems].map((id) => <section key={id} className="credential-card" hidden={id !== active}>
+      <ResourceDetail resource={credentials} id={id} embeddedCredential onDraftChange={(draft, dirty) => {
+        const authenticationCount = credentialAuthenticationCount(draft);
+        setSummaries((current) => current[id]?.authenticationCount === authenticationCount && current[id]?.dirty === dirty
+          ? current : { ...current, [id]: { authenticationCount, dirty } });
+      }} />
+    </section>)}
+  </CredentialLayout>;
 }
 
 function InterfaceCredentials({ family, items }: { family: Protocol; items?: Credential[] }) {
@@ -231,27 +272,36 @@ function ResourceList<T extends Item>({ resource }: { resource: Resource<T> }) {
   </>;
 }
 
-function ResourceDetail<T extends Item>({ resource, id }: { resource: Resource<T>; id: string }) {
-  const query = useQuery(detailQuery<T>("/" + resource.category + "/" + id));
+function ResourceDetail<T extends Item>({ resource, id, embeddedCredential = false, onDraftChange }: {
+  resource: Resource<T>; id: string; embeddedCredential?: boolean; onDraftChange?: (draft: T, dirty: boolean) => void;
+}) {
+  const query = useQuery(detailQuery<T>("/" + resource.category + "/" + encodeURIComponent(id)));
   const [formVersion, setFormVersion] = useState(0);
   if (query.isLoading) return <Loading />;
   if (!query.data) return query.error && <ErrorNotice error={query.error} reload={() => void query.refetch()} />;
   async function reload() {
     const current = await query.refetch();
-    if (current.isSuccess) setFormVersion((version) => version + 1);
+    if (current.isSuccess) {
+      if (!embeddedCredential && resource.category !== "upstreams") setFormVersion((version) => version + 1);
+      return current.data;
+    }
+    throw current.error;
   }
   return <>
-    {query.error && <div className="mb-4"><ErrorNotice error={query.error} reload={() => void reload()} /></div>}
-    <ResourceForm key={formVersion} resource={resource} original={query.data.item} marks={query.data.marks} reload={reload} />
+    {query.error && <div className="mb-4"><ErrorNotice error={query.error} reload={() => void query.refetch()} /></div>}
+    <ResourceForm key={formVersion} resource={resource} original={query.data.item} marks={query.data.marks}
+      reload={reload} embeddedCredential={embeddedCredential} onDraftChange={onDraftChange} />
   </>;
 }
 
-function ResourceForm<T extends Item>({ resource, original, marks, reload, fixedUpstream }: {
+function ResourceForm<T extends Item>({ resource, original, marks, reload, fixedUpstream, embeddedCredential = false, onDraftChange }: {
   resource: Resource<T>;
   original: T;
   marks?: Marks;
-  reload?: () => Promise<void>;
+  reload?: () => Promise<Detail<T> | undefined>;
   fixedUpstream?: string;
+  embeddedCredential?: boolean;
+  onDraftChange?: (draft: T, dirty: boolean) => void;
 }) {
   const client = useQueryClient();
   const [baseline, setBaseline] = useState({ item: original, marks });
@@ -259,9 +309,16 @@ function ResourceForm<T extends Item>({ resource, original, marks, reload, fixed
   const [inputVersion, setInputVersion] = useState(0);
   const [deleted, setDeleted] = useState(false);
   const [secret, setSecret] = useState<string>();
+  const [section, setSection] = useState<"settings" | "credentials">("settings");
+  const [observed, setObserved] = useState<Detail<T>>();
+  const [reading, setReading] = useState(false);
+  const [readError, setReadError] = useState<Error>();
   const operation = useOperation<MutationResult>();
   const secretRequest = useOperation<{ material: string }>();
   const category = resource.category;
+  const credential = category === "credentials";
+  const splitUpstream = category === "upstreams" && !!original.id;
+  const protectDraft = credential || splitUpstream;
   const names = resourceNames[category];
   const id = baseline.item.id;
   const owningUpstream = fixedUpstream ?? ("upstream_id" in baseline.item && typeof baseline.item.upstream_id === "string"
@@ -271,6 +328,31 @@ function ResourceForm<T extends Item>({ resource, original, marks, reload, fixed
   const enabled = resource.getEnabled?.(baseline.item);
   const maySubmit = !operation.busy && !operation.blocked && !deleted;
   const needReload = operation.error && operation.blocked;
+  const dirty = JSON.stringify(draft) !== JSON.stringify(baseline.item);
+  useEffect(() => { onDraftChange?.(draft, dirty); }, [onDraftChange, draft, dirty]);
+
+  function installCurrent(current: Detail<T>) {
+    setBaseline({ item: current.item, marks: current.marks });
+    setDraft(current.item);
+    setObserved(undefined);
+    setInputVersion((version) => version + 1);
+    operation.clearError();
+  }
+
+  async function refreshConfiguration() {
+    setReading(true);
+    setReadError(undefined);
+    try {
+      const current = await reload?.();
+      if (!current) return;
+      if (dirty) setObserved(current);
+      else installCurrent(current);
+    } catch (error) {
+      setReadError(error as Error);
+    } finally {
+      setReading(false);
+    }
+  }
 
   function save() {
     void operation.run(async () => {
@@ -286,10 +368,18 @@ function ResourceForm<T extends Item>({ resource, original, marks, reload, fixed
 
   async function updateBaseline(keepDraft: boolean) {
     const current = await client.fetchQuery(detailQuery<T>(path));
+    if (credential && keepDraft) {
+      const enabledMark = current.marks.enabled;
+      const enabled = resource.getEnabled?.(current.item);
+      setBaseline((previous) => ({ item: { ...previous.item, enabled }, marks: { ...previous.marks, enabled: enabledMark } }));
+      setDraft((previous) => ({ ...previous, enabled }));
+      return;
+    }
     setBaseline({ item: current.item, marks: current.marks });
     if (!keepDraft) {
       setDraft(current.item);
       setInputVersion((version) => version + 1);
+      setObserved(undefined);
     }
   }
 
@@ -300,27 +390,70 @@ function ResourceForm<T extends Item>({ resource, original, marks, reload, fixed
     });
   }
 
+  const reloadAction = reload ? <RefreshButton busy={operation.busy || reading}
+    onClick={() => void (protectDraft ? refreshConfiguration() : reload().catch(() => {}))} /> : undefined;
+  const formID = credential ? "save-credential-" + (id || "new") : undefined;
+  const problem = operation.error instanceof APIError ? operation.error.problem : undefined;
+  const saveResult = operation.data?.result;
+  const saveStatus = operation.busy ? "正在提交"
+    : problem?.code === "commit_unknown" ? "提交结果未知，请核实当前状态"
+    : saveResult && operation.error ? "已保存 · " + applicationLabels[saveResult.application] + " · 当前配置读取失败"
+    : saveResult ? "已保存 · " + applicationLabels[saveResult.application] + (dirty ? " · 有后续修改" : "")
+    : problem?.code === "edit_baseline" ? "编辑基线已失效"
+    : operation.error ? "操作未完成，请查看错误"
+    : dirty ? "有未保存的修改" : id ? "没有未保存的修改" : "填写认证及模型配置";
   return <>
-    <PageHeader title={id ? (resource.label ?? nameOf)(baseline.item) : "新建" + names.noun} description={id ? <>编号 <code>{id}</code></> : names.description}
+    {!embeddedCredential && <PageHeader title={id ? (resource.label ?? nameOf)(baseline.item) : "新建" + names.noun} description={id ? <>编号 <code>{id}</code></> : names.description}
       parent={owningUpstream ? <Link to="/$category/$id" params={{ category: "upstreams", id: owningUpstream }}>所属上游</Link>
         : <Link to="/$category" params={{ category }}>{names.title}</Link>}
       actions={id && !deleted && <>
-        {reload && <RefreshButton busy={operation.busy} onClick={() => void reload()} />}
-        {category === "upstreams" && <Link className="button button-outline" to="/upstreams/$upstreamId/credentials/new" params={{ upstreamId: id }}>
-          <Plus size={16} />新增所属凭据
-        </Link>}
-      </>} />
-    <div className="section-stack">
+        {reloadAction}
+      </>} />}
+    {splitUpstream && !deleted && <div className="setup-tabs mb-5" aria-label="上游配置分区">
+      <Button variant="quiet" aria-pressed={section === "settings"} onClick={() => setSection("settings")}>上游配置</Button>
+      <Button variant="quiet" aria-pressed={section === "credentials"} onClick={() => setSection("credentials")}>凭据与模型</Button>
+    </div>}
+    {splitUpstream && !deleted && <div hidden={section !== "credentials"}><CredentialWorkspace upstreamId={id} /></div>}
+    <div className="section-stack" data-credential-container={credential || undefined} hidden={splitUpstream && section !== "settings"}>
+      {embeddedCredential && <div className="credential-editor-heading">
+        <h2>{nameOf(baseline.item)}</h2>{reloadAction}
+      </div>}
+      {credential && !deleted && <div className="credential-savebar">
+        <div><strong>{id ? "保存当前凭据" : "新建凭据"}</strong>
+          <p role="status" className="text-muted-foreground">{saveStatus}</p>
+        </div>
+        <Button type="submit" form={formID} disabled={!maySubmit || reading || (!!id && !dirty)}><Save size={15} />{id ? "保存凭据" : "创建凭据"}</Button>
+      </div>}
+      {readError && <ErrorNotice error={readError} reload={() => void refreshConfiguration()} />}
+      {observed && <div className="notice notice-warn">
+        <div><p>已重新读取当前配置，仍保留未保存的草稿。</p>
+          <Confirm label="放弃草稿并载入当前配置" title="放弃当前编辑草稿"
+            description="当前对象的未保存修改将被放弃。" dangerous={false} onConfirm={() => installCurrent(observed)} />
+        </div>
+      </div>}
       <MutationNotice data={operation.data} />
-      {operation.error && <ErrorNotice error={operation.error} reload={needReload ? reload : undefined} />}
+      {operation.error && <div tabIndex={credential ? -1 : undefined} data-credential-error={credential || undefined}>
+        <ErrorNotice error={operation.error} reload={needReload && reload
+          ? () => void (protectDraft ? refreshConfiguration() : reload().catch(() => {})) : undefined} />
+      </div>}
       {!id && operation.blocked && <div><Link className="button button-outline" to="/$category" params={{ category }}>查看当前列表</Link></div>}
       {!id && currentId ? <div><Link className="button button-outline" to="/$category/$id" params={{ category, id: currentId }}>打开新建{names.noun}</Link></div>
-        : !deleted && <Panel title={id ? "配置字段" : "基本设置"}>
-          <form className="form" onSubmit={(event) => { event.preventDefault(); if (maySubmit) save(); }}>
-            <resource.Editor key={inputVersion} value={draft} onChange={setDraft} error={operation.error} fixedUpstream={fixedUpstream} />
-            <div className="form-actions"><Button type="submit" disabled={!maySubmit}><Save size={15} />{id ? "保存修改" : "创建" + names.noun}</Button></div>
-          </form>
-        </Panel>}
+        : !deleted && (() => {
+          const validateHidden = category === "request-profiles" || credential;
+          const form = <form id={formID} className={credential ? "credential-form" : "form"}
+            noValidate={validateHidden} onSubmit={(event) => {
+              event.preventDefault();
+              if (validateHidden && revealInvalid(event.currentTarget)) return;
+              if (maySubmit && !reading && (!credential || !id || dirty)) save();
+            }}>
+            <fieldset disabled={protectDraft && (operation.busy || reading)} className="resource-fields">
+              <resource.Editor key={inputVersion} value={draft} saved={baseline.item} onChange={setDraft}
+                error={operation.error} fixedUpstream={fixedUpstream} problem={problem} />
+            </fieldset>
+            {!credential && <div className="form-actions"><Button type="submit" disabled={!maySubmit}><Save size={15} />{id ? "保存修改" : "创建" + names.noun}</Button></div>}
+          </form>;
+          return credential ? form : <Panel title={id ? "配置字段" : "基本设置"}>{form}</Panel>;
+        })()}
       {id && !deleted && resource.Additional && baseline.marks && <resource.Additional item={baseline.item} marks={baseline.marks} reload={() => updateBaseline(true)} />}
       {id && !deleted && resource.secret && <Panel title="秘密材料" description="单独请求并显示当前材料。">
         <div className="form">

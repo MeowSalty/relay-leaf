@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useLocation } from "@tanstack/react-router";
 import { ArrowDown, ArrowUp, Minus, Plus } from "lucide-react";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { change, detailQuery, listQuery, type Marks } from "./api";
 import { Button, Checkbox, Field, lines, StringRows } from "./ui";
 import { CredentialCatalogFields } from "./credential-catalog";
@@ -69,6 +69,32 @@ export type Credential = ConfigItem & {
   concurrency_limit?: number;
   recovery_memory?: boolean;
 };
+
+const authenticationLabels = { missing: "认证未配置", incomplete: "认证待补全", configured: "认证已配置" } as const;
+
+// Match the header rules in backend/internal/database/upstream_credential_config.go for draft status.
+const reservedAuthenticationHeaders = new Set([
+  "host", "connection", "keep-alive", "proxy-connection", "proxy-authenticate", "proxy-authorization",
+  "transfer-encoding", "content-length", "trailer", "te", "upgrade", "expect", "http2-settings",
+  "content-type", "content-encoding", "accept-encoding",
+  "openai-organization", "openai-project", "openai-version", "openai-beta", "anthropic-version", "anthropic-beta",
+  "x-goog-user-project",
+]);
+
+function authenticationState(authentication: Authentication | undefined): keyof typeof authenticationLabels {
+  if (!authentication) return "missing";
+  if (authentication.mode === "header") {
+    const name = authentication.header_name ?? "";
+    const invalidName = !name || /[^!#$%&'*+.^_`|~A-Za-z0-9-]/.test(name) || reservedAuthenticationHeaders.has(name.toLowerCase());
+    const invalidPrefix = /^[ \t]|[\x00-\x08\x0a-\x1f\x7f]/.test(authentication.prefix ?? "");
+    if (invalidName || invalidPrefix) return "incomplete";
+  }
+  return "configured";
+}
+
+export function credentialAuthenticationCount(credential: Credential) {
+  return families.filter((family) => authenticationState(credential.authentication?.[family]) === "configured").length;
+}
 type Labels = { mode: "all" | "any"; values: string[] };
 export interface Condition {
   id?: string;
@@ -479,8 +505,8 @@ function PolicyPicker({ value, onChange }: EditorProps<string | null | undefined
   </Field>;
 }
 
-export function CredentialFields({ value, onChange, hideUpstream = false, upstream, fixedUpstream }: EditorProps<Credential> & {
-  hideUpstream?: boolean; upstream?: Upstream; fixedUpstream?: string;
+export function CredentialFields({ value, saved, onChange, hideUpstream = false, upstream, fixedUpstream, problem }: EditorProps<Credential> & {
+  hideUpstream?: boolean; upstream?: Upstream; fixedUpstream?: string; saved?: Credential; problem?: { field?: string };
 }) {
   const hash = useLocation({ select: (location) => location.hash });
   const upstreamQuery = useQuery({
@@ -488,59 +514,199 @@ export function CredentialFields({ value, onChange, hideUpstream = false, upstre
     enabled: !upstream && !!value.upstream_id,
   });
   const connectionSource = upstream ?? upstreamQuery.data?.item;
-  return <>
-    <Identity value={value} onChange={(next) => onChange({ ...value, ...next })} showLabels />
-    {!hideUpstream && <PolicyPicker value={value.policy_id} onChange={(policy_id) => onChange({ ...value, policy_id })} />}
-    {!hideUpstream && (value.id || fixedUpstream
-      ? <Field label="所属上游"><input readOnly value={connectionSource ? nameOf(connectionSource) : "#" + value.upstream_id} /></Field>
-      : <ResourcePicker path="/upstreams" label="所属上游" value={value.upstream_id} onChange={(upstream_id) => onChange({ ...value, upstream_id })} />)}
-    <Field label="认证材料" hint={value.id ? "留空保留现有材料。适用接口共用这份材料。" : "适用接口共用这份材料。"}>
-      <input data-field="material" type="password" autoComplete="new-password" value={value.material ?? ""} onChange={(event) => onChange({ ...value, material: event.target.value })} />
-    </Field>
-    <LimitInput label="凭据并发上限" value={value.concurrency_limit} onChange={(concurrency_limit) =>
-      onChange({ ...value, concurrency_limit: concurrency_limit ?? 0 })} />
-    {value.policy_id && <Checkbox label="启用此凭据策略的恢复记忆" checked={!!value.recovery_memory}
-      onChange={(recovery_memory) => onChange({ ...value, recovery_memory })} />}
-    <fieldset className="form-fieldset"><legend>适用接口</legend>
-      {connectionSource && !families.some((family) => connectionSource.connections?.[family] || value.authentication?.[family] || value.model_access?.[family]) &&
-        <p className="text-muted-foreground">添加原生接口后可配置认证方式与模型名单。</p>}
-      {families.map((family) => {
+  const available = families.filter((family) => connectionSource?.connections?.[family] || value.authentication?.[family] || value.model_access?.[family]);
+  const [chosen, setChosen] = useState<Protocol>();
+  const [dismissedProblem, setDismissedProblem] = useState<typeof problem>();
+  const field = problem?.field;
+  const requested = available.find((family) => field?.match(/^(authentication|model_access)\./) && field.split(".")[1] === family);
+  const linked = available.find((family) => "interface-" + family === hash.replace(/^#/, ""));
+  const selected = (problem !== dismissedProblem ? requested : undefined) ??
+    (chosen && available.includes(chosen) ? chosen : linked ?? available[0]);
+  const groupID = useId();
+  const multiple = available.length > 1;
+  const editor = useRef<HTMLDivElement>(null);
+  const tabList = useRef<HTMLDivElement>(null);
+  const interfacesHeading = useRef<HTMLHeadingElement>(null);
+  const focusAfterRemoval = useRef(false);
+  useEffect(() => {
+    const scope = editor.current;
+    if (!problem || problem === dismissedProblem || !scope || scope.closest("[hidden]")) return;
+    const requestedField = problem.field;
+    const control = requestedField ? Array.from(scope.querySelectorAll<HTMLElement>("[data-field]")).filter((element) =>
+      !element.closest("[hidden]") && (requestedField === element.dataset.field || requestedField.startsWith(element.dataset.field + ".")),
+    ).sort((left, right) => (right.dataset.field?.length ?? 0) - (left.dataset.field?.length ?? 0))[0] : undefined;
+    const interfaceHeading = requested ? scope.querySelector<HTMLElement>("[data-interface]:not([hidden]) h3") : undefined;
+    const error = scope.closest("[data-credential-container]")?.querySelector<HTMLElement>("[data-credential-error]");
+    (control ?? interfaceHeading ?? error)?.focus();
+  }, [problem, dismissedProblem, requested, selected]);
+
+  useEffect(() => {
+    if (!focusAfterRemoval.current) return;
+    focusAfterRemoval.current = false;
+    const target = tabList.current?.querySelector<HTMLElement>("[aria-selected=true]") ??
+      editor.current?.querySelector<HTMLElement>("[data-interface]:not([hidden]) h3") ?? interfacesHeading.current;
+    target?.focus();
+  }, [selected]);
+
+  function selectInterface(family: Protocol) {
+    setChosen(family);
+    setDismissedProblem(problem);
+  }
+
+  function handleTabKey(event: KeyboardEvent<HTMLButtonElement>, index: number) {
+    const first = 0;
+    const last = available.length - 1;
+    const next = event.key === "Home" ? first
+      : event.key === "End" ? last
+      : event.key === "ArrowRight" || event.key === "ArrowDown" ? (index + 1) % available.length
+      : event.key === "ArrowLeft" || event.key === "ArrowUp" ? (index + last) % available.length
+      : undefined;
+    if (next === undefined) return;
+    event.preventDefault();
+    selectInterface(available[next]);
+    tabList.current?.querySelectorAll<HTMLButtonElement>("[role=tab]")[next]?.focus();
+  }
+
+  return <div ref={editor} className="credential-fields">
+    {!hideUpstream && !value.id && !fixedUpstream && <ResourcePicker path="/upstreams" label="所属上游"
+      value={value.upstream_id} onChange={(upstream_id) => onChange({ ...value, upstream_id })} />}
+    <div className="form-grid">
+      <Field label="显示名称">
+        <input data-field="display_name" value={value.display_name ?? ""} onChange={(event) => onChange({ ...value, display_name: event.target.value })} />
+      </Field>
+      <Field label="认证材料" hint={value.id ? "留空保留现有材料。各接口共用这份材料。" : "各接口共用这份材料。"}>
+        <input data-field="material" type="password" autoComplete="new-password" value={value.material ?? ""} onChange={(event) => onChange({ ...value, material: event.target.value })} />
+      </Field>
+    </div>
+    <details className="credential-advanced">
+      <summary>凭据高级设置</summary>
+      <div className="credential-fields">
+        <Field label="标签" hint="每行输入一个标签，标签可以包含空格。">
+          <StringRows value={value.labels ?? []} onChange={(labels) => onChange({ ...value, labels })} />
+        </Field>
+        {!hideUpstream && <PolicyPicker value={value.policy_id} onChange={(policy_id) => onChange({ ...value, policy_id })} />}
+        <LimitInput label="凭据并发上限" value={value.concurrency_limit} onChange={(concurrency_limit) =>
+          onChange({ ...value, concurrency_limit: concurrency_limit ?? 0 })} />
+        {value.policy_id && <Checkbox label="启用此凭据策略的恢复记忆" checked={!!value.recovery_memory}
+          onChange={(recovery_memory) => onChange({ ...value, recovery_memory })} />}
+      </div>
+    </details>
+    <section className="credential-interfaces" aria-labelledby={groupID + "-heading"}>
+      <h2 id={groupID + "-heading"} ref={interfacesHeading} tabIndex={-1} className="text-base font-semibold">接口配置</h2>
+      {multiple && <div ref={tabList} className="credential-interface-tabs" role="tablist" aria-label="选择要编辑的接口">
+        {available.map((family, index) => <button key={family} className="credential-interface-tab" type="button" role="tab"
+          id={groupID + "-tab-" + family} aria-controls={groupID + "-panel-" + family}
+          aria-selected={family === selected} tabIndex={family === selected ? 0 : -1}
+          onClick={() => selectInterface(family)} onKeyDown={(event) => handleTabKey(event, index)}>
+          <strong>{protocols[family]}</strong>
+          <CredentialAuthenticationStatus authentication={value.authentication?.[family]} />
+        </button>)}
+      </div>}
+      {connectionSource && !available.length && <p className="text-muted-foreground">添加原生接口后可配置认证方式与模型名单。</p>}
+      {available.map((family) => {
         const auth = value.authentication?.[family];
         const access = value.model_access?.[family];
         const connected = !!connectionSource?.connections?.[family];
-        if (!connected && !auth && !access) return null;
         function updateAuth(authentication: Authentication | undefined) {
-          onChange({ ...value, authentication: property(value.authentication ?? {}, family, authentication) });
+          if (!authentication && !connected && !access) focusAfterRemoval.current = true;
+          onChange({ ...value,
+            authentication: property(value.authentication ?? {}, family, authentication),
+            model_access: authentication && authentication.mode !== auth?.mode && !access
+              ? property(value.model_access ?? {}, family, { mode: "discovery", models: [] })
+              : value.model_access,
+          });
         }
         function updateAccess(modelAccess: ModelAccess | undefined) {
           onChange({ ...value, model_access: property(value.model_access ?? {}, family, modelAccess) });
         }
-        const anchor = value.id ? "interface-" + family : undefined;
-        return <ProtocolDetails key={family} name={protocols[family]} summary={auth?.mode ?? "未配置"} anchor={anchor}
-          initialOpen={!!anchor && hash === anchor}>
+        return <div key={family} className="credential-interface" data-interface={family} hidden={family !== selected}
+          role={multiple ? "tabpanel" : undefined} id={groupID + "-panel-" + family}
+          aria-labelledby={multiple ? groupID + "-tab-" + family : undefined}>
+          <div className="credential-interface-heading">
+            <h3 tabIndex={-1}>{protocols[family]}</h3>
+            {multiple ? <span className="text-sm text-muted-foreground">正在编辑</span> : <CredentialAuthenticationStatus authentication={auth} />}
+          </div>
           {!connected && connectionSource && <p className="text-sm text-muted-foreground">上游尚未配置此接口。</p>}
-          <Field label="认证方式"><select data-field={"authentication." + family} value={auth?.mode ?? ""} onChange={(event) => {
-              const mode = event.target.value as Authentication["mode"] | "";
-              const authentication = property(value.authentication ?? {}, family, mode ? { mode } : undefined);
-              const model_access = mode && !access
-                ? property(value.model_access ?? {}, family, { mode: "discovery", models: [] })
-                : value.model_access;
-              onChange({ ...value, authentication, model_access });
-            }}><option value="">未配置</option><option value="bearer">Bearer</option><option value="header">自定义 Header</option></select></Field>
-          {auth?.mode === "header" && <div className="form-grid">
-            <Field label="Header 名称"><input data-field={"authentication." + family + ".header_name"} value={auth.header_name ?? ""} onChange={(event) => updateAuth({ ...auth, header_name: event.target.value })} /></Field>
-            <Field label="材料前缀"><input value={auth.prefix ?? ""} onChange={(event) => updateAuth({ ...auth, prefix: event.target.value })} /></Field>
-          </div>}
+          <CredentialInterfaceAuthentication family={family} authentication={auth} hasModels={!!access} onChange={updateAuth} />
           {auth && access && <CredentialCatalogFields key={value.upstream_id} id={value.id} family={family} access={access} onChange={updateAccess}
+            savedAccess={saved?.model_access?.[family]} problem={problem}
             authentication={auth} material={value.material} baseURL={connectionSource ? effectiveBaseURL(connectionSource, family) : ""} />}
           {family === "responses" && access && <Field label="Responses 续接共享作用域"
             hint="同一上游中，设置相同作用域的有效凭据可以按当前准入续接。留空时按单个凭据隔离。">
             <input value={access.response_scope ?? ""} onChange={(event) => updateAccess({ ...access, response_scope: event.target.value || undefined })} />
           </Field>}
-        </ProtocolDetails>;
+        </div>;
       })}
-    </fieldset>
-  </>;
+    </section>
+  </div>;
+}
+
+function CredentialAuthenticationStatus({ authentication }: { authentication?: Authentication }) {
+  const state = authenticationState(authentication);
+  return <span className="credential-auth-status" data-auth-state={state}>{authenticationLabels[state]}</span>;
+}
+
+function CredentialInterfaceAuthentication({ family, authentication, hasModels, onChange }: {
+  family: Protocol; authentication?: Authentication; hasModels: boolean; onChange: (authentication: Authentication | undefined) => void;
+}) {
+  const [phase, setPhase] = useState<"closed" | "configure" | "clear">("closed");
+  const focusRequested = useRef(false);
+  const focusTarget = useRef<HTMLButtonElement>(null);
+  const modeSelect = useRef<HTMLSelectElement>(null);
+  const confirmID = useId();
+  const field = "authentication." + family;
+
+  useEffect(() => {
+    if (!focusRequested.current) return;
+    focusRequested.current = false;
+    (phase === "configure" ? modeSelect.current : focusTarget.current)?.focus();
+  }, [phase]);
+
+  function openPhase(next: typeof phase) {
+    focusRequested.current = true;
+    setPhase(next);
+  }
+
+  if (!authentication && phase !== "configure") return <div className="credential-auth-empty">
+    <p className="text-sm text-muted-foreground">{hasModels ? "模型设置已保留。配置认证后可继续编辑。" : "配置认证后可编辑模型名单。"}</p>
+    <Button ref={focusTarget} variant="outline" onClick={() => openPhase("configure")}>配置认证</Button>
+  </div>;
+
+  return <div className="credential-auth-fields">
+    <div className="credential-auth-row">
+      <Field label="认证方式">
+        <select ref={modeSelect} data-field={field} value={authentication?.mode ?? ""} onChange={(event) => {
+          const mode = event.target.value as Authentication["mode"];
+          onChange({ mode });
+          setPhase("closed");
+        }}>
+          {!authentication && <option value="" disabled>选择认证方式</option>}
+          <option value="bearer">Bearer</option>
+          <option value="header">自定义 Header</option>
+        </select>
+      </Field>
+      {authentication
+        ? <Button ref={phase === "closed" ? focusTarget : undefined} variant="quiet" aria-expanded={phase === "clear"}
+          aria-controls={phase === "clear" ? confirmID : undefined} onClick={() => openPhase(phase === "clear" ? "closed" : "clear")}>清除认证</Button>
+        : <Button variant="quiet" onClick={() => openPhase("closed")}>取消</Button>}
+    </div>
+    {authentication?.mode === "header" && <div className="form-grid">
+      <Field label="Header 名称"><input data-field={field + ".header_name"} value={authentication.header_name ?? ""}
+        onChange={(event) => onChange({ ...authentication, header_name: event.target.value })} /></Field>
+      <Field label="材料前缀"><input data-field={field + ".prefix"} value={authentication.prefix ?? ""}
+        onChange={(event) => onChange({ ...authentication, prefix: event.target.value })} /></Field>
+    </div>}
+    {phase === "clear" && <div id={confirmID} className="credential-auth-confirm">
+      <p id={confirmID + "-hint"}>保存后，此凭据将停止用于此接口。模型设置会保留。</p>
+      <div className="form-actions">
+        <Button ref={focusTarget} variant="outline" onClick={() => openPhase("closed")}>取消</Button>
+        <Button variant="danger" aria-describedby={confirmID + "-hint"} onClick={() => {
+          onChange(undefined);
+          openPhase("closed");
+        }}>确认清除认证</Button>
+      </div>
+    </div>}
+  </div>;
 }
 
 function ConditionFields({ value, onChange, dimension }: EditorProps<Condition> & { dimension: Dimension }) {

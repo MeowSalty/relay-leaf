@@ -4,12 +4,12 @@ import { Plus, Save } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { api, APIError, detailQuery, listQuery, type Marks, type MutationResult } from "./api";
 import {
-  CredentialFields, UpstreamFields, credentialPayload, dimensions, newCredential, newUpstream,
+  CredentialFields, UpstreamFields, credentialAuthenticationCount, credentialPayload, dimensions, newCredential, newUpstream,
   endpointPaths, nameOf, profileConditions, protocols, upstreamPayload,
   type Credential, type Dimension, type Item, type Profile, type Protocol, type Upstream,
 } from "./configuration";
 import { refreshResources, useOperation } from "./resources";
-import { Button, Checkbox, Confirm, Empty, ErrorNotice, Field, Loading, MutationNotice, PageHeader, Panel } from "./ui";
+import { Button, Checkbox, Confirm, CredentialLayout, Empty, ErrorNotice, Field, Loading, MutationNotice, PageHeader, Panel } from "./ui";
 
 type Qualification = {
   state: "known" | "unknown";
@@ -132,8 +132,8 @@ export function UpstreamAccessPage() {
     if (!(operation.error instanceof APIError)) return;
     const field = operation.error.problem.field ?? "";
     const credential = /^credentials\.(\d+)(?:\.(.+))?$/.exec(field);
-    if (credential) reveal({ tab: "credentials", credential: Number(credential[1]), field: credential[2] });
-    else if (field.startsWith("upstream")) reveal({ tab: field.includes(".connections") ? "connections" : "basics", field });
+    if (credential) reveal({ tab: "credentials", credential: Number(credential[1]), field: credential[2], message: operation.error.message });
+    else if (field.startsWith("upstream")) reveal({ tab: field.includes(".connections") ? "connections" : "basics", field, message: operation.error.message });
   // Follow the result of a single submission, including the credential order it used.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [operation.error]);
@@ -141,11 +141,12 @@ export function UpstreamAccessPage() {
     if (!problem) return;
     const panel = form.current?.querySelector<HTMLElement>("#upstream-setup-" + problem.tab);
     const editorScope = problem.credential === undefined ? panel : panel?.querySelector<HTMLElement>("[data-credential-editor]:not([hidden])");
+    if (problem.credential !== undefined && editorScope) return;
     const field = [...(editorScope?.querySelectorAll<HTMLElement>("[data-field]") ?? [])]
       .find((element) => element.dataset.field === problem.field);
     let detail = field?.closest("details");
     while (detail) { detail.open = true; detail = detail.parentElement?.closest("details") ?? null; }
-    (field ?? editorScope?.querySelector<HTMLElement>("input, select, button") ?? panel)?.focus();
+    (field ?? form.current?.querySelector<HTMLElement>("[data-setup-error]") ?? panel)?.focus();
   }, [problem]);
 
   function addCredential() {
@@ -159,7 +160,8 @@ export function UpstreamAccessPage() {
       parent={<Link to="/$category" params={{ category: "upstreams" }}>上游接入</Link>} />
     <div className="section-stack">
       <MutationNotice data={operation.data} />
-      {operation.error && <ErrorNotice error={operation.error} />}
+      {operation.error && !(problem?.message && operation.error instanceof APIError && operation.error.problem.code === "invalid_input") &&
+        <ErrorNotice error={operation.error} />}
       {operation.blocked && !operation.data && <div className="form-actions">
         <Link className="button button-outline" to="/$category" params={{ category: "upstreams" }}>核实当前上游列表</Link>
       </div>}
@@ -188,6 +190,10 @@ export function UpstreamAccessPage() {
       });
     }}>
       <fieldset className="section-stack min-w-0" disabled={operation.busy}>
+        <div className="credential-savebar">
+          <span className="text-muted-foreground">统一创建上游及 {credentials.length} 份凭据</span>
+          <Button type="submit" disabled={operation.blocked}><Save size={15} />创建上游</Button>
+        </div>
         <div className="setup-tabs" role="tablist" aria-label="上游配置分区">
           {Object.entries(setupTabs).map(([key, label], index, entries) => <button key={key} type="button" role="tab"
             id={"upstream-setup-tab-" + key} aria-selected={tab === key} aria-controls={"upstream-setup-" + key}
@@ -203,6 +209,8 @@ export function UpstreamAccessPage() {
               document.getElementById("upstream-setup-tab-" + nextKey)?.focus();
             }}>{label}</button>)}
         </div>
+        {problem?.message && problem.credential === undefined &&
+          <p role="alert" tabIndex={-1} data-setup-error className="notice notice-error">{problem.message}</p>}
         <div role="tabpanel" hidden={tab !== "basics"} id="upstream-setup-basics" aria-labelledby="upstream-setup-tab-basics">
           <Panel><div className="form"><UpstreamFields section="basics" value={upstream} onChange={setUpstream} /></div></Panel>
         </div>
@@ -210,39 +218,33 @@ export function UpstreamAccessPage() {
           <Panel><div className="form"><UpstreamFields section="connections" value={upstream} onChange={setUpstream} /></div></Panel>
         </div>
         <div role="tabpanel" hidden={tab !== "credentials"} id="upstream-setup-credentials" aria-labelledby="upstream-setup-tab-credentials">
-          <Panel><div className="form">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <h2 className="font-semibold">上游凭据</h2>
-              <Button variant="outline" onClick={addCredential}><Plus size={16} />添加凭据</Button>
-            </div>
-            {credentials.length === 0 && <p className="text-muted-foreground">暂无凭据。创建上游后仍可添加。</p>}
-            <ul className="setup-credential-list">
-              {credentials.map(({ key, value }, index) => <li key={key}>
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <strong className="break-all">{value.display_name?.trim() || "凭据 " + (index + 1)}</strong>
-                  <div className="form-actions">
-                    <Button variant="outline" aria-expanded={editor === key} aria-controls={"setup-credential-" + key}
-                      onClick={() => setEditor(editor === key ? undefined : key)}>{editor === key ? "收起" : "编辑"}</Button>
-                    <Button variant="quiet" onClick={() => {
-                      setCredentials((items) => items.filter((item) => item.key !== key));
-                      if (editor === key) setEditor(undefined);
-                      setProblem(undefined);
-                    }}>移除</Button>
-                  </div>
-                </div>
-                <div data-credential-editor id={"setup-credential-" + key} hidden={editor !== key}>
-                  <CredentialFields value={value} onChange={(updated) => setCredentials((items) =>
-                    items.map((item) => item.key === key ? { ...item, value: updated } : item))}
-                    hideUpstream upstream={upstream} />
-                </div>
-              </li>)}
-            </ul>
-          </div></Panel>
-        </div>
-        {problem?.message && <p role="alert" className="notice notice-error">{problem.message}</p>}
-        <div className="form-actions">
-          <Button type="submit" disabled={operation.busy || operation.blocked}><Save size={15} />创建上游</Button>
-          <span className="text-muted-foreground">{Object.values(upstream.connections).filter(Boolean).length} 个接口 · {credentials.length} 份凭据</span>
+          <CredentialLayout items={credentials.map(({ key, value }, index) => ({
+            key: String(key), title: value.display_name?.trim() || "凭据 " + (index + 1),
+            detail: credentialAuthenticationCount(value) + " 个接口已配置认证",
+          }))} active={editor === undefined ? undefined : String(editor)} onSelect={(key) => {
+            setEditor(Number(key));
+            setProblem(undefined);
+          }} actions={<Button variant="outline" onClick={addCredential}><Plus size={16} />添加凭据</Button>}>
+            {credentials.length === 0 && <Empty>暂无凭据。创建上游后仍可添加。</Empty>}
+            {credentials.map(({ key, value }, index) => <section key={key} className="credential-card" data-credential-editor data-credential-container
+              hidden={editor !== key} aria-label={value.display_name?.trim() || "凭据 " + (index + 1)}>
+              <div className="credential-editor-heading">
+                <h2>{value.display_name?.trim() || "凭据 " + (index + 1)}</h2>
+                <Button variant="quiet" onClick={() => {
+                  const next = credentials[index + 1] ?? credentials[index - 1];
+                  setCredentials((items) => items.filter((item) => item.key !== key));
+                  setEditor(next?.key);
+                  setProblem(undefined);
+                }}>移除凭据</Button>
+              </div>
+              {editor === key && problem?.message && <p role="alert" tabIndex={-1} data-credential-error className="notice notice-error">
+                {problem.message}
+              </p>}
+              <CredentialFields value={value} onChange={(updated) => setCredentials((items) =>
+                items.map((item) => item.key === key ? { ...item, value: updated } : item))}
+                hideUpstream upstream={upstream} problem={editor === key ? problem : undefined} />
+            </section>)}
+          </CredentialLayout>
         </div>
       </fieldset>
     </form>}
