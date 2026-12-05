@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"sort"
@@ -38,6 +39,39 @@ type Request struct {
 	Header  http.Header
 }
 
+type UpstreamFailureKind string
+
+const (
+	UpstreamHTTPStatus       UpstreamFailureKind = "upstream_http_status"
+	UpstreamUnreachable      UpstreamFailureKind = "upstream_unreachable"
+	UpstreamTimeout          UpstreamFailureKind = "timeout"
+	UpstreamInvalidResponse  UpstreamFailureKind = "invalid_response"
+	UpstreamResponseTooLarge UpstreamFailureKind = "response_too_large"
+	UpstreamCanceled         UpstreamFailureKind = "canceled"
+)
+
+type UpstreamFailure struct {
+	Kind           UpstreamFailureKind
+	UpstreamStatus int
+}
+
+func (err *UpstreamFailure) Error() string {
+	switch err.Kind {
+	case UpstreamHTTPStatus:
+		return fmt.Sprintf("upstream model list returned HTTP %d", err.UpstreamStatus)
+	case UpstreamUnreachable:
+		return "upstream model list request failed"
+	case UpstreamTimeout:
+		return "upstream model list request timed out"
+	case UpstreamResponseTooLarge:
+		return "upstream model list exceeded a response limit"
+	case UpstreamCanceled:
+		return "upstream model list request was canceled"
+	default:
+		return "upstream model list response was invalid or incomplete"
+	}
+}
+
 func FetchUpstream(ctx context.Context, client *http.Client, request Request) ([]string, error) {
 	address, err := listURL(request)
 	if err != nil {
@@ -66,28 +100,56 @@ func FetchUpstream(ctx context.Context, client *http.Client, request Request) ([
 		}
 		page, next, err := parsePage(request.Format, raw)
 		if err != nil {
-			return nil, err
+			return nil, &UpstreamFailure{Kind: UpstreamInvalidResponse}
+		}
+		if err := ctx.Err(); err != nil {
+			return nil, upstreamIOFailure(ctx, err, UpstreamUnreachable)
 		}
 		if len(ids)+len(page) > maxModels {
-			return nil, errors.New("upstream model list exceeds model budget")
+			return nil, &UpstreamFailure{Kind: UpstreamResponseTooLarge}
 		}
 		ids = append(ids, page...)
 		if next == "" {
 			return sortIDs(ids), nil
 		}
-		if len(next) > 4096 || seen[next] {
-			return nil, errors.New("invalid upstream pagination cursor")
+		if len(next) > 4096 {
+			return nil, &UpstreamFailure{Kind: UpstreamResponseTooLarge}
+		}
+		if seen[next] {
+			return nil, &UpstreamFailure{Kind: UpstreamInvalidResponse}
 		}
 		seen[next], cursor = true, next
 	}
-	return nil, errors.New("upstream model list exceeds page budget")
+	return nil, &UpstreamFailure{Kind: UpstreamResponseTooLarge}
+}
+
+func listBaseURL(raw string) (*url.URL, string, error) {
+	address, err := url.Parse(raw)
+	if err != nil || address.Host == "" || address.User != nil || address.RawQuery != "" || address.ForceQuery ||
+		address.Fragment != "" || address.Opaque != "" || (address.Scheme != "https" && address.Scheme != "http") {
+		return nil, "", errors.New("invalid upstream catalog base URL")
+	}
+	prefix, valid := decodeCatalogPath(strings.TrimSuffix(address.EscapedPath(), "/"))
+	if !valid {
+		return nil, "", errors.New("invalid upstream catalog base URL path")
+	}
+	return address, prefix, nil
+}
+
+func ValidUpstreamBaseURL(raw string) bool {
+	_, _, err := listBaseURL(raw)
+	return err == nil
+}
+
+func ValidUpstreamPath(raw string) bool {
+	_, valid := decodeCatalogPath("/" + strings.TrimPrefix(raw, "/"))
+	return valid
 }
 
 func listURL(request Request) (*url.URL, error) {
-	address, err := url.Parse(request.BaseURL)
-	if err != nil || address.Host == "" || address.User != nil || address.RawQuery != "" || address.ForceQuery ||
-		address.Fragment != "" || address.Opaque != "" || (address.Scheme != "https" && address.Scheme != "http") {
-		return nil, errors.New("invalid upstream catalog base URL")
+	address, decodedPrefix, err := listBaseURL(request.BaseURL)
+	if err != nil {
+		return nil, err
 	}
 	version := request.Version
 	switch request.Format {
@@ -114,13 +176,11 @@ func listURL(request Request) (*url.URL, error) {
 	} else if !strings.HasPrefix(endpoint, "/") {
 		endpoint = "/" + endpoint
 	}
-	prefix := strings.TrimSuffix(address.EscapedPath(), "/")
-	decodedPrefix, validPrefix := decodeCatalogPath(prefix)
 	decodedEndpoint, validEndpoint := decodeCatalogPath(endpoint)
-	if !validPrefix || !validEndpoint {
+	if !validEndpoint {
 		return nil, errors.New("invalid upstream catalog path")
 	}
-	address.RawPath = prefix + endpoint
+	address.RawPath = strings.TrimSuffix(address.EscapedPath(), "/") + endpoint
 	address.Path = decodedPrefix + decodedEndpoint
 	return address, nil
 }
@@ -250,20 +310,33 @@ func readPage(ctx context.Context, client *http.Client, address string, headers 
 	req.Header.Set("Accept", "application/json")
 	resp, err := protected.Do(req)
 	if err != nil {
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
-		return nil, errors.New("catalog request failed")
+		return nil, upstreamIOFailure(ctx, err, UpstreamUnreachable)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("catalog HTTP status %d", resp.StatusCode)
+		return nil, &UpstreamFailure{Kind: UpstreamHTTPStatus, UpstreamStatus: resp.StatusCode}
 	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maximum+1))
-	if err != nil || len(data) > int(maximum) {
-		return nil, errors.New("catalog response is incomplete or exceeds the byte budget")
+	if err != nil {
+		return nil, upstreamIOFailure(ctx, err, UpstreamInvalidResponse)
+	}
+	if len(data) > int(maximum) {
+		return nil, &UpstreamFailure{Kind: UpstreamResponseTooLarge}
 	}
 	return data, nil
+}
+
+func upstreamIOFailure(ctx context.Context, err error, fallback UpstreamFailureKind) *UpstreamFailure {
+	var networkError net.Error
+	switch {
+	case errors.Is(ctx.Err(), context.Canceled), errors.Is(err, context.Canceled):
+		return &UpstreamFailure{Kind: UpstreamCanceled}
+	case errors.Is(ctx.Err(), context.DeadlineExceeded), errors.Is(err, context.DeadlineExceeded),
+		errors.As(err, &networkError) && networkError.Timeout():
+		return &UpstreamFailure{Kind: UpstreamTimeout}
+	default:
+		return &UpstreamFailure{Kind: fallback}
+	}
 }
 
 func sortIDs(ids []string) []string {
