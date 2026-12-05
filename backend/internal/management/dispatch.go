@@ -26,16 +26,23 @@ func (s *Server) dispatch(w http.ResponseWriter, req *http.Request, path string,
 		})
 		return readResult(sessionView{Account: account, Expires: auth.Expires}, err)
 	case "GET /status":
-		state, err := s.store.InitializationStatus(ctx)
-		publication := "unavailable"
-		for _, profile := range s.runtime.Publication() {
-			if profile.Active {
-				publication = "ready"
-				break
-			}
-			publication = "pending"
+		state, hasProfiles, err := s.store.ConfigurationStatus(ctx)
+		if err != nil {
+			return response{err: err}
 		}
-		return readResult(map[string]string{"initialization": string(state), "publication": publication}, err)
+		publication := "unavailable"
+		if state == database.Initialized && !hasProfiles {
+			publication = "not_configured"
+		} else {
+			for _, profile := range s.runtime.Publication() {
+				if profile.Active {
+					publication = "ready"
+					break
+				}
+				publication = "pending"
+			}
+		}
+		return readResult(map[string]string{"initialization": string(state), "publication": publication}, nil)
 	case "GET /publication":
 		return readResult(map[string]any{"items": s.runtime.Publication()}, nil)
 	case "GET /accounts":

@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"relay-leaf/backend/internal/catalog"
 	"relay-leaf/backend/internal/database"
 	"relay-leaf/backend/internal/gateway"
 	"relay-leaf/backend/internal/policy"
@@ -277,6 +278,9 @@ func respond(w http.ResponseWriter, result response) {
 	var inUse *database.RequestProfileInUseError
 	var policyInUse *database.PolicyInUse
 	var policyFailure *policy.Error
+	var catalogInput *database.CatalogInputError
+	var catalogFailure *catalog.UpstreamFailure
+	var field string
 	switch err := result.err; {
 	case errors.Is(err, database.ErrAdminAuthentication):
 		status, code, message = 401, "authentication_required", err.Error()
@@ -286,6 +290,22 @@ func respond(w http.ResponseWriter, result response) {
 		status, code, message = 409, "commit_unknown", "database commit outcome is unknown"
 	case errors.Is(err, database.ErrCatalogChanged):
 		status, code, message = 409, "conflict", err.Error()
+	case errors.As(err, &catalogInput):
+		status, code, message = http.StatusBadRequest, "invalid_input", catalogInput.Message
+		field = catalogInput.Field
+		details = map[string]string{"reason": catalogInput.Reason}
+	case errors.As(err, &catalogFailure):
+		status, code, message = http.StatusBadGateway, "catalog_fetch_failed", catalogFailure.Error()
+		switch catalogFailure.Kind {
+		case catalog.UpstreamTimeout:
+			status = http.StatusGatewayTimeout
+		case catalog.UpstreamCanceled:
+			status = http.StatusRequestTimeout
+		}
+		details = struct {
+			Kind           catalog.UpstreamFailureKind `json:"kind"`
+			UpstreamStatus int                         `json:"upstream_status,omitempty"`
+		}{catalogFailure.Kind, catalogFailure.UpstreamStatus}
 	case errors.Is(err, database.ErrIncompatibleSchema):
 		status, code, message = http.StatusServiceUnavailable, "incompatible_database", err.Error()
 	case errors.As(err, &inUse):
@@ -309,7 +329,6 @@ func respond(w http.ResponseWriter, result response) {
 		errors.Is(err, database.ErrGatewayKeyNotFound), errors.Is(err, database.ErrRequestProfileNotFound), errors.Is(err, database.ErrAdminAccountMissing), errors.Is(err, database.ErrTargetConditionNotFound), errors.Is(err, database.ErrModelMissing), errors.Is(err, database.ErrPolicyNotFound):
 		status, code, message = 404, "not_found", err.Error()
 	}
-	var field string
 	var accessInput *database.UpstreamAccessInputError
 	if status == http.StatusBadRequest && errors.As(result.err, &accessInput) {
 		field = accessInput.Field

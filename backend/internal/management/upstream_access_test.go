@@ -218,7 +218,7 @@ func testDailyUpstreamAccess(t *testing.T, config database.Config) {
 	callModel("public-second", http.StatusOK)
 	callModel("public-first", http.StatusServiceUnavailable)
 	listState.Store(2)
-	call(http.MethodPost, refreshPath, refresh, http.StatusServiceUnavailable)
+	requireText(call(http.MethodPost, refreshPath, refresh, http.StatusBadGateway), `"code":"catalog_fetch_failed"`, `"kind":"invalid_response"`)
 	requireText(call(http.MethodGet, catalogPath, "", http.StatusOK), `"models":["first","second"]`, `"state":"refresh_failed"`)
 	callModel("public-second", http.StatusOK)
 
