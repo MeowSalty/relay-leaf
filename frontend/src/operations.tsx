@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { Plus, Save } from "lucide-react";
+import { ArrowRight, ArrowUpRight, Plus, RotateCcw, Save, Search } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { api, APIError, detailQuery, listQuery, type Marks, type MutationResult } from "./api";
 import {
@@ -9,7 +9,10 @@ import {
   type Credential, type Dimension, type Item, type Profile, type Protocol, type Upstream,
 } from "./configuration";
 import { refreshResources, useOperation } from "./resources";
-import { Button, Checkbox, Confirm, CredentialLayout, Empty, ErrorNotice, Field, Loading, MutationNotice, PageHeader, Panel } from "./ui";
+import {
+  Badge, Button, Checkbox, Confirm, CreationActions, CredentialLayout, Empty, ErrorNotice, Field, IdPill,
+  Loading, MutationNotice, PageHeader, Panel, ResourceReference, UnsavedChangesGuard,
+} from "./ui";
 
 type Qualification = {
   state: "known" | "unknown";
@@ -23,7 +26,7 @@ type UpstreamAccessResult = MutationResult & {
   qualifications?: Record<string, Qualification>;
 };
 
-const qualificationGaps = { endpoint: "缺少端点", authentication: "缺少认证配置或材料" };
+const qualificationGaps = { endpoint: "缺少接口操作端点", authentication: "缺少认证配置或密钥材料" };
 
 function AccessQualification({ upstreamId, credentialId, initial }: {
   upstreamId: string; credentialId: string; initial?: Qualification;
@@ -35,35 +38,39 @@ function AccessQualification({ upstreamId, credentialId, initial }: {
     enabled: false,
   });
   const current = query.data;
-  return <Panel title={"凭据 #" + credentialId + " 的请求配置覆盖"}>
+  return <Panel title={"凭据 #" + credentialId + " 的请求配置覆盖核实"}>
     <div className="form">
       {query.error && <ErrorNotice error={query.error} />}
-      {query.error || current?.state !== "known" ? <p>当前覆盖和缺项待核实。</p> : <>
+      {query.error || current?.state !== "known" ? <p className="text-muted-foreground">当前请求配置覆盖和接口缺项待核实。</p> : <>
         {!!current.request_profiles?.length ? <>
-          <p>这些请求配置的上游与凭据条件均匹配。</p>
-          <ul className="grid gap-2">
-            {current.request_profiles.map((profile) => <li key={profile.id}>
-              <Link className="font-medium" to="/$category/$id" params={{ category: "request-profiles", id: profile.id }}>{nameOf(profile)}</Link>
-            </li>)}
-          </ul>
+          <p>以下请求配置的上游与凭据准入条件均已覆盖该凭据：</p>
+          <div className="flex flex-wrap gap-2">
+            {current.request_profiles.map((profile) =>
+              <ResourceReference key={profile.id} category="request-profiles" id={profile.id} chip />)}
+          </div>
         </> : <div className="grid gap-2">
-          <p>暂无请求配置同时覆盖该上游和凭据。</p>
-          <div><Link className="button button-outline" to="/$category" params={{ category: "request-profiles" }}>打开请求配置</Link></div>
+          <p className="text-muted-foreground">当前暂无请求配置同时覆盖此上游和凭据，需创建或编辑请求配置后方可被网关 Key 调用。</p>
+          <div className="form-actions">
+            <Link className="button button-outline" to="/$category/$id" params={{ category: "request-profiles", id: "new" }}>
+              <Plus size={14} />新建请求配置
+            </Link>
+            <Link className="button button-quiet" to="/$category" params={{ category: "request-profiles" }}>查看现有请求配置</Link>
+          </div>
         </div>}
-        {!!current.gaps?.length && <ul className="grid gap-2">
-          {current.gaps.map(({ native_interface, kind }) => <li key={native_interface + kind}>
-            {protocols[native_interface]} · {qualificationGaps[kind]} ·{" "}
+        {!!current.gaps?.length && <ul className="grid gap-2 text-xs">
+          {current.gaps.map(({ native_interface, kind }) => <li key={native_interface + kind} className="flex flex-wrap items-center gap-2">
+            <Badge tone="warn">{protocols[native_interface]} · {qualificationGaps[kind]}</Badge>
             <Link className="font-medium" to="/$category/$id" params={kind === "endpoint"
               ? { category: "upstreams", id: upstreamId }
               : { category: "credentials", id: credentialId }}>
-              {kind === "endpoint" ? "编辑上游" : "编辑凭据"}
+              {kind === "endpoint" ? "前往补充上游端点 ↗" : "前往补充凭据认证 ↗"}
             </Link>
           </li>)}
         </ul>}
       </>}
       <div className="form-actions">
-        <Button variant="outline" disabled={query.isFetching} onClick={() => void query.refetch()}>查询当前覆盖和缺项</Button>
-        <Link className="button button-outline" to="/$category" params={{ category: "publication" }}>查看当前发布状态</Link>
+        <Button variant="outline" disabled={query.isFetching} onClick={() => void query.refetch()}>重新核实覆盖与缺项</Button>
+        <Link className="button button-quiet" to="/$category" params={{ category: "publication" }}>查看运行与发布状态</Link>
       </div>
     </div>
   </Panel>;
@@ -83,28 +90,28 @@ function validateSetup(upstream: Upstream, credentials: Credential[]): SetupProb
     }
   }
   if (upstream.default_base_url && !validBase(upstream.default_base_url)) {
-    return { tab: "basics", field: "upstream.default_base_url", message: "请填写有效的公共默认 Base URL。" };
+    return { tab: "basics", field: "upstream.default_base_url", message: "请填写有效的公共默认 Base URL（以 http:// 或 https:// 开头，不含查询参数或账号密码）。" };
   }
   for (const [family, item] of Object.entries(upstream.connections)) {
     if (!item) continue;
     const inherited = item.base_url === "";
     if (!validBase((inherited ? upstream.default_base_url : item.base_url) ?? "")) {
-      return inherited ? { tab: "basics", field: "upstream.default_base_url", message: "继承地址的接口需要有效的公共默认 Base URL。" }
-        : { tab: "connections", field: "upstream.connections." + family + ".base_url", message: "请填写有效的接口 Base URL。" };
+      return inherited ? { tab: "basics", field: "upstream.default_base_url", message: "继承默认地址的接口需要填写有效的公共默认 Base URL。" }
+        : { tab: "connections", field: "upstream.connections." + family + ".base_url", message: "请为该原生接口填写有效的覆盖 Base URL。" };
     }
     for (const [operation, edited] of Object.entries(item.endpoints ?? {})) {
       const path = edited || endpointPaths[family as Protocol][operation];
       if (/[\s?#\\]/.test(path) || path.startsWith("//") || (!path.includes("/") && path.includes(":")) ||
           (family === "gemini" && (path.match(/\{model\}/g)?.length ?? 0) !== 1)) {
-        return { tab: "connections", field: "upstream.connections." + family + ".endpoints." + operation, message: "请检查操作端点路径。" };
+        return { tab: "connections", field: "upstream.connections." + family + ".endpoints." + operation, message: "请检查接口操作端点路径格式（Gemini 端点须包含一个 {model} 占位符）。" };
       }
     }
   }
   for (const [index, credential] of credentials.entries()) {
-    if (!credential.material) return { tab: "credentials", credential: index, field: "material", message: "请填写认证材料。" };
+    if (!credential.material) return { tab: "credentials", credential: index, field: "material", message: "请填写此凭据的认证密钥材料。" };
     for (const [family, auth] of Object.entries(credential.authentication)) {
       if (auth?.mode === "header" && !auth.header_name) return {
-        tab: "credentials", credential: index, field: "authentication." + family + ".header_name", message: "请填写 Header 名称。",
+        tab: "credentials", credential: index, field: "authentication." + family + ".header_name", message: "自定义 Header 认证方式必须填写 Header 名称。",
       };
     }
   }
@@ -120,7 +127,10 @@ export function UpstreamAccessPage() {
   const [editor, setEditor] = useState<number>();
   const [tab, setTab] = useState<SetupTab>("basics");
   const [problem, setProblem] = useState<SetupProblem>();
+  const [formKey, setFormKey] = useState(0);
   const form = useRef<HTMLFormElement>(null);
+
+  const setupDirty = !result && (JSON.stringify(upstream) !== JSON.stringify(newUpstream) || credentials.length > 0);
 
   function reveal(next: SetupProblem) {
     const credential = next.credential === undefined ? undefined : credentials[next.credential];
@@ -155,8 +165,20 @@ export function UpstreamAccessPage() {
     setEditor(key);
   }
 
+  function resetForNextCreate() {
+    setUpstream(newUpstream);
+    setCredentials([]);
+    setEditor(undefined);
+    setTab("basics");
+    setProblem(undefined);
+    setFormKey((k) => k + 1);
+    operation.clearData();
+    operation.clearError();
+  }
+
   return <>
-    <PageHeader title="新建上游接入" description="配置出站连接，按需添加凭据。"
+    <UnsavedChangesGuard dirty={setupDirty} />
+    <PageHeader title="新建上游接入" description="在同一事务中配置出站协议接口连接，并按需创建零至多份所属凭据。"
       parent={<Link to="/$category" params={{ category: "upstreams" }}>上游接入</Link>} />
     <div className="section-stack">
       <MutationNotice data={operation.data} />
@@ -165,18 +187,23 @@ export function UpstreamAccessPage() {
       {operation.blocked && !operation.data && <div className="form-actions">
         <Link className="button button-outline" to="/$category" params={{ category: "upstreams" }}>核实当前上游列表</Link>
       </div>}
-      {operation.data && <div className="form-actions">
-        <Link className="button button-default" to="/$category/$id" params={{ category: "upstreams", id: operation.data.upstream_id }}>
-          打开上游 #{operation.data.upstream_id}
-        </Link>
-        {operation.data.credential_ids.map((id) => <Link key={id} className="button button-outline" to="/$category/$id"
-          params={{ category: "credentials", id }}>打开凭据 #{id}</Link>)}
-      </div>}
+      {result && <CreationActions
+        openCategory="upstreams"
+        openId={result.upstream_id}
+        openLabel={"打开上游 #" + result.upstream_id}
+        onCreateAnother={resetForNextCreate}
+        createAnotherLabel="继续新建下一个上游接入"
+        listCategory="upstreams"
+        listLabel="返回上游列表"
+        extra={result.credential_ids.map((credId) => <Link key={credId} className="button button-outline" to="/$category/$id"
+          params={{ category: "credentials", id: credId }}>打开凭据 #{credId} <ArrowUpRight size={13} /></Link>)}
+      />}
       {result?.credential_ids.map((id) => <AccessQualification key={id} upstreamId={result.upstream_id}
         credentialId={id} initial={result.qualifications?.[id]} />)}
     </div>
-    {!operation.data && <form ref={form} className="section-stack" noValidate onSubmit={(event) => {
+    {!operation.data && <form key={formKey} ref={form} className="section-stack" noValidate onSubmit={(event) => {
       event.preventDefault();
+      if (document.activeElement instanceof HTMLElement && document.activeElement.dataset.tagInput === "true") return;
       if (operation.busy || operation.blocked) return;
       const draft = credentials.map(({ value }) => value);
       const invalid = validateSetup(upstream, draft);
@@ -191,8 +218,12 @@ export function UpstreamAccessPage() {
     }}>
       <fieldset className="section-stack min-w-0" disabled={operation.busy}>
         <div className="credential-savebar">
-          <span className="text-muted-foreground">统一创建上游及 {credentials.length} 份凭据</span>
-          <Button type="submit" disabled={operation.blocked}><Save size={15} />创建上游</Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <strong>组合创建草稿</strong>
+            <span className="text-xs text-muted-foreground">将原子保存上游连接及 {credentials.length} 份所属凭据</span>
+            {setupDirty && <Badge tone="warn">有未保存草稿</Badge>}
+          </div>
+          <Button type="submit" disabled={operation.blocked}><Save size={14} />创建上游接入</Button>
         </div>
         <div className="setup-tabs" role="tablist" aria-label="上游配置分区">
           {Object.entries(setupTabs).map(([key, label], index, entries) => <button key={key} type="button" role="tab"
@@ -207,7 +238,7 @@ export function UpstreamAccessPage() {
               setTab(nextKey);
               setProblem(undefined);
               document.getElementById("upstream-setup-tab-" + nextKey)?.focus();
-            }}>{label}</button>)}
+            }}>{label}{key === "credentials" && credentials.length > 0 ? ` (${credentials.length})` : ""}</button>)}
         </div>
         {problem?.message && problem.credential === undefined &&
           <p role="alert" tabIndex={-1} data-setup-error className="notice notice-error">{problem.message}</p>}
@@ -224,25 +255,29 @@ export function UpstreamAccessPage() {
           }))} active={editor === undefined ? undefined : String(editor)} onSelect={(key) => {
             setEditor(Number(key));
             setProblem(undefined);
-          }} actions={<Button variant="outline" onClick={addCredential}><Plus size={16} />添加凭据</Button>}>
-            {credentials.length === 0 && <Empty>暂无凭据。创建上游后仍可添加。</Empty>}
+          }} actions={<Button variant="outline" onClick={addCredential}><Plus size={14} />添加凭据</Button>}>
+            {credentials.length === 0 && <Panel><Empty>当前未添加凭据；可点击左侧「添加凭据」一并创建，也可在创建上游后单独补充。</Empty></Panel>}
             {credentials.map(({ key, value }, index) => <section key={key} className="credential-card" data-credential-editor data-credential-container
               hidden={editor !== key} aria-label={value.display_name?.trim() || "凭据 " + (index + 1)}>
-              <div className="credential-editor-heading">
-                <h2>{value.display_name?.trim() || "凭据 " + (index + 1)}</h2>
-                <Button variant="quiet" onClick={() => {
-                  const next = credentials[index + 1] ?? credentials[index - 1];
-                  setCredentials((items) => items.filter((item) => item.key !== key));
-                  setEditor(next?.key);
-                  setProblem(undefined);
-                }}>移除凭据</Button>
-              </div>
-              {editor === key && problem?.message && <p role="alert" tabIndex={-1} data-credential-error className="notice notice-error">
-                {problem.message}
-              </p>}
-              <CredentialFields value={value} onChange={(updated) => setCredentials((items) =>
-                items.map((item) => item.key === key ? { ...item, value: updated } : item))}
-                hideUpstream upstream={upstream} problem={editor === key ? problem : undefined} />
+              <Panel>
+                <div className="form">
+                  <div className="credential-editor-heading">
+                    <h2>{value.display_name?.trim() || "凭据 " + (index + 1)}</h2>
+                    <Button variant="quiet" onClick={() => {
+                      const next = credentials[index + 1] ?? credentials[index - 1];
+                      setCredentials((items) => items.filter((item) => item.key !== key));
+                      setEditor(next?.key);
+                      setProblem(undefined);
+                    }}>移除此凭据</Button>
+                  </div>
+                  {editor === key && problem?.message && <p role="alert" tabIndex={-1} data-credential-error className="notice notice-error">
+                    {problem.message}
+                  </p>}
+                  <CredentialFields value={value} onChange={(updated) => setCredentials((items) =>
+                    items.map((item) => item.key === key ? { ...item, value: updated } : item))}
+                    hideUpstream upstream={upstream} problem={editor === key ? problem : undefined} />
+                </div>
+              </Panel>
             </section>)}
           </CredentialLayout>
         </div>
@@ -251,51 +286,15 @@ export function UpstreamAccessPage() {
   </>;
 }
 
-export function MinimalAccessPage() {
-  const client = useQueryClient();
-  const operation = useOperation<MutationResult>();
-  const [upstream, setUpstream] = useState(newUpstream);
-  const [credential, setCredential] = useState(newCredential);
-  const [profileName, setProfileName] = useState("");
-  const [keyName, setKeyName] = useState("");
-  const [allowNative, setAllowNative] = useState(false);
-  return <>
-    <PageHeader title="最小接入" description="在一个事务中创建上游接入、凭据、请求配置和网关 Key。" />
-    <div className="section-stack">
-      <MutationNotice data={operation.data} />
-      {operation.error && <ErrorNotice error={operation.error} />}
-      {operation.blocked && <div><Link className="button button-outline" to="/$category" params={{ category: "gateway-keys" }}>核实当前网关 Key</Link></div>}
-    </div>
-    {!operation.data && <form className="section-stack mt-4" onSubmit={(event) => {
-      event.preventDefault();
-      if (operation.busy || operation.blocked) return;
-      void operation.run(() => api("/minimal-access", { method: "POST", body: {
-        upstream: upstreamPayload(upstream),
-        credential: credentialPayload(credential, false),
-        request_profile_display_name: profileName,
-        gateway_key_display_name: keyName,
-        allow_native_passthrough: allowNative,
-      } }), async () => { await refreshResources(client); });
-    }}>
-      <Panel title="上游接入"><div className="form"><UpstreamFields value={upstream} onChange={setUpstream} hidePolicy /></div></Panel>
-      <Panel title="上游凭据"><div className="form"><CredentialFields value={credential} onChange={setCredential} hideUpstream upstream={upstream} /></div></Panel>
-      <Panel title="请求配置和网关 Key">
-        <div className="form">
-          <div className="form-grid">
-            <Field label="请求配置名称"><input value={profileName} onChange={(event) => setProfileName(event.target.value)} /></Field>
-            <Field label="网关 Key 名称"><input value={keyName} onChange={(event) => setKeyName(event.target.value)} /></Field>
-          </div>
-          <Checkbox label="允许未登记 model 原生直通" checked={allowNative} onChange={setAllowNative} />
-          <div className="form-actions"><Button type="submit" disabled={operation.busy || operation.blocked}>创建接入</Button></div>
-        </div>
-      </Panel>
-    </form>}
-  </>;
-}
-
 type RenameInput = { dimension: Dimension | "both"; from: string; to: string };
+interface RenameLocation {
+  dimension: Dimension;
+  id: string;
+  condition: boolean;
+  request_profile_id?: string;
+}
 interface RenamePreview extends RenameInput {
-  locations: { dimension: Dimension; id: string; condition: boolean }[];
+  locations: RenameLocation[];
   scope_baseline: string;
 }
 
@@ -306,54 +305,100 @@ export function LabelRenamePage() {
   const previewOperation = useOperation<Omit<RenamePreview, keyof RenameInput>>();
   const rename = useOperation<MutationResult>();
   const hasMatches = !!preview?.locations?.length;
+  const sameLabel = input.from.trim() !== "" && input.from.trim() === input.to.trim();
 
   function update(next: RenameInput) {
     setInput(next);
     setPreview(undefined);
   }
   function loadPreview() {
+    if (sameLabel) return;
     setPreview(undefined);
-    void previewOperation.run(() => api("/labels/rename-preview", { method: "POST", body: input }), (value) => {
+    void previewOperation.run(() => api("/labels/rename-preview", { method: "POST", body: input, readOnly: true }), (value) => {
       setPreview({ ...input, ...value });
       rename.clearError();
     });
   }
   return <>
-    <PageHeader title="标签改名" description="先读取所选维度的引用范围，再一次性提交改名。" />
+    <PageHeader title="标签改名" description="先预览所选维度内的对象标签与请求配置筛选条件命中范围，核对无误后在同一事务内原子替换。" />
     <div className="section-stack">
       <MutationNotice data={rename.data} />
       {rename.error && <ErrorNotice error={rename.error} reload={rename.blocked ? loadPreview : undefined} />}
-      <Panel title="查找标签">
+      <Panel title="设定改名范围与标签">
         <form className="form" onSubmit={(event) => { event.preventDefault(); loadPreview(); }}>
           {previewOperation.error && <ErrorNotice error={previewOperation.error} />}
-          <Field label="维护范围"><select value={input.dimension} onChange={(event) => update({ ...input, dimension: event.target.value as RenameInput["dimension"] })}>
-            <option value="both">上游和凭据</option><option value="upstream">上游接入</option><option value="credential">凭据</option>
-          </select></Field>
+          <Field label="改名作用维度" hint="将同步检查该维度下的对象自身标签与请求配置中的标签筛选条件。">
+            <select value={input.dimension} onChange={(event) => update({ ...input, dimension: event.target.value as RenameInput["dimension"] })}>
+              <option value="both">上游接入 + 上游凭据（两维同步）</option>
+              <option value="upstream">仅上游接入维度</option>
+              <option value="credential">仅上游凭据维度</option>
+            </select>
+          </Field>
           <div className="form-grid">
-            <Field label="原标签"><input required value={input.from} onChange={(event) => update({ ...input, from: event.target.value })} /></Field>
-            <Field label="新标签"><input required value={input.to} onChange={(event) => update({ ...input, to: event.target.value })} /></Field>
+            <Field label="原标签名称">
+              <input required placeholder="例如 legacy-region" value={input.from} onChange={(event) => update({ ...input, from: event.target.value })} />
+            </Field>
+            <Field label="替换为新标签" error={sameLabel ? "新标签名称不能与原标签相同。" : undefined}>
+              <input required placeholder="例如 east-prod" aria-invalid={sameLabel || undefined}
+                value={input.to} onChange={(event) => update({ ...input, to: event.target.value })} />
+            </Field>
           </div>
-          <div className="form-actions"><Button type="submit" variant="outline" disabled={previewOperation.busy || rename.busy}>预览影响范围</Button></div>
+          <div className="form-actions">
+            <Button type="submit" variant={preview ? "outline" : "default"} disabled={previewOperation.busy || rename.busy || sameLabel}>
+              <Search size={14} />{previewOperation.busy ? "正在检索引用范围…" : "预览影响范围"}
+            </Button>
+          </div>
         </form>
       </Panel>
-      {preview && <Panel title="命中位置" description={preview.from + " → " + preview.to}>
+      {preview && <Panel
+        title="命中位置预览"
+        description={<span className="inline-flex items-center gap-1.5 font-mono text-xs">
+          <code>{preview.from}</code> <ArrowRight size={13} /> <code>{preview.to}</code>
+        </span>}
+        actions={<Badge tone={hasMatches ? "warn" : "neutral"} dot={false}>{preview.locations.length} 处命中</Badge>}
+      >
         {hasMatches ? <>
           <div className="table-scroll"><table className="data-table">
-            <thead><tr><th scope="col">维度</th><th scope="col">位置</th><th scope="col">编号</th></tr></thead>
+            <thead>
+              <tr>
+                <th scope="col">所属维度</th>
+                <th scope="col">命中类型</th>
+                <th scope="col">关联对象（点击可前往核实）</th>
+              </tr>
+            </thead>
             <tbody>{preview.locations.map((item) => <tr key={[item.dimension, item.id, item.condition].join("-")}>
-              <td>{dimensions[item.dimension]}</td><td>{item.condition ? "配置条件" : "对象标签"}</td><td className="table-id">{item.id}</td>
+              <td><Badge tone="neutral" dot={false}>{dimensions[item.dimension]}</Badge></td>
+              <td>{item.condition ? "请求配置筛选条件" : "对象自身标签"}</td>
+              <td>
+                {item.condition ? (
+                  item.request_profile_id ? (
+                    <span className="inline-flex flex-wrap items-center gap-2">
+                      <ResourceReference category="request-profiles" id={item.request_profile_id} />
+                      <span className="mono-num text-xs text-muted-foreground">（条件 #{item.id}）</span>
+                    </span>
+                  ) : <span className="mono-num">条件 #{item.id}</span>
+                ) : (
+                  <ResourceReference category={item.dimension === "upstream" ? "upstreams" : "credentials"} id={item.id} />
+                )}
+              </td>
             </tr>)}</tbody>
           </table></div>
           <div className="form"><div className="form-actions">
-            <Confirm label="提交标签改名" title="提交标签改名" description="将在以上匹配位置原子替换标签，范围发生变化时保存将被拒绝。"
-              disabled={rename.busy || rename.blocked || preview.dimension !== input.dimension || preview.from !== input.from || preview.to !== input.to} onConfirm={() => void rename.run(() => api("/labels/rename", { method: "POST", body: {
+            <Confirm
+              dangerous={false}
+              label="确认执行原子改名"
+              title="确认提交标签改名"
+              description={`将在以上 ${preview.locations.length} 处命中位置将标签「${preview.from}」原子替换为「${preview.to}」。若预览后引用范围已发生变化，提交将被安全拒绝。`}
+              disabled={rename.busy || rename.blocked || preview.dimension !== input.dimension || preview.from !== input.from || preview.to !== input.to}
+              onConfirm={() => void rename.run(() => api("/labels/rename", { method: "POST", body: {
                 ...input, scope_baseline: preview.scope_baseline,
               } }), async () => {
                 setPreview(undefined);
                 await refreshResources(client);
-              })} />
+              })}
+            />
           </div></div>
-        </> : <Empty>当前没有匹配位置</Empty>}
+        </> : <Empty>在所选维度内未找到使用标签 <code>{preview.from}</code> 的对象或筛选条件。</Empty>}
       </Panel>}
     </div>
   </>;
@@ -374,10 +419,13 @@ export function ReplaceCredentialPage({ id }: { id: string }) {
   const operation = useOperation<MutationResult>();
   const [credential, setCredential] = useState(newCredential);
   const [selected, setSelected] = useState<string[]>([]);
+
+  const replaceDirty = !operation.data && (JSON.stringify(credential) !== JSON.stringify(newCredential) || selected.length > 0);
   const references = profiles.data?.flatMap((profile) => profileConditions(profile).flatMap(({ dimension, effect, input }) => {
     if (dimension !== "credential" || input.object_mode !== "ids" || !input.id || !input.object_ids?.includes(id)) return [];
     return [{ key: profile.id + "/" + input.id, profile, condition: input.id, effect }];
   }));
+
   async function refresh() {
     const result = await profiles.refetch();
     if (result.isSuccess) {
@@ -405,26 +453,41 @@ export function ReplaceCredentialPage({ id }: { id: string }) {
     }, async () => { await refreshResources(client); });
   }
   return <>
-    <PageHeader title="新建凭据并替换引用" description="新凭据归属同一上游。已选条件的替换与新建将一同保存。"
+    <UnsavedChangesGuard dirty={replaceDirty} />
+    <PageHeader title="新建凭据并替换引用" description="新凭据继承同一所属上游；新建凭据与所选请求配置显式引用的切换将在同一事务内完成。"
       parent={<Link to="/$category/$id" params={{ category: "credentials", id }}>原凭据 #{id}</Link>} />
     <div className="section-stack">
       <MutationNotice data={operation.data} />
+      {operation.data?.id && <div className="form-actions">
+        <Link className="button button-default" to="/$category/$id" params={{ category: "credentials", id: operation.data.id }}>
+          打开新凭据 #{operation.data.id} <ArrowUpRight size={14} />
+        </Link>
+        <Link className="button button-outline" to="/$category/$id" params={{ category: "credentials", id }}>
+          <RotateCcw size={14} />返回原凭据 #{id}
+        </Link>
+      </div>}
       {operation.error && <ErrorNotice error={operation.error} reload={operation.blocked ? () => void refresh() : undefined} />}
       {(old.isLoading || profiles.isLoading) && <Loading />}
       {(old.error || profiles.error) && <ErrorNotice error={(old.error || profiles.error)!} reload={() => { void old.refetch(); void refresh(); }} />}
       {!operation.data && old.data && references && <form className="section-stack" onSubmit={(event) => { event.preventDefault(); submit(); }}>
-        <Panel title="新凭据" description={"所属上游 #" + old.data.item.upstream_id}>
+        <Panel title="新凭据配置" description={<span className="inline-flex items-center gap-1.5">所属上游：<ResourceReference category="upstreams" id={old.data.item.upstream_id} /></span>}>
           <div className="form">
             <CredentialFields value={{ ...credential, upstream_id: old.data.item.upstream_id }} onChange={setCredential} hideUpstream />
           </div>
         </Panel>
-        <Panel title="选择要替换的引用">
+        <Panel title="选择要一并替换的显式引用">
           <div className="form">
-            {references.length === 0 && <Empty>暂无显式引用</Empty>}
+            {references.length === 0 && <Empty>当前没有任何请求配置按编号显式引用此凭据。</Empty>}
             {references.map((entry) => <Checkbox key={entry.key} checked={selected.includes(entry.key)}
-              label={nameOf(entry.profile) + " · " + (entry.effect === "allow" ? "允许" : "排除") + "条件 #" + entry.condition}
+              label={<span className="inline-flex flex-wrap items-center gap-1.5">
+                <span>{nameOf(entry.profile)}</span>
+                <IdPill id={entry.profile.id} />
+                <span className="text-muted-foreground">· {entry.effect === "allow" ? "允许" : "排除"}条件 #{entry.condition}</span>
+              </span>}
               onChange={(checked) => setSelected((keys) => checked ? [...keys, entry.key] : keys.filter((key) => key !== entry.key))} />)}
-            <div className="form-actions"><Button type="submit" disabled={!selected.length || operation.busy || operation.blocked}>创建并替换所选引用</Button></div>
+            <div className="form-actions">
+              <Button type="submit" disabled={!selected.length || operation.busy || operation.blocked}>创建新凭据并替换所选引用</Button>
+            </div>
           </div>
         </Panel>
       </form>}

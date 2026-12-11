@@ -1,9 +1,9 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { Activity, ArrowUpRight, Boxes, Clock3, Database, KeyRound, Settings2 } from "lucide-react";
+import { Activity, AlertTriangle, ArrowUpRight, Check, Clock3, Plus } from "lucide-react";
 import { listQuery, statusQuery, type Application } from "./api";
-import type { Item } from "./configuration";
-import { ApplicationBadge, Badge, Empty, ErrorNotice, Loading, PageHeader, Panel, RefreshButton } from "./ui";
+import { nameOf, type Credential, type GatewayKey, type Profile, type Upstream } from "./configuration";
+import { ApplicationBadge, Badge, Empty, ErrorNotice, IdPill, Loading, PageHeader, Panel, RefreshButton } from "./ui";
 
 interface Publication {
   request_profile_id: string;
@@ -13,10 +13,10 @@ interface Publication {
 }
 
 const publicationStates = {
-  ready: { title: "有活动配置", tone: "good", message: "活动配置已加载。上游可用性取决于具体请求。" },
-  pending: { title: "等待发布", tone: "warn", message: "请查看各请求配置的应用结果。" },
-  unavailable: { title: "暂无活动配置", tone: "danger", message: "请查看下方发布记录，核实已保存的请求配置。" },
-  not_configured: { title: "暂无请求配置", tone: "neutral", message: "已有上游可直接创建请求配置，首次接入可从「新建接入」开始。" },
+  ready: { title: "有活动配置正在服务", tone: "good", message: "进程内活动配置快照已就绪；上游实际可达性按真实转发请求判断。" },
+  pending: { title: "正在等待配置生效", tone: "warn", message: "请求配置已持久保存，正在等待运行资源准备；请核实下方各配置明细。" },
+  unavailable: { title: "当前暂无活动配置", tone: "danger", message: "尚未形成可服务新请求的活动快照，请核实下方发布明细。" },
+  not_configured: { title: "尚未创建请求配置", tone: "neutral", message: "请按下方 3 步接入指引依次建立上游与凭据、请求配置及网关 Key。" },
 } as const;
 
 export function PublicationPage() {
@@ -26,63 +26,226 @@ export function PublicationPage() {
     queryKey: ["publication"],
     refetchInterval: (query) => query.state.data?.items.some((entry) => entry.application === "pending") ? 5000 : false,
   });
-  const upstreams = useQuery(listQuery<Item>("/upstreams"));
-  const credentials = useQuery(listQuery<Item>("/credentials"));
-  const profiles = useQuery(listQuery<Item>("/request-profiles"));
-  const keys = useQuery(listQuery<Item>("/gateway-keys"));
-  const inventory = [
-    { path: "upstreams", title: "上游接入", query: upstreams, icon: Boxes },
-    { path: "credentials", title: "上游凭据", query: credentials, icon: Database },
-    { path: "request-profiles", title: "请求配置", query: profiles, icon: Settings2 },
-    { path: "gateway-keys", title: "网关 Key", query: keys, icon: KeyRound },
-  ];
+  const upstreams = useQuery(listQuery<Upstream>("/upstreams"));
+  const credentials = useQuery(listQuery<Credential>("/credentials"));
+  const profiles = useQuery(listQuery<Profile>("/request-profiles"));
+  const keys = useQuery(listQuery<GatewayKey>("/gateway-keys"));
+
   const publicationState = status.data?.publication;
   const state = publicationState && publicationStates[publicationState];
+
+  const upstreamList = upstreams.data;
+  const credentialList = credentials.data;
+  const profileList = profiles.data;
+  const keyList = keys.data;
+  const publicationList = publication.data;
+
+  const enabledUpstreams = upstreamList?.filter((item) => item.enabled !== false).length ?? 0;
+  const enabledCredentials = credentialList?.filter((item) => item.enabled !== false).length ?? 0;
+  const appliedProfiles = publicationList?.filter((item) => item.application === "applied").length ?? 0;
+  const activeProfiles = publicationList?.filter((item) => item.active).length ?? 0;
+  const enabledKeys = keyList?.filter((item) => item.enabled !== false).length ?? 0;
+
+  const inventoryLoaded = upstreamList !== undefined && profileList !== undefined && keyList !== undefined;
+  const step1Done = (upstreamList?.length ?? 0) > 0;
+  const step2Done = (profileList?.length ?? 0) > 0;
+  const step3Done = (keyList?.length ?? 0) > 0;
+  const showOnboarding = !status.error && (publicationState === "not_configured" || (inventoryLoaded && (!step1Done || !step2Done || !step3Done)));
+  const completedSteps = Number(step1Done) + Number(step2Done) + Number(step3Done);
+
+  const inventoryCards = [
+    {
+      path: "upstreams",
+      title: "上游接入",
+      count: upstreamList?.length,
+      sub: upstreamList ? enabledUpstreams + " 启用" : "正在核实…",
+    },
+    {
+      path: "credentials",
+      title: "上游凭据",
+      count: credentialList?.length,
+      sub: credentialList ? enabledCredentials + " 启用" : "正在核实…",
+    },
+    {
+      path: "request-profiles",
+      title: "请求配置",
+      count: profileList?.length,
+      sub: publicationList ? appliedProfiles + " 已生效" : "正在核实…",
+    },
+    {
+      path: "gateway-keys",
+      title: "网关 Key",
+      count: keyList?.length,
+      sub: keyList ? enabledKeys + " 独立调用方启用" : "正在核实…",
+    },
+  ];
+
   function refresh() {
     void status.refetch();
     void publication.refetch();
-    inventory.forEach(({ query }) => { void query.refetch(); });
+    void upstreams.refetch();
+    void credentials.refetch();
+    void profiles.refetch();
+    void keys.refetch();
   }
+
   return <>
-    <PageHeader title="运行与发布" description="查看各请求配置的发布结果和活动输入。" actions={<>
-      <RefreshButton busy={status.isFetching || publication.isFetching} onClick={refresh} />
-      <Link className="button button-default" to="/$category" params={{ category: "minimal-access" }}>新建接入 <ArrowUpRight size={15} /></Link>
-    </>} />
+    <PageHeader
+      title="运行与发布"
+      description="持久保存与本进程活动输入分别核实；上游实际可达性按真实请求判断。"
+      actions={<>
+        <RefreshButton busy={status.isFetching || publication.isFetching} onClick={refresh} label="刷新状态" />
+        <Link className="button button-default" to="/$category/$id" params={{ category: "upstreams", id: "new" }}>
+          <Plus size={15} />新建上游接入
+        </Link>
+      </>}
+    />
     <div className="section-stack">
+      {showOnboarding && <Panel
+        title="首次接入 3 步向导"
+        description="依次完成以下三步即可打通数据面认证转发；全部完成后此引导卡片自动收起。"
+        actions={<Badge tone={completedSteps > 0 ? "good" : "neutral"} dot={false}>已完成 {completedSteps} / 3 步</Badge>}
+      >
+        <div className="onboarding-grid">
+          <div className="onboarding-step" data-done={step1Done || undefined} data-current={!step1Done || undefined}>
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <span className="onboarding-step-num">{step1Done ? <Check size={13} /> : "1"}</span>
+                  <strong className="text-[13.5px]">新建上游与凭据</strong>
+                </div>
+                {step1Done && <Badge tone="good" dot={false}>已创建 {upstreamList?.length}</Badge>}
+              </div>
+              <p className="text-xs leading-relaxed text-muted-foreground">
+                配置上游供应商 Base URL、原生协议接口端点，并在同一流程添加认证密钥与可用模型目录。
+              </p>
+            </div>
+            <div>
+              <Link className={"button " + (!step1Done ? "button-default" : "button-outline")} to="/$category/$id" params={{ category: "upstreams", id: "new" }}>
+                {step1Done ? "继续添加上游" : "① 新建上游接入"} <ArrowUpRight size={14} />
+              </Link>
+            </div>
+          </div>
+
+          <div className="onboarding-step" data-done={step2Done || undefined} data-current={(step1Done && !step2Done) || undefined}>
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <span className="onboarding-step-num">{step2Done ? <Check size={13} /> : "2"}</span>
+                  <strong className="text-[13.5px]">创建请求配置</strong>
+                </div>
+                {step2Done && <Badge tone="good" dot={false}>已创建 {profileList?.length}</Badge>}
+              </div>
+              <p className="text-xs leading-relaxed text-muted-foreground">
+                设定允许命中的上游与凭据范围、是否开启未登记模型原生直通，以及权重分流与重试策略。
+              </p>
+            </div>
+            <div>
+              <Link className={"button " + (step1Done && !step2Done ? "button-default" : "button-outline")} to="/$category/$id" params={{ category: "request-profiles", id: "new" }}>
+                {step2Done ? "新建更多配置" : "② 创建请求配置"} <ArrowUpRight size={14} />
+              </Link>
+            </div>
+          </div>
+
+          <div className="onboarding-step" data-done={step3Done || undefined} data-current={(step1Done && step2Done && !step3Done) || undefined}>
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <span className="onboarding-step-num">{step3Done ? <Check size={13} /> : "3"}</span>
+                  <strong className="text-[13.5px]">生成网关 Key</strong>
+                </div>
+                {step3Done && <Badge tone="good" dot={false}>已创建 {keyList?.length}</Badge>}
+              </div>
+              <p className="text-xs leading-relaxed text-muted-foreground">
+                绑定请求配置并生成独立调用方网关 Key 密钥材料，分发给客户端应用即可发起 API 请求。
+              </p>
+            </div>
+            <div>
+              <Link className={"button " + (step1Done && step2Done && !step3Done ? "button-default" : "button-outline")} to="/$category/$id" params={{ category: "gateway-keys", id: "new" }}>
+                {step3Done ? "生成更多 Key" : "③ 生成网关 Key"} <ArrowUpRight size={14} />
+              </Link>
+            </div>
+          </div>
+        </div>
+      </Panel>}
+
       <div className="status-board">
-        <Panel title="发布概览">
+        <Panel className="status-overview-card">
           {status.error ? <div className="p-4"><ErrorNotice error={status.error} reload={() => void status.refetch()} /></div>
             : <div className="state-intro">
-              <span className="state-icon"><Activity size={24} /></span>
-              <div>
-                <Badge tone={state?.tone ?? "neutral"}>{state ? "状态已核实" : "状态待核实"}</Badge>
-                <h2>{state?.title ?? (status.isLoading ? "正在读取" : "暂无可核实的发布状态")}</h2>
-                {state && <p>{state.message}</p>}
+              <span className="state-icon" data-tone={state?.tone ?? "neutral"}>
+                {state?.tone === "good" ? <Check size={19} /> : state?.tone === "danger" ? <AlertTriangle size={19} /> : <Activity size={19} />}
+              </span>
+              <div className="min-w-0 space-y-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h2>{state?.title ?? (status.isLoading ? "正在读取服务状态…" : "暂无可核实的发布状态")}</h2>
+                  <Badge tone={state?.tone ?? "neutral"}>{state ? "状态已核实" : "状态待核实"}</Badge>
+                </div>
+                <p>
+                  {publicationState === "ready" && publicationList
+                    ? `共 ${activeProfiles} 份请求配置已加载活动快照，${enabledKeys} 把启用网关 Key 可正常认证准入。`
+                    : (state?.message ?? "正在同步实例持久状态与活动快照。")}
+                </p>
               </div>
             </div>}
         </Panel>
-        <Panel title="配置对象">
-          <div className="inventory">{inventory.map(({ path, title, query, icon: Icon }) =>
-            <Link key={path} to="/$category" params={{ category: path }}>
-              <div className="flex items-center gap-2"><Icon size={14} />{title}</div>
-              <strong>{query.data?.length ?? "—"}</strong>
-            </Link>)}</div>
-        </Panel>
+
+        <div className="inventory-grid">
+          {inventoryCards.map(({ path, title, count, sub }) =>
+            <Link key={path} className="inventory-card" to="/$category" params={{ category: path }}>
+              <div className="inventory-card-head">
+                <span>{title}</span>
+                <ArrowUpRight size={13} />
+              </div>
+              <div className="inventory-card-count">{count ?? "—"}</div>
+              <div className="inventory-card-sub">{sub}</div>
+            </Link>)}
+        </div>
       </div>
-      <Panel title="请求配置发布" description="保存态和活动态分别显示。">
+
+      <Panel
+        title="请求配置发布明细"
+        description="数据库保存应用结果与本进程当前活动输入分开展示。"
+        actions={publicationList && <Badge tone="neutral" dot={false} className="mono-num">{publicationList.length} 份配置</Badge>}
+      >
         {publication.isLoading && <Loading />}
         {publication.error && <div className="p-4"><ErrorNotice error={publication.error} reload={() => void publication.refetch()} /></div>}
-        {publication.data?.length === 0 && <Empty><Clock3 size={17} />
-          {!status.error && publicationState === "not_configured" ? "创建请求配置后可在此查看发布结果" : "暂无可核实的发布记录"}
+        {publicationList?.length === 0 && <Empty><Clock3 size={16} />
+          {!status.error && publicationState === "not_configured" ? "创建请求配置后，将在此实时展示各配置的编译发布结果与活动状态。" : "当前暂无可核实的请求配置发布记录。"}
         </Empty>}
-        {!!publication.data?.length && <div className="table-scroll"><table className="data-table">
-          <thead><tr><th scope="col">请求配置</th><th scope="col">应用结果</th><th scope="col">活动输入</th><th scope="col">说明</th></tr></thead>
-          <tbody>{publication.data.map((item) => <tr key={item.request_profile_id}>
-            <td><Link to="/$category/$id" params={{ category: "request-profiles", id: item.request_profile_id }}>#{item.request_profile_id}</Link></td>
-            <td><ApplicationBadge application={item.application} /></td>
-            <td><Badge tone={item.active ? "good" : "neutral"}>{item.active ? "有活动输入" : "无活动输入"}</Badge></td>
-            <td>{item.message || "—"}</td>
-          </tr>)}</tbody>
+        {!!publicationList?.length && <div className="table-scroll"><table className="data-table">
+          <thead>
+            <tr>
+              <th scope="col">请求配置（名称 + 编号）</th>
+              <th scope="col">最近保存应用结果</th>
+              <th scope="col">进程活动输入</th>
+              <th scope="col">关联网关 Key</th>
+              <th scope="col">核实说明</th>
+            </tr>
+          </thead>
+          <tbody>{publicationList.map((item) => {
+            const matchedProfile = profileList?.find((profile) => profile.id === item.request_profile_id);
+            const profileDisplayName = matchedProfile?.display_name?.trim();
+            const boundKeys = keyList?.filter((key) => key.request_profile_id === item.request_profile_id) ?? [];
+            return <tr key={item.request_profile_id}>
+              <td>
+                <Link className="ref-link" to="/$category/$id" params={{ category: "request-profiles", id: item.request_profile_id }}>
+                  {profileDisplayName && <span>{profileDisplayName}</span>}
+                  <IdPill id={item.request_profile_id} />
+                </Link>
+              </td>
+              <td><ApplicationBadge application={item.application} /></td>
+              <td><Badge tone={item.active ? "good" : "neutral"}>{item.active ? "有活动输入" : "无活动输入"}</Badge></td>
+              <td className="text-xs text-muted-foreground">
+                {keyList === undefined ? "—"
+                  : boundKeys.length === 0 ? "未绑定 Key"
+                  : <span className="mono-num">
+                      {boundKeys.length} 把 Key ({boundKeys.slice(0, 3).map((k) => (k.display_name?.trim() ? nameOf(k) + " " : "") + "#" + k.id).join(", ")}{boundKeys.length > 3 ? "…" : ""})
+                    </span>}
+              </td>
+              <td className="text-xs text-muted-foreground">{item.message || "—"}</td>
+            </tr>;
+          })}</tbody>
         </table></div>}
       </Panel>
     </div>
