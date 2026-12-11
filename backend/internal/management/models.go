@@ -44,6 +44,8 @@ func (s *Server) serveModels(w http.ResponseWriter, req *http.Request, path []st
 				return response{err: err}
 			}
 			return s.edited(ctx, http.StatusOK, nil, func() error { return s.store.UpdatePublicModel(ctx, id, edit) }, target)
+		case http.MethodDelete:
+			return s.edited(ctx, http.StatusOK, nil, func() error { return s.store.DeletePublicModel(ctx, id) }, target)
 		}
 		return response{err: errUnknownRoute}
 	}
