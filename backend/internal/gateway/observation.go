@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"relay-leaf/backend/internal/database"
+	"relay-leaf/backend/internal/logging"
 	"relay-leaf/backend/internal/observation"
 	"relay-leaf/backend/internal/policy"
 	"strconv"
@@ -41,8 +43,18 @@ func (r *Runtime) Observe(ctx context.Context) {
 			return
 		case now := <-reclaim.C:
 			limited, cancel := context.WithTimeout(ctx, 5*time.Second)
-			_ = r.store.TrimObservations(limited, now)
+			err := r.store.TrimObservations(limited, now)
 			cancel()
+			if err != nil {
+				if ctx.Err() != nil {
+					return
+				}
+				r.observationLogger().Warn("observation.trim_failed",
+					"err", logging.SanitizeError(err),
+				)
+			} else if r.observationLogger().Enabled(ctx, slog.LevelDebug) {
+				r.observationLogger().Debug("observation.trimmed")
+			}
 		case record := <-r.observations:
 			value := struct {
 				observation.Request
@@ -51,13 +63,28 @@ func (r *Runtime) Observe(ctx context.Context) {
 			encoded, err := json.Marshal(value)
 			if err != nil {
 				r.observationGaps.add(record, "encoding_failed")
+				r.observationLogger().Warn("observation.encode_failed",
+					"request_id", record.ID,
+					"err", logging.SanitizeError(err),
+				)
 				continue
 			}
 			limited, cancel := context.WithTimeout(ctx, 5*time.Second)
 			err = r.store.SaveObservation(limited, record.ID, record.StartedAt, record.CallerID, encoded)
 			cancel()
-			if err != nil && !errors.Is(err, database.ErrCommitOutcomeUnknown) {
-				r.observationGaps.add(record, "save_failed")
+			if err != nil {
+				if errors.Is(err, database.ErrCommitOutcomeUnknown) {
+					r.observationLogger().Warn("observation.save_commit_unknown",
+						"request_id", record.ID,
+						"err", logging.SanitizeError(err),
+					)
+				} else {
+					r.observationGaps.add(record, "save_failed")
+					r.observationLogger().Warn("observation.save_failed",
+						"request_id", record.ID,
+						"err", logging.SanitizeError(err),
+					)
+				}
 			}
 		}
 	}

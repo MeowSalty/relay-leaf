@@ -51,17 +51,45 @@ func (r *Runtime) noteUpstreamOutcome(selected target, op operation, model strin
 		return
 	}
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	current, ok := r.currentTargets[selected.credential.ID]
 	transport := transportIdentity(selected, op.native, op.endpoint)
 	if !ok || !reflect.DeepEqual(settings, current.upstream.RuntimeSettings) || transport != transportIdentity(current, op.native, op.endpoint) {
+		r.mu.Unlock()
 		return
 	}
 	key := securityKey(selected, op, model)
-	until := time.Now().Add(time.Duration(settings.CooldownMilliseconds) * time.Millisecond)
+	now := time.Now()
+	until := now.Add(time.Duration(settings.CooldownMilliseconds) * time.Millisecond)
+	activated := false
+	tableFull := false
 	if r.cooldowns[key].until.Before(until) {
 		if len(r.cooldowns) < 32768 || r.cooling(key) {
 			r.cooldowns[key] = cooldownState{until: until, transport: transport}
+			activated = true
+		} else {
+			tableFull = true
+		}
+	}
+	r.mu.Unlock()
+
+	if activated {
+		r.gatewayLogger().Warn("gateway.cooldown.activated",
+			"upstream_id", selected.upstream.ID,
+			"credential_id", selected.credential.ID,
+			"native", string(op.native),
+			"operation", string(op.endpoint.Operation),
+			"wire_model", model,
+			"trigger_status", status,
+			"cooldown_ms", settings.CooldownMilliseconds,
+		)
+	} else if tableFull {
+		if emit, suppressed := r.throttler.Allow("cooldown_table_full", now); emit {
+			r.gatewayLogger().Warn("gateway.cooldown.capacity_exceeded",
+				"upstream_id", selected.upstream.ID,
+				"credential_id", selected.credential.ID,
+				"capacity", 32768,
+				"suppressed_count", suppressed,
+			)
 		}
 	}
 }

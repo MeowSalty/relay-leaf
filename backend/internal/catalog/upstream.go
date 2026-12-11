@@ -15,6 +15,8 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"relay-leaf/backend/internal/logging"
 )
 
 type Format string
@@ -53,6 +55,7 @@ const (
 type UpstreamFailure struct {
 	Kind           UpstreamFailureKind
 	UpstreamStatus int
+	Detail         string `json:"-"`
 }
 
 func (err *UpstreamFailure) Error() string {
@@ -100,7 +103,7 @@ func FetchUpstream(ctx context.Context, client *http.Client, request Request) ([
 		}
 		page, next, err := parsePage(request.Format, raw)
 		if err != nil {
-			return nil, &UpstreamFailure{Kind: UpstreamInvalidResponse}
+			return nil, &UpstreamFailure{Kind: UpstreamInvalidResponse, Detail: err.Error()}
 		}
 		if err := ctx.Err(); err != nil {
 			return nil, upstreamIOFailure(ctx, err, UpstreamUnreachable)
@@ -327,15 +330,16 @@ func readPage(ctx context.Context, client *http.Client, address string, headers 
 }
 
 func upstreamIOFailure(ctx context.Context, err error, fallback UpstreamFailureKind) *UpstreamFailure {
+	detail := logging.SanitizeError(err)
 	var networkError net.Error
 	switch {
 	case errors.Is(ctx.Err(), context.Canceled), errors.Is(err, context.Canceled):
-		return &UpstreamFailure{Kind: UpstreamCanceled}
+		return &UpstreamFailure{Kind: UpstreamCanceled, Detail: detail}
 	case errors.Is(ctx.Err(), context.DeadlineExceeded), errors.Is(err, context.DeadlineExceeded),
 		errors.As(err, &networkError) && networkError.Timeout():
-		return &UpstreamFailure{Kind: UpstreamTimeout}
+		return &UpstreamFailure{Kind: UpstreamTimeout, Detail: detail}
 	default:
-		return &UpstreamFailure{Kind: fallback}
+		return &UpstreamFailure{Kind: fallback, Detail: detail}
 	}
 }
 

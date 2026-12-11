@@ -7,11 +7,14 @@ import (
 	"context"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"relay-leaf/backend/internal/database"
+	"relay-leaf/backend/internal/logging"
 	"relay-leaf/backend/internal/observation"
 	"relay-leaf/backend/internal/policy"
+	"strconv"
 	"strings"
 )
 
@@ -24,6 +27,10 @@ func responsePolicyPrograms(profile *plan, selected target) []*policy.Program {
 }
 
 type responsePolicy struct {
+	logger             *slog.Logger
+	attempt            int
+	upstreamID         int64
+	credentialID       int64
 	responseCandidates []candidateModel
 	previous           *failureFacts
 	skipFrames         int
@@ -78,8 +85,13 @@ func (p responsePolicy) run(ctx context.Context, window policy.Window, response 
 			input.Continue = combined.Continue
 		}
 		slot := p.memory.responseInput(index, &input)
+		attemptNum := p.attempt
+		if attemptNum <= 0 {
+			attemptNum = len(p.recordAttempts()) + 1
+		}
 		result, err := program.Run(ctx, window, input, policy.Limits{})
 		if err != nil {
+			logPolicyFailure(p.logger, p.diagnostics.attachments, index, window, err, attemptNum)
 			p.diagnostics.add(p.record, len(p.recordAttempts())+1, window, err, index)
 			return policy.Result{}, err
 		}
@@ -96,6 +108,7 @@ func (p responsePolicy) run(ctx context.Context, window policy.Window, response 
 			if window == policy.ResponseFrame {
 				body, err = policy.ApplyFrameEdit(body, result.Body, 1<<20)
 				if err != nil {
+					logPolicyFailure(p.logger, p.diagnostics.attachments, index, window, err, attemptNum)
 					return policy.Result{}, err
 				}
 				combined.Body = &policy.BodyEdit{Bytes: body, Drop: result.Body.Drop}
@@ -107,11 +120,13 @@ func (p responsePolicy) run(ctx context.Context, window policy.Window, response 
 		if result.Continue != nil {
 			combined.Continue, err = policy.MergeContinue(combined.Continue, result.Continue)
 			if err != nil {
+				logPolicyFailure(p.logger, p.diagnostics.attachments, index, window, err, attemptNum)
 				return policy.Result{}, err
 			}
 		}
 		if result.Repair != nil {
 			if combined.Repair != nil && !bytes.Equal(combined.Repair.Bytes, result.Repair.Bytes) {
+				logPolicyFailure(p.logger, p.diagnostics.attachments, index, window, policy.ErrOutput, attemptNum)
 				return policy.Result{}, policy.ErrOutput
 			}
 			combined.Repair = result.Repair
@@ -164,6 +179,7 @@ func (p responsePolicy) transformFrames(ctx context.Context, w http.ResponseWrit
 			return
 		}
 		if err != nil {
+			logDeliveryAborted(p.logger, p.attempt, p.upstreamID, "response_aborted", "frame_read")
 			panic(http.ErrAbortHandler)
 		}
 		if p.skipFrames > 0 {
@@ -175,6 +191,7 @@ func (p responsePolicy) transformFrames(ctx context.Context, w http.ResponseWrit
 		}
 		result, err := p.run(ctx, policy.ResponseFrame, response, frame)
 		if err != nil || result.Continue != nil {
+			logDeliveryAborted(p.logger, p.attempt, p.upstreamID, "response_aborted", "frame_policy")
 			panic(http.ErrAbortHandler)
 		}
 		if result.Body != nil {
@@ -332,4 +349,30 @@ func replaceResponseBody(response *http.Response, body []byte) {
 	_ = response.Body.Close()
 	response.Body = io.NopCloser(bytes.NewReader(body))
 	clearEntityHeaders(response.Header)
+}
+
+func policyFailureCategory(err error) string {
+	switch {
+	case errors.Is(err, policy.ErrBudget):
+		return "budget"
+	case errors.Is(err, policy.ErrOutput):
+		return "invalid_output"
+	case errors.Is(err, policy.ErrInput):
+		return "invalid_input"
+	default:
+		return "policy_error"
+	}
+}
+
+func logPolicyFailure(logger *slog.Logger, attachments []policyAttachment, index int, window policy.Window, err error, attempt int) {
+	var policyID string
+	if index >= 0 && index < len(attachments) && attachments[index].owner.PolicyID > 0 {
+		policyID = strconv.FormatInt(attachments[index].owner.PolicyID, 10)
+	}
+	logging.Ensure(logger).Warn("gateway.policy.failed",
+		"policy_id", policyID,
+		"window", string(window),
+		"category", policyFailureCategory(err),
+		"attempt", attempt,
+	)
 }

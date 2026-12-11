@@ -5,6 +5,8 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"reflect"
@@ -12,41 +14,71 @@ import (
 
 	"relay-leaf/backend/internal/catalog"
 	"relay-leaf/backend/internal/database"
+	"relay-leaf/backend/internal/logging"
 )
 
 func (r *Runtime) RefreshCatalog(ctx context.Context) (ApplyState, error) {
+	_, state, err := r.refreshCatalogWithCount(ctx)
+	return state, err
+}
+
+func (r *Runtime) refreshCatalogWithCount(ctx context.Context) (int, ApplyState, error) {
 	snapshot, err := catalog.FetchModelsDev(ctx, nil)
 	if err != nil {
-		return "", err
+		return 0, "", err
 	}
 	directory := os.Getenv("RELAY_LEAF_CATALOG_CACHE_DIR")
-	file, err := os.CreateTemp(directory, "relay-leaf-models-dev-*.json")
+	raw, err := stageCatalogFile(directory, snapshot.Raw)
 	if err != nil {
-		return "", err
-	}
-	defer os.Remove(file.Name())
-	if _, err := file.Write(snapshot.Raw); err != nil {
-		_ = file.Close()
-		return "", err
-	}
-	if err := file.Sync(); err != nil {
-		_ = file.Close()
-		return "", err
-	}
-	if err := file.Close(); err != nil {
-		return "", err
-	}
-	raw, err := os.ReadFile(file.Name())
-	if err != nil {
-		return "", err
+		return 0, "", err
 	}
 	persisted, err := catalog.ParseModelsDev(raw)
 	if err != nil {
-		return "", err
+		return 0, "", err
 	}
 	persisted.FetchedAt = snapshot.FetchedAt
-	return r.Change(ctx, func() error { return r.store.SaveCatalog(ctx, persisted) },
+	var doc struct {
+		Models map[string]json.RawMessage `json:"models"`
+	}
+	_ = json.Unmarshal(raw, &doc)
+	state, err := r.Change(ctx, func() error { return r.store.SaveCatalog(ctx, persisted) },
 		func() []PublicationTarget { return []PublicationTarget{{Kind: "models"}} })
+	return len(doc.Models), state, err
+}
+
+func stageCatalogFile(directory string, data []byte) ([]byte, error) {
+	file, err := os.CreateTemp(directory, "relay-leaf-models-dev-*.json")
+	if err != nil {
+		return nil, fmt.Errorf("create catalog temp file: %w", err)
+	}
+	tempName := file.Name()
+	closed := false
+	defer func() {
+		if !closed {
+			_ = file.Close()
+		}
+		_ = os.Remove(tempName)
+	}()
+	if _, err := file.Write(data); err != nil {
+		return nil, fmt.Errorf("write catalog temp file: %w", err)
+	}
+	if err := file.Sync(); err != nil {
+		return nil, fmt.Errorf("sync catalog temp file: %w", err)
+	}
+	// Read back through the already-open handle so Windows does not race with
+	// antivirus or file-filter scanners inspecting a newly closed temp file.
+	if _, err := file.Seek(0, io.SeekStart); err != nil {
+		return nil, fmt.Errorf("rewind catalog temp file: %w", err)
+	}
+	raw, err := io.ReadAll(file)
+	if err != nil {
+		return nil, fmt.Errorf("read catalog temp file: %w", err)
+	}
+	closed = true
+	if err := file.Close(); err != nil {
+		return nil, fmt.Errorf("close catalog temp file: %w", err)
+	}
+	return raw, nil
 }
 
 func (r *Runtime) FetchUpstreamCatalog(ctx context.Context, id int64, native database.NativeInterface, adopt bool) ([]string, ApplyState, error) {
@@ -142,11 +174,29 @@ func (r *Runtime) syncCatalogs(ctx context.Context) {
 		case <-tick.C:
 			r.refreshUpstreamCatalogs(ctx, r.takeCatalogSources(true))
 			// Local editing remains available if either observation source fails.
-			limited, cancel := context.WithTimeout(ctx, 45*time.Second)
-			_, _ = r.RefreshCatalog(limited)
-			cancel()
+			r.syncModelsDevCatalog(ctx)
 		}
 	}
+}
+
+func (r *Runtime) syncModelsDevCatalog(ctx context.Context) {
+	started := time.Now()
+	limited, cancel := context.WithTimeout(ctx, 45*time.Second)
+	count, state, err := r.refreshCatalogWithCount(limited)
+	cancel()
+	if err != nil {
+		if ctx.Err() != nil {
+			return
+		}
+		r.logCatalogSyncFailed("models_dev", 0, "", err, time.Since(started))
+		return
+	}
+	r.catalogLogger().Info("catalog.sync_succeeded",
+		"source", "models_dev",
+		"model_count", count,
+		"apply_state", string(state),
+		"duration_ms", time.Since(started).Milliseconds(),
+	)
 }
 
 func (r *Runtime) refreshUpstreamCatalogs(ctx context.Context, sources []catalogSource) {
@@ -154,10 +204,53 @@ func (r *Runtime) refreshUpstreamCatalogs(ctx context.Context, sources []catalog
 		if ctx.Err() != nil {
 			return
 		}
+		started := time.Now()
 		limited, cancel := context.WithTimeout(ctx, 35*time.Second)
-		_, _, _ = r.fetchUpstreamCatalog(limited, source.id, source.native, true, true)
+		models, state, err := r.fetchUpstreamCatalog(limited, source.id, source.native, true, true)
 		cancel()
+		if err != nil {
+			if ctx.Err() != nil {
+				return
+			}
+			r.logCatalogSyncFailed("upstream", source.id, string(source.native), err, time.Since(started))
+			continue
+		}
+		r.catalogLogger().Info("catalog.sync_succeeded",
+			"source", "upstream",
+			"credential_id", source.id,
+			"native", string(source.native),
+			"model_count", len(models),
+			"apply_state", string(state),
+			"duration_ms", time.Since(started).Milliseconds(),
+		)
 	}
+}
+
+func (r *Runtime) logCatalogSyncFailed(source string, credentialID int64, native string, err error, duration time.Duration) {
+	failureKind := "internal"
+	upstreamStatus := 0
+	errText := logging.SanitizeError(err)
+	var upstreamFailure *catalog.UpstreamFailure
+	if errors.As(err, &upstreamFailure) {
+		failureKind = string(upstreamFailure.Kind)
+		upstreamStatus = upstreamFailure.UpstreamStatus
+		if upstreamFailure.Detail != "" {
+			errText = upstreamFailure.Detail
+		} else {
+			errText = upstreamFailure.Error()
+		}
+	} else if errors.Is(err, database.ErrCatalogChanged) {
+		failureKind = "catalog_changed"
+	}
+	r.catalogLogger().Warn("catalog.sync_failed",
+		"source", source,
+		"credential_id", credentialID,
+		"native", native,
+		"failure_kind", failureKind,
+		"upstream_status", upstreamStatus,
+		"duration_ms", duration.Milliseconds(),
+		"err", errText,
+	)
 }
 
 type catalogSource struct {

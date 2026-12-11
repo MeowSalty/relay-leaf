@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"log/slog"
 	"strconv"
 	"time"
 
@@ -56,6 +57,7 @@ func (p *plan) needsMemorySession() bool {
 }
 
 type policyMemory struct {
+	logger      *slog.Logger
 	store       *recovery.Store
 	attachments []policyAttachment
 	scope       recovery.Scope
@@ -117,14 +119,37 @@ func (m *policyMemory) adopt(attempt string, written, delivered bool) {
 	if m == nil {
 		return
 	}
-	for _, slot := range m.slots {
+	for i, slot := range m.slots {
 		if slot.pending == nil || (!slot.confirmed && slot.pending.Action != "forget") {
 			continue
 		}
 		p := slot.pending
-		m.store.Adopt(recovery.Proposal{Snapshot: slot.pendingBaseline, Attempt: attempt, Evidence: p.Evidence, Data: p.Data,
+		adopted := m.store.Adopt(recovery.Proposal{Snapshot: slot.pendingBaseline, Attempt: attempt, Evidence: p.Evidence, Data: p.Data,
 			RequireDelivery: p.RequireDelivery, Forget: p.Action == "forget"},
 			recovery.Evidence{Attempt: attempt, Written: written, OriginalMatched: slot.confirmed, DeliveryComplete: delivered}, time.Now())
+		if m.logger != nil && m.logger.Enabled(context.Background(), slog.LevelDebug) {
+			var ownerKind string
+			var ownerID, policyID int64
+			if i < len(m.attachments) {
+				att := m.attachments[i].owner
+				ownerKind, ownerID, policyID = att.OwnerKind, att.OwnerID, att.PolicyID
+			}
+			event := "recovery.memory.discarded"
+			if adopted {
+				if p.Action == "forget" {
+					event = "recovery.memory.evicted"
+				} else {
+					event = "recovery.memory.adopted"
+				}
+			}
+			m.logger.Debug(event,
+				"owner_kind", ownerKind,
+				"owner_id", ownerID,
+				"policy_id", policyID,
+				"scope", p.Scope,
+				"action", p.Action,
+			)
+		}
 	}
 }
 
@@ -151,6 +176,22 @@ func (m *policyMemory) verifyFinal(final recovery.Scope) bool {
 	for index := range m.slots {
 		slot := &m.slots[index]
 		if slot.pending != nil && slot.pending.Scope == "target" && !slot.pendingBaseline.Compatible(final) {
+			if m.logger != nil && m.logger.Enabled(context.Background(), slog.LevelDebug) {
+				var ownerKind string
+				var ownerID, policyID int64
+				if index < len(m.attachments) {
+					att := m.attachments[index].owner
+					ownerKind, ownerID, policyID = att.OwnerKind, att.OwnerID, att.PolicyID
+				}
+				m.logger.Debug("recovery.memory.discarded",
+					"owner_kind", ownerKind,
+					"owner_id", ownerID,
+					"policy_id", policyID,
+					"scope", slot.pending.Scope,
+					"action", slot.pending.Action,
+					"reason", "incompatible_final_scope",
+				)
+			}
 			slot.pending = nil
 		}
 	}

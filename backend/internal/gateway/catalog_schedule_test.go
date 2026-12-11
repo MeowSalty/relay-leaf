@@ -1,12 +1,15 @@
 package gateway
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -126,4 +129,29 @@ func TestAutomaticCatalogStartsOnStartupAndEnable(t *testing.T) {
 	}
 	close(unblock)
 	awaitSnapshot("model-2")
+}
+
+func TestStageCatalogFile(t *testing.T) {
+	dir := t.TempDir()
+	want := bytes.Repeat([]byte(`{"models":{"a":{"id":"a"}}}`), 1024)
+	got, err := stageCatalogFile(dir, want)
+	if err != nil {
+		t.Fatalf("stageCatalogFile failed: %v", err)
+	}
+	if !bytes.Equal(got, want) {
+		t.Fatalf("staged content mismatch: got %d bytes, want %d bytes", len(got), len(want))
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("expected temp file to be removed, found %d leftover entries", len(entries))
+	}
+
+	missingDir := filepath.Join(dir, "does-not-exist")
+	_, err = stageCatalogFile(missingDir, want)
+	if err == nil || !strings.Contains(err.Error(), "create catalog temp file:") {
+		t.Fatalf("expected create catalog temp file error, got %v", err)
+	}
 }

@@ -11,6 +11,7 @@ import (
 	"io"
 	"net/http"
 	"relay-leaf/backend/internal/database"
+	"relay-leaf/backend/internal/logging"
 	"relay-leaf/backend/internal/policy"
 	"slices"
 	"time"
@@ -50,6 +51,11 @@ func (r *Runtime) responseBindings(ctx context.Context, caller int64, ref string
 			delete(r.verifiedReferences, key)
 			return nil, err
 		}
+		r.responsesLogger(ctx).Warn("responses.bindings_fallback",
+			"caller_id", caller,
+			"cached_count", len(bindings),
+			"err", logging.SanitizeError(err),
+		)
 	}
 	for i, binding := range bindings {
 		// A late conflict blocks only the observed source and only its old lease.
@@ -90,6 +96,13 @@ func (r *Runtime) invalidateResponse(ctx context.Context, caller int64, ref stri
 		r.mu.Lock()
 		delete(r.invalidReferences, invalid)
 		r.mu.Unlock()
+	} else {
+		r.responsesLogger(ctx).Warn("responses.invalidate_persist_failed",
+			"caller_id", caller,
+			"upstream_id", binding.UpstreamID,
+			"credential_id", binding.CredentialID,
+			"err", logging.SanitizeError(err),
+		)
 	}
 }
 
@@ -225,6 +238,11 @@ func (r *Runtime) persistResponseID(ctx context.Context, callerID int64, binding
 	r.mu.Unlock()
 	bindings, err := r.store.EstablishResponse(ctx, callerID, value, binding, time.Now().Add(responseBindingTTL), candidates)
 	if errors.Is(err, database.ErrCommitOutcomeUnknown) {
+		r.responsesLogger(ctx).Warn("responses.persist_commit_unknown",
+			"caller_id", callerID,
+			"upstream_id", binding.UpstreamID,
+			"credential_id", binding.CredentialID,
+		)
 		// Only a fresh durable read can resolve an unacknowledged commit.
 		bindings, err = r.store.ResponseBindings(ctx, callerID, value, time.Now())
 	}
@@ -233,6 +251,12 @@ func (r *Runtime) persistResponseID(ctx context.Context, callerID int64, binding
 			r.mu.Lock()
 			delete(r.verifiedReferences, key)
 			r.mu.Unlock()
+			r.responsesLogger(ctx).Warn("responses.persist_failed",
+				"caller_id", callerID,
+				"upstream_id", binding.UpstreamID,
+				"credential_id", binding.CredentialID,
+				"err", logging.SanitizeError(err),
+			)
 		}
 		return database.ResponseBinding{}, err
 	}
@@ -424,6 +448,7 @@ func (r *Runtime) strictStreamResponse(w http.ResponseWriter, req *http.Request,
 			if !committed {
 				gatewayError(w, 502, "continuation_unavailable", "upstream ended before a response was available")
 			} else if seen == "" {
+				logDeliveryAborted(policies.logger, policies.attempt, selected.upstream.ID, "response_aborted", "missing_response_id")
 				panic(http.ErrAbortHandler)
 			} else {
 				finishDelivery(w)
@@ -431,10 +456,20 @@ func (r *Runtime) strictStreamResponse(w http.ResponseWriter, req *http.Request,
 			return
 		}
 		if err != nil {
+			if conflicted {
+				r.responsesLogger(req.Context()).Warn("responses.stream_id_conflict",
+					"caller_id", key.ID,
+					"upstream_id", selected.upstream.ID,
+					"credential_id", selected.credential.ID,
+					"attempt", policies.attempt,
+					"invalidated", seen != "",
+				)
+			}
 			if seen != "" && conflicted {
 				r.invalidateResponse(req.Context(), key.ID, seen, binding)
 			}
 			if committed {
+				logDeliveryAborted(policies.logger, policies.attempt, selected.upstream.ID, "response_aborted", "strict_stream_error")
 				panic(http.ErrAbortHandler)
 			}
 			gatewayError(w, http.StatusBadGateway, "continuation_unavailable", "Responses event cannot be delivered reliably")

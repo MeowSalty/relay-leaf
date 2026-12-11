@@ -9,14 +9,18 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
+	"maps"
 	"net/http"
 	"slices"
 	"sort"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"relay-leaf/backend/internal/database"
+	"relay-leaf/backend/internal/logging"
 	"relay-leaf/backend/internal/observation"
 	"relay-leaf/backend/internal/policy"
 	"relay-leaf/backend/internal/recovery"
@@ -29,6 +33,10 @@ var (
 )
 
 type Runtime struct {
+	logger                        *slog.Logger
+	loggers                       atomic.Pointer[runtimeLoggers]
+	refreshGen                    atomic.Uint64
+	throttler                     *logging.Throttler
 	memory                        *recovery.Store
 	catalogGate                   [64]sync.Mutex
 	catalogStatuses               map[catalogSource]catalogRefresh
@@ -110,14 +118,91 @@ const (
 func NewRuntime(store *database.Store) *Runtime {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.DisableCompression = true
-	runtime := &Runtime{store: store, transport: transport, temporary: make(map[database.Restriction]bool), invocations: make(map[*invocation]struct{}),
-		catalogStatuses: make(map[catalogSource]catalogRefresh), catalogPending: make(map[catalogSource]struct{}),
-		catalogWake: make(chan struct{}, 1),
-		affinity:    make(map[[sha256.Size]byte]affinityRecord), observations: make(chan observation.Request, 256),
-		occupied: make(map[database.Restriction]int), cooldowns: make(map[cooldownKey]cooldownState), memory: recovery.New(),
-		invalidReferences: make(map[invalidReferenceKey]time.Time), verifiedReferences: make(map[referenceKey][]database.ResponseBinding)}
+	discard := logging.Discard()
+	runtime := &Runtime{
+		logger:             discard,
+		throttler:          logging.NewThrottler(30 * time.Second),
+		store:              store,
+		transport:          transport,
+		temporary:          make(map[database.Restriction]bool),
+		invocations:        make(map[*invocation]struct{}),
+		catalogStatuses:    make(map[catalogSource]catalogRefresh),
+		catalogPending:     make(map[catalogSource]struct{}),
+		catalogWake:        make(chan struct{}, 1),
+		affinity:           make(map[[sha256.Size]byte]affinityRecord),
+		observations:       make(chan observation.Request, 256),
+		occupied:           make(map[database.Restriction]int),
+		cooldowns:          make(map[cooldownKey]cooldownState),
+		memory:             recovery.New(),
+		invalidReferences:  make(map[invalidReferenceKey]time.Time),
+		verifiedReferences: make(map[referenceKey][]database.ResponseBinding),
+	}
+	runtime.loggers.Store(newRuntimeLoggers(discard))
 	rand.Read(runtime.revisionKey[:])
 	return runtime
+}
+
+type runtimeLoggers struct {
+	base        *slog.Logger
+	gateway     *slog.Logger
+	runtime     *slog.Logger
+	observation *slog.Logger
+	catalog     *slog.Logger
+	responses   *slog.Logger
+}
+
+func newRuntimeLoggers(base *slog.Logger) *runtimeLoggers {
+	ensured := logging.Ensure(base)
+	return &runtimeLoggers{
+		base:        ensured,
+		gateway:     ensured.With("component", "gateway"),
+		runtime:     ensured.With("component", "runtime"),
+		observation: ensured.With("component", "observation"),
+		catalog:     ensured.With("component", "catalog"),
+		responses:   ensured.With("component", "responses"),
+	}
+}
+
+func (r *Runtime) SetLogger(logger *slog.Logger) {
+	built := newRuntimeLoggers(logger)
+	r.mu.Lock()
+	r.logger = built.base
+	r.loggers.Store(built)
+	r.mu.Unlock()
+}
+
+func (r *Runtime) scopedLoggers() *runtimeLoggers {
+	if r != nil {
+		if l := r.loggers.Load(); l != nil {
+			return l
+		}
+	}
+	return newRuntimeLoggers(nil)
+}
+
+func (r *Runtime) gatewayLogger() *slog.Logger     { return r.scopedLoggers().gateway }
+func (r *Runtime) runtimeLogger() *slog.Logger     { return r.scopedLoggers().runtime }
+func (r *Runtime) observationLogger() *slog.Logger { return r.scopedLoggers().observation }
+func (r *Runtime) catalogLogger() *slog.Logger     { return r.scopedLoggers().catalog }
+
+func (r *Runtime) responsesLogger(ctx context.Context) *slog.Logger {
+	l := r.scopedLoggers().responses
+	if id := logging.RequestIDFromContext(ctx); id != "" {
+		return l.With("request_id", id)
+	}
+	return l
+}
+
+func (r *Runtime) requestLogger(ctx context.Context, record *observation.Request) *slog.Logger {
+	if ctx != nil {
+		if id := logging.RequestIDFromContext(ctx); id != "" {
+			return r.gatewayLogger().With("request_id", id)
+		}
+	}
+	if record != nil && record.ID != "" {
+		return r.gatewayLogger().With("request_id", record.ID)
+	}
+	return r.gatewayLogger()
 }
 
 func (r *Runtime) Refresh(ctx context.Context) error {
@@ -127,8 +212,17 @@ func (r *Runtime) Refresh(ctx context.Context) error {
 }
 
 func (r *Runtime) Watch(ctx context.Context) {
-	go r.Observe(ctx)
-	go r.syncCatalogs(ctx)
+	var children sync.WaitGroup
+	children.Add(2)
+	go func() {
+		defer children.Done()
+		r.Observe(ctx)
+	}()
+	go func() {
+		defer children.Done()
+		r.syncCatalogs(ctx)
+	}()
+	defer children.Wait()
 	ticker := time.NewTicker(3 * time.Second)
 	defer ticker.Stop()
 	for {
@@ -136,10 +230,33 @@ func (r *Runtime) Watch(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-			_ = r.Refresh(ctx)
-			cancel()
+			r.watchRefreshOnce(ctx)
 		}
+	}
+}
+
+func (r *Runtime) watchRefreshOnce(ctx context.Context) {
+	refreshCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	err := r.Refresh(refreshCtx)
+	cancel()
+	if err != nil {
+		if ctx.Err() != nil {
+			return
+		}
+		if emit, suppressed := r.throttler.Allow("watch_refresh", time.Now()); emit {
+			r.runtimeLogger().Warn("runtime.refresh.failed",
+				"refresh_gen", r.refreshGen.Load(),
+				"suppressed_count", suppressed,
+				"err", logging.SanitizeError(err),
+			)
+		}
+		return
+	}
+	if hadFailure, suppressed := r.throttler.Reset("watch_refresh"); hadFailure {
+		r.runtimeLogger().Info("runtime.refresh.recovered",
+			"refresh_gen", r.refreshGen.Load(),
+			"suppressed_count", suppressed,
+		)
 	}
 }
 
@@ -163,6 +280,11 @@ func (r *Runtime) apply(ctx context.Context, affected []PublicationTarget) Apply
 	defer cancel()
 	oldVersions := r.dependencyVersions
 	if err := r.refresh(applyCtx); err != nil {
+		r.runtimeLogger().Warn("runtime.change.not_applied",
+			"apply_state", string(Pending),
+			"reason", "refresh_failed",
+			"err", logging.SanitizeError(err),
+		)
 		return Pending
 	}
 	r.mu.Lock()
@@ -179,10 +301,22 @@ func (r *Runtime) apply(ctx context.Context, affected []PublicationTarget) Apply
 		switch change.Kind {
 		case "profile":
 			if r.failed[change.ID] {
+				r.runtimeLogger().Warn("runtime.change.not_applied",
+					"apply_state", string(Failed),
+					"reason", "profile_failed",
+					"target_kind", change.Kind,
+					"target_id", change.ID,
+				)
 				return Failed
 			}
 		case "key":
 			if r.failedKeyBindings[change.ID] {
+				r.runtimeLogger().Warn("runtime.change.not_applied",
+					"apply_state", string(Failed),
+					"reason", "key_binding_failed",
+					"target_kind", change.Kind,
+					"target_id", change.ID,
+				)
 				return Failed
 			}
 		default:
@@ -192,6 +326,12 @@ func (r *Runtime) apply(ctx context.Context, affected []PublicationTarget) Apply
 			}
 			dependency := dependencyName(kind, change.ID)
 			if failedDependency(dependency) || (kind == "upstream" && failedDependency(dependencyName("upstream_default", change.ID))) {
+				r.runtimeLogger().Warn("runtime.change.not_applied",
+					"apply_state", string(Failed),
+					"reason", "dependency_failed",
+					"target_kind", change.Kind,
+					"target_id", change.ID,
+				)
 				return Failed
 			}
 			if change.Kind == "upstream_access" {
@@ -211,10 +351,17 @@ func (r *Runtime) apply(ctx context.Context, affected []PublicationTarget) Apply
 	if onlyAccess && !accessUsed && state == Applied {
 		return NotApplicable
 	}
+	if state == Pending {
+		r.runtimeLogger().Warn("runtime.change.not_applied",
+			"apply_state", string(Pending),
+			"reason", "unverified_profile_selection",
+		)
+	}
 	return state
 }
 
 func (r *Runtime) refresh(ctx context.Context) error {
+	gen := r.refreshGen.Add(1)
 	config, err := r.store.ReadExecutionConfig(database.WithoutAdminAuthorization(ctx))
 	if err != nil {
 		return err
@@ -256,6 +403,21 @@ func (r *Runtime) refresh(ctx context.Context) error {
 		dependencyVersions[dependencyName("policy", source.ID)] = r.version(source.Source)
 		program, err := policy.Compile(fmt.Sprintf("policy-%d.star", source.ID), source.Source)
 		if err != nil {
+			var line, column int
+			var phase string
+			var policyErr *policy.Error
+			if errors.As(err, &policyErr) {
+				phase = policyErr.Phase
+				line = policyErr.Line
+				column = policyErr.Column
+			}
+			r.runtimeLogger().Warn("runtime.policy.compile_failed",
+				"refresh_gen", gen,
+				"policy_id", source.ID,
+				"phase", phase,
+				"line", line,
+				"column", column,
+			)
 			continue
 		}
 		programs[strconv.FormatInt(source.ID, 10)] = program
@@ -282,8 +444,14 @@ func (r *Runtime) refresh(ctx context.Context) error {
 		}
 		models[model.RequestName] = matches
 	}
-	for id := range config.ProfileErrors {
+	for id, profileErr := range config.ProfileErrors {
 		failed[id] = true
+		r.runtimeLogger().Warn("runtime.profile.prepare_failed",
+			"refresh_gen", gen,
+			"profile_id", id,
+			"reason", "invalid_stored_profile",
+			"err", logging.SanitizeError(profileErr),
+		)
 	}
 	unverifiedProfileSelections := len(config.ProfileErrors)
 	for _, profile := range config.Profiles {
@@ -293,6 +461,12 @@ func (r *Runtime) refresh(ctx context.Context) error {
 			if config.ProfileErrors[profile.ID] == nil {
 				unverifiedProfileSelections++
 			}
+			r.runtimeLogger().Warn("runtime.profile.prepare_failed",
+				"refresh_gen", gen,
+				"profile_id", profile.ID,
+				"reason", "invalid_target_selection",
+				"err", logging.SanitizeError(err),
+			)
 			continue
 		}
 		if config.ProfileErrors[profile.ID] != nil {
@@ -305,6 +479,7 @@ func (r *Runtime) refresh(ctx context.Context) error {
 			dep := dependencyName(string(target.Kind), target.ID)
 			candidate.dependencies[dep] = dependencyVersions[dep]
 		}
+		policyUnavailable := false
 		if profile.PolicyID != nil {
 			candidate.entryPolicy = programs[*profile.PolicyID]
 			dep := "policy:" + *profile.PolicyID
@@ -312,6 +487,7 @@ func (r *Runtime) refresh(ctx context.Context) error {
 			candidate.entryMemory = attachment("profile", profile.ID, *profile.PolicyID, policyDigests[*profile.PolicyID], profile.Routing.RecoveryMemory)
 			if candidate.entryPolicy == nil {
 				failed[profile.ID] = true
+				policyUnavailable = true
 			}
 		}
 		for _, credential := range config.Credentials {
@@ -343,6 +519,7 @@ func (r *Runtime) refresh(ctx context.Context) error {
 					candidate.dependencies[dep] = dependencyVersions[dep]
 					if program == nil {
 						failed[profile.ID] = true
+						policyUnavailable = true
 						break
 					}
 					selected.policies = append(selected.policies, program)
@@ -355,6 +532,13 @@ func (r *Runtime) refresh(ctx context.Context) error {
 				candidate.targets = append(candidate.targets, selected)
 			}
 		}
+		if policyUnavailable {
+			r.runtimeLogger().Warn("runtime.profile.prepare_failed",
+				"refresh_gen", gen,
+				"profile_id", profile.ID,
+				"reason", "policy_unavailable",
+			)
+		}
 		if len(candidate.targets) > 0 || len(config.ProfileTargets[profile.ID]) > 0 {
 			candidate.dependencies[publicModels] = dependencyVersions[publicModels]
 		}
@@ -364,13 +548,26 @@ func (r *Runtime) refresh(ctx context.Context) error {
 		}
 	}
 	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.failedDependencies = holdFailedBatches(r.profiles, profiles, failed, dependencyVersions)
+	blocked := holdFailedBatches(r.profiles, profiles, failed, dependencyVersions)
+	var blockedDeps []string
+	for dep, isBlocked := range blocked {
+		if isBlocked {
+			blockedDeps = append(blockedDeps, dep)
+		}
+	}
+	sort.Strings(blockedDeps)
+	r.failedDependencies = blocked
+	oldDependencyVersions := r.dependencyVersions
+	oldPermissions := r.permissions
+	oldFailed := r.failed
+	oldFailedKeyBindings := r.failedKeyBindings
+	oldProfiles := r.profiles
+	oldKeys := r.keys
 	r.dependencyVersions = dependencyVersions
 	for id := range failed {
 		if candidate := profiles[id]; candidate != nil {
 			for dependency := range candidate.dependencies {
-				if _, blocked := r.failedDependencies[dependency]; !blocked {
+				if _, isBlocked := r.failedDependencies[dependency]; !isBlocked {
 					r.failedDependencies[dependency] = false
 				}
 			}
@@ -393,18 +590,28 @@ func (r *Runtime) refresh(ctx context.Context) error {
 			}
 		}
 	}
+	type keyFallbackLog struct {
+		keyID      int64
+		requested  int64
+		fallbackID int64
+	}
+	var keyFallbacks []keyFallbackLog
 	failedKeyBindings := make(map[int64]bool)
 	for digest, key := range keys {
 		if profiles[key.RequestProfileID] != nil {
 			continue
 		}
 		failedKeyBindings[key.ID] = true
+		requested := key.RequestProfileID
+		var fallbackID int64
 		// Keep the previous active relationship when its replacement cannot be
 		// prepared, while retaining the newly verified permission generation.
 		if old, exists := r.keys[digest]; exists && old.ID == key.ID && profiles[old.RequestProfileID] != nil {
+			fallbackID = old.RequestProfileID
 			key.RequestProfileID = old.RequestProfileID
 			keys[digest] = key
 		}
+		keyFallbacks = append(keyFallbacks, keyFallbackLog{keyID: key.ID, requested: requested, fallbackID: fallbackID})
 	}
 	r.keys, r.failedKeyBindings = keys, failedKeyBindings
 	now := time.Now()
@@ -439,7 +646,73 @@ func (r *Runtime) refresh(ctx context.Context) error {
 	r.failed = failed
 	r.hasUnverifiedProfileSelection = unverifiedProfileSelections > 0
 	clear(r.temporary)
+	changed := oldDependencyVersions == nil ||
+		!maps.Equal(oldDependencyVersions, dependencyVersions) ||
+		!maps.Equal(oldPermissions, permissions) ||
+		!maps.Equal(oldFailed, failed) ||
+		!maps.Equal(oldFailedKeyBindings, failedKeyBindings) ||
+		!sameProfileRevisions(oldProfiles, profiles) ||
+		!sameExecutionKeys(oldKeys, keys)
+	profileCount := len(profiles)
+	keyCount := len(keys)
+	failedProfileCount := len(failed)
+	r.mu.Unlock()
+
+	logger := r.runtimeLogger()
+	if len(blockedDeps) > 0 {
+		logger.Warn("runtime.refresh.batch_held",
+			"refresh_gen", gen,
+			"blocked_dependencies", blockedDeps,
+			"failed_profiles", failedProfileCount,
+		)
+	}
+	for _, item := range keyFallbacks {
+		logger.Warn("runtime.key.binding_failed",
+			"refresh_gen", gen,
+			"key_id", item.keyID,
+			"requested_profile_id", item.requested,
+			"fallback_profile_id", item.fallbackID,
+		)
+	}
+	if changed {
+		logger.Info("runtime.refresh.applied",
+			"refresh_gen", gen,
+			"profiles", profileCount,
+			"keys", keyCount,
+			"upstreams", len(config.Upstreams),
+			"credentials", len(config.Credentials),
+			"failed_profiles", failedProfileCount,
+		)
+	} else if logger.Enabled(ctx, slog.LevelDebug) {
+		logger.Debug("runtime.refresh.unchanged", "refresh_gen", gen)
+	}
 	return nil
+}
+
+func sameProfileRevisions(a, b map[int64]*plan) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for id, pa := range a {
+		pb, ok := b[id]
+		if !ok || pa == nil || pb == nil || pa.revision != pb.revision {
+			return false
+		}
+	}
+	return true
+}
+
+func sameExecutionKeys(a, b map[[sha256.Size]byte]database.ExecutionKey) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for digest, ka := range a {
+		kb, ok := b[digest]
+		if !ok || ka.ID != kb.ID || ka.RequestProfileID != kb.RequestProfileID || ka.Enabled != kb.Enabled || ka.Generation != kb.Generation {
+			return false
+		}
+	}
+	return true
 }
 
 func (r *Runtime) version(values ...any) string {
@@ -628,16 +901,26 @@ func (r *Runtime) SetRestriction(ctx context.Context, target database.Restrictio
 	result := RestrictionResult{Enabled: enabled, Installed: !enabled}
 	if abort {
 		issued, stopped := false, true
+		abortedCount := 0
 		r.mu.Lock()
 		for active := range r.invocations {
 			for _, id := range active.targets {
 				if id == target {
 					active.cancel()
 					issued, stopped = true, false
+					abortedCount++
+					break
 				}
 			}
 		}
 		r.mu.Unlock()
+		if abortedCount > 0 {
+			r.runtimeLogger().Warn("runtime.restriction.aborted_inflight",
+				"aborted_count", abortedCount,
+				"kind", string(target.Kind),
+				"target_id", target.ID,
+			)
+		}
 		result.AbortIssued, result.LocalStopConfirmed = &issued, &stopped
 	}
 	// The restriction is installed independently of execution preparation.
@@ -686,7 +969,19 @@ func (r *Runtime) protectRestriction(target database.Restriction) (func(), func(
 				installed = true
 			}
 		}, func(err error) {
-			if !installed || errors.Is(err, database.ErrCommitOutcomeUnknown) {
+			if errors.Is(err, database.ErrCommitOutcomeUnknown) {
+				r.mu.Lock()
+				guarded := r.temporary[target]
+				r.mu.Unlock()
+				if guarded {
+					r.runtimeLogger().Warn("runtime.restriction.commit_unknown",
+						"kind", string(target.Kind),
+						"target_id", target.ID,
+					)
+				}
+				return
+			}
+			if !installed {
 				return
 			}
 			r.mu.Lock()

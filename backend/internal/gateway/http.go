@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptrace"
 	"net/url"
@@ -17,6 +18,7 @@ import (
 	"time"
 
 	"relay-leaf/backend/internal/database"
+	"relay-leaf/backend/internal/logging"
 	"relay-leaf/backend/internal/observation"
 	"relay-leaf/backend/internal/policy"
 	"relay-leaf/backend/internal/recovery"
@@ -24,17 +26,68 @@ import (
 )
 
 func (r *Runtime) ServeHTTP(w http.ResponseWriter, req *http.Request) {
-	record := observation.Request{ID: rand.Text(), StartedAt: time.Now().UTC(), Stage: "operation",
+	started := time.Now()
+	reqID := logging.RequestIDFromContext(req.Context())
+	if reqID == "" {
+		reqID = rand.Text()
+	}
+	reqLogger := r.gatewayLogger().With("request_id", reqID)
+	ctx := logging.WithLogger(logging.WithRequestID(req.Context(), reqID), reqLogger)
+	req = req.WithContext(ctx)
+	tracker := &responseTracker{ResponseWriter: w}
+	w = tracker
+	record := observation.Request{ID: reqID, StartedAt: started.UTC(), Stage: "operation",
 		Delivery: &observation.Delivery{State: "none"}}
 	clientContext := req.Context()
 	defer func() {
 		if clientContext.Err() != nil {
 			record.Stage = "canceled"
 		}
+		deliveryState := "none"
+		if record.Delivery != nil && record.Delivery.State != "" {
+			deliveryState = record.Delivery.State
+		}
+		level := slog.LevelInfo
+		if tracker.status == http.StatusUnauthorized || tracker.status >= http.StatusInternalServerError ||
+			(clientContext.Err() == nil && (deliveryState == "partial" || deliveryState == "unknown")) {
+			level = slog.LevelWarn
+		}
+		attrs := make([]slog.Attr, 0, 14)
+		attrs = append(attrs, slog.String("operation", record.Operation))
+		if record.CallerID > 0 {
+			attrs = append(attrs, slog.Int64("caller_id", record.CallerID))
+		}
+		if record.RequestProfileID > 0 {
+			attrs = append(attrs, slog.Int64("profile_id", record.RequestProfileID))
+		}
+		attrs = append(attrs,
+			slog.String("profile_revision", record.ProfileRevision),
+			slog.String("model", record.Model),
+			slog.String("model_state", record.ModelState),
+			slog.String("stage", record.Stage),
+			slog.String("auth", record.Authentication),
+			slog.Int("attempts", len(record.Attempts)),
+			slog.String("delivery_state", deliveryState),
+		)
+		if tracker.status > 0 {
+			attrs = append(attrs, slog.Int("status", tracker.status))
+		}
+		if tracker.errorCode != "" {
+			attrs = append(attrs, slog.String("error_code", tracker.errorCode))
+		}
+		attrs = append(attrs, slog.Int64("duration_ms", time.Since(started).Milliseconds()))
+		reqLogger.LogAttrs(clientContext, level, "gateway.request.completed", attrs...)
+
 		select {
 		case r.observations <- record:
 		default:
 			r.observationGaps.add(record, "queue_full")
+			if emit, suppressed := r.throttler.Allow("observation_queue_full", time.Now()); emit {
+				r.observationLogger().Warn("observation.queue_dropped",
+					"request_id", record.ID,
+					"suppressed_count", suppressed,
+				)
+			}
 		}
 	}()
 	op, supported := identifyOperation(req)
@@ -120,7 +173,7 @@ func (r *Runtime) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		originalResponse = inspectResponsesRequest(req, body)
 	}
 	if profile.routing.SessionHeader != "" || len(profile.routing.SessionSources) > 0 || profile.entryMemory.enabled || len(profile.targets) > 0 {
-		entryMemory = &policyMemory{store: r.memory, scope: requestMemoryScope(originalSession, key.ID, op)}
+		entryMemory = &policyMemory{logger: reqLogger, store: r.memory, scope: requestMemoryScope(originalSession, key.ID, op)}
 		if profile.entryPolicy != nil {
 			entryMemory.attachments = []policyAttachment{profile.entryMemory}
 			entryMemory.slots = make([]memorySlot, 1)
@@ -130,6 +183,7 @@ func (r *Runtime) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		var requested *string
 		req, body, requested, err = preparePolicy(req, op, body, inspection, query, profile.entryPolicy, originalModel, model, "entry", entryMemory, 0, nil)
 		if err != nil {
+			logPolicyFailure(reqLogger, []policyAttachment{profile.entryMemory}, 0, policy.PrepareRequest, err, 0)
 			diagnosticPolicy{text: profile.routing.SavePolicyErrorText, secret: []string{material}, attachments: []policyAttachment{profile.entryMemory}}.add(&record, 0, policy.PrepareRequest, err, 0)
 			gatewayError(w, http.StatusBadRequest, "policy_failure", "entry policy failed to prepare request")
 			return
@@ -197,6 +251,7 @@ func (r *Runtime) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	if profile.routing.SoftAffinity {
 		session := resolveSession(req, query, loadSessionBody, profile.routing)
 		affinity = r.lockAffinity(session, key.ID, op, originalModel.value, originalModel.usable())
+		affinity.logger = reqLogger
 	}
 	if affinity.unlock != nil {
 		defer affinity.unlock()
@@ -234,6 +289,11 @@ func (r *Runtime) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		if completed || next == nil {
 			return
 		}
+		reqLogger.Info("gateway.attempt.continuing",
+			"attempt", ordinal,
+			"action", string(next.plan.Action),
+			"delay_ms", next.plan.Delay.Milliseconds(),
+		)
 		previous = next.prior
 		if body == nil && inspection != nil {
 			body, replayBody = inspection.data, inspection.data
@@ -356,9 +416,14 @@ func (r *Runtime) prepareSend(w http.ResponseWriter, req *http.Request, key data
 	if op.native == database.NativeGemini {
 		op.pathModel = wireModel
 	}
+	reqLogger := r.requestLogger(req.Context(), record)
+	attemptNum := 1
+	if record != nil {
+		attemptNum = len(record.Attempts) + 1
+	}
 	var memory *policyMemory
 	if entryMemory != nil {
-		memory = &policyMemory{store: r.memory, scope: entryMemory.scope, attachments: append(slices.Clone(entryMemory.attachments), selected.policyMemory...)}
+		memory = &policyMemory{logger: reqLogger, store: r.memory, scope: entryMemory.scope, attachments: append(slices.Clone(entryMemory.attachments), selected.policyMemory...)}
 		memory.slots = make([]memorySlot, len(memory.attachments))
 		copy(memory.slots, entryMemory.slots)
 		modelState := "unavailable"
@@ -377,6 +442,7 @@ func (r *Runtime) prepareSend(w http.ResponseWriter, req *http.Request, key data
 		}
 		req, body, requested, err = preparePolicy(req, op, body, inspection, query, program, originalModel, wireModel, "target", memory, memoryIndex, previous)
 		if err != nil {
+			logPolicyFailure(reqLogger, selected.policyMemory, index, policy.PrepareRequest, err, attemptNum)
 			diagnosticPolicy{text: profile.routing.SavePolicyErrorText, secret: []string{selected.credential.Material}, attachments: selected.policyMemory}.add(record, 0, policy.PrepareRequest, err, index)
 			gatewayError(w, http.StatusBadRequest, "policy_failure", "target policy failed to produce an eligible request")
 			return true, nil
@@ -467,7 +533,8 @@ func (r *Runtime) prepareSend(w http.ResponseWriter, req *http.Request, key data
 		originalBody = inspection.data
 	}
 	replay, _ := policyBody(originalRequest.Header, originalBody)
-	policies := responsePolicy{programs: responsePolicyPrograms(profile, selected.target), op: op, model: selected.wire,
+	policies := responsePolicy{logger: reqLogger, attempt: attemptNum, upstreamID: selected.upstream.ID, credentialID: selected.credential.ID,
+		programs: responsePolicyPrograms(profile, selected.target), op: op, model: selected.wire,
 		selectedModel: selectedModel, originalModel: originalModel, replay: replay, memory: memory, record: record,
 		responseCandidates: responseCandidates,
 		previous:           previous,
@@ -497,15 +564,48 @@ func (r *Runtime) prepareSend(w http.ResponseWriter, req *http.Request, key data
 }
 
 func (r *Runtime) send(w http.ResponseWriter, request *http.Request, key database.ExecutionKey, selected target, outbound *http.Request, strict bool, onStart func(), policies responsePolicy, record *observation.Request, routing database.Routing, accept func(*continuation) bool) *continuation {
+	attemptNum := policies.attempt
+	if attemptNum <= 0 {
+		attemptNum = 1
+		if record != nil {
+			attemptNum = len(record.Attempts) + 1
+		}
+		policies.attempt = attemptNum
+	}
+	reqLogger := policies.logger
+	if reqLogger == nil {
+		reqLogger = r.requestLogger(request.Context(), record)
+		policies.logger = reqLogger
+	}
+	policies.upstreamID = selected.upstream.ID
+	policies.credentialID = selected.credential.ID
 	ctx, release, err := r.begin(request.Context(), key, selected, policies.op, policies.model)
 	if err != nil {
+		if errors.Is(err, ErrRestricted) {
+			reqLogger.Warn("gateway.attempt.rejected",
+				"attempt", attemptNum,
+				"upstream_id", selected.upstream.ID,
+				"credential_id", selected.credential.ID,
+				"wire_model", policies.model,
+				"reason", "target_restricted_or_busy",
+			)
+		} else if reqLogger.Enabled(request.Context(), slog.LevelDebug) {
+			reqLogger.Debug("gateway.attempt.rejected",
+				"attempt", attemptNum,
+				"upstream_id", selected.upstream.ID,
+				"credential_id", selected.credential.ID,
+				"wire_model", policies.model,
+				"reason", "context_canceled",
+			)
+		}
 		gatewayError(w, http.StatusServiceUnavailable, "target_unavailable", "target is unavailable for this request")
 		return nil
 	}
 	defer release()
 	attempt := observation.Attempt{UpstreamID: selected.upstream.ID, CredentialID: selected.credential.ID,
 		Native: string(policies.op.native), Version: policies.op.endpoint.Version, Operation: string(policies.op.endpoint.Operation), WireModel: policies.model, State: "started"}
-	attempt.StartedAt = time.Now().UTC()
+	attemptStart := time.Now()
+	attempt.StartedAt = attemptStart.UTC()
 	attempt.Sending = "unknown"
 	var written, connected, writeFailed atomic.Bool
 	var deliveryComplete bool
@@ -544,6 +644,17 @@ func (r *Runtime) send(w http.ResponseWriter, request *http.Request, key databas
 		} else if written.Load() {
 			attempt.Sending = "sent"
 		}
+		reqLogger.Warn("gateway.attempt.transport_failed",
+			"attempt", attemptNum,
+			"upstream_id", selected.upstream.ID,
+			"credential_id", selected.credential.ID,
+			"wire_model", policies.model,
+			"failure_class", failure.category,
+			"sent", written.Load(),
+			"sending", attempt.Sending,
+			"duration_ms", time.Since(attemptStart).Milliseconds(),
+			"err", sanitizeTargetError(err, selected.credential.Material),
+		)
 		if ctx.Err() == nil {
 			r.noteUpstreamOutcome(selected, policies.op, policies.model, 0)
 		}
@@ -641,6 +752,15 @@ func (r *Runtime) send(w http.ResponseWriter, request *http.Request, key databas
 			return nil
 		}
 		if !available {
+			if reqLogger.Enabled(ctx, slog.LevelDebug) {
+				reqLogger.Debug("gateway.stream.passthrough",
+					"mode", "body",
+					"attempt", attemptNum,
+					"upstream_id", selected.upstream.ID,
+					"reason", "buffer_unavailable",
+					"max_bytes", headersResult.Buffer.MaxBytes,
+				)
+			}
 			decision.Continue = &policy.ContinuePlan{Action: policy.Stop}
 		} else {
 			result, err := policies.run(ctx, policy.ResponseBody, response, decoded, decision.Continue)
@@ -690,12 +810,14 @@ func (r *Runtime) send(w http.ResponseWriter, request *http.Request, key databas
 			return nil
 		}
 		if _, err := io.Copy(flushWriter{w}, response.Body); err != nil {
+			logDeliveryAborted(reqLogger, attemptNum, selected.upstream.ID, "response_aborted", "stream_copy")
 			panic(http.ErrAbortHandler)
 		}
 		finishDelivery(w)
 		return nil
 	}
 	if _, err := io.Copy(w, response.Body); err != nil {
+		logDeliveryAborted(reqLogger, attemptNum, selected.upstream.ID, "response_aborted", "body_copy")
 		panic(http.ErrAbortHandler)
 	}
 	finishDelivery(w)
@@ -785,7 +907,64 @@ func (w flushWriter) Write(p []byte) (int, error) {
 }
 
 func gatewayError(w http.ResponseWriter, status int, code, message string) {
+	recordGatewayError(w, status, code)
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(map[string]any{"error": map[string]string{"code": code, "message": message}})
+}
+
+type responseTracker struct {
+	http.ResponseWriter
+	status    int
+	errorCode string
+}
+
+func (t *responseTracker) WriteHeader(status int) {
+	if t.status == 0 {
+		t.status = status
+	}
+	t.ResponseWriter.WriteHeader(status)
+}
+
+func (t *responseTracker) Write(p []byte) (int, error) {
+	if t.status == 0 {
+		t.status = http.StatusOK
+	}
+	return t.ResponseWriter.Write(p)
+}
+
+func (t *responseTracker) Unwrap() http.ResponseWriter { return t.ResponseWriter }
+
+func recordGatewayError(w http.ResponseWriter, status int, code string) {
+	for cur := w; cur != nil; {
+		if tracker, ok := cur.(*responseTracker); ok {
+			tracker.status = status
+			tracker.errorCode = code
+			return
+		}
+		unwrapper, ok := cur.(interface{ Unwrap() http.ResponseWriter })
+		if !ok {
+			return
+		}
+		cur = unwrapper.Unwrap()
+	}
+}
+
+func sanitizeTargetError(err error, secrets ...string) string {
+	msg := logging.SanitizeError(err)
+	for _, s := range secrets {
+		if s != "" {
+			msg = strings.ReplaceAll(msg, s, "[redacted]")
+		}
+	}
+	return msg
+}
+
+func logDeliveryAborted(logger *slog.Logger, attempt int, upstreamID int64, reason, stage string) {
+	logging.Ensure(logger).Warn("gateway.delivery.aborted",
+		"attempt", attempt,
+		"upstream_id", upstreamID,
+		"reason", reason,
+		"stage", stage,
+	)
 }

@@ -1,8 +1,10 @@
 package gateway
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"relay-leaf/backend/internal/database"
@@ -24,6 +26,7 @@ type affinityGuard struct {
 	key    [sha256.Size]byte
 	active bool
 	unlock func()
+	logger *slog.Logger
 }
 
 func resolveSession(req *http.Request, query url.Values, body func() ([]byte, error), routing database.Routing) sessionkey.Fact {
@@ -55,6 +58,17 @@ func (r *Runtime) selectWithAffinity(guard affinityGuard, candidates []candidate
 	}
 	candidates = participatingCandidates(candidates, routing)
 	if selected, found := r.preferred(guard, candidates); found {
+		logger := guard.logger
+		if logger == nil {
+			logger = r.gatewayLogger()
+		}
+		if logger.Enabled(context.Background(), slog.LevelDebug) {
+			logger.Debug("gateway.affinity.selected",
+				"upstream_id", selected.upstream.ID,
+				"credential_id", selected.credential.ID,
+				"wire_model", selected.wire,
+			)
+		}
 		return selected, true
 	}
 	return selectCandidate(candidates, routing)
@@ -86,8 +100,8 @@ func (r *Runtime) rememberAffinity(guard affinityGuard, selected candidateModel)
 		defer guard.unlock()
 	}
 	now := time.Now()
+	tableFull := false
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	if _, exists := r.affinity[guard.key]; !exists && len(r.affinity) >= maxAffinityEntries {
 		for key, record := range r.affinity {
 			if !now.Before(record.expires) {
@@ -95,8 +109,22 @@ func (r *Runtime) rememberAffinity(guard affinityGuard, selected candidateModel)
 			}
 		}
 		if len(r.affinity) >= maxAffinityEntries {
-			return
+			tableFull = true
 		}
 	}
-	r.affinity[guard.key] = affinityRecord{selected.upstream.ID, selected.credential.ID, selected.wire, now.Add(affinityTTL)}
+	if !tableFull {
+		r.affinity[guard.key] = affinityRecord{selected.upstream.ID, selected.credential.ID, selected.wire, now.Add(affinityTTL)}
+	}
+	r.mu.Unlock()
+
+	if tableFull {
+		if emit, suppressed := r.throttler.Allow("affinity_table_full", now); emit {
+			r.gatewayLogger().Warn("gateway.affinity.capacity_exceeded",
+				"upstream_id", selected.upstream.ID,
+				"credential_id", selected.credential.ID,
+				"capacity", maxAffinityEntries,
+				"suppressed_count", suppressed,
+			)
+		}
+	}
 }

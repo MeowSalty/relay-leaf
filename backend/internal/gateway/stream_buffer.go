@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -123,6 +124,15 @@ func (p *responsePolicy) prepareStream(ctx context.Context, cancel context.Cance
 	encoding := response.Header.Get("Content-Encoding")
 	if encoding != "" && !strings.EqualFold(encoding, "identity") {
 		if request.AllowPassthrough {
+			if p.logger != nil && p.logger.Enabled(ctx, slog.LevelDebug) {
+				p.logger.Debug("gateway.stream.passthrough",
+					"mode", "stream",
+					"attempt", p.attempt,
+					"upstream_id", p.upstreamID,
+					"reason", "non_identity_encoding",
+					"max_bytes", request.MaxBytes,
+				)
+			}
 			p.programs = nil
 			decision.Continue = &policy.ContinuePlan{Action: policy.Stop}
 			return nil, nil
@@ -145,6 +155,20 @@ func (p *responsePolicy) prepareStream(ctx context.Context, cancel context.Cance
 					return nil, err
 				}
 				return nil, errFrameTooLarge
+			}
+			reason := "buffer_limit_exceeded"
+			if errors.Is(err, errStreamDecisionTimeout) {
+				reason = "timeout"
+			}
+			if p.logger != nil && p.logger.Enabled(ctx, slog.LevelDebug) {
+				p.logger.Debug("gateway.stream.passthrough",
+					"mode", "stream",
+					"attempt", p.attempt,
+					"upstream_id", p.upstreamID,
+					"reason", reason,
+					"buffered_bytes", state.raw.Len(),
+					"max_bytes", request.MaxBytes,
+				)
 			}
 			original.deadline = nil
 			response.Body = &prefixedBody{Reader: io.MultiReader(bytes.NewReader(state.raw.Bytes()), state.original), closer: state.original}
