@@ -23,6 +23,8 @@ task run '--' --listen 127.0.0.1:8080
 
 通过 `RELAY_LEAF_SQLITE_PATH` 指定 SQLite 文件，父目录须存在。PostgreSQL 使用 `RELAY_LEAF_DB_ENGINE=postgres` 以及 `RELAY_LEAF_POSTGRES_DSN`，连接参数和测试约定见[后端说明](backend/AGENTS.md)。已有开发库与当前结构不兼容时程序保留原库并报错，可显式选择新的空库初始化。
 
+`serve` 进程默认以 `info` 级别、`text` 格式向 `stderr` 输出 `log/slog` 结构化日志，可通过 `RELAY_LEAF_LOG_LEVEL`/`--log-level`（`debug`/`info`/`warn`/`error`）、`RELAY_LEAF_LOG_FORMAT`/`--log-format`（`text`/`json`）与 `RELAY_LEAF_LOG_SOURCE`（`true`/`false`）调整；`admin` 子命令不输出结构化日志。
+
 接入需分别声明原生接口地址与端点、上游认证方式、凭据可用模型及请求配置的目标选择。未登记模型直通需显式启用；空模型范围不会自动授予模型访问。
 
 管理客户端与服务端遵循同一份[管理 API 约定](api/management.md)。保存结果与运行应用结果分别报告；提交未知时先查询核实，客户端不自动重发创建操作。

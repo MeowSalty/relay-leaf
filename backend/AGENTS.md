@@ -17,7 +17,7 @@ go run ./cmd/relay-leaf serve --listen 127.0.0.1:8080
 
 `admin recover` 重置指定已有账号的密码，`--enable` 显式启用已停用账号。恢复提交与已有会话的授权交付共同排序，在线恢复可用。普通管理账号可在有会话时自行改密，并可管理其他账号的启用状态。会话有效期为 12 小时，服务重启后要求重新登录。
 
-`serve` 监听地址缺省为 `127.0.0.1:8080`。可用 `RELAY_LEAF_LISTEN` 覆盖缺省值，`--listen` 指定本次地址。开发运行提供 `/api/admin/v1/` 和原生数据面。通过 `./build-admin.ps1` 生成带 `/admin/` 静态资源的本地二进制。已有 `frontend/dist` 时可用 `-UseExistingAssets`。在项目规定环境恢复前端依赖后运行构建。
+`serve` 监听地址缺省为 `127.0.0.1:8080`。可用 `RELAY_LEAF_LISTEN` 覆盖缺省值，`--listen` 指定本次地址。`serve` 进程使用 Go 标准库 `log/slog` 将结构化运维日志输出到 `stderr`（同时保留 `stdout` 的 `"Listening on <addr>"` 兼容行），支持 `RELAY_LEAF_LOG_LEVEL` / `--log-level`（`debug`/`info`/`warn`/`error`，默认 `info`）、`RELAY_LEAF_LOG_FORMAT` / `--log-format`（`text`/`json`，默认 `text`）与 `RELAY_LEAF_LOG_SOURCE`（`true`/`false`，默认 `false`）；非法参数以退出码 2 拒绝启动。`admin` 子命令默认静默，不输出结构化日志。日志绝不记录密码、Gateway Key、上游凭据材料、Session Cookie、PostgreSQL DSN 密码、请求/响应正文或会话键原文。开发运行提供 `/api/admin/v1/` 和原生数据面。通过 `./build-admin.ps1` 生成带 `/admin/` 静态资源的本地二进制。已有 `frontend/dist` 时可用 `-UseExistingAssets`。在项目规定环境恢复前端依赖后运行构建。
 
 可通过 `RELAY_LEAF_CATALOG_CACHE_DIR` 指定 Models.dev 导入的临时文件目录。省略时使用系统临时目录，目录版本及已采纳模型范围由数据库持久保存。显式刷新走管理 API，上游凭据的周期跟随按保存声明执行。
 
