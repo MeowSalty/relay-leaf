@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 
 	"relay-leaf/backend/internal/database/ent"
 	"relay-leaf/backend/internal/database/ent/policysource"
@@ -23,6 +24,15 @@ type PolicySource struct {
 	ID          int64   `json:"id,string"`
 	DisplayName *string `json:"display_name"`
 	Source      string  `json:"source,omitempty"`
+}
+
+type PolicySummary struct {
+	ID                  int64   `json:"id,string"`
+	DisplayName         *string `json:"display_name"`
+	LineCount           int     `json:"line_count"`
+	UpstreamCount       int     `json:"upstream_count"`
+	CredentialCount     int     `json:"credential_count"`
+	RequestProfileCount int     `json:"request_profile_count"`
 }
 
 type PolicyInput struct {
@@ -74,15 +84,52 @@ func policyView(row *ent.PolicySource) PolicySource {
 	return PolicySource{ID: row.ID, DisplayName: row.DisplayName, Source: row.Source}
 }
 
-func (s *Store) ListPolicies(ctx context.Context) ([]PolicySource, error) {
-	policies := []PolicySource{}
+func policyLineCount(source string) int {
+	if source == "" {
+		return 0
+	}
+	return strings.Count(strings.TrimSuffix(strings.ReplaceAll(source, "\r\n", "\n"), "\n"), "\n") + 1
+}
+
+func (s *Store) ListPolicies(ctx context.Context) ([]PolicySummary, error) {
+	policies := []PolicySummary{}
 	err := s.readConfig(ctx, func(tx transaction) error {
-		rows, err := tx.PolicySource.Query().Select(policysource.FieldDisplayName).Order(policysource.ByID()).All(ctx)
+		rows, err := tx.PolicySource.Query().Order(policysource.ByID()).All(ctx)
 		if err != nil {
 			return dbError("list policies", err)
 		}
+		var upstreamRefs, credentialRefs, profileRefs []int64
+		if err := tx.Upstream.Query().Where(upstream.PolicyIDNotNil()).Select(upstream.FieldPolicyID).Scan(ctx, &upstreamRefs); err != nil {
+			return dbError("count upstream policy references", err)
+		}
+		if err := tx.UpstreamCredential.Query().Where(upstreamcredential.PolicyIDNotNil()).Select(upstreamcredential.FieldPolicyID).Scan(ctx, &credentialRefs); err != nil {
+			return dbError("count credential policy references", err)
+		}
+		if err := tx.RequestProfile.Query().Where(requestprofile.PolicyIDNotNil()).Select(requestprofile.FieldPolicyID).Scan(ctx, &profileRefs); err != nil {
+			return dbError("count request profile policy references", err)
+		}
+		upstreamCounts := make(map[int64]int, len(rows))
+		for _, id := range upstreamRefs {
+			upstreamCounts[id]++
+		}
+		credentialCounts := make(map[int64]int, len(rows))
+		for _, id := range credentialRefs {
+			credentialCounts[id]++
+		}
+		profileCounts := make(map[int64]int, len(rows))
+		for _, id := range profileRefs {
+			profileCounts[id]++
+		}
+		policies = make([]PolicySummary, 0, len(rows))
 		for _, row := range rows {
-			policies = append(policies, policyView(row))
+			policies = append(policies, PolicySummary{
+				ID:                  row.ID,
+				DisplayName:         row.DisplayName,
+				LineCount:           policyLineCount(row.Source),
+				UpstreamCount:       upstreamCounts[row.ID],
+				CredentialCount:     credentialCounts[row.ID],
+				RequestProfileCount: profileCounts[row.ID],
+			})
 		}
 		return nil
 	})
