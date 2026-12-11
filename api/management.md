@@ -53,7 +53,7 @@
 
 `POST /credentials/{id}/replace` 接受 `{credential,references:[{request_profile_id,condition_id,objects_baseline}]}`，原子新建同上游凭据并替换明确选择的引用。引用由 `GET /request-profiles` 的目标声明定位，选定后用请求配置详情的 `marks.conditions[id].objects` 提交。
 
-`POST /labels/rename-preview` 接受 `{dimension,from,to}`，返回 `{locations:[{dimension,id,condition}],scope_baseline}`。位置的 `dimension` 取 `upstream` 或 `credential`，`condition` 为布尔值。请求可以用 `dimension:"both"` 同时选择两维。`POST /labels/rename` 另外接收 `scope_baseline`，据预览范围原子改名。
+`POST /labels/rename-preview` 接受 `{dimension,from,to}`，返回 `{locations:[{dimension,id,condition,request_profile_id?}],scope_baseline}`。位置的 `dimension` 取 `upstream` 或 `credential`，`condition` 为布尔值；`condition:true` 时返回所属请求配置的 `request_profile_id`。请求可以用 `dimension:"both"` 同时选择两维。`POST /labels/rename` 另外接收 `scope_baseline`，据预览范围原子改名。
 
 `POST /gateway-keys/{id}/state`、`POST /credentials/{id}/state` 与 `POST /upstreams/{id}/state` 接受 `{enabled,baseline,abort?}`，`baseline` 是详情 `marks.enabled` 的字段内容标记；省略标记拒绝请求，内容不匹配或运行期失效返回 `edit_baseline`。
 
@@ -67,8 +67,8 @@
 | `POST /accounts/{id}/state` | `{enabled}`。停用失败可回 `conflict`。 |
 | `POST /session/password` | `{current_password,new_password}`，成功后当前及其他旧会话全部失效。 |
 | `GET /publication` | 返回 `{items:[{request_profile_id,application,active,message?}]}`。`application` 取通用结果的应用状态，`active` 表示已有可用的活动输入。 |
-| `/models` | 列表及详情返回 `{id,request_name,display_name,catalog_id,follow_catalog,rules}`，每条规则为 `{id,mode,pattern,ignore_case,enabled}`。POST 创建时可同时提供无编号的 `rules`。PATCH 改名及维护显示名走各自字段标记。`POST /models/{id}/rules` 新规则，`PATCH /models/{id}/rules/{rule_id}` 编辑 `match:{baseline,value:{mode,pattern,ignore_case}}` 和/或 `enabled`，`DELETE` 删除指定规则。详情的 `marks.rules[rule_id]` 返回两个字段标记。 |
-| `/policies` | 列表返回 `{id,display_name}`，详情返回 `{item:{id,display_name,source},marks:{display_name,source}}`。POST 接受 `{display_name,source}`，PATCH 用两个字段自己的 `{baseline,value}`。源码校验错误使用统一位置格式。配置对象的 `policy_id` 使用稳定 ID 与字段标记，`null` 解除引用。 |
+| `/models` | 列表及详情返回 `{id,request_name,display_name,catalog_id,follow_catalog,rules}`，每条规则为 `{id,mode,pattern,ignore_case,enabled}`。POST 创建时可同时提供无编号的 `rules`。PATCH 改名及维护显示名走各自字段标记。`DELETE /models/{id}` 在同一事务删除指定公开模型及其所属规则并触发重发布。`POST /models/{id}/rules` 新规则，`PATCH /models/{id}/rules/{rule_id}` 编辑 `match:{baseline,value:{mode,pattern,ignore_case}}` 和/或 `enabled`，`DELETE` 删除指定规则。详情的 `marks.rules[rule_id]` 返回两个字段标记。 |
+| `/policies` | 列表返回 `{id,display_name,line_count,upstream_count,credential_count,request_profile_count}`，详情返回 `{item:{id,display_name,source},marks:{display_name,source}}`。POST 接受 `{display_name,source}`，PATCH 用两个字段自己的 `{baseline,value}`。源码校验错误使用统一位置格式。配置对象的 `policy_id` 使用稳定 ID 与字段标记，`null` 解除引用。 |
 | `/observations` | `GET` 返回 `{items,coverage}`，可按 `since`、`until`（RFC3339 request 开始时间）与 `caller_id` 筛选，`limit` 为 1–200。查询及清理详见下文。 |
 
 `DELETE /policies/{id}` 删除未引用的源码。仍有引用时返回 `conflict`，`details` 包含 `upstream_ids`、`credential_ids`、`request_profile_ids`。
