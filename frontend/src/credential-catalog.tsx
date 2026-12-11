@@ -1,101 +1,18 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
-import { ChevronDown } from "lucide-react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { Check, Plus, RefreshCw, Search, SlidersHorizontal, X } from "lucide-react";
 import { api, APIError, type MutationResult } from "./api";
 import { modelAccessPayload, type Authentication, type CatalogFilter, type ModelAccess, type Protocol } from "./configuration";
-import { Button, DateTime, ErrorNotice, Field, MutationNotice } from "./ui";
+import { Badge, Button, DateTime, Empty, ErrorNotice, Field, MutationNotice } from "./ui";
 
 const empty: string[] = [];
 const pageSize = 25;
-
-function ModelList({ title, models, actions, pageAction, selected, excluded, status, viewLabel = "显示目录条目" }: {
-  title: string; models: string[]; actions?: (model: string) => ReactNode; pageAction?: (models: string[]) => ReactNode;
-  selected?: ReadonlySet<string>; excluded?: ReadonlySet<string>;
-  status?: (model: string) => { text: string; muted?: boolean } | undefined; viewLabel?: string;
-}) {
-  const [search, setSearch] = useState("");
-  const [view, setView] = useState("all");
-  const [page, setPage] = useState(0);
-  const needle = search.trim().toLowerCase();
-  const subset = view === "selected" ? selected : view === "excluded" ? excluded : undefined;
-  const matches = useMemo(() => needle || subset
-    ? models.filter((id) => (!subset || subset.has(id)) && (!needle || id.toLowerCase().includes(needle)))
-    : models, [models, needle, subset]);
-  const pages = Math.max(1, Math.ceil(matches.length / pageSize));
-  const current = Math.min(page, pages - 1);
-  const start = current * pageSize;
-  const visible = matches.slice(start, start + pageSize);
-  return <fieldset className="form-fieldset catalog-list">
-    <legend>{title}</legend>
-    <p role="status" className="text-sm text-muted-foreground">
-      完整名单 {models.length} 项{(needle || subset) && " · " + (subset ? "筛选" : "搜索") + "命中 " + matches.length + " 项"}
-      {visible.length > 0 && " · 显示 " + (start + 1) + "–" + (start + visible.length) + " / " + matches.length}
-    </p>
-    {models.length > 0 && <div className={selected || excluded ? "form-grid" : undefined}>
-      <Field label={title + "搜索"}><input type="search" placeholder="按完整 ID 或片段搜索"
-        value={search} onChange={(event) => { setSearch(event.target.value); setPage(0); }} /></Field>
-      {(selected || excluded) && <Field label={viewLabel}>
-        <select value={subset ? view : "all"} onChange={(event) => { setView(event.target.value); setPage(0); }}>
-          <option value="all">全部条目</option>
-          {selected && <option value="selected">已勾选</option>}
-          {excluded && <option value="excluded">已排除</option>}
-        </select>
-      </Field>}
-    </div>}
-    {visible.length > 0 ? <ul className="catalog-rows">
-      {visible.map((model) => {
-        const badge = status?.(model);
-        return <li key={model}>
-          <div className={badge?.muted ? "catalog-model text-muted-foreground" : "catalog-model"}>
-            <code>{model}</code>{badge && <span className="catalog-label">{badge.text}</span>}
-          </div>
-          {actions && <div className="catalog-row-actions">{actions(model)}</div>}
-        </li>;
-      })}
-    </ul> : <p className="text-sm">{needle || subset ? "没有匹配的模型 ID。" : "名单为空。"}</p>}
-    <div className="form-actions">
-      {pages > 1 && <>
-        <Button variant="outline" disabled={current === 0} onClick={() => setPage(current - 1)}>上一页</Button>
-        <span className="text-sm text-muted-foreground">第 {current + 1} / {pages} 页</span>
-        <Button variant="outline" disabled={current + 1 >= pages} onClick={() => setPage(current + 1)}>下一页</Button>
-      </>}
-      {visible.length > 0 && pageAction?.(visible)}
-    </div>
-  </fieldset>;
-}
-
-function ModelChoice({ model, action, checked, disabled, onChange }: {
-  model: string; action: string; checked: boolean; disabled?: boolean; onChange: (checked: boolean) => void;
-}) {
-  return <label className="checkbox">
-    <input type="checkbox" aria-label={action + " " + model} checked={checked} disabled={disabled}
-      onChange={(event) => onChange(event.target.checked)} />{action}
-  </label>;
-}
 
 function withChoices(values: string[], ids: string[], checked: boolean) {
   if (checked) return [...new Set([...values, ...ids])];
   const removed = new Set(ids);
   return values.filter((id) => !removed.has(id));
-}
-
-function ManualCandidates({ models, adopted, onAdopt }: {
-  models: string[]; adopted: string[]; onAdopt: (models: string[]) => void;
-}) {
-  const [selected, setSelected] = useState<string[]>([]);
-  const adoptedIDs = useMemo(() => new Set(adopted), [adopted]);
-  const selectedIDs = useMemo(() => new Set(selected), [selected]);
-  const pending = selected.filter((model) => !adoptedIDs.has(model));
-  return <>
-    <ModelList title="模型候选" models={models} actions={(model) => <ModelChoice model={model}
-      action={adoptedIDs.has(model) ? "已采纳" : "选择候选"} disabled={adoptedIDs.has(model)}
-      checked={adoptedIDs.has(model) || selectedIDs.has(model)} onChange={(checked) => setSelected(withChoices(selected, [model], checked))} />}
-      pageAction={(visible) => <Button variant="outline" onClick={() => setSelected(withChoices(selected, visible, true))}>选择本页候选</Button>} />
-    <div><Button variant="outline" disabled={!pending.length} onClick={() => { onAdopt(pending); setSelected([]); }}>
-      采纳所选模型{pending.length > 0 && "（" + pending.length + "）"}
-    </Button></div>
-  </>;
 }
 
 type CatalogSnapshot = {
@@ -123,7 +40,7 @@ const catalogInputMessages = new Map([
   ["missing_authentication", "请在此凭据中配置该接口的认证方式并保存。"],
   ["upstream_disabled", "所属上游已停用。请启用后再获取模型列表。"],
   ["credential_disabled", "此凭据已停用。请启用后再获取模型列表。"],
-  ["missing_catalog_filter", "请先选择目录采纳方式并保存，再更新目录。"],
+  ["missing_catalog_filter", "请先选择目录采纳方式并保存，再更新持久目录快照。"],
 ]);
 
 function catalogDetails(error: APIError) {
@@ -158,9 +75,9 @@ function catalogError(error: Error, fallback: string, filter = false) {
       case "invalid_input": {
         const reason = details?.reason;
         return (typeof reason === "string" ? catalogInputMessages.get(reason) : undefined)
-          ?? (filter ? "请检查目录筛选声明、正则和人工例外。" : fallback);
+          ?? (filter ? "请检查目录筛选声明、正则语法和排除项。" : fallback);
       }
-      case "conflict": return "目录已更新，请重新读取后预览。";
+      case "conflict": return "目录快照已更新，请重新读取后预览。";
       case "not_found": return "找不到所属凭据。";
       case "network": return "无法连接管理服务。";
     }
@@ -210,10 +127,15 @@ function useReadPreview<Input extends object, Result>(path: string, input: Input
 }
 
 const ranges = [
-  ["none", "不采纳目录"], ["all", "全部目录"], ["exclude", "排除部分"],
-  ["selected", "仅选部分"], ["regex", "按规则"],
+  ["none", "不采纳目录"],
+  ["all", "全部目录"],
+  ["exclude", "排除部分"],
+  ["selected", "仅选部分"],
+  ["regex", "按正则规则"],
 ] as const;
 type Range = typeof ranges[number][0];
+
+type WorkbenchSubset = "all" | "manual" | "selected" | "excluded";
 
 export function CredentialCatalogFields({ id, family, access, savedAccess, onChange, authentication, material, baseURL, problem }: {
   id: string; family: Protocol; access: ModelAccess; savedAccess?: ModelAccess; onChange: (access: ModelAccess) => void;
@@ -226,27 +148,29 @@ export function CredentialCatalogFields({ id, family, access, savedAccess, onCha
   const [updating, setUpdating] = useState(false);
   const updatingRef = useRef(false);
   const [snapshotChecked, setSnapshotChecked] = useState(false);
-  const [rangeOpen, setRangeOpen] = useState(false);
-  const [editExclusions, setEditExclusions] = useState(false);
+  const [editExclusions, setEditExclusions] = useState(() => (access.catalog_exclude?.length ?? 0) > 0 && access.catalog_filter?.mode === "all");
   const [showExclusions, setShowExclusions] = useState(false);
   const [showManual, setShowManual] = useState(false);
   const [manualID, setManualID] = useState("");
   const [excludeID, setExcludeID] = useState("");
-  const [candidateOpen, setCandidateOpen] = useState(false);
   const [showAdvanced, setShowAdvanced] = useState(false);
-  const [showPreview, setShowPreview] = useState(false);
-  const rangeTrigger = useRef<HTMLButtonElement>(null);
+  const [search, setSearch] = useState("");
+  const [subsetView, setSubsetView] = useState<WorkbenchSubset>("all");
+  const [page, setPage] = useState(0);
+
   const fetchButton = useRef<HTMLButtonElement>(null);
   const manualButton = useRef<HTMLButtonElement>(null);
   const exclusionButtons = useRef(new Map<string, HTMLButtonElement>());
   const filter = access.catalog_filter;
   const remembered = useRef<{ selected?: Extract<CatalogFilter, { mode: "selected" }>; regex?: Extract<CatalogFilter, { mode: "regex" }> }>({});
+
   const manual = access.models ?? empty;
   const selected = filter?.mode === "selected" ? filter.selected ?? empty : empty;
   const excluded = access.catalog_exclude ?? empty;
   const selectedIDs = useMemo(() => new Set(selected), [selected]);
   const excludedIDs = useMemo(() => new Set(excluded), [excluded]);
   const manualIDs = useMemo(() => new Set(manual), [manual]);
+
   const path = "/credentials/" + encodeURIComponent(id);
   const draftRequest = useMemo(() => ({ native_interface: family, base_url: baseURL, catalog_path: access.catalog_path, authentication, material }),
     [family, baseURL, access.catalog_path, authentication, material]);
@@ -259,41 +183,53 @@ export function CredentialCatalogFields({ id, family, access, savedAccess, onCha
     queryFn: ({ signal }) => api<CatalogSnapshot>(path + "/catalog-models?native_interface=" + family, { signal }),
     enabled: !!id,
   });
+
   const saved = snapshot.data?.state === "available" ? snapshot.data : undefined;
   const usesDraft = !id || !!material;
   const candidates = usesDraft ? draft : stored;
   const candidateList = candidates.data?.models;
-  const directory = saved?.models ?? candidateList;
-  const directoryIDs = useMemo(() => new Set(directory), [directory]);
-  const rows = useMemo(() => [...new Set([...(directory ?? empty), ...manual, ...selected])], [directory, manual, selected]);
+
+  // Prefer fresh candidate preview when explicitly fetched in draft/preview, otherwise stored snapshot D.
+  const directory = candidateList ?? saved?.models;
+  const savedIDs = useMemo(() => new Set(saved?.models ?? empty), [saved?.models]);
+  const candidateIDs = useMemo(() => new Set(candidateList ?? empty), [candidateList]);
+  const directoryIDs = useMemo(() => new Set(directory ?? empty), [directory]);
+
+  // Unified single-table model universe (no duplicate stacked tables!)
+  const rows = useMemo(
+    () => [...new Set([...(directory ?? empty), ...(saved?.models ?? empty), ...manual, ...selected])],
+    [directory, saved?.models, manual, selected],
+  );
+
   const canUpdate = !!id && !!savedAccess?.catalog_filter;
   const updateUnknown = updateError instanceof APIError && updateError.problem.code === "commit_unknown";
   const ready = !usesDraft || (!!baseURL && !!material && !!authentication &&
     (authentication.mode === "bearer" || !!authentication.header_name));
   const field = "model_access." + family;
   const advancedVisible = showAdvanced || !!problem?.field?.startsWith(field + ".catalog_path");
-  const range = filter?.mode === "all" && editExclusions ? "exclude" : filter?.mode ?? "none";
-  const editingExclusions = editExclusions && !!filter && filter.mode !== "selected";
+  const range: Range = filter?.mode === "all" && editExclusions ? "exclude" : filter?.mode ?? "none";
+  const canStopCatalog = !access.auto_update && excluded.length === 0;
 
   const previewInput = useMemo(() => ({
-    native_interface: family, model_access: modelAccessPayload(access), include_models: true,
-    credential_id: saved?.snapshot_id || (id && !candidateList && !saved) ? id || undefined : undefined,
-    snapshot_id: saved?.snapshot_id,
-    models: saved ? saved.snapshot_id ? undefined : saved.models : candidateList,
+    native_interface: family,
+    model_access: modelAccessPayload(access),
+    include_models: true,
+    credential_id: !candidateList && (saved?.snapshot_id || (id && !saved)) ? id || undefined : undefined,
+    snapshot_id: !candidateList ? saved?.snapshot_id : undefined,
+    models: candidateList ?? (saved && !saved.snapshot_id ? saved.models : undefined),
   }), [family, access, id, saved, candidateList]);
   const preview = useReadPreview<typeof previewInput, FilterPreview>("/upstream-models/filter-preview", previewInput);
   const matchedIDs = useMemo(() => preview.data?.matched_models ? new Set(preview.data.matched_models) : undefined,
     [preview.data?.matched_models]);
 
   function changeRange(next: Range) {
+    if (next === "none" && !canStopCatalog) return;
     if (filter?.mode === "selected") remembered.current.selected = filter;
     if (filter?.mode === "regex") remembered.current.regex = filter;
     const nextFilter = next === "none" ? undefined : next === "exclude" ? { mode: "all" } as const
       : next === "all" ? { mode: "all" } as const : remembered.current[next] ?? { mode: next };
     onChange({ ...access, catalog_filter: nextFilter });
     setEditExclusions(next === "exclude");
-    setRangeOpen(false);
-    rangeTrigger.current?.focus();
   }
 
   function choose(ids: string[], checked: boolean) {
@@ -309,15 +245,18 @@ export function CredentialCatalogFields({ id, family, access, savedAccess, onCha
     onChange({ ...access, catalog_exclude: next });
     if (!next.length) setShowExclusions(false);
     const nextModel = model && next[Math.min(excluded.indexOf(model), next.length - 1)];
-    (nextModel && exclusionButtons.current.get(nextModel) || rangeTrigger.current)?.focus();
+    if (nextModel) exclusionButtons.current.get(nextModel)?.focus();
   }
-  function adopt(models: string[]) {
+  function adoptManual(models: string[]) {
     onChange({ ...access, models: withChoices(manual, models, true) });
+  }
+  function removeManual(model: string) {
+    onChange({ ...access, models: withChoices(manual, [model], false) });
   }
   function addManual() {
     const model = manualID.trim();
     if (!model || manualIDs.has(model)) return;
-    adopt([model]);
+    adoptManual([model]);
     setManualID("");
     setShowManual(false);
     manualButton.current?.focus();
@@ -357,74 +296,161 @@ export function CredentialCatalogFields({ id, family, access, savedAccess, onCha
     }
   }
 
-  function status(model: string) {
+  function modelSourceLabel(model: string) {
+    const inSaved = savedIDs.has(model);
+    const inCandidate = candidateIDs.has(model);
+    const hand = manualIDs.has(model);
+    if ((inSaved || inCandidate) && hand) {
+      return inSaved ? "目录快照 + 手工保留" : "在线候选 + 手工保留";
+    }
+    if (inSaved) return candidateList && !inCandidate ? "已存快照（新预览未见）" : "上游目录快照";
+    if (inCandidate) return "本次在线候选预览";
+    if (hand) return "手工补充保留";
+    return directory ? "已勾选（当前目录暂缺）" : "已勾选（待核实目录）";
+  }
+
+  function modelEffectiveBadge(model: string): { tone: "good" | "warn" | "danger" | "neutral"; text: string; dot?: boolean } {
     const hand = manualIDs.has(model);
     const inDirectory = directoryIDs.has(model);
     const excludedHere = excludedIDs.has(model);
     const chosen = selectedIDs.has(model);
+
+    if (!filter) {
+      return hand
+        ? { tone: "good", text: "已纳入（手工）" }
+        : { tone: "neutral", text: "未采纳目录", dot: false };
+    }
     if (!inDirectory) {
-      if (chosen) return { text: (directory ? "已勾选 · 暂缺" : "已勾选 · 目录待核实") + (excludedHere ? " · 仍排除" : "") + (hand ? " · 手工保留" : ""), muted: !hand };
-      return hand ? { text: "手工" } : undefined;
+      if (hand) return { tone: "good", text: "已纳入（手工保留）" };
+      if (chosen) {
+        return {
+          tone: "warn",
+          text: (directory ? "已勾选 · 目录暂缺" : "已勾选 · 目录待获取") + (excludedHere ? " · 仍排除" : ""),
+        };
+      }
+      return { tone: "neutral", text: "不在当前目录", dot: false };
     }
-    if (excludedHere && filter) {
-      return { text: chosen ? "已勾选 · 目录仍排除" + (hand ? " · 手工保留" : "")
-        : hand ? "手工保留 · 目录已排除" : "未纳入 · 目录已排除", muted: !hand };
+    if (excludedHere) {
+      if (hand) return { tone: "good", text: "已纳入（手工兜底）" };
+      return { tone: "danger", text: chosen ? "× 已排除（覆盖勾选）" : "× 已排除", dot: false };
     }
-    if (filter?.mode === "regex" && !matchedIDs) return { text: hand ? "手工 · 目录待预览" : "规则待预览" };
-    const matched = filter?.mode === "all" || (filter?.mode === "selected" && chosen) || matchedIDs?.has(model);
-    if (matched) return hand ? { text: saved ? "目录 + 手工" : "候选匹配 + 手工" } : undefined;
-    return { text: hand ? "手工" : "未纳入", muted: !hand };
+    if (filter.mode === "selected") {
+      if (chosen) return { tone: "good", text: hand ? "已纳入（勾选 + 手工）" : "已勾选纳入" };
+      return hand ? { tone: "good", text: "已纳入（手工兜底）" } : { tone: "neutral", text: "未勾选", dot: false };
+    }
+    if (filter.mode === "regex") {
+      if (!matchedIDs) {
+        return hand ? { tone: "good", text: "已纳入（手工 · 正则待预览）" } : { tone: "warn", text: "待预览正则命中" };
+      }
+      if (matchedIDs.has(model)) {
+        return { tone: "good", text: hand ? "正则命中 + 手工" : "正则命中纳入" };
+      }
+      return hand ? { tone: "good", text: "已纳入（手工兜底）" } : { tone: "neutral", text: "正则未命中", dot: false };
+    }
+    return { tone: "good", text: hand ? "已纳入（目录 + 手工）" : "已纳入" };
   }
 
-  const candidateControls = <>
-    <div className="form-actions">
-      <Button ref={fetchButton} variant="outline" disabled={!ready || updating} onClick={() => void candidates.load()}>
-        {candidates.pending ? "重新获取候选" : "获取模型候选"}
-      </Button>
-      {candidates.pending && <Button variant="quiet" onClick={() => {
-        candidates.cancel();
-        fetchButton.current?.focus();
-      }}>取消获取</Button>}
-    </div>
-    {!ready && <p className="text-muted-foreground">获取前请填写接口地址、认证方式和材料。</p>}
-    {id && !usesDraft && <p className="text-muted-foreground">候选请求使用已保存的连接和认证。</p>}
-    {candidates.pending && <p role="status">正在等待上游返回完整模型列表。</p>}
-    {candidates.canceled && <p role="status">已取消获取，可重新获取。</p>}
-    {candidates.error && <ErrorNotice error={candidates.error} message={catalogError(candidates.error, "未能获取完整模型列表。")}
-      showDetails={showCatalogErrorDetails(candidates.error)} />}
-    {candidateList && <ManualCandidates models={candidateList} adopted={manual} onAdopt={adopt} />}
-  </>;
+  // Filtering and pagination for the unified single table
+  const needle = search.trim().toLowerCase();
+  const activeSubsetSet = subsetView === "manual" ? manualIDs
+    : subsetView === "selected" && filter?.mode === "selected" ? selectedIDs
+    : subsetView === "excluded" && excluded.length > 0 ? excludedIDs
+    : undefined;
+  const effectiveSubset = activeSubsetSet ? subsetView : "all";
 
-  return <section className="credential-catalog" aria-label="模型名单">
+  const filteredRows = useMemo(() => (needle || activeSubsetSet)
+    ? rows.filter((model) => (!activeSubsetSet || activeSubsetSet.has(model)) && (!needle || model.toLowerCase().includes(needle)))
+    : rows, [rows, needle, activeSubsetSet]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredRows.length / pageSize));
+  const currentPage = Math.min(page, totalPages - 1);
+  const start = currentPage * pageSize;
+  const visibleRows = filteredRows.slice(start, start + pageSize);
+
+  return <section className="credential-catalog" aria-label="模型目录与范围工作台">
     <div className="credential-catalog-heading">
-      <div><h3>模型名单</h3><p>用于公开模型映射。原生直通由请求配置授权。</p></div>
-      <label className="checkbox">
-        <input type="checkbox" checked={!!access.auto_update} disabled={!filter}
-          onChange={(event) => onChange({ ...access, auto_update: event.target.checked })} />
-        自动更新目录
-      </label>
-    </div>
-    <div className="catalog-source">
       <div>
-        <strong>上游模型目录</strong>
-        <p role="status">
-          {saved ? saved.models.length ? "已存完整目录 · " + saved.models.length + " 项" : "完整目录 · 0 项"
-            : snapshot.data?.state === "absent" || !id ? "尚无完整目录 · 总数未知" : snapshot.isPending ? "正在读取目录" : "目录待核实"}
-          {snapshot.data?.refresh.last_success_at && <> · <DateTime value={snapshot.data.refresh.last_success_at} /></>}
+        <h3>模型目录与范围工作台</h3>
+        <p>为公开模型映射提供可发现的实际 model ID；未登记 model 原生直通由请求配置单独授权。</p>
+      </div>
+    </div>
+
+    {/* 1. Unified Source Status & Online Fetch/Refresh Bar */}
+    <div className="catalog-source">
+      <div className="min-w-0 space-y-0.5">
+        <div className="flex flex-wrap items-center gap-2">
+          <strong className="text-[13px]">
+            {saved
+              ? `已存完整目录快照 · ${saved.models.length} 项`
+              : candidateList
+                ? `本次在线候选预览 · ${candidateList.length} 项`
+                : snapshot.isLoading
+                  ? "正在读取已存目录…"
+                  : "尚无完整目录快照（总数未知）"}
+          </strong>
+          {candidateList && saved && <Badge tone="warn" dot={false}>当前展示在线预览 {candidateList.length} 项</Badge>}
+          {snapshot.data?.refresh.state === "refresh_failed" && <Badge tone="warn">上次刷新失败（保留既有快照）</Badge>}
+        </div>
+        <p role="status" className="text-xs text-muted-foreground">
+          手工保留 <strong className="mono-num text-foreground">{manual.length}</strong> 项
+          {filter && <> · 额外排除 <strong className="mono-num text-foreground">{excluded.length}</strong> 项</>}
+          {snapshot.data?.refresh.last_success_at && <> · 上次刷新 <DateTime value={snapshot.data.refresh.last_success_at} /></>}
         </p>
       </div>
-      {canUpdate && <Button variant="outline" disabled={updating || updateUnknown && !snapshotChecked}
-        onClick={() => void updateSaved()}>{updating ? "正在刷新目录…" : "刷新目录"}</Button>}
+
+      <div className="flex flex-wrap items-center gap-2.5">
+        <label className="checkbox text-xs" title={!filter ? "选择目录采纳范围后可开启自动更新" : undefined}>
+          <input type="checkbox" checked={!!access.auto_update} disabled={!filter}
+            onChange={(event) => onChange({ ...access, auto_update: event.target.checked })} />
+          自动更新
+        </label>
+
+        {canUpdate && !usesDraft && (
+          <Button variant="outline" disabled={updating || (updateUnknown && !snapshotChecked)} onClick={() => void updateSaved()}>
+            <RefreshCw size={13} className={updating ? "animate-spin" : ""} />
+            {updating ? "正在刷新目录…" : "刷新并采用目录"}
+          </Button>
+        )}
+
+        {(!canUpdate || usesDraft || candidateList !== undefined) && (
+          <Button ref={fetchButton} variant="outline" disabled={!ready || updating || candidates.pending} onClick={() => void candidates.load()}>
+            <RefreshCw size={13} className={candidates.pending ? "animate-spin" : ""} />
+            {candidates.pending ? "正在在线获取…" : candidateList ? "重新获取预览" : "在线获取目录预览"}
+          </Button>
+        )}
+
+        {canUpdate && !usesDraft && candidateList === undefined && (
+          <Button ref={fetchButton} variant="quiet" disabled={updating || candidates.pending} onClick={() => void candidates.load()}>
+            只读预览新候选
+          </Button>
+        )}
+
+        {candidates.pending && (
+          <Button variant="quiet" onClick={() => { candidates.cancel(); fetchButton.current?.focus(); }}>
+            取消
+          </Button>
+        )}
+      </div>
     </div>
-    {canUpdate && <p className="text-sm text-muted-foreground">刷新使用已保存的连接、认证及目录筛选，当前草稿可另行保存。</p>}
-    {id && !canUpdate && filter && <p className="text-sm text-muted-foreground">保存当前采纳方式后可刷新目录。</p>}
-    {filter && !id && <p className="text-sm text-muted-foreground">保存后可在凭据详情更新完整目录。候选可在保存前加入手工名单。</p>}
-    {filter && access.auto_update && <p className="text-sm text-muted-foreground">保存后将按已保存配置自动刷新。</p>}
-    {updated && <div className="grid gap-2" aria-label="目录刷新结果"><strong>目录刷新结果</strong><MutationNotice data={updated} /></div>}
+
+    {!ready && usesDraft && (
+      <p className="text-xs text-muted-foreground">提示：填写有效接口 Base URL、认证方式及密钥材料后，可点击「在线获取目录预览」拉取真实模型列表。</p>
+    )}
+    {id && !canUpdate && filter && (
+      <p className="text-xs text-muted-foreground">提示：保存当前凭据的目录采纳范围后，即可持久刷新并采用完整目录快照。</p>
+    )}
+    {!id && filter && (
+      <p className="text-xs text-muted-foreground">
+        提示：目录采纳范围（{ranges.find(([k]) => k === range)?.[1]}）将随新凭据一并保存{access.auto_update ? "并在后台自动拉取首份快照" : "，保存后可在凭据详情刷新完整快照"}；保存前也可将下方预览条目直接加入手工保留。
+      </p>
+    )}
+
+    {updated && <div className="grid gap-1.5" aria-label="目录刷新结果"><MutationNotice data={updated} /></div>}
+
     {updateError && (updateUnknown ? <div role="alert" className="notice notice-warn">
       <div className="grid min-w-0 gap-2">
         <strong>目录刷新提交结果未知</strong>
-        <p>{snapshotChecked ? "已读取当前目录，原次刷新结果仍未知。" : "请核实当前目录及发布状态。"}</p>
+        <p>{snapshotChecked ? "已重新读取当前目录快照，原次刷新结果仍保持未知。" : "请先核实当前已存目录快照及运行发布状态。"}</p>
         <div className="form-actions">
           <Button variant="outline" disabled={snapshot.isFetching} onClick={() => void verify()}>核实当前目录</Button>
           <Link to="/$category" params={{ category: "publication" }} className="button button-quiet"
@@ -433,107 +459,313 @@ export function CredentialCatalogFields({ id, family, access, savedAccess, onCha
       </div>
     </div> : <ErrorNotice error={updateError} message={catalogError(updateError, "未能刷新完整目录。")}
       showDetails={showCatalogErrorDetails(updateError)} />)}
+
     {snapshot.error && <ErrorNotice error={snapshot.error} message={catalogError(snapshot.error, "暂时无法核实已存目录。")}
       reload={() => void snapshot.refetch()} />}
-    {(snapshot.data?.refresh.state === "refresh_failed" || updateError instanceof APIError && updateError.problem.code === "catalog_fetch_failed") &&
-      <p role="status" className="text-sm text-muted-foreground">{saved ? "目录刷新失败，保留上次完整名单。" : "目录刷新失败。"}</p>}
-    {!id && candidateControls}
-    {id && <div className="grid gap-3">
-      <div><Button variant="quiet" aria-expanded={candidateOpen} onClick={() => setCandidateOpen(!candidateOpen)}>读取候选作手工添加</Button></div>
-      <div className="grid gap-3" hidden={!candidateOpen}>{candidateControls}</div>
-    </div>}
-    <div className="catalog-controls">
-      <Button variant="outline" className="catalog-range-active" ref={rangeTrigger} aria-expanded={rangeOpen} aria-controls={uid + "-range"}
-        data-field={field + ".catalog_filter"} onClick={() => setRangeOpen(!rangeOpen)}>
-        {ranges.find(([key]) => key === range)?.[1]}<ChevronDown aria-hidden size={15} />
-      </Button>
-      <div id={uid + "-range"} className="catalog-controls" hidden={!rangeOpen}>
-        {ranges.filter(([key]) => key !== range).map(([key, label]) => <Button key={key} variant="outline" className="catalog-range"
-          disabled={key === "none" && (!!access.auto_update || excluded.length > 0)}
-          onClick={() => changeRange(key)}>{label}</Button>)}
+
+    {candidates.canceled && <p role="status" className="text-xs text-muted-foreground">已取消本次在线获取，可随时重新发起。</p>}
+    {candidates.error && <ErrorNotice error={candidates.error} message={catalogError(candidates.error, "未能获取完整模型列表。")}
+      showDetails={showCatalogErrorDetails(candidates.error)} />}
+
+    {/* 2. Single Segmented Range Picker + Quick Exclusion & Manual Add Strip */}
+    <div className="flex flex-wrap items-center justify-between gap-2.5" data-field={field + ".catalog_filter"} tabIndex={-1}>
+      <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="目录采纳范围">
+        <span className="text-xs font-medium text-muted-foreground">采纳范围：</span>
+        {ranges.map(([key, label]) => {
+          const active = range === key;
+          const disabled = key === "none" && !canStopCatalog;
+          const suffix = key === "all" && directory ? ` (${directory.length})`
+            : key === "selected" && selected.length > 0 ? ` (${selected.length})`
+            : "";
+          return <Button
+            key={key}
+            variant={active ? "default" : "outline"}
+            className="min-h-7.5 px-2.5 py-1 text-xs"
+            aria-pressed={active}
+            disabled={disabled}
+            title={disabled ? "切回不采纳目录前，请先关闭自动更新并清除额外排除项" : undefined}
+            onClick={() => changeRange(key)}
+          >
+            {label}{suffix}
+          </Button>;
+        })}
       </div>
-      {excluded.length > 0 && <Button variant="outline" className="catalog-range" aria-expanded={showExclusions} aria-controls={uid + "-exclusions"}
-        onClick={() => setShowExclusions(!showExclusions)}>额外排除 {excluded.length} 项</Button>}
+
+      <div className="flex flex-wrap items-center gap-2">
+        {excluded.length > 0 && (
+          <Button variant="outline" className="min-h-7.5 px-2.5 py-1 text-xs" aria-expanded={showExclusions} aria-controls={uid + "-exclusions"}
+            onClick={() => setShowExclusions(!showExclusions)}>
+            额外排除 {excluded.length} 项
+          </Button>
+        )}
+        <Button variant="outline" className="min-h-7.5 px-2.5 py-1 text-xs" ref={manualButton} aria-expanded={showManual}
+          onClick={() => setShowManual(!showManual)}>
+          <Plus size={13} />手工补充模型 ID
+        </Button>
+      </div>
     </div>
-    {rangeOpen && filter && (!!access.auto_update || excluded.length > 0) &&
-      <p className="text-sm text-muted-foreground">停止采纳前，请关闭自动更新并清除已有目录排除项。</p>}
+
+    {filter && !canStopCatalog && (
+      <p className="text-xs text-muted-foreground">如需切回「不采纳目录」，请先关闭自动更新并清空额外排除项。</p>
+    )}
+
+    {/* Expandable Exclusion Pills Strip */}
     <section id={uid + "-exclusions"} className="catalog-exclusions" aria-label="额外排除模型" hidden={!showExclusions || !excluded.length}>
-      <ModelList title="额外排除模型" models={excluded} status={(model) => ({
-        text: [directory ? (directoryIDs.has(model) ? "" : "暂缺") : "目录待核实", manualIDs.has(model) ? "手工保留" : ""].filter(Boolean).join(" · "),
-      })} actions={(model) => <Button variant="quiet" aria-label={"取消排除 " + model} ref={(button) => {
-        if (button) exclusionButtons.current.set(model, button);
-        else exclusionButtons.current.delete(model);
-      }} onClick={() => removeExclusion(model)}>取消排除</Button>} />
-      <div><Button variant="quiet" onClick={() => removeExclusion()}>清除全部目录排除项</Button></div>
-    </section>
-    {filter?.mode === "regex" && <div className="grid min-w-0 gap-2">
-      <div className="form-grid">
-        <Field label="只保留匹配" hint="默认区分大小写，可加 (?i)。">
-          <input data-field={field + ".catalog_filter.include"} value={filter.include ?? ""}
-            onChange={(event) => onChange({ ...access, catalog_filter: { ...filter, include: event.target.value } })} />
-        </Field>
-        <Field label="从目录排除匹配" hint="留空时跳过此条件。">
-          <input data-field={field + ".catalog_filter.exclude"} value={filter.exclude ?? ""}
-            onChange={(event) => onChange({ ...access, catalog_filter: { ...filter, exclude: event.target.value } })} />
-        </Field>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="text-xs font-semibold">已设定的目录排除项（仅扣除目录贡献，不覆盖手工保留）：</span>
+        <Button variant="quiet" className="min-h-7 px-2 py-0.5 text-xs" onClick={() => removeExclusion()}>清除全部排除项</Button>
       </div>
-      <div><Button variant="quiet" aria-expanded={editingExclusions} onClick={() => setEditExclusions(!editExclusions)}>
-        {editingExclusions ? "完成排除" : "排除个别模型"}
-      </Button></div>
-    </div>}
-    {filter?.mode === "selected" && <p className="text-sm text-muted-foreground">
-      已勾选 {selected.length} 项{excluded.length > 0 && " · 额外排除仍适用于已勾选的模型"}
-    </p>}
-    {editingExclusions && <p className="text-sm text-muted-foreground">勾选要从目录排除的模型，手工同名项保留。</p>}
-    <div className="catalog-model-head">
-      <strong>{saved ? "目录与手工模型" : candidateList ? "候选目录与手工模型" : "模型条目"}</strong>
-      <Button variant="quiet" ref={manualButton} aria-expanded={showManual} onClick={() => setShowManual(!showManual)}>手工添加</Button>
-    </div>
-    {showManual && <div className="catalog-input-line">
-      <Field label="完整模型 ID"><input autoFocus value={manualID} onChange={(event) => setManualID(event.target.value)}
-        onKeyDown={(event) => { if (event.key === "Enter" && !event.nativeEvent.isComposing) { event.preventDefault(); addManual(); } }} /></Field>
-      <Button variant="outline" disabled={!manualID.trim() || manualIDs.has(manualID.trim())} onClick={addManual}>添加模型</Button>
-    </div>}
-    <ModelList title="当前接口模型" models={rows} status={status}
-      selected={filter?.mode === "selected" ? selectedIDs : undefined} excluded={excludedIDs} viewLabel="显示模型条目"
-      actions={(model) => <>
-        {filter?.mode === "selected" && (directoryIDs.has(model) || selectedIDs.has(model)) && <ModelChoice model={model} action="采纳"
-          checked={selectedIDs.has(model)} onChange={(checked) => choose([model], checked)} />}
-        {editingExclusions && directoryIDs.has(model) && <ModelChoice model={model} action="从目录排除"
-          checked={excludedIDs.has(model)} onChange={(checked) => exclude([model], checked)} />}
-        {manualIDs.has(model) && <Button variant="quiet" aria-label={"移除手工模型 " + model}
-          onClick={() => { onChange({ ...access, models: withChoices(manual, [model], false) }); manualButton.current?.focus(); }}>移除手工项</Button>}
-      </>}
-      pageAction={filter?.mode === "selected" ? (visible) => {
-        const available = visible.filter((model) => directoryIDs.has(model));
-        return available.length > 0 && <Button variant="outline" onClick={() => choose(available, true)}>采纳本页目录项</Button>;
-      } : undefined} />
-    {filter && <div className="grid min-w-0 gap-2">
-      <div><Button variant="outline" disabled={preview.pending} onClick={() => { setShowPreview(true); void preview.load(); }}>
-        预览目录采纳与模型名单
-      </Button></div>
-      {preview.pending && <p role="status">正在计算完整目录预览…</p>}
-      {preview.error && <ErrorNotice error={preview.error} message={catalogError(preview.error, "暂时无法计算目录预览。", true)}
-        reload={id && preview.error instanceof APIError && preview.error.status === 409 ? () => void snapshot.refetch() : undefined} />}
-      {preview.data?.state === "absent" && <p role="status">尚无完整目录，目录采纳数量未知。</p>}
-      {preview.data?.state === "available" && <p role="status">{saved || previewInput.credential_id ? "完整目录预览" : "本次候选预览"}
-        {" · 目录采纳 "}{preview.data.matched_total} 项 · 合并名单 {preview.data.effective_total} 项</p>}
-      {showPreview && preview.data?.state === "available" && !!preview.data.effective_models?.length &&
-        <details><summary>查看生效名单预览</summary><ModelList title="合并模型名单" models={preview.data.effective_models} /></details>}
-    </div>}
-    <div className="grid min-w-0 gap-2">
-      <div><Button variant="quiet" aria-expanded={advancedVisible} onClick={() => setShowAdvanced(!showAdvanced)}>目录高级设置</Button></div>
-      <div className="grid min-w-0 gap-3" hidden={!advancedVisible}>
-        <Field label="模型列举路径" hint="留空使用原生接口的常用列举路径。">
-          <input data-field={field + ".catalog_path"} value={access.catalog_path ?? ""}
-            onChange={(event) => onChange({ ...access, catalog_path: event.target.value || undefined })} />
+      <div className="flex flex-wrap gap-1.5">
+        {excluded.map((model) => (
+          <span key={model} className="badge badge-danger font-mono">
+            <span>{model}</span>
+            {manualIDs.has(model) && <span className="font-sans opacity-80">（手工仍保留）</span>}
+            <button
+              type="button"
+              aria-label={"取消排除 " + model}
+              className="ml-0.5 inline-grid size-4 place-items-center rounded-full hover:bg-black/10"
+              ref={(button) => {
+                if (button) exclusionButtons.current.set(model, button);
+                else exclusionButtons.current.delete(model);
+              }}
+              onClick={() => removeExclusion(model)}
+            >
+              <X size={11} />
+            </button>
+          </span>
+        ))}
+      </div>
+    </section>
+
+    {/* Expandable Manual Model ID Input */}
+    {showManual && (
+      <div className="catalog-input-line rounded-[8px] border border-border p-3" style={{ background: "var(--subtle)" }}>
+        <Field label="手工补充完整模型 ID" hint="手工保留的模型始终参与公开映射发现，不受目录缺失或目录排除影响。">
+          <input autoFocus placeholder="例如 deepseek-reasoner 或 claude-opus-4-6" value={manualID}
+            onChange={(event) => setManualID(event.target.value)}
+            onKeyDown={(event) => { if (event.key === "Enter" && !event.nativeEvent.isComposing) { event.preventDefault(); addManual(); } }} />
         </Field>
-        <div className="catalog-input-line">
-          <Field label="按完整 ID 添加目录排除项"><input value={excludeID} onChange={(event) => setExcludeID(event.target.value)}
-            onKeyDown={(event) => { if (event.key === "Enter" && !event.nativeEvent.isComposing) { event.preventDefault(); addExclusion(); } }} /></Field>
-          <Button variant="outline" disabled={!filter || !excludeID.trim() || excludedIDs.has(excludeID.trim())} onClick={addExclusion}>添加排除项</Button>
+        <div className="flex items-center gap-1.5">
+          <Button variant="default" disabled={!manualID.trim() || manualIDs.has(manualID.trim())} onClick={addManual}>添加保留</Button>
+          <Button variant="quiet" onClick={() => setShowManual(false)}>收起</Button>
         </div>
       </div>
+    )}
+
+    {/* Regex Filter Inputs */}
+    {filter?.mode === "regex" && (
+      <div className="grid min-w-0 gap-2.5 rounded-[8px] border border-border p-3" style={{ background: "var(--subtle)" }}>
+        <div className="form-grid">
+          <Field label="保留匹配正则 (Include)" hint="Go 正则局部匹配，默认区分大小写，可加 (?i)。留空保留全部。">
+            <input className="font-mono" placeholder="例如 ^(claude|deepseek|gemini)-" data-field={field + ".catalog_filter.include"} value={filter.include ?? ""}
+              onChange={(event) => onChange({ ...access, catalog_filter: { ...filter, include: event.target.value } })} />
+          </Field>
+          <Field label="排除匹配正则 (Exclude)" hint="命中此正则的目录模型将被剔除；留空跳过。">
+            <input className="font-mono" placeholder="例如 preview|legacy" data-field={field + ".catalog_filter.exclude"} value={filter.exclude ?? ""}
+              onChange={(event) => onChange({ ...access, catalog_filter: { ...filter, exclude: event.target.value } })} />
+          </Field>
+        </div>
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+          <Button variant="outline" className="min-h-7.5 px-2.5 py-1 text-xs" disabled={preview.pending} onClick={() => void preview.load()}>
+            {preview.pending ? "正在核算正则命中…" : "预览正则命中结果"}
+          </Button>
+          {preview.data?.state === "available" && (
+            <span className="text-muted-foreground">
+              目录命中 <strong className="mono-num text-foreground">{preview.data.matched_total}</strong> 项 · 合并手工后生效 <strong className="mono-num text-foreground">{preview.data.effective_total}</strong> 项
+            </span>
+          )}
+        </div>
+        {preview.error && <ErrorNotice error={preview.error} message={catalogError(preview.error, "正则预览失败，请检查表达式语法。", true)}
+          reload={id && preview.error instanceof APIError && preview.error.status === 409 ? () => void snapshot.refetch() : undefined} />}
+      </div>
+    )}
+
+    {/* 3. ONE Unified Single-Table Model Workbench */}
+    <div className="overflow-hidden rounded-[8px] border border-border bg-card">
+      <div className="table-toolbar">
+        <div className="flex flex-1 flex-wrap items-center gap-2">
+          <label className="table-search">
+            <Search size={14} />
+            <input
+              type="search"
+              aria-label="搜索模型 ID"
+              placeholder="按模型 ID 搜索…"
+              value={search}
+              onChange={(event) => { setSearch(event.target.value); setPage(0); }}
+            />
+          </label>
+          {rows.length > 0 && (manual.length > 0 || filter?.mode === "selected" || excluded.length > 0) && (
+            <select
+              aria-label="筛选显示子集"
+              className="w-auto max-w-44 text-xs"
+              value={effectiveSubset}
+              onChange={(event) => { setSubsetView(event.target.value as WorkbenchSubset); setPage(0); }}
+            >
+              <option value="all">全部条目 ({rows.length})</option>
+              {filter?.mode === "selected" && <option value="selected">已勾选 ({selected.length})</option>}
+              {excluded.length > 0 && <option value="excluded">已排除 ({excluded.length})</option>}
+              {manual.length > 0 && <option value="manual">手工保留 ({manual.length})</option>}
+            </select>
+          )}
+        </div>
+        <span role="status" className="mono-num text-xs text-muted-foreground">
+          {rows.length === 0 ? "0 项"
+            : `${(needle || activeSubsetSet) ? `筛选 ${filteredRows.length} / 总计 ${rows.length} 项` : `共 ${rows.length} 项`}${visibleRows.length > 0 ? ` · 显示 ${start + 1}–${start + visibleRows.length}` : ""}`}
+        </span>
+      </div>
+
+      {visibleRows.length > 0 ? (
+        <div className="table-scroll">
+          <table className="data-table">
+            <thead>
+              <tr>
+                <th scope="col">模型调用 ID</th>
+                <th scope="col">来源</th>
+                <th scope="col">当前生效状态</th>
+                <th scope="col" className="text-right">行内操作</th>
+              </tr>
+            </thead>
+            <tbody>
+              {visibleRows.map((model) => {
+                const eff = modelEffectiveBadge(model);
+                const isSelected = selectedIDs.has(model);
+                const isExcluded = excludedIDs.has(model);
+                const isManual = manualIDs.has(model);
+                const inDir = directoryIDs.has(model);
+
+                return <tr key={model}>
+                  <td className="font-mono text-xs font-medium break-all">{model}</td>
+                  <td className="text-xs text-muted-foreground">{modelSourceLabel(model)}</td>
+                  <td><Badge tone={eff.tone} dot={eff.dot ?? true}>{eff.text}</Badge></td>
+                  <td className="text-right">
+                    <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
+                      {filter?.mode === "selected" && (inDir || isSelected) && (
+                        <Button
+                          variant={isSelected ? "outline" : "default"}
+                          className="min-h-7 px-2 py-0.5 text-xs"
+                          aria-label={(isSelected ? "取消勾选 " : "勾选采纳 ") + model}
+                          onClick={() => choose([model], !isSelected)}
+                        >
+                          {isSelected ? "取消勾选" : <><Check size={12} />勾选采纳</>}
+                        </Button>
+                      )}
+
+                      {filter && filter.mode !== "selected" && inDir && (
+                        <Button
+                          variant="outline"
+                          className="min-h-7 px-2 py-0.5 text-xs"
+                          aria-label={(isExcluded ? "恢复纳入 " : "排除此项 ") + model}
+                          onClick={() => exclude([model], !isExcluded)}
+                        >
+                          {isExcluded ? "恢复纳入" : "排除此项"}
+                        </Button>
+                      )}
+
+                      {isManual ? (
+                        <Button
+                          variant="quiet"
+                          className="min-h-7 px-2 py-0.5 text-xs"
+                          aria-label={"移除手工模型 " + model}
+                          onClick={() => removeManual(model)}
+                        >
+                          移除手工项
+                        </Button>
+                      ) : (!saved || !filter) && (
+                        <Button
+                          variant="outline"
+                          className="min-h-7 px-2 py-0.5 text-xs"
+                          aria-label={"加入手工保留 " + model}
+                          onClick={() => adoptManual([model])}
+                        >
+                          加入手工保留
+                        </Button>
+                      )}
+                    </div>
+                  </td>
+                </tr>;
+              })}
+            </tbody>
+          </table>
+        </div>
+      ) : (
+        <Empty>
+          {needle || activeSubsetSet
+            ? "没有匹配当前搜索或筛选条件的模型 ID。"
+            : "当前暂无模型条目；可点击上方「在线获取目录预览」拉取模型目录，或点击「手工补充模型 ID」直接添加。"}
+        </Empty>
+      )}
+
+      {(totalPages > 1 || (visibleRows.length > 0 && (filter?.mode === "selected" || !filter || !saved))) && (
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border px-4 py-2.5 text-xs">
+          <div className="flex flex-wrap items-center gap-2">
+            {totalPages > 1 && <>
+              <Button variant="outline" className="min-h-7.5 px-2.5 py-1 text-xs" disabled={currentPage === 0} onClick={() => setPage(currentPage - 1)}>上一页</Button>
+              <span className="mono-num text-muted-foreground">第 {currentPage + 1} / {totalPages} 页</span>
+              <Button variant="outline" className="min-h-7.5 px-2.5 py-1 text-xs" disabled={currentPage + 1 >= totalPages} onClick={() => setPage(currentPage + 1)}>下一页</Button>
+            </>}
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {filter?.mode === "selected" && visibleRows.some((m) => directoryIDs.has(m) && !selectedIDs.has(m)) && (
+              <Button variant="outline" className="min-h-7.5 px-2.5 py-1 text-xs"
+                onClick={() => choose(visibleRows.filter((m) => directoryIDs.has(m)), true)}>
+                勾选本页目录项
+              </Button>
+            )}
+            {(!filter || !saved) && visibleRows.some((m) => !manualIDs.has(m)) && (
+              <Button variant="outline" className="min-h-7.5 px-2.5 py-1 text-xs"
+                onClick={() => adoptManual(visibleRows)}>
+                本页加入手工保留
+              </Button>
+            )}
+          </div>
+        </div>
+      )}
     </div>
+
+    {/* 4. Compact Server Preview & Advanced Directory Settings */}
+    <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs">
+      <div className="flex flex-wrap items-center gap-2">
+        <Button variant="quiet" className="min-h-7.5 px-2 py-1 text-xs" aria-expanded={advancedVisible} onClick={() => setShowAdvanced(!showAdvanced)}>
+          <SlidersHorizontal size={13} />{advancedVisible ? "收起目录高级设置" : "目录高级设置与完整核算"}
+        </Button>
+        {filter && preview.data?.state === "available" && (
+          <span role="status" className="text-muted-foreground">
+            {saved || previewInput.credential_id ? "快照核算" : "候选核算"}：目录贡献 <strong className="mono-num text-foreground">{preview.data.matched_total}</strong> 项 · 合并生效 <strong className="mono-num text-foreground">{preview.data.effective_total}</strong> 项
+          </span>
+        )}
+        {filter && preview.data?.state === "absent" && (
+          <span role="status" className="text-muted-foreground">尚无完整目录快照，当前仅手工保留 {manual.length} 项参与映射。</span>
+        )}
+      </div>
+    </div>
+
+    {advancedVisible && (
+      <div className="grid min-w-0 gap-3 rounded-[8px] border border-border p-3.5" style={{ background: "var(--subtle)" }}>
+        <div className="form-grid">
+          <Field label="自定义模型列举路径" hint="留空时自动采用该原生协议的标准模型列举路径（如 /v1/models）。">
+            <input data-field={field + ".catalog_path"} placeholder="留空使用默认路径" value={access.catalog_path ?? ""}
+              onChange={(event) => onChange({ ...access, catalog_path: event.target.value || undefined })} />
+          </Field>
+          <div className="catalog-input-line">
+            <Field label="按完整 ID 预置目录排除项" hint="可在目录拉取前预先登记需排除的目录模型 ID。">
+              <input placeholder="输入要从目录排除的模型 ID" value={excludeID} onChange={(event) => setExcludeID(event.target.value)}
+                onKeyDown={(event) => { if (event.key === "Enter" && !event.nativeEvent.isComposing) { event.preventDefault(); addExclusion(); } }} />
+            </Field>
+            <Button variant="outline" disabled={!filter || !excludeID.trim() || excludedIDs.has(excludeID.trim())} onClick={addExclusion}>添加排除</Button>
+          </div>
+        </div>
+        {filter && (
+          <div className="flex flex-wrap items-center gap-2">
+            <Button variant="outline" className="min-h-8 text-xs" disabled={preview.pending} onClick={() => void preview.load()}>
+              {preview.pending ? "正在核算完整名单…" : "核算目录贡献与合并生效数"}
+            </Button>
+            {preview.error && filter.mode !== "regex" && (
+              <ErrorNotice error={preview.error} message={catalogError(preview.error, "暂时无法计算目录预览。", true)}
+                reload={id && preview.error instanceof APIError && preview.error.status === 409 ? () => void snapshot.refetch() : undefined} />
+            )}
+          </div>
+        )}
+      </div>
+    )}
   </section>;
 }
