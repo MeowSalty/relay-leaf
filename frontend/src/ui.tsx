@@ -1,12 +1,16 @@
 import * as AlertDialog from "@radix-ui/react-alert-dialog";
-import { AlertCircle, ArrowLeft, Check, ChevronRight, CircleAlert, Clock3, RefreshCw } from "lucide-react";
+import { useQuery } from "@tanstack/react-query";
+import { Link, useBlocker } from "@tanstack/react-router";
+import {
+  AlertCircle, ArrowLeft, ArrowUpRight, Check, ChevronRight, CircleAlert, Clock3, Copy, Plus, RefreshCw, RotateCcw,
+} from "lucide-react";
 import { useEffect, useState, type ComponentPropsWithRef, type ReactNode } from "react";
-import { APIError, type Application, type MutationResult } from "./api";
+import { APIError, listQuery, type Application, type MutationResult, type Problem } from "./api";
 
 export function Button({ variant = "default", className = "", type = "button", ...props }: ComponentPropsWithRef<"button"> & {
   variant?: "default" | "outline" | "quiet" | "danger";
 }) {
-  return <button type={type} className={"button button-" + variant + " " + className} {...props} />;
+  return <button type={type} className={"button button-" + variant + (className ? " " + className : "")} {...props} />;
 }
 
 export function CredentialLayout({ items, active, onSelect, actions, children }: {
@@ -18,7 +22,7 @@ export function CredentialLayout({ items, active, onSelect, actions, children }:
 }) {
   return <div className="credential-layout">
     <div className="credential-index">
-      <div className="credential-index-heading"><h2>上游凭据</h2>{actions}</div>
+      <div className="credential-index-heading"><h2>所属凭据</h2>{actions}</div>
       {items.length > 0 && <ul aria-label="上游凭据">{items.map((item) => <li key={item.key}>
         <Button variant="quiet" aria-pressed={item.key === active} onClick={() => onSelect(item.key)}>
           <strong>{item.title}</strong>{item.detail && <small>{item.detail}</small>}
@@ -43,13 +47,13 @@ export function revealInvalid(form: HTMLFormElement): boolean {
 }
 
 export function PageHeader({ title, description, actions, parent }: {
-  title: string;
+  title: ReactNode;
   description?: ReactNode;
   actions?: ReactNode;
   parent?: ReactNode;
 }) {
   return <header className="page-heading">
-    {parent && <div className="breadcrumb"><ArrowLeft size={14} /> {parent} <ChevronRight size={14} /></div>}
+    {parent && <div className="breadcrumb"><ArrowLeft size={13} /> {parent} <ChevronRight size={13} /></div>}
     <div className="heading-row">
       <div><h1>{title}</h1>{description && <p>{description}</p>}</div>
       {actions && <div className="heading-actions">{actions}</div>}
@@ -57,23 +61,33 @@ export function PageHeader({ title, description, actions, parent }: {
   </header>;
 }
 
-export function Panel({ title, description, children, className = "" }: {
+export function Panel({ title, description, actions, children, className = "" }: {
   title?: string;
   description?: ReactNode;
+  actions?: ReactNode;
   children: ReactNode;
   className?: string;
 }) {
-  return <section className={"surface " + className}>
-    {title && <div className="surface-heading"><h2>{title}</h2>{description && <p>{description}</p>}</div>}
+  return <section className={"surface" + (className ? " " + className : "")}>
+    {(title || actions) && <div className="surface-heading">
+      <div>{title && <h2>{title}</h2>}{description && <p>{description}</p>}</div>
+      {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
+    </div>}
     {children}
   </section>;
 }
 
-export function Field({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
-  return <label className="field"><span>{label}</span>{children}{hint && <small>{hint}</small>}</label>;
+export function Field({ label, hint, error, children }: {
+  label: ReactNode; hint?: ReactNode; error?: ReactNode; children: ReactNode;
+}) {
+  return <label className="field">
+    <span>{label}</span>
+    {children}
+    {error ? <span role="alert" className="field-error">{error}</span> : hint && <small>{hint}</small>}
+  </label>;
 }
 
-export function Checkbox({ label, checked, onChange }: { label: string; checked: boolean; onChange: (checked: boolean) => void }) {
+export function Checkbox({ label, checked, onChange }: { label: ReactNode; checked: boolean; onChange: (checked: boolean) => void }) {
   return <label className="checkbox"><input type="checkbox" checked={checked} onChange={(event) => onChange(event.target.checked)} />{label}</label>;
 }
 
@@ -92,8 +106,33 @@ export function StringRows({ value, onChange }: { value: string[]; onChange: (va
   }} />;
 }
 
-export function Badge({ children, tone = "neutral" }: { children: ReactNode; tone?: "neutral" | "good" | "warn" | "danger" }) {
-  return <span className={"badge badge-" + tone}><span aria-hidden className="badge-dot" />{children}</span>;
+export function Badge({ children, tone = "neutral", dot = true, className = "" }: {
+  children: ReactNode; tone?: "neutral" | "good" | "warn" | "danger"; dot?: boolean; className?: string;
+}) {
+  return <span className={"badge badge-" + tone + (className ? " " + className : "")}>
+    {dot && <span aria-hidden className="badge-dot" />}{children}
+  </span>;
+}
+
+export function IdPill({ id }: { id: string }) {
+  return <span className="id-pill">#{id}</span>;
+}
+
+type RefCategory = "upstreams" | "credentials" | "request-profiles" | "gateway-keys" | "models" | "policies";
+type NamedRecord = { id: string; display_name?: string | null; request_name?: string };
+
+export function ResourceReference({ category, id, prefix, chip = false }: {
+  category: RefCategory; id: string; prefix?: string; chip?: boolean;
+}) {
+  const query = useQuery(listQuery<NamedRecord>("/" + category));
+  const match = query.data?.find((entry) => entry.id === id);
+  const name = match?.display_name?.trim() || match?.request_name?.trim();
+  return <Link className={chip ? "ref-chip" : "ref-link"} to="/$category/$id" params={{ category, id }}>
+    {prefix && <span className="text-muted-foreground">{prefix}</span>}
+    {name && <span>{name}</span>}
+    <IdPill id={id} />
+    {chip && <ArrowUpRight size={13} className="text-muted-foreground" />}
+  </Link>;
 }
 
 export const applicationLabels: Record<Application, string> = {
@@ -114,19 +153,58 @@ export function MutationNotice({ data }: { data?: MutationResult }) {
   return <div role="status" className="notice notice-ok">
     <Check size={17} />
     <div>
-      <strong>{job?.persistence === "saved" ? "已保存" : "操作已确认"}</strong>
-      {job && <> <ApplicationBadge application={job.application} /></>}
-      {data.id && <div className="mt-2">编号 <code>{data.id}</code></div>}
-      {data.gateway_key_id && <div className="mt-2">上游 #{data.upstream_id} · 凭据 #{data.credential_id} · 请求配置 #{data.request_profile_id} · 网关 Key #{data.gateway_key_id}</div>}
-      {data.restriction && <ul className="mt-2 grid gap-1">
+      <div className="flex flex-wrap items-center gap-2">
+        <strong>{job?.persistence === "saved" ? "已保存" : "操作已确认"}</strong>
+        {job && <ApplicationBadge application={job.application} />}
+      </div>
+      {data.id && <div className="mt-1.5 flex items-center gap-1.5 text-xs">对象编号 <IdPill id={data.id} /></div>}
+      {data.upstream_id && !data.gateway_key_id && <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-xs">
+        <span>已创建上游</span> <IdPill id={data.upstream_id} />
+        {!!data.credential_ids?.length && <>
+          <span>· 所属凭据</span>
+          {data.credential_ids.map((credId) => <IdPill key={credId} id={credId} />)}
+        </>}
+      </div>}
+      {data.gateway_key_id && <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-xs">
+        <span>上游</span> <IdPill id={data.upstream_id ?? ""} />
+        <span>· 凭据</span> <IdPill id={data.credential_id ?? ""} />
+        <span>· 请求配置</span> <IdPill id={data.request_profile_id ?? ""} />
+        <span>· 网关 Key</span> <IdPill id={data.gateway_key_id} />
+      </div>}
+      {data.restriction && <ul className="mt-2 grid gap-1 text-xs">
         <li>{data.restriction.installed
-          ? data.restriction.enabled ? "当前已允许按配置发起调用" : "当前已禁止开始新的调用"
+          ? data.restriction.enabled ? "当前已允许按配置发起新调用" : "当前已禁止开始新的调用"
           : "当前使用限制待核实"}</li>
-        {data.restriction.abort_issued !== undefined && <li>{data.restriction.abort_issued ? "已发出中止指令" : "未发出中止指令"}</li>}
-        {data.restriction.local_stop_confirmed !== undefined && <li>{data.restriction.local_stop_confirmed ? "本地停止已核实" : "本地停止待核实"}</li>}
+        {data.restriction.abort_issued !== undefined && <li>{data.restriction.abort_issued ? "已向在途请求发出中止指令" : "未发出强中止指令（不影响已在途请求）"}</li>}
+        {data.restriction.local_stop_confirmed !== undefined && <li>{data.restriction.local_stop_confirmed ? "本进程停止已核实" : "本进程停止待核实"}</li>}
       </ul>}
-      {data.material !== undefined && <SecretValue value={data.material} />}
+      {data.material !== undefined && <div className="mt-2">
+        <div className="text-xs font-medium">已生成密钥材料（请立即复制妥善保存）：</div>
+        <SecretValue value={data.material} />
+      </div>}
     </div>
+  </div>;
+}
+
+export function CreationActions({ openCategory, openId, openLabel, onCreateAnother, createAnotherLabel, listCategory, listLabel, extra }: {
+  openCategory: string;
+  openId: string;
+  openLabel: string;
+  onCreateAnother: () => void;
+  createAnotherLabel: string;
+  listCategory: string;
+  listLabel: string;
+  extra?: ReactNode;
+}) {
+  return <div className="form-actions">
+    <Link className="button button-default" to="/$category/$id" params={{ category: openCategory, id: openId }}>
+      {openLabel} <ArrowUpRight size={14} />
+    </Link>
+    <Button variant="outline" onClick={onCreateAnother}><Plus size={14} />{createAnotherLabel}</Button>
+    <Link className="button button-quiet" to="/$category" params={{ category: listCategory }}>
+      <RotateCcw size={14} />{listLabel}
+    </Link>
+    {extra}
   </div>;
 }
 
@@ -141,7 +219,163 @@ export function SecretValue({ value }: { value: string }) {
       } catch {
         setCopyStatus("请手动复制");
       }
-    }}>{copyStatus}</Button>}
+    }}><Copy size={13} />{copyStatus}</Button>}
+  </div>;
+}
+
+type ConflictDetails = {
+  gateway_key_ids?: string[];
+  upstream_ids?: string[];
+  credential_ids?: string[];
+  request_profile_ids?: string[];
+  reason?: string;
+  kind?: string;
+  upstream_status?: number;
+};
+
+function parseDetails(details: unknown): ConflictDetails | undefined {
+  if (!details || typeof details !== "object" || Array.isArray(details)) return undefined;
+  return details as ConflictDetails;
+}
+
+const inputReasonLabels: Record<string, string> = {
+  invalid_native_interface: "所选原生接口无效。",
+  invalid_base_url: "Base URL 格式无效，请使用完整 http:// 或 https:// 地址且不含查询串与凭据信息。",
+  invalid_catalog_path: "模型目录路径格式无效。",
+  invalid_authentication: "接口认证配置不完整或格式无效。",
+  invalid_material: "认证密钥材料为空或包含非法字符。",
+  missing_connection: "该原生接口尚未在上游接入中配置连接地址。",
+  missing_authentication: "该原生接口尚未在当前凭据中配置认证方式。",
+  upstream_disabled: "所属上游当前处于停用状态，无法发起在线目录获取。",
+  credential_disabled: "当前凭据处于停用状态，无法发起在线目录获取。",
+  missing_catalog_filter: "请先选择明确的目录采纳范围后再保存自动更新或采纳快照。",
+};
+
+const catalogFailureLabels: Record<string, (status?: number) => string> = {
+  upstream_http_status: (status) => "上游模型目录接口返回异常 HTTP 状态码" + (status ? "（HTTP " + status + "）" : "") + "，请核对 Base URL、目录路径与认证密钥。",
+  upstream_unreachable: () => "无法连接到上游模型目录地址，请核实上游网络可达性与端口。",
+  timeout: () => "请求上游模型目录超时，请稍后重试或检查上游响应速度。",
+  invalid_response: () => "上游返回的模型目录响应格式不符合协议规范，或分页内容不完整。",
+  response_too_large: () => "上游返回的模型目录体积或条目数量超出网关安全限制。",
+  canceled: () => "模型目录获取请求已取消，可重新发起获取。",
+};
+
+const exactMessageTranslations: Record<string, string> = {
+  "administrator authentication is not valid": "用户名或密码不正确，或当前管理会话已失效。",
+  "administrator account does not exist": "指定的管理账号不存在。",
+  "administrator username is already registered": "该管理用户名已被注册，请更换其他名称。",
+  "at least one administrator account must remain enabled": "操作被拒绝：系统至少需要保留一个处于启用状态的管理账号。",
+  "invalid administrator account input": "用户名（1–128 字节，无首尾空白与控制字符）或密码格式不符合要求。",
+  "request origin is not permitted": "请求来源（Origin）未获准许，请从同源管理地址访问控制台。",
+  "database commit outcome is unknown": "数据库提交结果未知。",
+  "database commit outcome unknown": "数据库提交结果未知。",
+  "current result cannot be verified": "暂时无法核实当前服务或数据库状态，请稍后重试。",
+  "request profile is referenced by gateway keys": "无法删除此请求配置：当前仍有网关 Key 绑定到该配置。",
+  "target label is already used in the selected dimensions": "目标新标签在所选范围内已被使用；标签纯改名不支持直接合并已有标签。",
+  "model catalog source changed during refresh": "目录快照在浏览期间已发生变化，请重新读取最新目录。",
+  "invalid JSON request": "请求数据格式无效，请检查输入内容后重试。",
+  "invalid management input": "提交的配置字段取值无效，请检查表单输入。",
+  "invalid upstream configuration": "上游连接配置无效，请检查默认地址、接口地址与操作路径。",
+  "invalid upstream credential configuration": "凭据配置无效，请检查认证方式、Header 名称、材料及模型名单规则。",
+  "invalid request profile configuration": "请求配置无效，请检查准入条件、权重优先级与重试状态码（400–599）。",
+  "invalid gateway key": "网关 Key 配置无效，请选择有效的请求配置。",
+  "invalid target label rename": "标签名称无效：标签不能为空且不能包含控制字符。",
+  "invalid security restriction": "启停限制参数无效或缺少状态基线标记，请刷新后重试。",
+  "invalid policy configuration": "策略配置无效，请检查显示名称或 Starlark 源码。",
+  "upstream does not exist": "所请求的上游接入不存在或已被删除。",
+  "upstream credential does not exist": "所请求的上游凭据不存在或已被删除。",
+  "request profile does not exist": "所请求的请求配置不存在或已被删除。",
+  "gateway key does not exist": "所请求的网关 Key 不存在或已被删除。",
+  "policy does not exist": "所请求的策略源码不存在或已被删除。",
+  "policy is still referenced": "无法删除此策略源码：当前仍有配置对象挂接引用此策略。",
+  "model does not exist": "所请求的公开模型映射不存在或已被删除。",
+  "public model or rule does not exist": "所请求的公开模型映射或匹配规则不存在，或已被删除。",
+  "public model request name is already registered": "该公开请求名已被其他模型映射占用，请更换名称。",
+  "session capacity exceeded": "当前活动管理会话数已达上限，请稍后再试。",
+};
+
+function translateProblem(error: Error, problem?: Problem, overrideMessage?: string): { title: string; hint?: string } {
+  if (overrideMessage) return { title: overrideMessage };
+  if (!problem) return { title: exactMessageTranslations[error.message] ?? error.message };
+
+  if (problem.code === "commit_unknown") {
+    return {
+      title: "提交结果未知",
+      hint: "未收到可核实的持久保存回执。请先刷新核实当前列表或对象状态；创建类操作切勿盲目重复提交。",
+    };
+  }
+  if (problem.code === "edit_baseline") {
+    return {
+      title: "编辑基线不匹配或已失效",
+      hint: "该对象可能已被其他操作修改或服务曾重启，本次修改未保存。请重新读取最新配置后再提交。",
+    };
+  }
+  if (problem.code === "incompatible_database") {
+    return {
+      title: "当前数据库结构与程序版本不兼容",
+      hint: "程序已保留原数据库未做改动。开发环境下请另选空数据库并执行 admin init 初始化。",
+    };
+  }
+
+  const parsed = parseDetails(problem.details);
+  if (problem.code === "catalog_fetch_failed" && parsed?.kind && catalogFailureLabels[parsed.kind]) {
+    return { title: catalogFailureLabels[parsed.kind](parsed.upstream_status) };
+  }
+  if (problem.code === "invalid_input" && parsed?.reason && inputReasonLabels[parsed.reason]) {
+    return { title: inputReasonLabels[parsed.reason] };
+  }
+  const hasRefs = !!(
+    parsed?.gateway_key_ids?.length ||
+    parsed?.upstream_ids?.length ||
+    parsed?.credential_ids?.length ||
+    parsed?.request_profile_ids?.length
+  );
+  if (problem.code === "conflict" && hasRefs) {
+    return {
+      title: "无法删除：当前对象仍被其他配置挂接引用",
+      hint: "请先点击下方关联对象前往解除绑定或改绑后，再回来执行删除：",
+    };
+  }
+  if (problem.line) {
+    return {
+      title: "Starlark 策略源码校验未通过（本次未保存）",
+      hint: problem.message,
+    };
+  }
+
+  const mapped = exactMessageTranslations[problem.message];
+  if (mapped) return { title: mapped };
+  if (/policy.*in use|referenced by/i.test(problem.message)) {
+    return { title: "无法删除：当前对象仍被其他配置引用。" };
+  }
+  if (/request_name.*taken|already exists|already used/i.test(problem.message)) {
+    return { title: "名称或标识已被现有对象占用，请更换后重试。" };
+  }
+  if (problem.code === "authentication_required") {
+    return { title: "用户名或密码不正确，或当前登录会话已过期。" };
+  }
+  if (problem.code === "forbidden") {
+    return { title: "当前请求未被授权（请检查同源访问地址或登录状态）。" };
+  }
+  if (problem.code === "not_found") {
+    return { title: "目标对象不存在或已被移除。" };
+  }
+  return { title: problem.message || error.message };
+}
+
+function ConflictReferenceLinks({ details }: { details: ConflictDetails }) {
+  const groups: { category: RefCategory; label: string; ids?: string[] }[] = [
+    { category: "gateway-keys", label: "网关 Key：", ids: details.gateway_key_ids },
+    { category: "request-profiles", label: "请求配置：", ids: details.request_profile_ids },
+    { category: "upstreams", label: "上游接入：", ids: details.upstream_ids },
+    { category: "credentials", label: "上游凭据：", ids: details.credential_ids },
+  ];
+  const active = groups.filter((group) => !!group.ids?.length);
+  if (!active.length) return null;
+  return <div className="mt-2.5 flex flex-wrap gap-2">
+    {active.flatMap((group) => (group.ids ?? []).map((id) =>
+      <ResourceReference key={group.category + "-" + id} category={group.category} id={id} prefix={group.label} chip />
+    ))}
   </div>;
 }
 
@@ -150,30 +384,72 @@ export function ErrorNotice({ error, reload, message, showDetails = true }: {
 }) {
   const problem = error instanceof APIError ? error.problem : undefined;
   const unknown = problem?.code === "commit_unknown";
-  const stale = problem?.code === "edit_baseline";
-  return <div role="alert" className={"notice " + (unknown ? "notice-warn" : "notice-error")}>
-    {unknown ? <CircleAlert size={18} /> : <AlertCircle size={18} />}
+  const parsed = parseDetails(problem?.details);
+  const hasStructuredRefs = !!(
+    parsed?.gateway_key_ids?.length ||
+    parsed?.upstream_ids?.length ||
+    parsed?.credential_ids?.length ||
+    parsed?.request_profile_ids?.length
+  );
+  const hasKnownReason = !!(
+    (parsed?.reason && inputReasonLabels[parsed.reason]) ||
+    (parsed?.kind && catalogFailureLabels[parsed.kind])
+  );
+  const { title, hint } = translateProblem(error, problem, message);
+
+  return <div role="alert" className={"notice " + (unknown || hasStructuredRefs ? "notice-warn" : "notice-error")}>
+    {unknown || hasStructuredRefs ? <CircleAlert size={17} /> : <AlertCircle size={17} />}
     <div>
-      <strong>{unknown ? "提交结果未知" : stale ? "编辑基线不匹配或已失效" : (message ?? error.message)}</strong>
-      {(unknown || stale) && <p>{unknown ? "先查看当前状态核实本次操作。创建操作需要人工确认后重试。" : "本次未保存。请重新获取当前内容后再提交。"}</p>}
-      {problem?.field && <p>字段 <code>{problem.field}</code></p>}
-      {problem?.line && <p>第 {problem.line} 行，第 {problem.column ?? 1} 列</p>}
-      {showDetails && problem?.details != null && <pre className="json-view mt-2">{JSON.stringify(problem.details, null, 2)}</pre>}
-      {reload && <Button className="mt-3" variant="outline" onClick={reload}><RefreshCw size={14} />{unknown ? "核实当前状态" : "重新读取"}</Button>}
+      <strong>{title}</strong>
+      {hint && <p>{hint}</p>}
+      {problem?.field && <p className="text-xs">定位字段：<code>{problem.field}</code></p>}
+      {problem?.line && <p className="mono-num text-xs font-medium">源码位置：第 {problem.line} 行，第 {problem.column ?? 1} 列</p>}
+      {parsed && hasStructuredRefs && <ConflictReferenceLinks details={parsed} />}
+      {showDetails && problem?.details != null && !hasStructuredRefs && !hasKnownReason && (
+        <pre className="json-view mt-2">{JSON.stringify(problem.details, null, 2)}</pre>
+      )}
+      {reload && <Button className="mt-2.5" variant="outline" onClick={reload}>
+        <RefreshCw size={13} />{unknown ? "核实当前状态" : "重新读取最新状态"}
+      </Button>}
     </div>
   </div>;
 }
 
+export function UnsavedChangesGuard({ dirty }: { dirty: boolean }) {
+  const blocker = useBlocker({
+    shouldBlockFn: ({ current, next }) => dirty && current.pathname !== next.pathname,
+    withResolver: true,
+    enableBeforeUnload: dirty,
+  });
+
+  if (blocker.status !== "blocked") return null;
+  return <AlertDialog.Root open onOpenChange={(open) => { if (!open) blocker.reset(); }}>
+    <AlertDialog.Portal>
+      <AlertDialog.Overlay className="dialog-overlay" />
+      <AlertDialog.Content className="dialog-content">
+        <AlertDialog.Title className="text-base font-semibold">放弃未保存的修改？</AlertDialog.Title>
+        <AlertDialog.Description className="mt-2 text-[13px] leading-relaxed text-muted-foreground">
+          当前页面仍有尚未保存的配置草稿。如果现在离开此页面，未保存的修改将会丢失。
+        </AlertDialog.Description>
+        <div className="dialog-actions">
+          <AlertDialog.Cancel asChild><Button variant="outline" onClick={() => blocker.reset()}>继续编辑</Button></AlertDialog.Cancel>
+          <AlertDialog.Action asChild><Button variant="danger" onClick={() => blocker.proceed()}>放弃修改并离开</Button></AlertDialog.Action>
+        </div>
+      </AlertDialog.Content>
+    </AlertDialog.Portal>
+  </AlertDialog.Root>;
+}
+
 export function Loading() {
-  return <div role="status" className="empty"><RefreshCw className="animate-spin" size={18} />正在读取</div>;
+  return <div role="status" className="empty"><RefreshCw className="animate-spin" size={16} />正在读取…</div>;
 }
 
 export function Empty({ children }: { children: ReactNode }) {
   return <div className="empty">{children}</div>;
 }
 
-export function RefreshButton({ busy, onClick }: { busy: boolean; onClick: () => void }) {
-  return <Button variant="outline" disabled={busy} onClick={onClick}><RefreshCw size={15} className={busy ? "animate-spin" : ""} />刷新</Button>;
+export function RefreshButton({ busy, onClick, label = "刷新" }: { busy: boolean; onClick: () => void; label?: string }) {
+  return <Button variant="outline" disabled={busy} onClick={onClick}><RefreshCw size={14} className={busy ? "animate-spin" : ""} />{label}</Button>;
 }
 
 export function Confirm({ label, title, description, onConfirm, dangerous = true, disabled }: {
@@ -189,8 +465,8 @@ export function Confirm({ label, title, description, onConfirm, dangerous = true
     <AlertDialog.Portal>
       <AlertDialog.Overlay className="dialog-overlay" />
       <AlertDialog.Content className="dialog-content">
-        <AlertDialog.Title className="text-lg font-semibold">{title}</AlertDialog.Title>
-        <AlertDialog.Description className="mt-2 text-sm text-muted-foreground">{description}</AlertDialog.Description>
+        <AlertDialog.Title className="text-base font-semibold">{title}</AlertDialog.Title>
+        <AlertDialog.Description className="mt-2 text-[13px] leading-relaxed text-muted-foreground">{description}</AlertDialog.Description>
         <div className="dialog-actions">
           <AlertDialog.Cancel asChild><Button variant="outline">取消</Button></AlertDialog.Cancel>
           <AlertDialog.Action asChild><Button variant={dangerous ? "danger" : "default"} onClick={onConfirm}>确认</Button></AlertDialog.Action>
@@ -203,5 +479,5 @@ export function Confirm({ label, title, description, onConfirm, dangerous = true
 export function DateTime({ value }: { value: string }) {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return <>{value}</>;
-  return <time dateTime={value} className="inline-flex items-center gap-1.5"><Clock3 size={13} />{date.toLocaleString("zh-CN", { hour12: false })}</time>;
+  return <time dateTime={value} className="mono-num inline-flex items-center gap-1.5"><Clock3 size={13} />{date.toLocaleString("zh-CN", { hour12: false })}</time>;
 }

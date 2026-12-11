@@ -35,6 +35,7 @@ export interface MutationResult {
   gateway_key_id?: string;
   upstream_id?: string;
   credential_id?: string;
+  credential_ids?: string[];
   request_profile_id?: string;
 }
 
