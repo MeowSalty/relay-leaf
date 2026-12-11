@@ -306,6 +306,27 @@ func (s *Store) UpdatePublicModel(ctx context.Context, id int64, edit ModelEdit)
 	})
 }
 
+func (s *Store) DeletePublicModel(ctx context.Context, id int64) error {
+	return s.maintainConfig(ctx, "commit public model deletion", []string{publicmodel.Table, modelrule.Table}, func(tx transaction) error {
+		present, err := tx.PublicModel.Query().Where(publicmodel.IDEQ(id)).Exist(ctx)
+		if err != nil {
+			return dbError("check public model", err)
+		}
+		if !present {
+			return ErrModelMissing
+		}
+		if _, err := tx.ModelRule.Delete().Where(modelrule.PublicModelIDEQ(id)).Exec(ctx); err != nil {
+			return dbError("delete public model rules", err)
+		}
+		if err := tx.PublicModel.DeleteOneID(id).Exec(ctx); ent.IsNotFound(err) {
+			return ErrModelMissing
+		} else if err != nil {
+			return dbError("delete public model", err)
+		}
+		return nil
+	})
+}
+
 func sameString(a, b *string) bool {
 	return (a == nil && b == nil) || (a != nil && b != nil && *a == *b)
 }
