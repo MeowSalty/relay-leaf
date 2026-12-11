@@ -8,6 +8,7 @@ import (
 	"relay-leaf/backend/internal/database/ent"
 	"relay-leaf/backend/internal/database/ent/observationretention"
 	"relay-leaf/backend/internal/database/ent/requestobservation"
+	"relay-leaf/backend/internal/logging"
 	"relay-leaf/backend/internal/observation"
 	"time"
 	"unicode/utf8"
@@ -264,9 +265,15 @@ func (s *Store) ClearObservations(ctx context.Context, scope string, until time.
 	cleanup, cancel := context.WithTimeout(WithoutAdminAuthorization(context.WithoutCancel(ctx)), 4*time.Second)
 	defer cancel()
 	if scope == "text" {
-		return s.reclaimObservationText(cleanup, time.Now(), until) == nil, nil
+		err = s.reclaimObservationText(cleanup, time.Now(), until)
+	} else {
+		err = s.reclaimObservations(cleanup, until)
 	}
-	return s.reclaimObservations(cleanup, until) == nil, nil
+	if err != nil {
+		logging.FromContext(ctx).Warn("observation.physical_reclaim_failed", "scope", scope, "until", until, "err", err.Error())
+		return false, nil
+	}
+	return true, nil
 }
 
 func advanceObservationCutoff(ctx context.Context, tx transaction, scope string, until time.Time) error {

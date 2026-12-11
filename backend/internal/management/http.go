@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"mime"
 	"net"
 	"net/http"
@@ -17,6 +18,7 @@ import (
 	"relay-leaf/backend/internal/catalog"
 	"relay-leaf/backend/internal/database"
 	"relay-leaf/backend/internal/gateway"
+	"relay-leaf/backend/internal/logging"
 	"relay-leaf/backend/internal/policy"
 )
 
@@ -29,18 +31,63 @@ const (
 	maxSessions     = 1024
 )
 
-var errJSON = errors.New("invalid JSON request")
+var (
+	errJSON            = errors.New("invalid JSON request")
+	errSessionCapacity = errors.New("session capacity exceeded")
+)
 
 type Server struct {
 	store         *database.Store
 	runtime       *gateway.Runtime
+	logMu         sync.RWMutex
+	logger        *slog.Logger
 	gate          sync.RWMutex
 	sessions      map[string]database.AdminAuthorization
 	passwordSlots chan struct{}
 }
 
 func New(store *database.Store, runtime *gateway.Runtime) *Server {
-	return &Server{store: store, runtime: runtime, sessions: make(map[string]database.AdminAuthorization), passwordSlots: make(chan struct{}, 2)}
+	return &Server{
+		store:         store,
+		runtime:       runtime,
+		logger:        logging.Discard(),
+		sessions:      make(map[string]database.AdminAuthorization),
+		passwordSlots: make(chan struct{}, 2),
+	}
+}
+
+func (s *Server) SetLogger(logger *slog.Logger) {
+	scoped := logging.Ensure(logger).With("component", "management")
+	s.logMu.Lock()
+	s.logger = scoped
+	s.logMu.Unlock()
+}
+
+func (s *Server) baseLogger() *slog.Logger {
+	s.logMu.RLock()
+	l := s.logger
+	s.logMu.RUnlock()
+	return logging.Ensure(l)
+}
+
+type auditMetaKey struct{}
+
+type auditMeta struct {
+	accountID string
+	method    string
+	path      string
+}
+
+func withAuditMeta(ctx context.Context, meta auditMeta) context.Context {
+	return context.WithValue(ctx, auditMetaKey{}, meta)
+}
+
+func auditMetaFromContext(ctx context.Context) auditMeta {
+	if ctx == nil {
+		return auditMeta{}
+	}
+	meta, _ := ctx.Value(auditMetaKey{}).(auditMeta)
+	return meta
 }
 
 type operationResult struct {
@@ -74,22 +121,73 @@ type sessionView struct {
 }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, req *http.Request) {
+	start := time.Now()
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
-	ctx, cancel := context.WithTimeout(req.Context(), 30*time.Second)
+
+	baseCtx := req.Context()
+	requestID := logging.RequestIDFromContext(baseCtx)
+	if requestID == "" {
+		requestID = rand.Text()
+		baseCtx = logging.WithRequestID(baseCtx, requestID)
+	}
+	reqLogger := s.baseLogger().With("request_id", requestID)
+	baseCtx = logging.WithLogger(baseCtx, reqLogger)
+
+	ctx, cancel := context.WithTimeout(baseCtx, 30*time.Second)
 	defer cancel()
 	req = req.WithContext(ctx)
+
+	var (
+		status    int
+		accountID string
+		errorCode string
+	)
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			panic(recovered)
+		}
+		attrs := make([]slog.Attr, 0, 6)
+		attrs = append(attrs,
+			slog.String("method", req.Method),
+			slog.String("path", req.URL.Path),
+			slog.Int("status", status),
+		)
+		if accountID != "" {
+			attrs = append(attrs, slog.String("account_id", accountID))
+		}
+		if errorCode != "" {
+			attrs = append(attrs, slog.String("error_code", errorCode))
+		}
+		attrs = append(attrs, slog.Int64("duration_ms", time.Since(start).Milliseconds()))
+
+		level := slog.LevelInfo
+		switch {
+		case status >= 500:
+			level = slog.LevelError
+		case status == http.StatusUnauthorized || status == http.StatusForbidden || status == http.StatusConflict:
+			level = slog.LevelWarn
+		}
+		reqLogger.LogAttrs(ctx, level, "management.request.completed", attrs...)
+	}()
+
 	path := strings.TrimPrefix(req.URL.Path, Prefix)
 	if !validOrigin(req) {
-		writeJSON(w, http.StatusForbidden, problemBody{Error: problem{Code: "forbidden", Message: "request origin is not permitted"}})
+		reqLogger.Warn("management.auth.origin_rejected",
+			"method", req.Method,
+			"path", req.URL.Path,
+			"remote_addr", req.RemoteAddr,
+		)
+		status, errorCode = http.StatusForbidden, "forbidden"
+		writeJSON(w, status, problemBody{Error: problem{Code: errorCode, Message: "request origin is not permitted"}})
 		return
 	}
 	if path == "/session" && req.Method == http.MethodPost {
-		s.login(w, req)
+		status, accountID, errorCode = s.login(w, req)
 		return
 	}
 	if path == "/session" && req.Method == http.MethodDelete {
-		s.logout(w, req)
+		status, accountID = http.StatusNoContent, s.logout(w, req)
 		return
 	}
 	s.gate.RLock()
@@ -101,23 +199,29 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	if auth.AccountID == "" || !time.Now().Before(auth.Expires) {
 		if path == "/status" && req.Method == http.MethodGet {
 			state, err := s.store.InitializationStatus(ctx)
-			respond(w, readResult(map[string]any{"initialization": state}, err))
+			status, errorCode = respond(w, req, readResult(map[string]any{"initialization": state}, err))
 			return
 		}
-		respond(w, response{err: database.ErrAdminAuthentication})
+		status, errorCode = respond(w, req, response{err: database.ErrAdminAuthentication})
 		return
 	}
+	accountID = auth.AccountID
 	authorized := database.WithAdminAuthorization(ctx, auth)
+	authorized = withAuditMeta(authorized, auditMeta{
+		accountID: auth.AccountID,
+		method:    req.Method,
+		path:      req.URL.Path,
+	})
 	result := s.dispatch(w, req.WithContext(authorized), path, auth)
 	if result.err != nil || !result.protected {
-		respond(w, result)
+		status, errorCode = respond(w, req, result)
 		return
 	}
 	// A read may have completed while a different administrator revoked this
 	// session. Recheck under the DB transaction lock at the response boundary.
 	encoded, err := json.Marshal(result.value)
 	if err != nil {
-		respond(w, response{err: err})
+		status, errorCode = respond(w, req, response{err: err})
 		return
 	}
 	if err := s.store.DeliverAdmin(ctx, auth, func(database.AdminAccount) error {
@@ -125,13 +229,28 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		w.WriteHeader(result.status)
 		return nil
 	}); err != nil {
+		if errors.Is(err, database.ErrAdminAuthentication) {
+			reqLogger.Warn("management.auth.revoked_at_delivery",
+				"account_id", auth.AccountID,
+				"path", req.URL.Path,
+			)
+		}
 		if result.fallback != nil {
+			if !errors.Is(err, database.ErrAdminAuthentication) {
+				reqLogger.Error("management.internal_error",
+					"method", req.Method,
+					"path", req.URL.Path,
+					"err", logging.SanitizeError(err),
+				)
+			}
 			writeJSON(w, result.status, result.fallback)
+			status = result.status
 		} else {
-			respond(w, response{err: err})
+			status, errorCode = respond(w, req, response{err: err})
 		}
 		return
 	}
+	status = result.status
 	_, _ = w.Write(encoded)
 }
 
@@ -156,26 +275,43 @@ func validOrigin(req *http.Request) bool {
 	return value.Scheme == "https" || (value.Scheme == "http" && req.TLS == nil)
 }
 
-func (s *Server) login(w http.ResponseWriter, req *http.Request) {
+func (s *Server) login(w http.ResponseWriter, req *http.Request) (int, string, string) {
+	logger := logging.FromContext(req.Context())
 	var input struct{ Username, Password string }
 	if err := decode(w, req, &input); err != nil {
-		respond(w, response{err: err})
-		return
+		logger.Warn("management.auth.login_failed",
+			"reason", "invalid_request",
+			"remote_addr", req.RemoteAddr,
+		)
+		status, code := respond(w, req, response{err: err})
+		return status, "", code
 	}
 	if !s.takePasswordSlot(req.Context()) {
-		respond(w, response{err: req.Context().Err()})
-		return
+		logger.Warn("management.auth.login_failed",
+			"reason", "context_canceled",
+			"remote_addr", req.RemoteAddr,
+		)
+		status, code := respond(w, req, response{err: req.Context().Err()})
+		return status, "", code
 	}
 	password := []byte(input.Password)
 	defer clear(password)
 	_, auth, err := s.store.AuthenticateAdmin(req.Context(), input.Username, password, time.Now().Add(sessionLifetime))
 	s.releasePasswordSlot()
 	if err != nil {
+		reason := "internal_error"
 		if errors.Is(err, database.ErrDatabaseUninitialized) {
+			reason = "database_uninitialized"
 			err = database.ErrAdminAuthentication
+		} else if errors.Is(err, database.ErrAdminAuthentication) {
+			reason = "invalid_credentials"
 		}
-		respond(w, response{err: err})
-		return
+		logger.Warn("management.auth.login_failed",
+			"reason", reason,
+			"remote_addr", req.RemoteAddr,
+		)
+		status, code := respond(w, req, response{err: err})
+		return status, "", code
 	}
 	s.gate.Lock()
 	defer s.gate.Unlock()
@@ -185,8 +321,13 @@ func (s *Server) login(w http.ResponseWriter, req *http.Request) {
 		}
 	}
 	if len(s.sessions) >= maxSessions {
-		respond(w, response{err: errors.New("session capacity exceeded")})
-		return
+		logger.Warn("management.auth.session_capacity_exceeded",
+			"account_id", auth.AccountID,
+			"remote_addr", req.RemoteAddr,
+			"max_sessions", maxSessions,
+		)
+		status, code := respond(w, req, response{err: errSessionCapacity})
+		return status, "", code
 	}
 	if err := s.store.DeliverAdmin(req.Context(), auth, func(account database.AdminAccount) error {
 		token := rand.Text()
@@ -195,18 +336,44 @@ func (s *Server) login(w http.ResponseWriter, req *http.Request) {
 		writeJSON(w, http.StatusOK, sessionView{Account: account, Expires: auth.Expires})
 		return nil
 	}); err != nil {
-		respond(w, response{err: err})
+		reason := "delivery_failed"
+		if errors.Is(err, database.ErrAdminAuthentication) {
+			reason = "revoked_before_delivery"
+		}
+		logger.Warn("management.auth.login_failed",
+			"reason", reason,
+			"remote_addr", req.RemoteAddr,
+		)
+		status, code := respond(w, req, response{err: err})
+		return status, "", code
 	}
+	logger.Info("management.auth.login_succeeded",
+		"account_id", auth.AccountID,
+	)
+	return http.StatusOK, auth.AccountID, ""
 }
 
-func (s *Server) logout(w http.ResponseWriter, req *http.Request) {
+func (s *Server) logout(w http.ResponseWriter, req *http.Request) string {
+	var accountID string
 	s.gate.Lock()
-	defer s.gate.Unlock()
 	if cookie, err := req.Cookie(sessionCookie); err == nil {
-		delete(s.sessions, cookie.Value)
+		if auth, ok := s.sessions[cookie.Value]; ok {
+			if auth.AccountID != "" && time.Now().Before(auth.Expires) {
+				accountID = auth.AccountID
+			}
+			delete(s.sessions, cookie.Value)
+		}
 	}
+	s.gate.Unlock()
 	setSessionCookie(w, req, "", time.Time{})
 	w.WriteHeader(http.StatusNoContent)
+	logger := logging.FromContext(req.Context())
+	if accountID != "" {
+		logger.Info("management.auth.logout", "account_id", accountID)
+	} else {
+		logger.Info("management.auth.logout")
+	}
+	return accountID
 }
 
 func setSessionCookie(w http.ResponseWriter, req *http.Request, token string, expires time.Time) {
@@ -268,10 +435,10 @@ type problem struct {
 
 var errUnknownRoute = errors.New("management operation does not exist")
 
-func respond(w http.ResponseWriter, result response) {
+func respond(w http.ResponseWriter, req *http.Request, result response) (int, string) {
 	if result.err == nil {
 		writeJSON(w, result.status, result.value)
-		return
+		return result.status, ""
 	}
 	status, code, message := http.StatusServiceUnavailable, "unavailable", "current result cannot be verified"
 	var details any
@@ -308,6 +475,8 @@ func respond(w http.ResponseWriter, result response) {
 		}{catalogFailure.Kind, catalogFailure.UpstreamStatus}
 	case errors.Is(err, database.ErrIncompatibleSchema):
 		status, code, message = http.StatusServiceUnavailable, "incompatible_database", err.Error()
+	case errors.Is(err, errSessionCapacity):
+		status, code, message = http.StatusServiceUnavailable, "unavailable", "current result cannot be verified"
 	case errors.As(err, &inUse):
 		status, code, message = 409, "conflict", "request profile is referenced by gateway keys"
 		details = map[string]any{"gateway_key_ids": stringsOfIDs(inUse.GatewayKeyIDs)}
@@ -318,7 +487,7 @@ func respond(w http.ResponseWriter, result response) {
 	case errors.As(err, &policyFailure):
 		writeJSON(w, http.StatusBadRequest, problemBody{Error: problem{Code: "invalid_input", Message: policyFailure.Message,
 			Line: policyFailure.Line, Column: policyFailure.Column}})
-		return
+		return http.StatusBadRequest, "invalid_input"
 	case errors.Is(err, database.ErrAdminUsernameTaken), errors.Is(err, database.ErrLastAdminAccount), errors.Is(err, database.ErrCommitRejected), errors.Is(err, database.ErrModelNameTaken), errors.Is(err, database.ErrLabelRenameTargetInUse):
 		status, code, message = 409, "conflict", err.Error()
 	case errors.Is(err, errJSON), errors.Is(err, errInvalidInput), errors.Is(err, database.ErrInvalidUpstream), errors.Is(err, database.ErrInvalidUpstreamCredential),
@@ -328,12 +497,19 @@ func respond(w http.ResponseWriter, result response) {
 	case errors.Is(err, errUnknownRoute), errors.Is(err, database.ErrUpstreamNotFound), errors.Is(err, database.ErrUpstreamCredentialNotFound),
 		errors.Is(err, database.ErrGatewayKeyNotFound), errors.Is(err, database.ErrRequestProfileNotFound), errors.Is(err, database.ErrAdminAccountMissing), errors.Is(err, database.ErrTargetConditionNotFound), errors.Is(err, database.ErrModelMissing), errors.Is(err, database.ErrPolicyNotFound):
 		status, code, message = 404, "not_found", err.Error()
+	default:
+		logging.FromContext(req.Context()).Error("management.internal_error",
+			"method", req.Method,
+			"path", req.URL.Path,
+			"err", logging.SanitizeError(err),
+		)
 	}
 	var accessInput *database.UpstreamAccessInputError
 	if status == http.StatusBadRequest && errors.As(result.err, &accessInput) {
 		field = accessInput.Field
 	}
 	writeJSON(w, status, problemBody{Error: problem{Code: code, Message: message, Details: details, Field: field}})
+	return status, code
 }
 
 func writeJSON(w http.ResponseWriter, status int, value any) {

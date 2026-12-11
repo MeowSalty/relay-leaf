@@ -6,6 +6,7 @@ import (
 
 	"relay-leaf/backend/internal/database"
 	"relay-leaf/backend/internal/gateway"
+	"relay-leaf/backend/internal/logging"
 )
 
 type effectiveConnection struct {
@@ -69,6 +70,7 @@ func (s *Server) createUpstreamAccess(w http.ResponseWriter, req *http.Request) 
 		}
 		return targets
 	})
+	s.logConfigChange(ctx, state, err)
 	if err != nil {
 		return response{err: err}
 	}
@@ -80,11 +82,18 @@ func (s *Server) createUpstreamAccess(w http.ResponseWriter, req *http.Request) 
 	}
 	fallback := accessResult{group.UpstreamID, stringsOfIDs(group.CredentialIDs), saved(state), make(map[string]database.UpstreamAccessQualification)}
 	qualifications := make(map[string]database.UpstreamAccessQualification, len(group.CredentialIDs))
+	meta := auditMetaFromContext(ctx)
 	for _, id := range group.CredentialIDs {
 		key := strconv.FormatInt(id, 10)
 		fallback.Qualifications[key] = unknownQualification()
 		qualification, err := s.store.UpstreamAccessQualification(ctx, id)
 		if err != nil {
+			logging.FromContext(ctx).Warn("management.upstream_access.qualification_degraded",
+				"account_id", meta.accountID,
+				"upstream_id", group.UpstreamID,
+				"credential_id", id,
+				"err", logging.SanitizeError(err),
+			)
 			qualification = unknownQualification()
 		}
 		qualifications[key] = qualification

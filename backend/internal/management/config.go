@@ -262,6 +262,7 @@ func (s *Server) editConfig(w http.ResponseWriter, req *http.Request, kind strin
 func (s *Server) deleteConfig(ctx context.Context, kind string, id int64) response {
 	if kind == "upstreams" || kind == "credentials" || kind == "gateway-keys" {
 		state, err := s.runtime.DeleteTarget(ctx, database.Restriction{Kind: kinds[kind], ID: id})
+		s.logConfigChange(ctx, state, err)
 		return writeResult(http.StatusOK, map[string]any{"result": saved(state)}, err)
 	}
 	return s.edited(ctx, http.StatusOK, nil, func() error {

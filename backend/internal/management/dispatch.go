@@ -9,9 +9,31 @@ import (
 
 	"relay-leaf/backend/internal/database"
 	"relay-leaf/backend/internal/gateway"
+	"relay-leaf/backend/internal/logging"
 )
 
 var errInvalidInput = errors.New("invalid management input")
+
+func (s *Server) logConfigChange(ctx context.Context, state gateway.ApplyState, err error) {
+	logger := logging.FromContext(ctx)
+	meta := auditMetaFromContext(ctx)
+	if err != nil {
+		if errors.Is(err, database.ErrCommitOutcomeUnknown) {
+			logger.Warn("management.config.commit_unknown",
+				"account_id", meta.accountID,
+				"method", meta.method,
+				"path", meta.path,
+			)
+		}
+		return
+	}
+	logger.Info("management.config.changed",
+		"account_id", meta.accountID,
+		"method", meta.method,
+		"path", meta.path,
+		"apply_state", string(state),
+	)
+}
 
 func (s *Server) dispatch(w http.ResponseWriter, req *http.Request, path string, auth database.AdminAuthorization) response {
 	ctx := req.Context()
@@ -60,6 +82,12 @@ func (s *Server) dispatch(w http.ResponseWriter, req *http.Request, path string,
 		password := []byte(input.Password)
 		defer clear(password)
 		id, err := s.store.CreateAdmin(ctx, input.Username, password)
+		if err == nil {
+			logging.FromContext(ctx).Info("management.account.created",
+				"account_id", auth.AccountID,
+				"target_account_id", id,
+			)
+		}
 		return writeResult(http.StatusCreated, map[string]any{"id": id, "result": saved("not_applicable")}, err)
 	case "POST /session/password":
 		var input struct {
@@ -76,7 +104,13 @@ func (s *Server) dispatch(w http.ResponseWriter, req *http.Request, path string,
 		current, next := []byte(input.Current), []byte(input.New)
 		defer clear(current)
 		defer clear(next)
-		return writeResult(http.StatusOK, map[string]any{"result": saved("not_applicable")}, s.store.ChangeAdminPassword(ctx, auth, current, next))
+		err := s.store.ChangeAdminPassword(ctx, auth, current, next)
+		if err == nil {
+			logging.FromContext(ctx).Info("management.account.password_changed",
+				"account_id", auth.AccountID,
+			)
+		}
+		return writeResult(http.StatusOK, map[string]any{"result": saved("not_applicable")}, err)
 	case "POST /minimal-access":
 		return s.createMinimalAccess(w, req)
 	case "POST /upstream-access":
@@ -99,7 +133,15 @@ func (s *Server) dispatch(w http.ResponseWriter, req *http.Request, path string,
 		if input.Enabled == nil {
 			return response{err: errInvalidInput}
 		}
-		return writeResult(http.StatusOK, map[string]any{"result": saved("not_applicable")}, s.store.SetAdminEnabled(ctx, parts[1], *input.Enabled))
+		err := s.store.SetAdminEnabled(ctx, parts[1], *input.Enabled)
+		if err == nil {
+			logging.FromContext(ctx).Info("management.account.state_changed",
+				"account_id", auth.AccountID,
+				"target_account_id", parts[1],
+				"enabled", *input.Enabled,
+			)
+		}
+		return writeResult(http.StatusOK, map[string]any{"result": saved("not_applicable")}, err)
 	}
 	switch parts[0] {
 	case "upstreams", "credentials", "request-profiles", "gateway-keys":
@@ -135,6 +177,7 @@ func (s *Server) edited(ctx context.Context, status int, values map[string]any, 
 
 func (s *Server) editedTargets(ctx context.Context, status int, values map[string]any, edit func() error, targets func() []gateway.PublicationTarget) response {
 	state, err := s.runtime.Change(ctx, edit, targets)
+	s.logConfigChange(ctx, state, err)
 	if err != nil {
 		return response{err: err}
 	}
@@ -175,7 +218,9 @@ func (s *Server) setRestriction(w http.ResponseWriter, req *http.Request, kind d
 	if input.Enabled == nil || input.Baseline == "" {
 		return response{err: errInvalidInput}
 	}
-	state, restriction, err := s.runtime.SetRestriction(req.Context(), database.Restriction{Kind: kind, ID: id, Baseline: input.Baseline}, *input.Enabled, input.Abort)
+	ctx := req.Context()
+	state, restriction, err := s.runtime.SetRestriction(ctx, database.Restriction{Kind: kind, ID: id, Baseline: input.Baseline}, *input.Enabled, input.Abort)
+	s.logConfigChange(ctx, state, err)
 	return writeResult(http.StatusOK, map[string]any{"result": saved(state), "restriction": restriction}, err)
 }
 

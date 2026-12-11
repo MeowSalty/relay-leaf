@@ -1,11 +1,13 @@
 package management
 
 import (
+	"errors"
 	"net/http"
 	"strconv"
 
 	"relay-leaf/backend/internal/database"
 	"relay-leaf/backend/internal/gateway"
+	"relay-leaf/backend/internal/logging"
 )
 
 func (s *Server) catalog(w http.ResponseWriter, req *http.Request, path string, auth database.AdminAuthorization) response {
@@ -47,6 +49,20 @@ func (s *Server) catalog(w http.ResponseWriter, req *http.Request, path string, 
 			return response{err: err}
 		}
 		state, err := s.runtime.RefreshCatalog(ctx)
+		if err == nil {
+			logging.FromContext(ctx).Info("management.catalog.refreshed",
+				"account_id", auth.AccountID,
+				"method", req.Method,
+				"path", req.URL.Path,
+				"apply_state", string(state),
+			)
+		} else if errors.Is(err, database.ErrCommitOutcomeUnknown) {
+			logging.FromContext(ctx).Warn("management.config.commit_unknown",
+				"account_id", auth.AccountID,
+				"method", req.Method,
+				"path", req.URL.Path,
+			)
+		}
 		return writeResult(http.StatusOK, map[string]any{"result": saved(state)}, err)
 	}
 	return response{err: errUnknownRoute}
@@ -60,7 +76,24 @@ func (s *Server) refreshCredentialModels(w http.ResponseWriter, req *http.Reques
 	if err := decode(w, req, &input); err != nil {
 		return response{err: err}
 	}
-	models, state, err := s.runtime.FetchUpstreamCatalog(req.Context(), id, input.Native, input.Adopt)
+	ctx := req.Context()
+	models, state, err := s.runtime.FetchUpstreamCatalog(ctx, id, input.Native, input.Adopt)
+	meta := auditMetaFromContext(ctx)
+	if err == nil {
+		logging.FromContext(ctx).Info("management.catalog.refreshed",
+			"account_id", meta.accountID,
+			"credential_id", id,
+			"native_interface", string(input.Native),
+			"adopt_catalog", input.Adopt,
+			"apply_state", string(state),
+		)
+	} else if errors.Is(err, database.ErrCommitOutcomeUnknown) {
+		logging.FromContext(ctx).Warn("management.config.commit_unknown",
+			"account_id", meta.accountID,
+			"method", meta.method,
+			"path", meta.path,
+		)
+	}
 	if state == gateway.NotApplicable {
 		return readResult(map[string]any{"models": models}, err)
 	}

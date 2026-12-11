@@ -3,11 +3,13 @@ package management
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"time"
 
 	"relay-leaf/backend/internal/database"
+	"relay-leaf/backend/internal/logging"
 )
 
 func (s *Server) serveObservations(w http.ResponseWriter, req *http.Request, path []string) response {
@@ -92,9 +94,24 @@ func (s *Server) serveObservations(w http.ResponseWriter, req *http.Request, pat
 		if err := decode(w, req, &input); err != nil {
 			return response{err: err}
 		}
-		physical, err := s.store.ClearObservations(req.Context(), input.Scope, input.Until)
+		ctx := req.Context()
+		physical, err := s.store.ClearObservations(ctx, input.Scope, input.Until)
 		if errors.Is(err, database.ErrInvalidObservationRange) {
 			return response{err: errInvalidInput}
+		}
+		if err == nil {
+			meta := auditMetaFromContext(ctx)
+			level := slog.LevelInfo
+			if !physical {
+				level = slog.LevelWarn
+			}
+			logging.FromContext(ctx).Log(ctx, level, "management.observations.cleared",
+				"account_id", meta.accountID,
+				"scope", input.Scope,
+				"until", input.Until.UTC().Format(time.RFC3339Nano),
+				"logical_complete", true,
+				"physical_complete", physical,
+			)
 		}
 		return writeResult(http.StatusOK, map[string]any{"logical_complete": err == nil, "physical_complete": physical,
 			"result": saved("not_applicable")}, err)
@@ -112,6 +129,9 @@ func observationRead(value any, err error) response {
 func (s *Server) observationCoverage(ctx context.Context, filter database.ObservationQuery, attempts bool) any {
 	retainedAfter, err := s.store.ObservationRetainedAfter(ctx, time.Now())
 	if err != nil {
+		logging.FromContext(ctx).Warn("management.observations.coverage_unverified",
+			"err", logging.SanitizeError(err),
+		)
 		return "unverified"
 	}
 	gaps := s.runtime.ObservationCoverage(filter.Since, filter.Until, retainedAfter, attempts)
