@@ -361,7 +361,11 @@ func (s *Server) renameLabels(w http.ResponseWriter, req *http.Request, preview 
 		result, err := s.store.PreviewLabelRename(ctx, rename)
 		locations := make([]map[string]any, 0, len(result.Uses))
 		for _, usage := range result.Uses {
-			locations = append(locations, map[string]any{"dimension": usage.Dimension, "id": strconv.FormatInt(usage.ID, 10), "condition": usage.Condition})
+			location := map[string]any{"dimension": usage.Dimension, "id": strconv.FormatInt(usage.ID, 10), "condition": usage.Condition}
+			if usage.Condition {
+				location["request_profile_id"] = strconv.FormatInt(usage.ProfileID, 10)
+			}
+			locations = append(locations, location)
 		}
 		return readResult(map[string]any{"scope_baseline": result.Baseline, "locations": locations}, err)
 	}
