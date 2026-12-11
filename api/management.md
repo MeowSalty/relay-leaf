@@ -73,7 +73,7 @@
 
 `DELETE /policies/{id}` 删除未引用的源码。仍有引用时返回 `conflict`，`details` 包含 `upstream_ids`、`credential_ids`、`request_profile_ids`。
 
-请求配置的 `routing` 建立和编辑使用 `{soft_affinity?,selection?,upstream_weights?,upstream_priorities?,credential_weights?,track_responses?,session_header?,allow_model_independent?,allow_retries?}`。
+请求配置的 `routing` 建立和编辑使用 `{soft_affinity?,selection?,upstream_weights?,upstream_priorities?,credential_weights?,track_responses?,session_header?,allow_model_independent?,allow_retries?,max_attempts?,allow_possible_duplicate?,failover_statuses?,failover_transport_failure?,failover_transport_errors?,failover_duplicate_transport_errors?,same_target_retry?,retry_order?,same_target_max_attempts?,same_target_retry_delay_ms?}`。
 
 `routing.soft_affinity` 显式启用客户会话软粘性，默认关闭。设置 `session_sources` 或 `session_header` 只声明来源，不开启软粘性，也不改变独立的 `track_responses`。
 
@@ -81,13 +81,13 @@
 
 上游 `runtime_settings` 为 `{concurrency_limit?,cooldown_ms?,cooldown_statuses?,cooldown_transport_failure?}`，凭据有独立的 `concurrency_limit`。0 或省略代表关闭相应限制。PATCH 以同名标记编辑。
 
-请求配置的 `routing.max_attempts` 是单次请求总尝试数，含首次调用，可设为 1 到 32，缺省为 3。后续尝试需开启 `allow_retries`。继续时沿用未修改的业务输入需开启 `allow_unchanged_replay`。
+请求配置的 `routing.max_attempts` 是单次请求总尝试数，含首次调用，可设为 1 到 32，缺省为 3。后续尝试需开启 `allow_retries`。内置故障转移/重试与脚本显式继续动作默认允许原样重放当前未修改的业务正文；单次请求累计纯退避等待硬上限为 60 秒（不含上游通信与响应耗时）。
 
-内置故障转移由 `failover_statuses` 指定 HTTP 错误码，由 `failover_transport_errors` 指定传输失败类别。类别包括 `connect`、`write`、`timeout`、`response`、`other`。`failover_transport_failure` 可启用所有传输类别的触发。
+内置故障转移与同渠道重试共用同一套触发条件：`failover_statuses` 指定触发并同时授权重复发送的 HTTP 错误码（范围 `400–599`）；`failover_transport_errors` 指定触发的传输失败类别（`connect`、`write`、`timeout`、`response`、`other`），`failover_transport_failure` 可启用所有传输类别的触发。
 
-已发送或发送事实未知的传输失败还须命中 `failover_duplicate_transport_errors`，HTTP 错误还须命中 `failover_duplicate_statuses`。确认未发送的传输失败只需满足该类别的触发条件及重放要求。脚本主动申请的继续使用独立的 `allow_possible_duplicate`。重复执行许可缺省关闭。
+已发送或发送事实未知的传输失败仍须命中 `failover_duplicate_transport_errors` 才允许重发；确认未发送的传输失败（如 `connect`）无需命中重复发送列表。脚本主动申请继续且请求可能已送达上游时，仍受独立的 `allow_possible_duplicate` 约束。重复执行许可缺省关闭。
 
-既有配置中的 `failover_transport_failure` 继续表达全类别触发，`allow_possible_duplicate` 继续授权脚本计划。既有配置可通过新增的类别或状态列表明确授予内置故障转移的重复执行许可。
+开启 `same_target_retry`（默认 `false`）后，内置规则支持对同一逻辑候选进行退避重试：`retry_order` 可选 `failover_first`（默认，先 0ms 切换未尝试可用候选，无则同渠道退避重试）或 `same_target_first`（先同渠道退避重试至单候选上限，再 0ms 切换未尝试可用候选）；`same_target_max_attempts` 为单候选尝试次数上限（含首次，范围 `1–32`，0 或省略表示跟随 `max_attempts`）；`same_target_retry_delay_ms` 为同渠道重试基础间隔（范围 `0–30000` 毫秒，默认 `0`）。当 `same_target_retry` 为 `false` 时，落库会省略其子字段，但非法取值仍返回 `400 invalid_input`。
 
 `GET /catalog?q=...&limit=...` 查询已保存的 Models.dev 目录，返回 `{items:[{id,name}],fetched_at?}`。`POST /catalog/refresh` 接收 `{}` 并显式刷新。下载失败使用下述 `catalog_fetch_failed` 格式。
 
