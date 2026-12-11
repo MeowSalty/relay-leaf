@@ -128,12 +128,14 @@ type Routing = {
   allow_retries?: boolean;
   max_attempts?: number;
   allow_possible_duplicate?: boolean;
-  allow_unchanged_replay?: boolean;
   failover_statuses?: number[];
   failover_transport_failure?: boolean;
   failover_transport_errors?: TransportFailure[];
-  failover_duplicate_statuses?: number[];
   failover_duplicate_transport_errors?: TransportFailure[];
+  same_target_retry?: boolean;
+  retry_order?: "failover_first" | "same_target_first";
+  same_target_max_attempts?: number;
+  same_target_retry_delay_ms?: number;
 };
 type SessionSource = { id: string; kind: "header" | "query" | "json"; name: string; group?: string };
 export type Profile = Item & PolicyLink & {
@@ -267,13 +269,24 @@ function accessPayload(value: PerProtocol<ModelAccess> = {}) {
   })));
 }
 
+function routingPayload(routing?: Routing): Routing | undefined {
+  if (!routing || routing.same_target_retry) return routing;
+  const {
+    retry_order: _retryOrder,
+    same_target_max_attempts: _sameTargetMaxAttempts,
+    same_target_retry_delay_ms: _sameTargetRetryDelayMs,
+    ...rest
+  } = routing;
+  return rest;
+}
+
 export function profilePayload(value: Profile) {
   return {
     display_name: value.display_name,
     target_selection: value.target_selection,
     allow_native_passthrough: value.allow_native_passthrough,
     policy_id: value.policy_id ?? undefined,
-    routing: value.routing,
+    routing: routingPayload(value.routing),
   };
 }
 
@@ -296,8 +309,10 @@ export function patchProfile(original: Profile, edited: Profile, marks: Marks) {
     const labels = change(old.labels, input.labels, conditionMarks.labels);
     return objects || labels ? [[input.id, { objects, labels }]] : [];
   }));
+  const routingChange = change(routingPayload(original.routing), routingPayload(edited.routing), marks.routing);
   return {
-    ...compare(original, edited, ["display_name", "allow_native_passthrough", "policy_id", "routing"], marks),
+    ...compare(original, edited, ["display_name", "allow_native_passthrough", "policy_id"], marks),
+    ...(routingChange ? { routing: routingChange } : {}),
     ...Object.fromEntries(dimensionKeys.flatMap((dimension) => {
       const field = dimension + "_allow_mode";
       const mode = change(original.target_selection[dimension].allow_mode, edited.target_selection[dimension].allow_mode, marks[field]);
@@ -1497,47 +1512,77 @@ function RoutingFields({ value, onChange, policy }: EditorProps<Routing> & { pol
           <div className="form-grid">
             <Field label="单次请求总尝试次数上限（含首次）" hint="有效范围 1–32 次；留空默认最多尝试 3 次。">
               <input type="number" min={1} max={32} step={1} placeholder="3" className="mono-num max-w-40" value={value.max_attempts ?? ""}
-                onChange={(event) => onChange({ ...value, max_attempts: event.target.value === "" ? undefined : event.target.valueAsNumber })} />
+                onChange={(event) => onChange({ ...value, max_attempts: event.target.value === "" || Number.isNaN(event.target.valueAsNumber) ? undefined : event.target.valueAsNumber })} />
             </Field>
             <div className="grid content-center gap-1.5">
-              <Checkbox label="允许请求正文未经策略修改时直接重放" checked={!!value.allow_unchanged_replay}
-                onChange={(allow_unchanged_replay) => onChange({ ...value, allow_unchanged_replay })} />
               <Checkbox label="允许 Starlark 策略在上游可能已收到请求时主动申请重发" checked={!!value.allow_possible_duplicate}
                 onChange={(allow_possible_duplicate) => onChange({ ...value, allow_possible_duplicate })} />
             </div>
           </div>
 
           <StatusCodeTagsInput
-            label="触发内置故障转移的 HTTP 状态码"
-            hint="上游返回这些 400–599 错误码且尚未向客户端提交响应头时，触发候选切换。"
+            label="触发内置故障转移 / 重试的 HTTP 状态码"
+            hint="收到这些 400–599 状态码且响应尚未提交时触发，并视为允许重发。"
             value={value.failover_statuses}
             onChange={(failover_statuses) => onChange({ ...value, failover_statuses })}
           />
 
           <div className="grid gap-2">
-            <Checkbox label="所有类型的网络传输失败均触发故障转移" checked={!!value.failover_transport_failure}
+            <Checkbox label="所有类型的网络传输失败均触发" checked={!!value.failover_transport_failure}
               onChange={(failover_transport_failure) => onChange({ ...value, failover_transport_failure })} />
             {!value.failover_transport_failure && (
-              <TransportFailureFields label="指定触发故障转移的传输失败类别"
+              <TransportFailureFields label="指定触发的传输失败类别"
                 value={value.failover_transport_errors ?? []}
                 onChange={(failover_transport_errors) => onChange({ ...value, failover_transport_errors })} />
             )}
           </div>
 
-          <div className="rounded-[8px] border border-border bg-card p-3.5 space-y-3">
+          <div className="rounded-[8px] border border-border bg-card p-3.5 space-y-2.5">
             <div>
-              <strong className="text-xs font-semibold">可能已送达上游时的重复发送许可（内置故障转移）</strong>
-              <p className="text-xs text-muted-foreground">请求已发送（或发送状态未知）后遇到 HTTP 错误或中途断流时，还须命中下方明确授权的列表才允许重发。</p>
+              <strong className="text-xs font-semibold">传输失败的重复发送许可</strong>
+              <p className="text-xs text-muted-foreground">请求已发送或发送事实未知后发生网络传输失败时，须命中下方类别才允许重发；确认未发送的失败（如连接建立失败）无需勾选。</p>
             </div>
-            <StatusCodeTagsInput
-              label="允许重复发送的 HTTP 状态码"
-              hint="仅对同时列在上方「触发内置故障转移」中的状态码生效（常见如 429、502、503、504）。"
-              value={value.failover_duplicate_statuses}
-              onChange={(failover_duplicate_statuses) => onChange({ ...value, failover_duplicate_statuses })}
-            />
             <TransportFailureFields label="可能已发送时仍允许重发的传输失败类别"
               value={value.failover_duplicate_transport_errors ?? []}
               onChange={(failover_duplicate_transport_errors) => onChange({ ...value, failover_duplicate_transport_errors })} />
+          </div>
+
+          <div className="rounded-[8px] border border-border bg-card p-3.5 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <strong className="text-xs font-semibold">同渠道退避重试</strong>
+                <p className="text-xs text-muted-foreground">复用上方触发条件；关闭时每个逻辑候选最多尝试 1 次，仅切换其他候选。</p>
+              </div>
+              <Checkbox label="开启同渠道退避重试" checked={!!value.same_target_retry}
+                onChange={(same_target_retry) => onChange({ ...value, same_target_retry })} />
+            </div>
+            {value.same_target_retry && (
+              <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+                <Field label="多候选执行顺序">
+                  <select value={value.retry_order ?? "failover_first"}
+                    onChange={(event) => onChange({ ...value, retry_order: event.target.value as Routing["retry_order"] })}>
+                    <option value="failover_first">优先切换其他候选</option>
+                    <option value="same_target_first">优先同渠道重试</option>
+                  </select>
+                </Field>
+                <Field label="单候选尝试次数上限（含首次）" hint="范围 1–32；留空跟随总上限。">
+                  <input type="number" min={1} max={32} step={1} placeholder="跟随总上限" className="mono-num"
+                    value={value.same_target_max_attempts ?? ""}
+                    onChange={(event) => onChange({
+                      ...value,
+                      same_target_max_attempts: event.target.value === "" || Number.isNaN(event.target.valueAsNumber) ? undefined : event.target.valueAsNumber,
+                    })} />
+                </Field>
+                <Field label="同渠道重试基础间隔（ms）" hint="范围 0–30000；切换其他候选始终 0ms。">
+                  <input type="number" min={0} max={30000} step={50} placeholder="0" className="mono-num"
+                    value={value.same_target_retry_delay_ms ?? ""}
+                    onChange={(event) => onChange({
+                      ...value,
+                      same_target_retry_delay_ms: event.target.value === "" || Number.isNaN(event.target.valueAsNumber) ? undefined : event.target.valueAsNumber,
+                    })} />
+                </Field>
+              </div>
+            )}
           </div>
         </div>
       )}
