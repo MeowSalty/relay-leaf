@@ -7,6 +7,11 @@ import (
 	"relay-leaf/backend/internal/sessionkey"
 )
 
+const (
+	RetryOrderFailoverFirst   = "failover_first"
+	RetryOrderSameTargetFirst = "same_target_first"
+)
+
 // Routing contains optional policy decisions attached to a request profile.
 type Routing struct {
 	SoftAffinity                     bool                `json:"soft_affinity,omitempty"`
@@ -23,12 +28,14 @@ type Routing struct {
 	MaxAttempts                      int                 `json:"max_attempts,omitempty"`
 	AllowRetries                     bool                `json:"allow_retries,omitempty"`
 	AllowPossibleDuplicate           bool                `json:"allow_possible_duplicate,omitempty"`
-	AllowUnchangedReplay             bool                `json:"allow_unchanged_replay,omitempty"`
 	FailoverStatuses                 []int               `json:"failover_statuses,omitempty"`
 	FailoverTransportFailure         bool                `json:"failover_transport_failure,omitempty"`
 	FailoverTransportErrors          []string            `json:"failover_transport_errors,omitempty"`
-	FailoverDuplicateStatuses        []int               `json:"failover_duplicate_statuses,omitempty"`
 	FailoverDuplicateTransportErrors []string            `json:"failover_duplicate_transport_errors,omitempty"`
+	SameTargetRetry                  bool                `json:"same_target_retry,omitempty"`
+	RetryOrder                       string              `json:"retry_order,omitempty"`
+	SameTargetMaxAttempts            int                 `json:"same_target_max_attempts,omitempty"`
+	SameTargetRetryDelayMs           int                 `json:"same_target_retry_delay_ms,omitempty"`
 }
 
 func (routing Routing) AttemptLimit() int {
@@ -38,6 +45,13 @@ func (routing Routing) AttemptLimit() int {
 	return routing.MaxAttempts
 }
 
+func (routing Routing) PerTargetAttemptLimit() int {
+	if routing.SameTargetMaxAttempts <= 0 {
+		return routing.AttemptLimit()
+	}
+	return min(routing.SameTargetMaxAttempts, routing.AttemptLimit())
+}
+
 func encodeRouting(routing Routing) (json.RawMessage, error) {
 	if err := sessionkey.Validate(routing.SessionSources); err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrInvalidRequestProfile, err)
@@ -45,11 +59,9 @@ func encodeRouting(routing Routing) (json.RawMessage, error) {
 	if routing.MaxAttempts < 0 || routing.MaxAttempts > 32 {
 		return nil, fmt.Errorf("%w: invalid total attempt limit", ErrInvalidRequestProfile)
 	}
-	for _, statuses := range [][]int{routing.FailoverStatuses, routing.FailoverDuplicateStatuses} {
-		for _, status := range statuses {
-			if status < 400 || status > 599 {
-				return nil, fmt.Errorf("%w: invalid failover status", ErrInvalidRequestProfile)
-			}
+	for _, status := range routing.FailoverStatuses {
+		if status < 400 || status > 599 {
+			return nil, fmt.Errorf("%w: invalid failover status", ErrInvalidRequestProfile)
 		}
 	}
 	for _, categories := range [][]string{routing.FailoverTransportErrors, routing.FailoverDuplicateTransportErrors} {
@@ -60,6 +72,20 @@ func encodeRouting(routing Routing) (json.RawMessage, error) {
 				return nil, fmt.Errorf("%w: invalid transport failure category", ErrInvalidRequestProfile)
 			}
 		}
+	}
+	if routing.RetryOrder != "" && routing.RetryOrder != RetryOrderFailoverFirst && routing.RetryOrder != RetryOrderSameTargetFirst {
+		return nil, fmt.Errorf("%w: invalid retry order", ErrInvalidRequestProfile)
+	}
+	if routing.SameTargetMaxAttempts < 0 || routing.SameTargetMaxAttempts > 32 {
+		return nil, fmt.Errorf("%w: invalid per-target attempt limit", ErrInvalidRequestProfile)
+	}
+	if routing.SameTargetRetryDelayMs < 0 || routing.SameTargetRetryDelayMs > 30000 {
+		return nil, fmt.Errorf("%w: invalid same-target retry delay", ErrInvalidRequestProfile)
+	}
+	if !routing.SameTargetRetry {
+		routing.RetryOrder = ""
+		routing.SameTargetMaxAttempts = 0
+		routing.SameTargetRetryDelayMs = 0
 	}
 	if routing.Selection != "" && routing.Selection != "weighted" && routing.Selection != "priority" {
 		return nil, fmt.Errorf("%w: unknown selection policy", ErrInvalidRequestProfile)

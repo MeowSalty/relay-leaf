@@ -157,7 +157,6 @@ func TestGatewayLoggingRequestCorrelationRetryAndStreamAbort(t *testing.T) {
 			Selection:                "priority",
 			UpstreamPriorities:       map[int64]int{deadUpstreamID: 10, liveUpstreamID: 1},
 			AllowRetries:             true,
-			AllowUnchangedReplay:     true,
 			MaxAttempts:              2,
 			FailoverTransportFailure: true,
 		},

@@ -305,7 +305,7 @@ func TestPinnedConfigurationSurvivesPublication(t *testing.T) {
 			return
 		}
 		response := httptest.NewRecorder()
-		runtime.send(response, req, key, old.targets[0], outbound, false, nil, responsePolicy{}, nil, database.Routing{}, nil)
+		runtime.send(response, req, key, old.targets[0], outbound, false, nil, responsePolicy{}, nil, database.Routing{}, nil, continuationContext{})
 		done <- response.Body.String()
 	}()
 	<-ready

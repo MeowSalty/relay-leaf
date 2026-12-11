@@ -143,7 +143,7 @@ func TestStrongAbortBeforeHeadersReturnsFailure(t *testing.T) {
 	recorder := httptest.NewRecorder()
 	done := make(chan struct{})
 	go func() {
-		runtime.send(recorder, req, key, selected, outbound, false, nil, responsePolicy{}, nil, database.Routing{}, nil)
+		runtime.send(recorder, req, key, selected, outbound, false, nil, responsePolicy{}, nil, database.Routing{}, nil, continuationContext{})
 		close(done)
 	}()
 	select {

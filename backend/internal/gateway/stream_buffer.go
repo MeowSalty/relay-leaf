@@ -118,7 +118,7 @@ func readResponseWindow(response *http.Response, request *policy.BufferRequest, 
 
 // prepareStream evaluates only complete frames in the declared precommit
 // window. Bytes already read into the reader are preserved on either exit.
-func (p *responsePolicy) prepareStream(ctx context.Context, cancel context.CancelFunc, response *http.Response, decision *policy.Result, routing database.Routing, strict bool, timeout time.Duration) (*continuation, error) {
+func (p *responsePolicy) prepareStream(ctx context.Context, cancel context.CancelFunc, response *http.Response, decision *policy.Result, routing database.Routing, strict bool, timeout time.Duration, contCtx continuationContext) (*continuation, error) {
 	request := decision.Buffer
 	hasInitialDecision := decision.Continue != nil
 	encoding := response.Header.Get("Content-Encoding")
@@ -182,7 +182,7 @@ func (p *responsePolicy) prepareStream(ctx context.Context, cancel context.Cance
 			if err := p.attemptResult(ctx, response, nil, decision); err != nil {
 				return nil, err
 			}
-			return acceptedContinuation(routing, *decision, attemptFailure{status: response.StatusCode}), nil
+			return acceptedContinuation(routing, *decision, attemptFailure{status: response.StatusCode}, contCtx), nil
 		}
 		if err != nil {
 			return nil, err
@@ -217,7 +217,7 @@ func (p *responsePolicy) prepareStream(ctx context.Context, cancel context.Cance
 			if err := p.attemptResult(ctx, response, nil, decision); err != nil {
 				return nil, err
 			}
-			return acceptedContinuation(routing, *decision, attemptFailure{status: response.StatusCode}), nil
+			return acceptedContinuation(routing, *decision, attemptFailure{status: response.StatusCode}, contCtx), nil
 		}
 	}
 }

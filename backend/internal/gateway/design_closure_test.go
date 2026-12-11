@@ -124,7 +124,7 @@ func TestContinuationChecksFinalWireModel(t *testing.T) {
 	}))
 	defer upstream.Close()
 	ep := database.NativeEndpoint{Version: "v1", Operation: database.OperationGenerate}
-	routing := database.Routing{AllowRetries: true, AllowUnchangedReplay: true, AllowPossibleDuplicate: true}
+	routing := database.Routing{AllowRetries: true, AllowPossibleDuplicate: true}
 	runtime, active, selected := closureRuntime(database.NativeMessages, ep, upstream.URL, "/messages", routing)
 	selected.policies = []*policy.Program{closurePolicy(t, `def prepare_request(ctx):
     return {"model":"mine"}
@@ -142,7 +142,7 @@ def attempt_result(ctx):
 	op, _ := identifyOperation(req)
 	wire := candidateModel{target: selected, wire: "initial"}
 	eligible := []candidateModel{wire, {target: selected, wire: "mine"}}
-	taken := map[cooldownKey]bool{securityKey(selected, op, "mine"): true}
+	taken := map[cooldownKey]int{securityKey(selected, op, "mine"): 1}
 	response = httptest.NewRecorder()
 	key := database.ExecutionKey{GatewayKey: database.GatewayKey{ID: 40}}
 	runtime.prepareSend(response, req, key, active, []byte(`{"model":"initial"}`), nil, nil, op,
@@ -262,7 +262,7 @@ func TestSoftAffinityTracksOnlyOptedInAttempts(t *testing.T) {
 	defer backup.Close()
 	ep := database.NativeEndpoint{Version: "v1", Operation: database.OperationGenerate}
 	routing := database.Routing{Selection: "priority", UpstreamPriorities: map[int64]int{10: 1},
-		AllowRetries: true, AllowUnchangedReplay: true, FailoverStatuses: []int{503}, FailoverDuplicateStatuses: []int{503},
+		AllowRetries: true, FailoverStatuses: []int{503},
 		SessionSources: []sessionkey.Source{{ID: "session", Kind: sessionkey.Header, Name: "X-Session"}}}
 	runtime, active, other := closureRuntime(database.NativeMessages, ep, primary.URL, "/messages", routing)
 	other.upstream.ID++

@@ -25,6 +25,23 @@ import (
 	"relay-leaf/backend/internal/sessionkey"
 )
 
+const (
+	// maxCumulativeRetryWait caps total pure sleep backoff across all retries of a single request.
+	// It excludes upstream dial, send, and response durations.
+	maxCumulativeRetryWait = 60 * time.Second
+)
+
+var waitRetryDelay = func(ctx context.Context, ready time.Time) bool {
+	timer := time.NewTimer(time.Until(ready))
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+		return true
+	}
+}
+
 func (r *Runtime) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	started := time.Now()
 	reqID := logging.RequestIDFromContext(req.Context())
@@ -262,13 +279,13 @@ func (r *Runtime) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	replayRequest, replayBody := req, body
-	attempted := make(map[cooldownKey]bool)
+	attempted := make(map[cooldownKey]int)
 	var cumulativeWait time.Duration
 	var previous *failureFacts
 	for ordinal := 1; ; ordinal++ {
 		accept := func(next *continuation) bool {
 			if (inspection != nil && body == nil && inspection.data == nil && next.repair == nil) ||
-				ordinal >= profile.routing.AttemptLimit() || cumulativeWait+next.plan.Delay > 5*time.Second {
+				ordinal >= profile.routing.AttemptLimit() || cumulativeWait+next.plan.Delay > maxCumulativeRetryWait {
 				return false
 			}
 			if deadline, hasDeadline := req.Context().Deadline(); hasDeadline && time.Until(deadline) <= next.plan.Delay {
@@ -276,7 +293,7 @@ func (r *Runtime) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 			}
 			for _, candidate := range candidates {
 				same := securityKey(candidate.target, op, candidate.wire) == securityKey(selected.target, op, selected.wire)
-				if (next.plan.Action == policy.RetrySame && !same) || (next.plan.Action == policy.Reselect && attempted[securityKey(candidate.target, op, candidate.wire)]) {
+				if (next.plan.Action == policy.RetrySame && !same) || (next.plan.Action == policy.Reselect && attempted[securityKey(candidate.target, op, candidate.wire)] > 0) {
 					continue
 				}
 				if r.permitted(key, candidate.target) && (next.plan.Delay > 0 || r.available(candidate.target, op, candidate.wire)) {
@@ -303,17 +320,13 @@ func (r *Runtime) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 			affinity.unlock = nil
 		}
 		cumulativeWait += next.plan.Delay
-		timer := time.NewTimer(time.Until(next.ready))
-		select {
-		case <-req.Context().Done():
-			timer.Stop()
+		if !waitRetryDelay(req.Context(), next.ready) {
 			return
-		case <-timer.C:
 		}
 		if next.plan.Action == policy.Reselect {
 			remaining := make([]candidateModel, 0, len(candidates))
 			for _, candidate := range candidates {
-				if !attempted[securityKey(candidate.target, op, candidate.wire)] && r.available(candidate.target, op, candidate.wire) {
+				if attempted[securityKey(candidate.target, op, candidate.wire)] == 0 && r.available(candidate.target, op, candidate.wire) {
 					remaining = append(remaining, candidate)
 				}
 			}
@@ -390,7 +403,7 @@ func (r *Runtime) canReplaceResponseReference(ctx context.Context, callerID int6
 }
 
 func (r *Runtime) prepareSend(w http.ResponseWriter, req *http.Request, key database.ExecutionKey, profile *plan, body []byte,
-	inspection *requestInspection, query url.Values, op operation, originalModel modelFact, model string, selected candidateModel, strict bool, affinity affinityGuard, record *observation.Request, entryMemory *policyMemory, accept func(*continuation) bool, previous *failureFacts, attempted map[cooldownKey]bool, candidates, responseCandidates []candidateModel, fixedReference string,
+	inspection *requestInspection, query url.Values, op operation, originalModel modelFact, model string, selected candidateModel, strict bool, affinity affinityGuard, record *observation.Request, entryMemory *policyMemory, accept func(*continuation) bool, previous *failureFacts, attempted map[cooldownKey]int, candidates, responseCandidates []candidateModel, fixedReference string,
 ) (bool, *continuation) {
 	var err error
 	originalRequest, originalBody := req, body
@@ -464,14 +477,14 @@ func (r *Runtime) prepareSend(w http.ResponseWriter, req *http.Request, key data
 			})
 		}
 		if !eligible && passthrough && previous != nil && previous.action == policy.RetrySame {
-			eligible = attempted[securityKey(selected.target, op, wireModel)]
+			eligible = attempted[securityKey(selected.target, op, wireModel)] > 0
 		}
 		if !eligible {
 			gatewayError(w, http.StatusBadRequest, "policy_failure", "target policy changed the model outside the eligible range")
 			return true, nil
 		}
 	}
-	if previous != nil && previous.action == policy.Reselect && attempted[securityKey(selected.target, op, wireModel)] {
+	if previous != nil && previous.action == policy.Reselect && attempted[securityKey(selected.target, op, wireModel)] > 0 {
 		gatewayError(w, http.StatusServiceUnavailable, "continuation_unavailable", "target policy restored an already attempted send")
 		return true, nil
 	}
@@ -539,13 +552,36 @@ func (r *Runtime) prepareSend(w http.ResponseWriter, req *http.Request, key data
 		responseCandidates: responseCandidates,
 		previous:           previous,
 		diagnostics:        diagnosticPolicy{text: profile.routing.SavePolicyErrorText, secret: []string{selected.credential.Material}, attachments: attachments}}
+	selKey := securityKey(selected.target, op, selectedModel)
+	wireKey := securityKey(selected.target, op, wireModel)
+	contCtx := continuationContext{
+		currentAttempts: func() int {
+			if attempted == nil {
+				return 1
+			}
+			return attempted[selKey]
+		},
+		hasReselectCandidate: func() bool {
+			for _, candidate := range candidates {
+				if attempted[securityKey(candidate.target, op, candidate.wire)] > 0 {
+					continue
+				}
+				if r.permitted(key, candidate.target) && r.available(candidate.target, op, candidate.wire) {
+					return true
+				}
+			}
+			return false
+		},
+	}
 	next := r.send(w, req, key, selected.target, outbound, strict, func() {
 		if attempted != nil {
-			attempted[securityKey(selected.target, op, selectedModel)] = true
-			attempted[securityKey(selected.target, op, wireModel)] = true
+			attempted[selKey]++
+			if wireKey != selKey {
+				attempted[wireKey]++
+			}
 		}
 		r.rememberAffinity(affinity, selected)
-	}, policies, record, profile.routing, accept)
+	}, policies, record, profile.routing, accept, contCtx)
 	if next != nil && record != nil && len(record.Attempts) > 0 {
 		attempt := record.Attempts[len(record.Attempts)-1]
 		next.prior = &failureFacts{action: next.plan.Action, facts: map[string]any{"status": attempt.Status, "state": attempt.State, "sending": attempt.Sending,
@@ -563,7 +599,7 @@ func (r *Runtime) prepareSend(w http.ResponseWriter, req *http.Request, key data
 	return next == nil, next
 }
 
-func (r *Runtime) send(w http.ResponseWriter, request *http.Request, key database.ExecutionKey, selected target, outbound *http.Request, strict bool, onStart func(), policies responsePolicy, record *observation.Request, routing database.Routing, accept func(*continuation) bool) *continuation {
+func (r *Runtime) send(w http.ResponseWriter, request *http.Request, key database.ExecutionKey, selected target, outbound *http.Request, strict bool, onStart func(), policies responsePolicy, record *observation.Request, routing database.Routing, accept func(*continuation) bool, contCtx continuationContext) *continuation {
 	attemptNum := policies.attempt
 	if attemptNum <= 0 {
 		attemptNum = 1
@@ -669,7 +705,7 @@ func (r *Runtime) send(w http.ResponseWriter, request *http.Request, key databas
 				gatewayError(w, 502, "policy_failure", "transport failure policy could not be evaluated")
 				return nil
 			}
-			if next := acceptedContinuation(routing, decision, failure); next != nil && accept(next) {
+			if next := acceptedContinuation(routing, decision, failure, contCtx); next != nil && accept(next) {
 				return next
 			}
 		}
@@ -735,7 +771,7 @@ func (r *Runtime) send(w http.ResponseWriter, request *http.Request, key databas
 	}
 	decision := headersResult
 	if stream && headersResult.Buffer != nil {
-		pending, err := policies.prepareStream(ctx, cancelTransport, response, &decision, routing, strict, streamDecisionTimeout)
+		pending, err := policies.prepareStream(ctx, cancelTransport, response, &decision, routing, strict, streamDecisionTimeout, contCtx)
 		if err != nil {
 			gatewayError(w, http.StatusBadGateway, "policy_failure", "response stream policy buffer failed")
 			return nil
@@ -792,7 +828,7 @@ func (r *Runtime) send(w http.ResponseWriter, request *http.Request, key databas
 		}
 	}
 	if ctx.Err() == nil {
-		if next := acceptedContinuation(routing, decision, attemptFailure{status: response.StatusCode}); next != nil && accept(next) {
+		if next := acceptedContinuation(routing, decision, attemptFailure{status: response.StatusCode}, contCtx); next != nil && accept(next) {
 			return next
 		}
 	}

@@ -22,7 +22,7 @@ func TestStreamBufferOverflow(t *testing.T) {
 		response := &http.Response{Header: make(http.Header), Body: io.NopCloser(strings.NewReader(raw))}
 		host := responsePolicy{}
 		ctx, cancel := context.WithCancel(t.Context())
-		_, err := host.prepareStream(ctx, cancel, response, &policy.Result{Buffer: &policy.BufferRequest{MaxBytes: 12, AllowPassthrough: allow}}, database.Routing{}, false, time.Second)
+		_, err := host.prepareStream(ctx, cancel, response, &policy.Result{Buffer: &policy.BufferRequest{MaxBytes: 12, AllowPassthrough: allow}}, database.Routing{}, false, time.Second, continuationContext{})
 		cancel()
 		if allow {
 			body, readErr := io.ReadAll(response.Body)
@@ -43,7 +43,7 @@ func TestStreamBufferTimeoutKeepsOriginalTransmission(t *testing.T) {
 	response := &http.Response{Header: make(http.Header), Body: input}
 	host := responsePolicy{}
 	decision := policy.Result{Continue: &policy.ContinuePlan{Action: policy.RetrySame}, Buffer: &policy.BufferRequest{MaxBytes: 128, AllowPassthrough: true}}
-	next, err := host.prepareStream(ctx, cancel, response, &decision, database.Routing{}, false, time.Millisecond)
+	next, err := host.prepareStream(ctx, cancel, response, &decision, database.Routing{}, false, time.Millisecond, continuationContext{})
 	if err != nil || next != nil || ctx.Err() != nil || decision.Continue.Action != policy.Stop {
 		t.Fatalf("timeout did not preserve live transmission: %v %v %v", next, err, ctx.Err())
 	}
@@ -106,7 +106,7 @@ func TestHeaderContinueWaitsForDeclaredStreamWindow(t *testing.T) {
 	response := &http.Response{Header: make(http.Header), StatusCode: 200, Body: io.NopCloser(strings.NewReader("data: {\"first\":true}\n\ndata: {\"conflict\":true}\n\n"))}
 	host := responsePolicy{programs: []*policy.Program{program}}
 	decision := policy.Result{Continue: &policy.ContinuePlan{Action: policy.RetrySame}, Buffer: &policy.BufferRequest{MaxBytes: 512}}
-	next, err := host.prepareStream(ctx, cancel, response, &decision, database.Routing{AllowRetries: true, AllowUnchangedReplay: true, AllowPossibleDuplicate: true}, false, time.Second)
+	next, err := host.prepareStream(ctx, cancel, response, &decision, database.Routing{AllowRetries: true, AllowPossibleDuplicate: true}, false, time.Second, continuationContext{})
 	defer response.Body.Close()
 	if err == nil || next != nil {
 		t.Fatalf("header intent ignored later frame conflict: %v %v", next, err)
@@ -241,7 +241,7 @@ def response_frame(ctx):
 		t.Fatal(err)
 	}
 	if _, err := store.UpdateRequestProfile(ctx, ids.RequestProfileID, database.RequestProfileEdit{Routing: &database.FieldEdit[database.Routing]{Baseline: marks.Routing,
-		Value: database.Routing{AllowRetries: true, AllowPossibleDuplicate: true, AllowUnchangedReplay: true}}}); err != nil {
+		Value: database.Routing{AllowRetries: true, AllowPossibleDuplicate: true}}}); err != nil {
 		t.Fatal(err)
 	}
 	runtime := NewRuntime(store)

@@ -75,8 +75,13 @@ func classifyTransportFailure(err error, connected, writeFailed bool) attemptFai
 	return attemptFailure{category: category, notSent: notSent}
 }
 
-func acceptedContinuation(routing database.Routing, decision policy.Result, failure attemptFailure) *continuation {
-	if !routing.AllowRetries || (decision.Repair == nil && !routing.AllowUnchangedReplay) {
+type continuationContext struct {
+	currentAttempts      func() int
+	hasReselectCandidate func() bool
+}
+
+func acceptedContinuation(routing database.Routing, decision policy.Result, failure attemptFailure, ctx continuationContext) *continuation {
+	if !routing.AllowRetries {
 		return nil
 	}
 	if decision.Continue != nil {
@@ -86,7 +91,7 @@ func acceptedContinuation(routing database.Routing, decision policy.Result, fail
 		return &continuation{plan: *decision.Continue, repair: decision.Repair, ready: time.Now().Add(decision.Continue.Delay)}
 	}
 	if failure.status != 0 {
-		if !slices.Contains(routing.FailoverStatuses, failure.status) || !slices.Contains(routing.FailoverDuplicateStatuses, failure.status) {
+		if !slices.Contains(routing.FailoverStatuses, failure.status) {
 			return nil
 		}
 	} else {
@@ -97,5 +102,39 @@ func acceptedContinuation(routing database.Routing, decision policy.Result, fail
 			return nil
 		}
 	}
-	return &continuation{plan: policy.ContinuePlan{Action: policy.Reselect}, repair: decision.Repair, ready: time.Now()}
+	reselectPlan := func() *continuation {
+		return &continuation{plan: policy.ContinuePlan{Action: policy.Reselect}, repair: decision.Repair, ready: time.Now()}
+	}
+	if !routing.SameTargetRetry {
+		return reselectPlan()
+	}
+	delay := time.Duration(routing.SameTargetRetryDelayMs) * time.Millisecond
+	attempts := 0
+	if ctx.currentAttempts != nil {
+		attempts = ctx.currentAttempts()
+	}
+	canRetrySame := attempts < routing.PerTargetAttemptLimit()
+	retrySamePlan := func() *continuation {
+		return &continuation{
+			plan:   policy.ContinuePlan{Action: policy.RetrySame, Delay: delay},
+			repair: decision.Repair,
+			ready:  time.Now().Add(delay),
+		}
+	}
+	if routing.RetryOrder == database.RetryOrderSameTargetFirst {
+		if canRetrySame {
+			return retrySamePlan()
+		}
+		if ctx.hasReselectCandidate != nil && ctx.hasReselectCandidate() {
+			return reselectPlan()
+		}
+		return nil
+	}
+	if ctx.hasReselectCandidate != nil && ctx.hasReselectCandidate() {
+		return reselectPlan()
+	}
+	if canRetrySame {
+		return retrySamePlan()
+	}
+	return nil
 }
