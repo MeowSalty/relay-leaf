@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"syscall"
 	"time"
 
 	"golang.org/x/term"
@@ -17,7 +18,7 @@ import (
 	"relay-leaf/backend/internal/database"
 )
 
-const usage = "Usage: relay-leaf serve [--listen ADDRESS] | relay-leaf admin status | relay-leaf admin init --username NAME | relay-leaf admin recover --username NAME [--enable]"
+const usage = "Usage: relay-leaf serve [--listen ADDRESS] [--log-level LEVEL] [--log-format FORMAT] | relay-leaf admin status | relay-leaf admin init --username NAME | relay-leaf admin recover --username NAME [--enable]"
 const databaseTimeout = 30 * time.Second
 
 var errPasswordCanceled = errors.New("password input canceled")
@@ -35,7 +36,7 @@ func main() {
 		}
 		return readTerminalPassword(fd, os.Stdin, os.Stderr)
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	code := run(ctx, os.Args[1:], config, readPassword, os.Stdout, os.Stderr)
 	stop()
 	os.Exit(code)

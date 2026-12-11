@@ -6,14 +6,17 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"os"
 	"relay-leaf/backend/internal/adminweb"
 	"relay-leaf/backend/internal/database"
 	"relay-leaf/backend/internal/gateway"
+	"relay-leaf/backend/internal/logging"
 	"relay-leaf/backend/internal/management"
 	"strconv"
+	"sync"
 	"time"
 )
 
@@ -22,64 +25,137 @@ func runServe(ctx context.Context, args []string, config database.Config, stdout
 	if defaultListen == "" {
 		defaultListen = "127.0.0.1:8080"
 	}
+	defaultLogLevel := os.Getenv("RELAY_LEAF_LOG_LEVEL")
+	defaultLogFormat := os.Getenv("RELAY_LEAF_LOG_FORMAT")
 	flags := flag.NewFlagSet("serve", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	address := flags.String("listen", defaultListen, "HTTP listening address")
+	logLevel := flags.String("log-level", defaultLogLevel, "log level: debug, info, warn, error")
+	logFormat := flags.String("log-format", defaultLogFormat, "log format: text, json")
 	if flags.Parse(args) != nil || flags.NArg() != 0 {
 		return 2
 	}
-	if err := serve(ctx, config, *address, stdout); err != nil {
+	logCfg, err := logging.ParseConfig(*logLevel, *logFormat, os.Getenv("RELAY_LEAF_LOG_SOURCE"))
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 2
+	}
+	logger := logging.New(logCfg, stderr)
+	if err := serve(ctx, config, *address, stdout, logger); err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
 	return 0
 }
 
-func serve(ctx context.Context, config database.Config, address string, output io.Writer) error {
+func serve(ctx context.Context, config database.Config, address string, output io.Writer, logger *slog.Logger) error {
+	logger = logging.Ensure(logger)
+	serverLog := logger.With("component", "server")
+	engine := config.Engine
+	if engine == "" {
+		engine = "sqlite"
+	}
+	serverLog.Info("server.starting", "listen", address, "db_engine", engine)
+
 	startup, cancelStartup := context.WithTimeout(ctx, databaseTimeout)
 	defer cancelStartup()
 	store, err := database.Open(startup, config, database.ReadWriteCreate)
 	if err != nil {
+		serverLog.Error("server.db_open_failed", "db_engine", engine, "err", logging.SanitizeError(err))
 		return err
 	}
 	defer store.Close()
+	serverLog.Info("server.db_opened", "db_engine", engine, "db_target", sanitizedDBTarget(config))
+
 	if err := configureObservationRetention(startup, store); err != nil {
+		serverLog.Error("server.observation_retention_failed", "err", err.Error())
 		return err
 	}
 	runtime := gateway.NewRuntime(store)
+	runtime.SetLogger(logger)
 	if err := runtime.Refresh(startup); err != nil {
+		serverLog.Error("server.initial_refresh_failed", "err", logging.SanitizeError(err))
 		return err
 	}
+	serverLog.Info("server.initial_refresh_completed")
+
 	listener, err := net.Listen("tcp", address)
 	if err != nil {
+		serverLog.Error("server.listen_failed", "listen", address, "err", err.Error())
 		return fmt.Errorf("bind HTTP listener: %w", err)
 	}
 	defer listener.Close()
+
 	watch, stopWatch := context.WithCancel(ctx)
-	defer stopWatch()
-	go runtime.Watch(watch)
+	var background sync.WaitGroup
+	background.Add(1)
+	go func() {
+		defer background.Done()
+		runtime.Watch(watch)
+	}()
+	var stopOnce sync.Once
+	waitBackground := func() {
+		stopOnce.Do(func() {
+			stopWatch()
+			stopped := make(chan struct{})
+			go func() {
+				background.Wait()
+				close(stopped)
+			}()
+			select {
+			case <-stopped:
+			case <-time.After(5 * time.Second):
+				serverLog.Warn("server.background_stop_timeout")
+			}
+		})
+	}
+	defer waitBackground()
+
+	mgmt := management.New(store, runtime)
+	mgmt.SetLogger(logger)
 	mux := http.NewServeMux()
-	mux.Handle(management.Prefix+"/", management.New(store, runtime))
-	mux.Handle("/admin/", adminweb.Handler())
-	mux.Handle("/", runtime)
-	server := &http.Server{Handler: mux, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 90 * time.Second}
+	mux.Handle(management.Prefix+"/", logging.HTTPMiddleware(logger, "management", mgmt))
+	mux.Handle("/admin/", logging.HTTPMiddleware(logger, "adminweb", adminweb.Handler()))
+	mux.Handle("/", logging.HTTPMiddleware(logger, "gateway", runtime))
+	server := &http.Server{
+		Handler:           mux,
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       90 * time.Second,
+		ErrorLog:          slog.NewLogLogger(logger.With("component", "http_server").Handler(), slog.LevelWarn),
+	}
 	done := make(chan error, 1)
 	go func() { done <- server.Serve(listener) }()
+	serverLog.Info("server.started", "listen_addr", listener.Addr().String())
 	fmt.Fprintln(output, "Listening on", listener.Addr().String())
 	select {
 	case err := <-done:
 		if !errors.Is(err, http.ErrServerClosed) {
+			serverLog.Error("server.serve_failed", "err", err.Error())
 			return err
 		}
 	case <-ctx.Done():
+		serverLog.Info("server.shutdown_starting")
 		shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		if err := server.Shutdown(shutdown); err != nil {
+			serverLog.Warn("server.shutdown_forced", "err", err.Error())
 			_ = server.Close()
 		}
 		<-done
 	}
+	waitBackground()
+	serverLog.Info("server.stopped")
 	return nil
+}
+
+func sanitizedDBTarget(config database.Config) string {
+	if config.Engine == "postgres" {
+		return logging.SanitizeURL(config.PostgresURL)
+	}
+	if config.SQLitePath != "" {
+		return config.SQLitePath
+	}
+	return database.DefaultSQLitePath
 }
 
 func configureObservationRetention(ctx context.Context, store *database.Store) error {
