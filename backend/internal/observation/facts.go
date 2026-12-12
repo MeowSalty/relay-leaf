@@ -49,8 +49,116 @@ type Attempt struct {
 	ReportedModel  string    `json:"reported_model,omitempty"`
 	Status         int       `json:"status,omitempty"`
 	State          string    `json:"state"`
+	ResponseMode   string    `json:"response_mode,omitempty"`
+	TTFBMs         *int64    `json:"ttfb_ms,omitempty"`
+	TTFTMs         *int64    `json:"ttft_ms,omitempty"`
+	Canceled       bool      `json:"canceled,omitempty"`
 	Usage          *Usage    `json:"usage,omitempty"`
 	Report         Report    `json:"report"`
+}
+
+type OutcomeCounts struct {
+	Total             int `json:"total"`
+	Success2xx        int `json:"success_2xx"`
+	RateLimited429    int `json:"rate_limited_429"`
+	Client4xx         int `json:"client_4xx"`
+	ServerOrTransport int `json:"server_or_transport"`
+	Canceled          int `json:"canceled"`
+}
+
+type LatencySummary struct {
+	TTFBP50Ms       *int64 `json:"ttfb_p50_ms,omitempty"`
+	TTFBP95Ms       *int64 `json:"ttfb_p95_ms,omitempty"`
+	TTFBSamples     int    `json:"ttfb_samples"`
+	TTFTP50Ms       *int64 `json:"ttft_p50_ms,omitempty"`
+	TTFTP95Ms       *int64 `json:"ttft_p95_ms,omitempty"`
+	TTFTSamples     int    `json:"ttft_samples"`
+	DurationP50Ms   *int64 `json:"duration_p50_ms,omitempty"`
+	DurationP95Ms   *int64 `json:"duration_p95_ms,omitempty"`
+	DurationSamples int    `json:"duration_samples"`
+}
+
+func ClassifyAttemptOutcome(a Attempt) string {
+	if a.Canceled {
+		return "canceled"
+	}
+	if a.Status >= 200 && a.Status < 300 {
+		return "success_2xx"
+	}
+	if a.Status == 429 {
+		return "rate_limited_429"
+	}
+	if a.Status >= 400 && a.Status < 500 {
+		return "client_4xx"
+	}
+	return "server_or_transport"
+}
+
+func (o *OutcomeCounts) Add(a Attempt) {
+	o.Total++
+	switch ClassifyAttemptOutcome(a) {
+	case "canceled":
+		o.Canceled++
+	case "success_2xx":
+		o.Success2xx++
+	case "rate_limited_429":
+		o.RateLimited429++
+	case "client_4xx":
+		o.Client4xx++
+	default:
+		o.ServerOrTransport++
+	}
+}
+
+func (o *OutcomeCounts) Merge(other OutcomeCounts) {
+	o.Total += other.Total
+	o.Success2xx += other.Success2xx
+	o.RateLimited429 += other.RateLimited429
+	o.Client4xx += other.Client4xx
+	o.ServerOrTransport += other.ServerOrTransport
+	o.Canceled += other.Canceled
+}
+
+func AttemptDurationMs(a Attempt) (int64, bool) {
+	if a.StartedAt.IsZero() || a.FinishedAt.IsZero() {
+		return 0, false
+	}
+	return max(int64(0), a.FinishedAt.Sub(a.StartedAt).Milliseconds()), true
+}
+
+// Percentile computes the nearest-rank percentile p (0 < p <= 100) from samples
+// without mutating the input slice. Returns nil when samples is empty.
+func Percentile(samples []int64, p int) *int64 {
+	n := len(samples)
+	if n == 0 || p <= 0 || p > 100 {
+		return nil
+	}
+	cp := make([]int64, n)
+	copy(cp, samples)
+	sort.Slice(cp, func(i, j int) bool { return cp[i] < cp[j] })
+	rank := (p*n + 99) / 100
+	idx := rank - 1
+	if idx < 0 {
+		idx = 0
+	} else if idx >= n {
+		idx = n - 1
+	}
+	v := cp[idx]
+	return &v
+}
+
+func SummarizeLatency(ttfb, ttft, duration []int64) LatencySummary {
+	return LatencySummary{
+		TTFBP50Ms:       Percentile(ttfb, 50),
+		TTFBP95Ms:       Percentile(ttfb, 95),
+		TTFBSamples:     len(ttfb),
+		TTFTP50Ms:       Percentile(ttft, 50),
+		TTFTP95Ms:       Percentile(ttft, 95),
+		TTFTSamples:     len(ttft),
+		DurationP50Ms:   Percentile(duration, 50),
+		DurationP95Ms:   Percentile(duration, 95),
+		DurationSamples: len(duration),
+	}
 }
 
 type Delivery struct {
@@ -74,6 +182,7 @@ type Diagnostic struct {
 type Request struct {
 	ID               string       `json:"id"`
 	StartedAt        time.Time    `json:"started_at"`
+	FinishedAt       time.Time    `json:"finished_at,omitzero"`
 	CallerID         int64        `json:"caller_id,string,omitempty"`
 	RequestProfileID int64        `json:"request_profile_id,string,omitempty"`
 	ProfileRevision  string       `json:"profile_revision,omitempty"`

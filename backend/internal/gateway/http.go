@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"mime"
 	"net/http"
 	"net/http/httptrace"
 	"net/url"
@@ -57,6 +58,7 @@ func (r *Runtime) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		Delivery: &observation.Delivery{State: "none"}}
 	clientContext := req.Context()
 	defer func() {
+		record.FinishedAt = time.Now().UTC()
 		if clientContext.Err() != nil {
 			record.Stage = "canceled"
 		}
@@ -659,21 +661,27 @@ func (r *Runtime) send(w http.ResponseWriter, request *http.Request, key databas
 	defer cancelTransport()
 	if record != nil {
 		record.Stage = "attempt"
-		defer func() {
-			attempt.FinishedAt = time.Now().UTC()
-			if written.Load() {
-				attempt.Sending = "sent"
-			}
+	}
+	defer func() {
+		attempt.FinishedAt = time.Now().UTC()
+		if request.Context().Err() != nil {
+			attempt.Canceled = true
+		}
+		if written.Load() {
+			attempt.Sending = "sent"
+		}
+		if record != nil {
 			policies.memory.adopt(record.ID+":"+strconv.Itoa(len(record.Attempts)+1), written.Load(), deliveryComplete)
 			record.Attempts = append(record.Attempts, attempt)
-		}()
-	}
+		}
+	}()
 	if onStart != nil {
 		onStart()
 	}
 	response, err := r.transport.RoundTrip(outbound.WithContext(ctx))
 	policies.attemptFacts = map[string]any{"upstream_id": selected.upstream.ID, "credential_id": selected.credential.ID}
 	if err != nil {
+		attempt.ResponseMode = "none"
 		failure := classifyTransportFailure(err, connected.Load(), writeFailed.Load())
 		if failure.notSent {
 			attempt.Sending = "not_sent"
@@ -723,6 +731,13 @@ func (r *Runtime) send(w http.ResponseWriter, request *http.Request, key databas
 	}
 	attempt.Status = response.StatusCode
 	attempt.Sending = "sent"
+	ttfb := max(int64(0), time.Since(attemptStart).Milliseconds())
+	attempt.TTFBMs = &ttfb
+	if kind, _, _ := mime.ParseMediaType(response.Header.Get("Content-Type")); strings.EqualFold(kind, "text/event-stream") {
+		attempt.ResponseMode = "sse"
+	} else {
+		attempt.ResponseMode = "non_stream"
+	}
 	policies.attemptFacts["attempt_state"] = "response_received"
 	policies.attemptFacts["sending"] = attempt.Sending
 	r.noteUpstreamOutcome(selected, policies.op, policies.model, response.StatusCode)
@@ -739,6 +754,12 @@ func (r *Runtime) send(w http.ResponseWriter, request *http.Request, key databas
 			// waits for its exit. Take the final report after that handoff.
 			_ = response.Body.Close()
 			attempt.Report = observed.capture.Finish(observed.complete)
+			if attempt.ResponseMode == "sse" {
+				if firstAt := observed.capture.FirstEventAt(); !firstAt.IsZero() {
+					ttft := max(int64(0), firstAt.Sub(attemptStart).Milliseconds())
+					attempt.TTFTMs = &ttft
+				}
+			}
 			attempt.ReportedModel, attempt.Usage = attempt.Report.Model, attempt.Report.Usage
 			attempt.State = "incomplete"
 			if observed.complete {

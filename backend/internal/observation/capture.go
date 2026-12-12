@@ -8,6 +8,7 @@ import (
 	"io"
 	"mime"
 	"strings"
+	"time"
 )
 
 const (
@@ -28,8 +29,13 @@ type Capture struct {
 	coverageGap       bool
 	dropping          bool
 	awaitingLF        bool
+	firstEventAt      time.Time
 	report            Report
 	finished          bool
+}
+
+func (c *Capture) FirstEventAt() time.Time {
+	return c.firstEventAt
 }
 
 func NewCapture(native, operation, contentType, encoding string) *Capture {
@@ -103,6 +109,9 @@ func (c *Capture) endLine() {
 		if !c.dropping && (len(c.data) != 0 || c.event != "") {
 			c.eventIndex++
 			if c.eventIndex <= maxFacts {
+				if c.stream && c.encoding != "gzip" && !c.finished && c.firstEventAt.IsZero() {
+					c.firstEventAt = time.Now().UTC()
+				}
 				c.readFrame(c.event, bytes.TrimSuffix(c.data, []byte("\n")))
 			} else {
 				c.note("observation_limit")

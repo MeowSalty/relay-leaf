@@ -1,11 +1,13 @@
 package database
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"math/big"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -21,6 +23,7 @@ type AttemptQuery struct {
 	ObservationQuery
 	UpstreamID, CredentialID int64
 	WireModel                string
+	GroupBy                  string
 }
 
 type SavedAttempt struct {
@@ -30,18 +33,114 @@ type SavedAttempt struct {
 }
 
 type ObservationStats struct {
-	Count        int                      `json:"count"`
-	Groups       []observation.UsageGroup `json:"groups"`
-	Unclassified int                      `json:"unclassified"`
-	UnknownStart int                      `json:"unknown_start,omitempty"`
+	Count        int                         `json:"count"`
+	Groups       []observation.UsageGroup    `json:"groups"`
+	Unclassified int                         `json:"unclassified"`
+	UnknownStart int                         `json:"unknown_start,omitempty"`
+	Outcomes     *observation.OutcomeCounts  `json:"outcomes,omitempty"`
+	Latency      *observation.LatencySummary `json:"latency,omitempty"`
+}
+
+type AttemptBreakdown struct {
+	GroupBy string                 `json:"group_by"`
+	Items   []AttemptBreakdownItem `json:"items"`
+}
+
+type AttemptBreakdownItem struct {
+	Key          string                     `json:"key"`
+	Count        int                        `json:"count"`
+	Outcomes     observation.OutcomeCounts  `json:"outcomes"`
+	Latency      observation.LatencySummary `json:"latency"`
+	Groups       []observation.UsageGroup   `json:"groups"`
+	Unclassified int                        `json:"unclassified"`
+}
+
+type attemptAccumulator struct {
+	count        int
+	outcomes     observation.OutcomeCounts
+	ttfb         []int64
+	ttft         []int64
+	duration     []int64
+	totals       groupTotals
+	unclassified int
+}
+
+func newAttemptAccumulator() *attemptAccumulator {
+	return &attemptAccumulator{totals: make(groupTotals)}
+}
+
+func (a *attemptAccumulator) add(attempt observation.Attempt) {
+	a.count++
+	a.outcomes.Add(attempt)
+	if attempt.TTFBMs != nil {
+		a.ttfb = append(a.ttfb, *attempt.TTFBMs)
+	}
+	if attempt.TTFTMs != nil {
+		a.ttft = append(a.ttft, *attempt.TTFTMs)
+	}
+	if dur, ok := observation.AttemptDurationMs(attempt); ok {
+		a.duration = append(a.duration, dur)
+	}
+	if group, ok := attempt.UsageGroup(); ok {
+		a.totals.add(group)
+	} else {
+		a.unclassified++
+	}
+}
+
+func validAttemptGroupBy(groupBy string) bool {
+	switch groupBy {
+	case "", "upstream", "credential", "wire_model", "caller":
+		return true
+	default:
+		return false
+	}
+}
+
+func attemptGroupKey(groupBy string, req observation.Request, attempt observation.Attempt) string {
+	switch groupBy {
+	case "upstream":
+		if attempt.UpstreamID > 0 {
+			return strconv.FormatInt(attempt.UpstreamID, 10)
+		}
+		return ""
+	case "credential":
+		if attempt.CredentialID > 0 {
+			return strconv.FormatInt(attempt.CredentialID, 10)
+		}
+		return ""
+	case "wire_model":
+		return attempt.WireModel
+	case "caller":
+		if req.CallerID > 0 {
+			return strconv.FormatInt(req.CallerID, 10)
+		}
+		return ""
+	default:
+		return ""
+	}
 }
 
 func (s *Store) QueryAttempts(ctx context.Context, filter AttemptQuery, withList bool) ([]SavedAttempt, ObservationStats, error) {
-	if filter.Limit < 1 || filter.Limit > 200 || (!filter.Since.IsZero() && !filter.Until.IsZero() && filter.Since.After(filter.Until)) {
-		return nil, ObservationStats{}, ErrInvalidObservationRange
+	items, stats, _, err := s.queryAttempts(ctx, filter, withList)
+	return items, stats, err
+}
+
+func (s *Store) QueryAttemptStats(ctx context.Context, filter AttemptQuery) (ObservationStats, *AttemptBreakdown, error) {
+	_, stats, breakdown, err := s.queryAttempts(ctx, filter, false)
+	return stats, breakdown, err
+}
+
+func (s *Store) queryAttempts(ctx context.Context, filter AttemptQuery, withList bool) ([]SavedAttempt, ObservationStats, *AttemptBreakdown, error) {
+	if filter.Limit < 1 || filter.Limit > 200 || (!filter.Since.IsZero() && !filter.Until.IsZero() && filter.Since.After(filter.Until)) || !validAttemptGroupBy(filter.GroupBy) {
+		return nil, ObservationStats{}, nil, ErrInvalidObservationRange
 	}
 	items := make([]SavedAttempt, 0)
-	totals := make(groupTotals)
+	overall := newAttemptAccumulator()
+	var grouped map[string]*attemptAccumulator
+	if filter.GroupBy != "" {
+		grouped = make(map[string]*attemptAccumulator)
+	}
 	var stats ObservationStats
 	err := s.readConfig(ctx, func(tx transaction) error {
 		groupFilter := filter.ObservationQuery
@@ -67,11 +166,15 @@ func (s *Store) QueryAttempts(ctx context.Context, filter AttemptQuery, withList
 					!filter.Until.IsZero() && attempt.StartedAt.After(filter.Until) {
 					continue
 				}
-				stats.Count++
-				if group, ok := attempt.UsageGroup(); ok {
-					totals.add(group)
-				} else {
-					stats.Unclassified++
+				overall.add(attempt)
+				if grouped != nil {
+					key := attemptGroupKey(filter.GroupBy, request, attempt)
+					bucket := grouped[key]
+					if bucket == nil {
+						bucket = newAttemptAccumulator()
+						grouped[key] = bucket
+					}
+					bucket.add(attempt)
 				}
 				if withList {
 					items = append(items, SavedAttempt{RequestID: row.ID, Ordinal: i + 1, Attempt: attempt})
@@ -83,8 +186,36 @@ func (s *Store) QueryAttempts(ctx context.Context, filter AttemptQuery, withList
 			return nil
 		})
 	})
-	stats.Groups = totals.summarize()
-	return limitAttempts(items, filter.Limit), stats, err
+	outcomes := overall.outcomes
+	latency := observation.SummarizeLatency(overall.ttfb, overall.ttft, overall.duration)
+	stats.Count = overall.count
+	stats.Groups = overall.totals.summarize()
+	stats.Unclassified = overall.unclassified
+	stats.Outcomes = &outcomes
+	stats.Latency = &latency
+
+	var breakdown *AttemptBreakdown
+	if grouped != nil {
+		breakdownItems := make([]AttemptBreakdownItem, 0, len(grouped))
+		for key, acc := range grouped {
+			breakdownItems = append(breakdownItems, AttemptBreakdownItem{
+				Key:          key,
+				Count:        acc.count,
+				Outcomes:     acc.outcomes,
+				Latency:      observation.SummarizeLatency(acc.ttfb, acc.ttft, acc.duration),
+				Groups:       acc.totals.summarize(),
+				Unclassified: acc.unclassified,
+			})
+		}
+		slices.SortFunc(breakdownItems, func(a, b AttemptBreakdownItem) int {
+			return cmp.Or(cmp.Compare(b.Count, a.Count), cmp.Compare(a.Key, b.Key))
+		})
+		breakdown = &AttemptBreakdown{
+			GroupBy: filter.GroupBy,
+			Items:   breakdownItems,
+		}
+	}
+	return limitAttempts(items, filter.Limit), stats, breakdown, err
 }
 
 func limitAttempts(items []SavedAttempt, limit int) []SavedAttempt {
@@ -101,7 +232,7 @@ func limitAttempts(items []SavedAttempt, limit int) []SavedAttempt {
 }
 
 func (s *Store) RequestObservationStats(ctx context.Context, filter ObservationQuery, view string) (ObservationStats, error) {
-	totals := make(groupTotals)
+	acc := newAttemptAccumulator()
 	var stats ObservationStats
 	err := s.readConfig(ctx, func(tx transaction) error {
 		return walkObservationRows(ctx, tx, filter, func(row *ent.RequestObservation, _ observationRetention) error {
@@ -120,16 +251,17 @@ func (s *Store) RequestObservationStats(ctx context.Context, filter ObservationQ
 				attempts = attempts[request.Delivery.Attempt-1 : request.Delivery.Attempt]
 			}
 			for _, attempt := range attempts {
-				if group, ok := attempt.UsageGroup(); ok {
-					totals.add(group)
-				} else {
-					stats.Unclassified++
-				}
+				acc.add(attempt)
 			}
 			return nil
 		})
 	})
-	stats.Groups = totals.summarize()
+	outcomes := acc.outcomes
+	latency := observation.SummarizeLatency(acc.ttfb, acc.ttft, acc.duration)
+	stats.Groups = acc.totals.summarize()
+	stats.Unclassified += acc.unclassified
+	stats.Outcomes = &outcomes
+	stats.Latency = &latency
 	return stats, err
 }
 

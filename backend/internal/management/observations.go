@@ -68,11 +68,26 @@ func (s *Server) serveObservations(w http.ResponseWriter, req *http.Request, pat
 					return response{err: err}
 				}
 			}
-			items, stats, err := s.store.QueryAttempts(ctx, attemptFilter, len(path) == 2)
 			if len(path) == 3 {
-				return observationRead(map[string]any{"stats": stats, "coverage": s.observationCoverage(ctx, filter, len(path) > 1 && path[1] == "attempts")}, err)
+				groupBy := query.Get("group_by")
+				switch groupBy {
+				case "", "upstream", "credential", "wire_model", "caller":
+					attemptFilter.GroupBy = groupBy
+				default:
+					return response{err: errInvalidInput}
+				}
+				stats, breakdown, err := s.store.QueryAttemptStats(ctx, attemptFilter)
+				payload := map[string]any{
+					"stats":    stats,
+					"coverage": s.observationCoverage(ctx, filter, true),
+				}
+				if breakdown != nil {
+					payload["breakdown"] = breakdown
+				}
+				return observationRead(payload, err)
 			}
-			return observationRead(map[string]any{"items": items, "coverage": s.observationCoverage(ctx, filter, len(path) > 1 && path[1] == "attempts")}, err)
+			items, _, err := s.store.QueryAttempts(ctx, attemptFilter, true)
+			return observationRead(map[string]any{"items": items, "coverage": s.observationCoverage(ctx, filter, true)}, err)
 		}
 		if len(path) == 3 && path[2] == "diagnostics" {
 			text := query.Get("text")
