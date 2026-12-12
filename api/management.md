@@ -166,11 +166,18 @@
 - `response_headers` 可返回 `buffer`，其中 `max_bytes` 指定从 1 字节到默认输入限额 256 KiB 的预读范围，`allow_passthrough` 表达范围内无法完成处理时是否允许保持原响应。显式预提交读取等待上限为 5 秒。非流式窗口使用完整正文，SSE 按完整 frame 调用 `response_frame`。
 - 严格 Responses 的首个 ID 必要观察各有 5 秒等待上限，按实际 JSON 或 SSE 形态执行。这项等待上限作用于必要观察阶段，普通 SSE 透传和后续正常流式交付继续沿各自传输生命周期。
 
+### 运行态健康与冷却管理
+
+- `GET /runtime/health` 返回当前进程运行期事实：`{scope:"current_process",started_at,window_seconds:3600,bucket_seconds:300,in_flight_total,upstreams:[...],credentials:[...],cooldowns:[...]}`。支持可选查询参数 `upstream_id`；传入时按该上游过滤 `upstreams`、`credentials`、`cooldowns`，并在对应上游项中附带 `buckets`（12 个 5 分钟时段分桶，按时间由旧到新排列）。重启后窗口与冷却状态归零，不引入主动探测。
+- `upstreams` 项为 `{upstream_id,in_flight,concurrency_limit,active_cooldowns,window,buckets?}`，`credentials` 项为 `{credential_id,upstream_id,in_flight,concurrency_limit,active_cooldowns,window}`。`window` 与每个 `bucket` 包含结果分类计数 `{total,success_2xx,rate_limited_429,client_4xx,server_or_transport,canceled}` 及有样本时返回的客观耗时分位（`ttfb_p50_ms?`、`ttfb_p95_ms?`、`ttft_p50_ms?`、`ttft_p95_ms?`、`duration_p50_ms?`、`duration_p95_ms?`；分桶包含 `start`、`end` 及 P50 耗时）。成功率在展示层按 `success_2xx / (total - canceled)` 计算，排除客户端取消；无近期调用时 `total` 为 `0`。
+- `cooldowns` 仅列出当前仍未过期的被动冷却目标：`{upstream_id,credential_id,native_interface,version,operation,wire_model,trigger,trigger_status?,until,remaining_ms}`，其中 `trigger` 取 `status_429`、`status_5xx`、`status_4xx` 或 `transport_failure`。
+- `POST /runtime/cooldowns/clear` 沿统一管理会话鉴权，支持按上游批量解除 `{"upstream_id":"..."}` 或按单条目标精确解除 `{"credential_id":"...","native_interface":"...","version":"...","operation":"...","wire_model":"..."}`。返回 `{"cleared":N}`；目标当前未处于冷却时幂等返回 `{"cleared":0}`。该操作不修改持久配置，也不中断在途请求。
+
 ### 观测查询
 
-- `GET /observations` 的 request 行为 `{id,started_at,caller_id?,request_profile_id?,operation?,model?,stage,delivery?,attempts:[...]}`。`POST /observations/clear` 接受 `{scope,until}`，`scope` 为 `main` 或 `text`，返回 `{logical_complete,physical_complete,result}`。
+- `GET /observations` 的 request 行为 `{id,started_at,finished_at?,caller_id?,request_profile_id?,operation?,model?,stage,delivery?,attempts:[...]}`。`attempt` 另含响应形态 `response_mode`（`sse`、`non_stream` 或 `none`）、客观耗时 `ttfb_ms?`（出站开始到收到上游 HTTP 响应头）、`ttft_ms?`（仅 SSE 流式且非 gzip 延迟解压时，出站开始到首个合法 SSE 事件到达）及 `canceled?`（客户端取消标记）。输出速率仅由前端/查询层基于可靠 `output_tokens` 与有效生成耗时派生，不写入原始报告。`POST /observations/clear` 接受 `{scope,until}`，`scope` 为 `main` 或 `text`，返回 `{logical_complete,physical_complete,result}`。
 - `GET /observations/attempts` 按 attempt 开始时间筛选，接受 `since`、`until`、`caller_id`、`limit`、`upstream_id`、`credential_id` 和精确 `wire_model`。返回 `{items:[{request_id,ordinal,...attempt}],coverage}`。
-- `GET /observations/attempts/stats` 按相同条件统计实际匹配的 attempt。`limit` 只作用于列表。`GET /observations/stats?view=delivery|all` 按 request 开始时间取相应视图。两个入口返回 `{stats:{count,groups,unclassified,unknown_start},coverage}`。
+- `GET /observations/attempts/stats` 按相同条件统计实际匹配的 attempt，另支持可选 `group_by`（`upstream`、`credential`、`wire_model` 或 `caller`，非法值返回 `400 invalid_input`）。`limit` 只作用于列表。`GET /observations/stats?view=delivery|all` 按 request 开始时间取相应视图。两个入口返回 `{stats:{count,groups,unclassified,unknown_start?,outcomes?,latency?},breakdown?,coverage}`。其中 `outcomes` 为 `{total,success_2xx,rate_limited_429,client_4xx,server_or_transport,canceled}`，`latency` 为 `{ttfb_p50_ms?,ttfb_p95_ms?,ttfb_samples,ttft_p50_ms?,ttft_p95_ms?,ttft_samples,duration_p50_ms?,duration_p95_ms?,duration_samples}`；传入 `group_by` 时返回 `breakdown:{group_by,items:[{key,count,outcomes,latency,groups,unclassified}]}`，按 `count` 降序、`key` 升序排列。
 - `GET /observations/{id}/diagnostics` 返回结构化 `items`。显式传入 `text=true` 获取仍有资格的诊断文本。
 
 观测列表及统计的 `coverage` 无可核实缺口时仍为 `"unverified"`。有证据时返回 `{state:"unverified",scope:"global",known_gaps:[{since,until,reason}]}`，按当前保留范围和查询时钟裁切。全局缺口不归因于某个调用方或目标；已保存样本统计不补造缺失记录，也不声称完整。
