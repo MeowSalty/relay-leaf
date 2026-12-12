@@ -167,6 +167,65 @@ export interface LatencySummary {
   duration_samples?: number;
 }
 
+export interface RuntimeWindow extends OutcomeCounts {
+  ttfb_p50_ms?: number;
+  ttfb_p95_ms?: number;
+  ttft_p50_ms?: number;
+  ttft_p95_ms?: number;
+  duration_p50_ms?: number;
+  duration_p95_ms?: number;
+}
+
+export interface RuntimeBucket extends OutcomeCounts {
+  start: string;
+  end: string;
+  ttfb_p50_ms?: number;
+  ttft_p50_ms?: number;
+  duration_p50_ms?: number;
+}
+
+export interface RuntimeUpstream {
+  upstream_id: string;
+  in_flight: number;
+  concurrency_limit: number;
+  active_cooldowns: number;
+  window: RuntimeWindow;
+  buckets?: RuntimeBucket[];
+}
+
+export interface RuntimeCredential {
+  credential_id: string;
+  upstream_id: string;
+  in_flight: number;
+  concurrency_limit: number;
+  active_cooldowns: number;
+  window: RuntimeWindow;
+}
+
+export interface ActiveCooldown {
+  upstream_id: string;
+  credential_id: string;
+  native_interface: string;
+  version: string;
+  operation: string;
+  wire_model: string;
+  trigger: "status_429" | "status_5xx" | "status_4xx" | "transport_failure" | string;
+  trigger_status?: number;
+  until: string;
+  remaining_ms: number;
+}
+
+export interface RuntimeHealth {
+  scope: "current_process" | string;
+  started_at: string;
+  window_seconds: number;
+  bucket_seconds: number;
+  in_flight_total: number;
+  upstreams: RuntimeUpstream[];
+  credentials: RuntimeCredential[];
+  cooldowns: ActiveCooldown[];
+}
+
 export interface AttemptBreakdownItem {
   key: string;
   count: number;
@@ -184,6 +243,30 @@ export interface AttemptBreakdown {
   items: AttemptBreakdownItem[];
 }
 
+export function runtimeHealthQuery(upstreamId?: string) {
+  const path = upstreamId
+    ? "/runtime/health?upstream_id=" + encodeURIComponent(upstreamId)
+    : "/runtime/health";
+  return queryOptions({
+    queryKey: ["runtime-health", upstreamId ?? "all"] as const,
+    queryFn: ({ signal }) => api<RuntimeHealth>(path, { signal }),
+  });
+}
+
+export type ClearCooldownBody =
+  | { upstream_id: string }
+  | {
+      credential_id: string;
+      native_interface: string;
+      version: string;
+      operation: string;
+      wire_model: string;
+    };
+
+export function clearCooldowns(body: ClearCooldownBody): Promise<{ cleared: number }> {
+  return api<{ cleared: number }>("/runtime/cooldowns/clear", { method: "POST", body });
+}
+
 export function formatDurationMs(ms?: number): string {
   if (ms == null || !Number.isFinite(ms) || ms < 0) return "—";
   if (ms < 1000) return `${Math.round(ms)}ms`;
@@ -199,4 +282,19 @@ export function formatSuccessRate(w?: OutcomeCounts): string | null {
   if (denom <= 0) return null;
   const pct = (w.success_2xx / denom) * 100;
   return `${pct >= 99.95 ? "100" : pct.toFixed(1).replace(/\.0$/, "")}%`;
+}
+
+export function cooldownTriggerLabel(trigger: string, status?: number): string {
+  switch (trigger) {
+    case "status_429":
+      return status ? `429 限流 (HTTP ${status})` : "429 限流";
+    case "status_5xx":
+      return status ? `5xx 错误 (HTTP ${status})` : "5xx 错误";
+    case "status_4xx":
+      return status ? `4xx 错误 (HTTP ${status})` : "4xx 错误";
+    case "transport_failure":
+      return "传输失败";
+    default:
+      return trigger;
+  }
 }

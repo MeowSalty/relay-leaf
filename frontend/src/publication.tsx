@@ -1,9 +1,16 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { Activity, AlertTriangle, ArrowUpRight, Check, Clock3, Plus } from "lucide-react";
-import { listQuery, statusQuery, type Application } from "./api";
-import { nameOf, type Credential, type GatewayKey, type Profile, type Upstream } from "./configuration";
-import { ApplicationBadge, Badge, Empty, ErrorNotice, IdPill, Loading, PageHeader, Panel, RefreshButton } from "./ui";
+import {
+  clearCooldowns, cooldownTriggerLabel, formatDurationMs, listQuery, runtimeHealthQuery, statusQuery,
+  type ActiveCooldown, type Application,
+} from "./api";
+import { nameOf, protocols, type Credential, type GatewayKey, type Profile, type Protocol, type Upstream } from "./configuration";
+import { useOperation } from "./resources";
+import {
+  ApplicationBadge, Badge, Confirm, Empty, ErrorNotice, IdPill, Loading, PageHeader, Panel, RefreshButton,
+  ResourceReference,
+} from "./ui";
 
 interface Publication {
   request_profile_id: string;
@@ -20,12 +27,15 @@ const publicationStates = {
 } as const;
 
 export function PublicationPage() {
+  const queryClient = useQueryClient();
   const status = useQuery(statusQuery);
   const publication = useQuery({
     ...listQuery<Publication>("/publication"),
     queryKey: ["publication"],
     refetchInterval: (query) => query.state.data?.items.some((entry) => entry.application === "pending") ? 5000 : false,
   });
+  const runtimeHealth = useQuery(runtimeHealthQuery());
+  const clearOp = useOperation<{ cleared: number }>();
   const upstreams = useQuery(listQuery<Upstream>("/upstreams"));
   const credentials = useQuery(listQuery<Credential>("/credentials"));
   const profiles = useQuery(listQuery<Profile>("/request-profiles"));
@@ -83,18 +93,37 @@ export function PublicationPage() {
   function refresh() {
     void status.refetch();
     void publication.refetch();
+    void runtimeHealth.refetch();
     void upstreams.refetch();
     void credentials.refetch();
     void profiles.refetch();
     void keys.refetch();
   }
 
+  function handleClearCooldown(item: ActiveCooldown) {
+    void clearOp.run(
+      () => clearCooldowns({
+        credential_id: item.credential_id,
+        native_interface: item.native_interface,
+        version: item.version,
+        operation: item.operation,
+        wire_model: item.wire_model,
+      }),
+      async () => {
+        await queryClient.invalidateQueries({ queryKey: ["runtime-health"] });
+      },
+    );
+  }
+
+  const cooldowns = runtimeHealth.data?.cooldowns ?? [];
+  const inFlightTotal = runtimeHealth.data?.in_flight_total ?? 0;
+
   return <>
     <PageHeader
       title="运行与发布"
       description="持久保存与本进程活动输入分别核实；上游实际可达性按真实请求判断。"
       actions={<>
-        <RefreshButton busy={status.isFetching || publication.isFetching} onClick={refresh} label="刷新状态" />
+        <RefreshButton busy={status.isFetching || publication.isFetching || runtimeHealth.isFetching} onClick={refresh} label="刷新状态" />
         <Link className="button button-default" to="/$category/$id" params={{ category: "upstreams", id: "new" }}>
           <Plus size={15} />新建上游接入
         </Link>
@@ -202,6 +231,102 @@ export function PublicationPage() {
             </Link>)}
         </div>
       </div>
+
+      <Panel
+        title="通道运行态"
+        description="当前进程运行态，重启后归零；仅反映已发生的真实请求，不主动探测上游。"
+        actions={<>
+          <Badge tone="neutral" dot={false}>当前进程运行态</Badge>
+          {runtimeHealth.data && (
+            <Badge tone={inFlightTotal > 0 ? "good" : "neutral"} dot={false} className="mono-num">
+              在途并发 {inFlightTotal}
+            </Badge>
+          )}
+          {cooldowns.length > 0 && (
+            <Badge tone="warn" className="mono-num">
+              {cooldowns.length} 项冷却中
+            </Badge>
+          )}
+        </>}
+      >
+        {runtimeHealth.isLoading && <Loading />}
+        {runtimeHealth.error && (
+          <div className="p-4">
+            <ErrorNotice error={runtimeHealth.error} reload={() => void runtimeHealth.refetch()} />
+          </div>
+        )}
+        {clearOp.error && (
+          <div className="px-4 pt-3">
+            <ErrorNotice error={clearOp.error} />
+          </div>
+        )}
+        {runtimeHealth.data && cooldowns.length === 0 && (
+          <div className="px-4 py-3 text-xs text-muted-foreground">
+            当前无被动冷却目标 · 在途并发 <strong className="mono-num text-foreground">{inFlightTotal}</strong>
+          </div>
+        )}
+        {runtimeHealth.data && cooldowns.length > 0 && (
+          <div className="table-scroll">
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th scope="col">上游接入 / 凭据</th>
+                  <th scope="col">接口 / 模型</th>
+                  <th scope="col">触发原因</th>
+                  <th scope="col">剩余冷却</th>
+                  <th scope="col" className="text-right">操作</th>
+                </tr>
+              </thead>
+              <tbody>
+                {cooldowns.map((item) => {
+                  const rowKey = `${item.credential_id}|${item.native_interface}|${item.version}|${item.operation}|${item.wire_model}`;
+                  const ifaceLabel = Object.hasOwn(protocols, item.native_interface)
+                    ? protocols[item.native_interface as Protocol]
+                    : item.native_interface;
+                  const triggerTone = item.trigger === "status_429" || item.trigger === "status_4xx" ? "warn" : "danger";
+                  return (
+                    <tr key={rowKey}>
+                      <td>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <ResourceReference category="upstreams" id={item.upstream_id} />
+                          <span className="text-muted-foreground">/</span>
+                          <ResourceReference category="credentials" id={item.credential_id} />
+                        </div>
+                      </td>
+                      <td>
+                        <div className="grid gap-0.5">
+                          <span className="text-xs text-muted-foreground">
+                            {ifaceLabel} · {item.version}/{item.operation}
+                          </span>
+                          <code className="text-xs font-medium text-foreground">{item.wire_model || "—"}</code>
+                        </div>
+                      </td>
+                      <td>
+                        <Badge tone={triggerTone}>
+                          {cooldownTriggerLabel(item.trigger, item.trigger_status)}
+                        </Badge>
+                      </td>
+                      <td className="mono-num text-xs font-medium text-foreground">
+                        {formatDurationMs(item.remaining_ms)}
+                      </td>
+                      <td className="text-right">
+                        <Confirm
+                          dangerous={false}
+                          label="解除冷却"
+                          title="解除该目标被动冷却"
+                          description={`将立即解除 ${item.wire_model || item.operation} 在凭据 #${item.credential_id} 上的被动冷却状态，不修改持久配置，也不中断在途请求。`}
+                          disabled={clearOp.busy}
+                          onConfirm={() => handleClearCooldown(item)}
+                        />
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Panel>
 
       <Panel
         title="请求配置发布明细"

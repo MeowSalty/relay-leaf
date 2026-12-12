@@ -1,8 +1,12 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { ArrowUpRight, ChevronRight, Eye, EyeOff, Plus, RotateCcw, Save, Search, Trash2 } from "lucide-react";
+import { ArrowUpRight, ChevronDown, ChevronRight, ChevronUp, Eye, EyeOff, Plus, RotateCcw, Save, Search, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { APIError, api, detailQuery, listQuery, type Detail, type Marks, type MutationResult } from "./api";
+import {
+  APIError, api, clearCooldowns, cooldownTriggerLabel, detailQuery, formatDurationMs, formatSuccessRate,
+  listQuery, runtimeHealthQuery, type ActiveCooldown, type Detail, type Marks, type MutationResult,
+  type OutcomeCounts, type RuntimeBucket,
+} from "./api";
 import {
   CredentialFields, GatewayKeyFields, ProfileFields, UpstreamFields, credentialAuthenticationCount, credentialPayload,
   keyPayload, nameOf, newCredential, newKey, newProfile, newUpstream, patchCredential, patchKey,
@@ -41,6 +45,7 @@ export interface Resource<T extends Item> {
   getEnabled?: (item: T) => boolean | undefined;
   secret?: boolean;
   canDelete?: boolean;
+  BeforeForm?: (props: { id: string }) => ReactNode;
   Additional?: (props: { item: T; marks: Marks; reload: () => Promise<void> }) => ReactNode;
   BeforeList?: () => ReactNode;
   label?: (item: T) => string;
@@ -96,9 +101,290 @@ function Enabled({ enabled }: { enabled?: boolean }) {
   return <Badge tone={enabled ? "good" : "neutral"}>{enabled ? "启用" : "停用"}</Badge>;
 }
 
+function RuntimeSummaryCell({ kind, id }: { kind: "upstream" | "credential"; id: string }) {
+  const query = useQuery(runtimeHealthQuery());
+  if (query.isLoading) return <span className="text-xs text-muted-foreground">—</span>;
+  if (query.error || !query.data) return <span className="text-xs text-muted-foreground">—</span>;
+  const entry = kind === "upstream"
+    ? query.data.upstreams.find((u) => u.upstream_id === id)
+    : query.data.credentials.find((c) => c.credential_id === id);
+  if (!entry) return <span className="text-xs text-muted-foreground">无近期调用</span>;
+
+  const rate = formatSuccessRate(entry.window);
+  const concurrencyText = entry.concurrency_limit > 0
+    ? `${entry.in_flight}/${entry.concurrency_limit}`
+    : `${entry.in_flight}`;
+  const hasCalls = entry.window.total > 0;
+  const rateTone = rate == null ? "neutral"
+    : entry.window.server_or_transport > 0 || entry.window.rate_limited_429 > 0 ? "warn"
+    : "good";
+
+  return <div className="flex flex-wrap items-center gap-1.5 text-xs">
+    <span className="mono-num text-muted-foreground" title="当前在途并发">并发 {concurrencyText}</span>
+    {entry.active_cooldowns > 0 && (
+      <Badge tone="warn" className="mono-num">{entry.active_cooldowns} 冷却</Badge>
+    )}
+    {hasCalls ? (
+      rate != null ? (
+        <span title={`近 1 小时：共 ${entry.window.total} 次，2xx ${entry.window.success_2xx} 次，取消 ${entry.window.canceled} 次`}>
+          <Badge tone={rateTone} dot={false} className="mono-num">
+            {rate} ({entry.window.total})
+          </Badge>
+        </span>
+      ) : (
+        <span className="mono-num text-muted-foreground">仅取消 ({entry.window.canceled})</span>
+      )
+    ) : (
+      <span className="text-muted-foreground">无近期调用</span>
+    )}
+  </div>;
+}
+
+function OutcomePills({ outcomes }: { outcomes: OutcomeCounts }) {
+  return <div className="flex flex-wrap items-center gap-1.5 text-xs">
+    <Badge tone={outcomes.success_2xx > 0 ? "good" : "neutral"} dot={false} className="mono-num">
+      2xx 正常 {outcomes.success_2xx}
+    </Badge>
+    <Badge tone={outcomes.rate_limited_429 > 0 ? "warn" : "neutral"} dot={false} className="mono-num">
+      429 限流 {outcomes.rate_limited_429}
+    </Badge>
+    <Badge tone={outcomes.client_4xx > 0 ? "warn" : "neutral"} dot={false} className="mono-num">
+      其他 4xx {outcomes.client_4xx}
+    </Badge>
+    <Badge tone={outcomes.server_or_transport > 0 ? "danger" : "neutral"} dot={false} className="mono-num">
+      5xx/传输 {outcomes.server_or_transport}
+    </Badge>
+    <Badge tone="neutral" dot={false} className="mono-num">
+      客户端取消 {outcomes.canceled}
+    </Badge>
+  </div>;
+}
+
+function formatBucketClock(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return iso;
+  return `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
+}
+
+function bucketDominantColor(bucket: RuntimeBucket): string {
+  if (bucket.total === 0) return "var(--muted)";
+  if (bucket.server_or_transport > 0 && bucket.server_or_transport >= bucket.success_2xx) return "var(--danger-fg)";
+  if (bucket.rate_limited_429 > 0 && bucket.rate_limited_429 >= bucket.success_2xx) return "var(--warn-fg)";
+  if (bucket.client_4xx > 0 && bucket.client_4xx >= bucket.success_2xx) return "var(--warn-fg)";
+  if (bucket.success_2xx > 0) return "var(--good-fg)";
+  return "var(--muted-foreground)";
+}
+
+function UpstreamRuntimePanel({ id }: { id: string }) {
+  const queryClient = useQueryClient();
+  const [expanded, setExpanded] = useState(true);
+  const query = useQuery(runtimeHealthQuery(id));
+  const clearOp = useOperation<{ cleared: number }>();
+
+  const upstream = query.data?.upstreams.find((u) => u.upstream_id === id);
+  const cooldowns = query.data?.cooldowns ?? [];
+  const win = upstream?.window;
+  const rate = formatSuccessRate(win);
+  const buckets = upstream?.buckets ?? [];
+  const maxBucketTotal = Math.max(1, ...buckets.map((b) => b.total));
+
+  function handleClearOne(item: ActiveCooldown) {
+    void clearOp.run(
+      () => clearCooldowns({
+        credential_id: item.credential_id,
+        native_interface: item.native_interface,
+        version: item.version,
+        operation: item.operation,
+        wire_model: item.wire_model,
+      }),
+      async () => {
+        await queryClient.invalidateQueries({ queryKey: ["runtime-health"] });
+      },
+    );
+  }
+
+  function handleClearAll() {
+    void clearOp.run(
+      () => clearCooldowns({ upstream_id: id }),
+      async () => {
+        await queryClient.invalidateQueries({ queryKey: ["runtime-health"] });
+      },
+    );
+  }
+
+  return <Panel
+    title="运行态"
+    description="当前进程运行期（近 1 小时，重启归零）；仅反映已发生的真实请求，不影响下方表单草稿。"
+    actions={<>
+      {upstream && (
+        <Badge tone={upstream.in_flight > 0 ? "good" : "neutral"} dot={false} className="mono-num">
+          并发 {upstream.in_flight}{upstream.concurrency_limit > 0 ? `/${upstream.concurrency_limit}` : ""}
+        </Badge>
+      )}
+      {cooldowns.length > 0 && (
+        <Badge tone="warn" className="mono-num">{cooldowns.length} 项冷却</Badge>
+      )}
+      <RefreshButton busy={query.isFetching} onClick={() => void query.refetch()} label="刷新" />
+      <Button
+        variant="quiet"
+        className="!min-h-7.5 !px-2 !py-1 !text-xs"
+        aria-expanded={expanded}
+        onClick={() => setExpanded((prev) => !prev)}
+      >
+        {expanded ? <>收起 <ChevronUp size={13} /></> : <>展开 <ChevronDown size={13} /></>}
+      </Button>
+    </>}
+  >
+    {expanded && (
+      <div className="grid gap-3.5 p-4">
+        {query.isLoading && <Loading />}
+        {query.error && <ErrorNotice error={query.error} reload={() => void query.refetch()} />}
+        {clearOp.error && <ErrorNotice error={clearOp.error} />}
+        {query.data && (
+          <>
+            <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-5">
+              <div className="rounded-[8px] border border-border bg-muted/25 px-3 py-2">
+                <div className="text-[11.5px] text-muted-foreground">实时并发</div>
+                <div className="mono-num mt-0.5 text-base font-semibold text-foreground">
+                  {upstream ? `${upstream.in_flight}${upstream.concurrency_limit > 0 ? ` / ${upstream.concurrency_limit}` : ""}` : "0"}
+                </div>
+              </div>
+              <div className="rounded-[8px] border border-border bg-muted/25 px-3 py-2">
+                <div className="text-[11.5px] text-muted-foreground">近 1 小时成功率（排除取消）</div>
+                <div className="mt-0.5 flex items-baseline gap-1.5">
+                  <span className="mono-num text-base font-semibold text-foreground">{rate ?? "—"}</span>
+                  <span className="mono-num text-[11.5px] text-muted-foreground">
+                    {win && win.total > 0 ? `共 ${win.total} 次` : "无近期调用"}
+                  </span>
+                </div>
+              </div>
+              <div className="rounded-[8px] border border-border bg-muted/25 px-3 py-2">
+                <div className="text-[11.5px] text-muted-foreground">首响应头 TTFB (P50 / P95)</div>
+                <div className="mono-num mt-0.5 text-sm font-semibold text-foreground">
+                  {formatDurationMs(win?.ttfb_p50_ms)} / {formatDurationMs(win?.ttfb_p95_ms)}
+                </div>
+              </div>
+              <div className="rounded-[8px] border border-border bg-muted/25 px-3 py-2">
+                <div className="text-[11.5px] text-muted-foreground">首事件 TTFT (P50 / P95)</div>
+                <div className="mono-num mt-0.5 text-sm font-semibold text-foreground">
+                  {formatDurationMs(win?.ttft_p50_ms)} / {formatDurationMs(win?.ttft_p95_ms)}
+                </div>
+              </div>
+              <div className="rounded-[8px] border border-border bg-muted/25 px-3 py-2">
+                <div className="text-[11.5px] text-muted-foreground">总耗时 (P50 / P95)</div>
+                <div className="mono-num mt-0.5 text-sm font-semibold text-foreground">
+                  {formatDurationMs(win?.duration_p50_ms)} / {formatDurationMs(win?.duration_p95_ms)}
+                </div>
+              </div>
+            </div>
+
+            {win && <OutcomePills outcomes={win} />}
+
+            {buckets.length > 0 && (
+              <div className="grid gap-1.5">
+                <div className="flex items-center justify-between text-[11.5px] text-muted-foreground">
+                  <span>近 1 小时时段分布（12 × 5 分钟，由旧到新）</span>
+                  <span className="mono-num">
+                    {formatBucketClock(buckets[0].start)} — {formatBucketClock(buckets[buckets.length - 1].end)}
+                  </span>
+                </div>
+                <div className="flex h-10 items-end gap-1 rounded-[7px] border border-border bg-muted/20 px-2 py-1.5" aria-label="近 1 小时 5 分钟分桶趋势">
+                  {buckets.map((bucket) => {
+                    const heightPct = bucket.total === 0 ? 14 : Math.max(22, Math.round((bucket.total / maxBucketTotal) * 100));
+                    const tooltip = [
+                      `${formatBucketClock(bucket.start)}–${formatBucketClock(bucket.end)}`,
+                      `共 ${bucket.total} 次`,
+                      bucket.total > 0 ? `2xx:${bucket.success_2xx} 429:${bucket.rate_limited_429} 4xx:${bucket.client_4xx} 5xx/传输:${bucket.server_or_transport} 取消:${bucket.canceled}` : "",
+                      bucket.duration_p50_ms != null ? `总耗时 P50 ${formatDurationMs(bucket.duration_p50_ms)}` : "",
+                    ].filter(Boolean).join(" · ");
+                    return (
+                      <div
+                        key={bucket.start}
+                        title={tooltip}
+                        className="flex-1 rounded-[3px] transition-opacity hover:opacity-80"
+                        style={{
+                          height: `${heightPct}%`,
+                          background: bucketDominantColor(bucket),
+                          opacity: bucket.total === 0 ? 0.45 : 0.9,
+                        }}
+                      />
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {cooldowns.length > 0 && (
+              <div className="grid gap-2 border-t border-border pt-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="text-xs font-semibold text-foreground">当前被动冷却目标 ({cooldowns.length})</h3>
+                  <Confirm
+                    dangerous={false}
+                    label="解除该上游全部冷却"
+                    title="解除该上游全部被动冷却"
+                    description={`将立即解除上游 #${id} 下全部 ${cooldowns.length} 条被动冷却目标，不修改持久配置，也不中断在途请求。`}
+                    disabled={clearOp.busy}
+                    onConfirm={handleClearAll}
+                  />
+                </div>
+                <div className="table-scroll rounded-[7px] border border-border">
+                  <table className="data-table">
+                    <thead>
+                      <tr>
+                        <th scope="col">凭据</th>
+                        <th scope="col">接口 / 模型</th>
+                        <th scope="col">触发原因</th>
+                        <th scope="col">剩余冷却</th>
+                        <th scope="col" className="text-right">操作</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {cooldowns.map((item) => {
+                        const rowKey = `${item.credential_id}|${item.native_interface}|${item.version}|${item.operation}|${item.wire_model}`;
+                        const ifaceLabel = Object.hasOwn(protocols, item.native_interface)
+                          ? protocols[item.native_interface as Protocol]
+                          : item.native_interface;
+                        const triggerTone = item.trigger === "status_429" || item.trigger === "status_4xx" ? "warn" : "danger";
+                        return (
+                          <tr key={rowKey}>
+                            <td><ResourceReference category="credentials" id={item.credential_id} /></td>
+                            <td>
+                              <span className="text-xs text-muted-foreground">{ifaceLabel} · {item.version}/{item.operation}</span>{" "}
+                              <code className="text-xs font-medium">{item.wire_model || "—"}</code>
+                            </td>
+                            <td>
+                              <Badge tone={triggerTone}>{cooldownTriggerLabel(item.trigger, item.trigger_status)}</Badge>
+                            </td>
+                            <td className="mono-num text-xs">{formatDurationMs(item.remaining_ms)}</td>
+                            <td className="text-right">
+                              <Confirm
+                                dangerous={false}
+                                label="解除"
+                                title="解除该目标被动冷却"
+                                description={`将立即解除 ${item.wire_model || item.operation} 在凭据 #${item.credential_id} 上的被动冷却状态。`}
+                                disabled={clearOp.busy}
+                                onConfirm={() => handleClearOne(item)}
+                              />
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+          </>
+        )}
+      </div>
+    )}
+  </Panel>;
+}
+
 const upstreams: Resource<typeof newUpstream> = {
   category: "upstreams", initial: newUpstream, Editor: UpstreamEditor, create: upstreamPayload, patch: patchUpstream,
   getEnabled: (item) => item.enabled,
+  BeforeForm: ({ id }) => <UpstreamRuntimePanel id={id} />,
   Columns: [
     {
       title: "原生接口",
@@ -113,6 +399,7 @@ const upstreams: Resource<typeof newUpstream> = {
         ? <div className="flex flex-wrap gap-1">{item.labels.map((lbl) => <Badge key={lbl} dot={false} className="font-mono">{lbl}</Badge>)}</div>
         : <span className="text-muted-foreground">—</span>,
     },
+    { title: "运行概况", display: (item) => <RuntimeSummaryCell kind="upstream" id={item.id} /> },
     { title: "状态", display: (item) => <Enabled enabled={item.enabled} /> },
   ],
 };
@@ -127,6 +414,7 @@ const credentials: Resource<typeof newCredential> = {
         ? <div className="flex flex-wrap gap-1">{item.labels.map((lbl) => <Badge key={lbl} dot={false} className="font-mono">{lbl}</Badge>)}</div>
         : <span className="text-muted-foreground">—</span>,
     },
+    { title: "运行概况", display: (item) => <RuntimeSummaryCell kind="credential" id={item.id} /> },
     { title: "状态", display: (item) => <Enabled enabled={item.enabled} /> },
   ],
 };
@@ -546,6 +834,7 @@ function ResourceForm<T extends Item>({ resource, original, marks, reload, fixed
         <ErrorNotice error={operation.error} reload={needReload && reload ? () => void refreshConfiguration() : undefined} />
       </div>}
       {!id && operation.blocked && <div><Link className="button button-outline" to="/$category" params={{ category }}>查看当前{names.title}列表核实</Link></div>}
+      {id && !deleted && resource.BeforeForm && <resource.BeforeForm id={id} />}
       {createdId ? (
         owningUpstream ? <div className="form-actions">
           <Link className="button button-default" to="/$category/$id" params={{ category, id: createdId }}>
