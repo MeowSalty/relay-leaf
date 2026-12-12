@@ -145,3 +145,58 @@ export function change<T>(original: T, value: T, mark: string | Marks | undefine
   }
   return { baseline: mark, value };
 }
+
+export interface OutcomeCounts {
+  total: number;
+  success_2xx: number;
+  rate_limited_429: number;
+  client_4xx: number;
+  server_or_transport: number;
+  canceled: number;
+}
+
+export interface LatencySummary {
+  ttfb_p50_ms?: number;
+  ttfb_p95_ms?: number;
+  ttfb_samples?: number;
+  ttft_p50_ms?: number;
+  ttft_p95_ms?: number;
+  ttft_samples?: number;
+  duration_p50_ms?: number;
+  duration_p95_ms?: number;
+  duration_samples?: number;
+}
+
+export interface AttemptBreakdownItem {
+  key: string;
+  count: number;
+  outcomes: OutcomeCounts;
+  latency: LatencySummary;
+  groups: {
+    semantics: string;
+    counters: Record<string, { value?: string; completeness?: string; source?: string; event?: number; incomplete?: boolean }>;
+  }[];
+  unclassified: number;
+}
+
+export interface AttemptBreakdown {
+  group_by: "upstream" | "credential" | "wire_model" | "caller" | string;
+  items: AttemptBreakdownItem[];
+}
+
+export function formatDurationMs(ms?: number): string {
+  if (ms == null || !Number.isFinite(ms) || ms < 0) return "—";
+  if (ms < 1000) return `${Math.round(ms)}ms`;
+  if (ms < 60_000) return `${(ms / 1000).toFixed(ms < 10_000 ? 2 : 1).replace(/\.?0+$/, "")}s`;
+  const mins = Math.floor(ms / 60_000);
+  const secs = Math.round((ms % 60_000) / 1000);
+  return secs > 0 ? `${mins}m${secs}s` : `${mins}m`;
+}
+
+export function formatSuccessRate(w?: OutcomeCounts): string | null {
+  if (!w) return null;
+  const denom = w.total - w.canceled;
+  if (denom <= 0) return null;
+  const pct = (w.success_2xx / denom) * 100;
+  return `${pct >= 99.95 ? "100" : pct.toFixed(1).replace(/\.0$/, "")}%`;
+}

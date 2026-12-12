@@ -1,7 +1,10 @@
 import { useQuery } from "@tanstack/react-query";
 import { CalendarClock, ChevronDown, ChevronUp, CircleAlert, Copy, Check, Eraser, Filter, RotateCcw, Search, X } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
-import { api, listQuery, type MutationResult } from "./api";
+import {
+  api, formatDurationMs, formatSuccessRate, listQuery,
+  type AttemptBreakdown, type LatencySummary, type MutationResult, type OutcomeCounts,
+} from "./api";
 import {
   nameOf, protocols, type Credential, type GatewayKey, type Item, type Protocol, type Upstream,
 } from "./configuration";
@@ -53,12 +56,17 @@ type Attempt = {
   reported_model?: string;
   status?: number;
   state?: string;
+  response_mode?: "sse" | "non_stream" | "none" | string;
+  ttfb_ms?: number;
+  ttft_ms?: number;
+  canceled?: boolean;
   usage?: unknown;
 };
 
 type Observation = {
   id: string;
   started_at: string;
+  finished_at?: string;
   caller_id?: string;
   request_profile_id?: string;
   profile_revision?: string;
@@ -95,7 +103,11 @@ type StatsPayload = {
   groups: UsageGroup[];
   unclassified: number;
   unknown_start?: number;
+  outcomes?: OutcomeCounts;
+  latency?: LatencySummary;
 };
+
+type GroupByDimension = "upstream" | "credential" | "wire_model" | "caller";
 
 type Filters = {
   since: string;
@@ -235,6 +247,81 @@ function httpStatusTone(status: number): "good" | "warn" | "danger" | "neutral" 
   if (status >= 400 && status < 500) return "warn";
   if (status >= 500) return "danger";
   return "neutral";
+}
+
+function responseModeLabel(mode?: string): { label: string; tone: "good" | "neutral" } | undefined {
+  if (mode === "sse") return { label: "SSE", tone: "good" };
+  if (mode === "non_stream") return { label: "非流式", tone: "neutral" };
+  if (mode === "none") return { label: "无响应", tone: "neutral" };
+  return undefined;
+}
+
+function durationMsBetween(startedAt?: string, finishedAt?: string): number | undefined {
+  if (!startedAt || !finishedAt) return undefined;
+  const start = new Date(startedAt).getTime();
+  const end = new Date(finishedAt).getTime();
+  if (Number.isNaN(start) || Number.isNaN(end) || end < start) return undefined;
+  return end - start;
+}
+
+function attemptTotalMs(attempt: Pick<Attempt, "started_at" | "finished_at">): number | undefined {
+  return durationMsBetween(attempt.started_at, attempt.finished_at);
+}
+
+function extractAttemptOutputTokens(usage: unknown): number | undefined {
+  if (!usage || typeof usage !== "object" || Array.isArray(usage)) return undefined;
+  const obj = usage as Record<string, unknown>;
+  const counters = obj.counters;
+  if (counters && typeof counters === "object" && !Array.isArray(counters)) {
+    const outputCounter = (counters as Record<string, Counter | undefined>).output;
+    if (outputCounter && !outputCounter.incomplete) {
+      const parsed = parseCounterNumber(outputCounter);
+      if (parsed > 0) return parsed;
+    }
+  }
+  for (const key of ["output_tokens", "completion_tokens", "candidatesTokenCount", "candidates_token_count"]) {
+    const val = obj[key];
+    if (typeof val === "number" && Number.isFinite(val) && val > 0) return val;
+    if (typeof val === "string") {
+      const parsed = Number(val);
+      if (Number.isFinite(parsed) && parsed > 0) return parsed;
+    }
+  }
+  return undefined;
+}
+
+function computeDerivedTokensPerSec(attempt: Attempt): number | undefined {
+  if (attempt.response_mode !== "sse" || attempt.canceled) return undefined;
+  const outputTokens = extractAttemptOutputTokens(attempt.usage);
+  const totalMs = attemptTotalMs(attempt);
+  if (!outputTokens || outputTokens < 2 || totalMs == null || attempt.ttft_ms == null) return undefined;
+  const genMs = totalMs - attempt.ttft_ms;
+  if (genMs < 100) return undefined;
+  return outputTokens / (genMs / 1000);
+}
+
+function formatTokensPerSec(tps?: number): string | undefined {
+  if (tps == null || !Number.isFinite(tps) || tps <= 0) return undefined;
+  return `~${tps >= 100 ? Math.round(tps) : tps.toFixed(1)} tok/s`;
+}
+
+function resolvePrimaryAttempt(item: Observation): Attempt | undefined {
+  const attempts = item.attempts;
+  if (!attempts?.length) return undefined;
+  const deliveredOrdinal = item.delivery?.attempt;
+  if (deliveredOrdinal && deliveredOrdinal > 0) {
+    const byOrdinal = attempts.find((a) => a.ordinal === deliveredOrdinal);
+    if (byOrdinal) return byOrdinal;
+    if (deliveredOrdinal <= attempts.length) return attempts[deliveredOrdinal - 1];
+  }
+  return attempts.length === 1 ? attempts[0] : undefined;
+}
+
+function requestTotalMs(item: Observation): number | undefined {
+  const reqMs = durationMsBetween(item.started_at, item.finished_at);
+  if (reqMs != null) return reqMs;
+  const primary = resolvePrimaryAttempt(item);
+  return primary ? attemptTotalMs(primary) : undefined;
 }
 
 function AttemptStatusBadges({ status, state, transportError }: {
@@ -630,6 +717,7 @@ export function ObservationsPage() {
   const [byAttempt, setByAttempt] = useState(false);
 
   const [statsView, setStatsView] = useState<"delivery" | "all">("delivery");
+  const [groupBy, setGroupBy] = useState<GroupByDimension>("upstream");
   const [showStatsDetail, setShowStatsDetail] = useState(false);
   const [showClearPanel, setShowClearPanel] = useState(false);
   const [copiedId, setCopiedId] = useState<string>();
@@ -676,6 +764,16 @@ export function ObservationsPage() {
       const path = byAttempt ? "/observations/attempts/stats?" : "/observations/stats?view=" + statsView + "&";
       return api<{ stats: StatsPayload; coverage?: unknown }>(path + queryFilter(filters, byAttempt), { signal });
     },
+  });
+
+  const breakdownQuery = useQuery({
+    queryKey: ["observation-attempts-breakdown", filters, groupBy],
+    enabled: byAttempt,
+    queryFn: ({ signal }) =>
+      api<{ stats: StatsPayload; breakdown?: AttemptBreakdown; coverage?: unknown }>(
+        "/observations/attempts/stats?group_by=" + encodeURIComponent(groupBy) + "&" + queryFilter(filters, true),
+        { signal },
+      ),
   });
 
   const items = query.data?.items ?? [];
@@ -740,6 +838,7 @@ export function ObservationsPage() {
     const [result] = await Promise.all([
       byAttempt ? attempts.refetch() : query.refetch(),
       stats.refetch(),
+      byAttempt ? breakdownQuery.refetch() : Promise.resolve(),
     ]);
     if (result.isSuccess) clear.clearError();
   }
@@ -907,6 +1006,43 @@ export function ObservationsPage() {
                   </div>
                 </div>
               </div>
+
+              {(stats.data.stats.outcomes || stats.data.stats.latency) && (
+                <div className="flex flex-wrap items-center justify-between gap-2.5 border-t border-border pt-2.5 text-xs">
+                  {stats.data.stats.outcomes && (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {(() => {
+                        const o = stats.data.stats.outcomes;
+                        const rate = formatSuccessRate(o);
+                        return <>
+                          {rate && <Badge tone="good" dot={false} className="mono-num">成功率 {rate}</Badge>}
+                          <Badge tone={o.success_2xx > 0 ? "good" : "neutral"} dot={false} className="mono-num">2xx {o.success_2xx}</Badge>
+                          {o.rate_limited_429 > 0 && <Badge tone="warn" dot={false} className="mono-num">429 {o.rate_limited_429}</Badge>}
+                          {o.client_4xx > 0 && <Badge tone="warn" dot={false} className="mono-num">4xx {o.client_4xx}</Badge>}
+                          {o.server_or_transport > 0 && <Badge tone="danger" dot={false} className="mono-num">5xx/传输 {o.server_or_transport}</Badge>}
+                          {o.canceled > 0 && <Badge tone="neutral" dot={false} className="mono-num">取消 {o.canceled}</Badge>}
+                        </>;
+                      })()}
+                    </div>
+                  )}
+                  {stats.data.stats.latency && (
+                    <div className="mono-num flex flex-wrap items-center gap-x-3 gap-y-1 text-muted-foreground">
+                      <span>
+                        TTFB <strong className="text-foreground">{formatDurationMs(stats.data.stats.latency.ttfb_p50_ms)}</strong>
+                        {" / "}{formatDurationMs(stats.data.stats.latency.ttfb_p95_ms)}
+                      </span>
+                      <span>
+                        TTFT <strong className="text-foreground">{formatDurationMs(stats.data.stats.latency.ttft_p50_ms)}</strong>
+                        {" / "}{formatDurationMs(stats.data.stats.latency.ttft_p95_ms)}
+                      </span>
+                      <span>
+                        总耗时 <strong className="text-foreground">{formatDurationMs(stats.data.stats.latency.duration_p50_ms)}</strong>
+                        {" / "}{formatDurationMs(stats.data.stats.latency.duration_p95_ms)}
+                      </span>
+                    </div>
+                  )}
+                </div>
+              )}
 
               {showStatsDetail && !!stats.data.stats.groups.length && (
                 <div className="grid gap-3 border-t border-border pt-3">
@@ -1179,6 +1315,7 @@ export function ObservationsPage() {
                     <th scope="col">调用方</th>
                     <th scope="col">模型 / 操作</th>
                     <th scope="col">用量 (Tokens)</th>
+                    <th scope="col">耗时 / 速度</th>
                     <th scope="col" className="text-right">状态与尝试</th>
                   </tr>
                 </thead>
@@ -1190,6 +1327,20 @@ export function ObservationsPage() {
                     const opParts = parseOperationParts(item.operation);
                     const reportedMismatch = resolveReportedModelMismatch(item);
                     const usageSummary = resolveRequestUsageSummary(item);
+                    const totalMs = requestTotalMs(item);
+                    const primaryAttempt = resolvePrimaryAttempt(item);
+                    const tpsLabel = primaryAttempt ? formatTokensPerSec(computeDerivedTokensPerSec(primaryAttempt)) : undefined;
+                    const primaryFirstLabel = primaryAttempt?.response_mode === "sse" && primaryAttempt.ttft_ms != null
+                      ? `TTFT ${formatDurationMs(primaryAttempt.ttft_ms)}`
+                      : primaryAttempt?.ttfb_ms != null
+                        ? `TTFB ${formatDurationMs(primaryAttempt.ttfb_ms)}`
+                        : undefined;
+                    const timingTooltip = [
+                      totalMs != null ? `总耗时: ${formatDurationMs(totalMs)}` : "",
+                      primaryAttempt?.ttfb_ms != null ? `TTFB: ${formatDurationMs(primaryAttempt.ttfb_ms)}` : "",
+                      primaryAttempt?.ttft_ms != null ? `TTFT: ${formatDurationMs(primaryAttempt.ttft_ms)}` : "",
+                      tpsLabel ? `估算输出速率: ${tpsLabel}（基于输出 Token 与 总耗时 - TTFT）` : "",
+                    ].filter(Boolean).join(" · ");
                     const shortId = item.id.slice(0, 8);
                     return (
                       <tr
@@ -1248,18 +1399,42 @@ export function ObservationsPage() {
                                 </span>
                               )}
                             </div>
-                            <div className="flex items-center gap-1.5 text-xs" title={opParts.fullLabel}>
+                            <div className="flex flex-wrap items-center gap-1.5 text-xs" title={opParts.fullLabel}>
                               {opParts.protocolLabel && (
                                 <span className="rounded bg-muted px-1.5 py-0.5 text-[11px] font-medium text-foreground">
                                   {opParts.protocolLabel}
                                 </span>
                               )}
                               <span className="text-muted-foreground">{opParts.shortOp}</span>
+                              {primaryAttempt?.response_mode === "sse" && (
+                                <span
+                                  className="inline-flex items-center rounded px-1.5 py-0.5 text-[11px] font-medium"
+                                  style={{ background: "var(--good-bg)", color: "var(--good-fg)" }}
+                                  title="流式响应 (SSE)"
+                                >
+                                  SSE
+                                </span>
+                              )}
                             </div>
                           </div>
                         </td>
                         <td className="whitespace-nowrap">
                           <UsageRingCell summary={usageSummary} />
+                        </td>
+                        <td className="mono-num whitespace-nowrap text-xs text-muted-foreground">
+                          {totalMs != null || primaryFirstLabel || tpsLabel ? (
+                            <div className="grid gap-0.5 leading-tight" title={timingTooltip || undefined}>
+                              <div className="flex items-baseline gap-1.5">
+                                <span className="font-medium text-foreground">{formatDurationMs(totalMs)}</span>
+                                {tpsLabel && <span className="text-[11.5px] text-muted-foreground">{tpsLabel}</span>}
+                              </div>
+                              {primaryFirstLabel && (
+                                <div className="text-[11px]">{primaryFirstLabel}</div>
+                              )}
+                            </div>
+                          ) : (
+                            <span>—</span>
+                          )}
                         </td>
                         <td className="whitespace-nowrap text-right">
                           <div className="inline-flex flex-wrap items-center justify-end gap-2">
@@ -1311,6 +1486,19 @@ export function ObservationsPage() {
                     <DateTime value={selected.started_at} />
                     {selected.operation && <span>{formatOperationLabel(selected.operation)}</span>}
                     {selected.model && <code>{selected.model}</code>}
+                    {(() => {
+                      const totalMs = requestTotalMs(selected);
+                      const primary = resolvePrimaryAttempt(selected);
+                      const tpsLabel = primary ? formatTokensPerSec(computeDerivedTokensPerSec(primary)) : undefined;
+                      if (totalMs == null && !tpsLabel) return null;
+                      return (
+                        <span className="mono-num">
+                          {totalMs != null ? `总耗时 ${formatDurationMs(totalMs)}` : ""}
+                          {totalMs != null && tpsLabel ? " · " : ""}
+                          {tpsLabel ?? ""}
+                        </span>
+                      );
+                    })()}
                   </div>
                 </div>
                 <Button
@@ -1411,6 +1599,11 @@ export function ObservationsPage() {
                                 {selected.delivery?.state === "partial" ? "部分交付尝试" : "实际交付尝试"}
                               </Badge>
                             )}
+                            {(() => {
+                              const modeInfo = responseModeLabel(attempt.response_mode);
+                              return modeInfo ? <Badge tone={modeInfo.tone} dot={false}>{modeInfo.label}</Badge> : null;
+                            })()}
+                            {attempt.canceled && <Badge tone="warn" dot={false}>客户端取消</Badge>}
                             {attempt.started_at && (
                               <span className="text-xs text-muted-foreground">
                                 <DateTime value={attempt.started_at} />
@@ -1423,6 +1616,27 @@ export function ObservationsPage() {
                             transportError={attempt.transport_error}
                           />
                         </div>
+
+                        {(() => {
+                          const totalMs = attemptTotalMs(attempt);
+                          const tpsLabel = formatTokensPerSec(computeDerivedTokensPerSec(attempt));
+                          const hasTiming = attempt.ttfb_ms != null || attempt.ttft_ms != null || totalMs != null || !!tpsLabel;
+                          if (!hasTiming) return null;
+                          return (
+                            <div className="mono-num flex flex-wrap items-center gap-x-3 gap-y-1 rounded-[6px] border border-border/70 bg-card/70 px-2.5 py-1.5 text-xs text-muted-foreground">
+                              <span>TTFB <strong className="text-foreground">{formatDurationMs(attempt.ttfb_ms)}</strong></span>
+                              {attempt.response_mode === "sse" && (
+                                <span>TTFT <strong className="text-foreground">{formatDurationMs(attempt.ttft_ms)}</strong></span>
+                              )}
+                              <span>总耗时 <strong className="text-foreground">{formatDurationMs(totalMs)}</strong></span>
+                              {tpsLabel && (
+                                <span title="客户端基于可靠输出 Token 数与 (总耗时 - TTFT) 派生估算，不写入原始报告">
+                                  派生输出速率 <strong className="text-foreground">{tpsLabel}</strong>
+                                </span>
+                              )}
+                            </div>
+                          );
+                        })()}
 
                         <div className="grid gap-1.5 text-xs sm:grid-cols-2">
                           <div className="flex flex-wrap items-center gap-1.5">
@@ -1486,6 +1700,116 @@ export function ObservationsPage() {
       )}
 
       {byAttempt && (
+        <Panel
+          title="分组对比"
+          description="按所选维度汇总当前筛选范围内的 Attempt 结果分布、客观耗时分位与用量小计。"
+          actions={
+            <div className="view-switcher" role="group" aria-label="分组维度">
+              {(
+                [
+                  ["upstream", "按上游"],
+                  ["credential", "按凭据"],
+                  ["wire_model", "按模型"],
+                  ["caller", "按调用方"],
+                ] as const
+              ).map(([dim, label]) => (
+                <button
+                  key={dim}
+                  type="button"
+                  data-active={groupBy === dim}
+                  aria-pressed={groupBy === dim}
+                  onClick={() => setGroupBy(dim)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          }
+        >
+          {breakdownQuery.isLoading && <Loading />}
+          {breakdownQuery.error && (
+            <div className="p-4">
+              <ErrorNotice error={breakdownQuery.error} reload={() => void breakdownQuery.refetch()} />
+            </div>
+          )}
+          {breakdownQuery.data && !breakdownQuery.data.breakdown?.items.length && (
+            <Empty>当前筛选条件下暂无可分组对比的尝试记录</Empty>
+          )}
+          {!!breakdownQuery.data?.breakdown?.items.length && (
+            <div className="table-scroll">
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th scope="col">分组对象</th>
+                    <th scope="col" className="text-right">尝试次数</th>
+                    <th scope="col">成功率（排除取消）& 分布</th>
+                    <th scope="col">耗时 P50 / P95 (TTFB · TTFT · 总)</th>
+                    <th scope="col">用量小计</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {breakdownQuery.data.breakdown.items.map((row) => {
+                    const rate = formatSuccessRate(row.outcomes);
+                    const usageSum = aggregateGenerationStats(row.groups).summary;
+                    return (
+                      <tr key={row.key || "__unclassified__"}>
+                        <td>
+                          {!row.key ? (
+                            <span className="text-xs text-muted-foreground">未归类</span>
+                          ) : groupBy === "upstream" ? (
+                            <ResourceReference category="upstreams" id={row.key} />
+                          ) : groupBy === "credential" ? (
+                            <ResourceReference category="credentials" id={row.key} />
+                          ) : groupBy === "caller" ? (
+                            <ResourceReference category="gateway-keys" id={row.key} />
+                          ) : (
+                            <code className="text-xs font-medium text-foreground">{row.key}</code>
+                          )}
+                        </td>
+                        <td className="mono-num text-right font-semibold">{row.count}</td>
+                        <td>
+                          <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                            <span className="mono-num font-semibold text-foreground">{rate ?? "—"}</span>
+                            <span className="mono-num text-muted-foreground">
+                              2xx:{row.outcomes.success_2xx}
+                              {row.outcomes.rate_limited_429 > 0 ? ` · 429:${row.outcomes.rate_limited_429}` : ""}
+                              {row.outcomes.client_4xx > 0 ? ` · 4xx:${row.outcomes.client_4xx}` : ""}
+                              {row.outcomes.server_or_transport > 0 ? ` · 5xx:${row.outcomes.server_or_transport}` : ""}
+                              {row.outcomes.canceled > 0 ? ` · 取消:${row.outcomes.canceled}` : ""}
+                            </span>
+                          </div>
+                        </td>
+                        <td className="mono-num whitespace-nowrap text-xs text-muted-foreground">
+                          <div>
+                            TTFB {formatDurationMs(row.latency.ttfb_p50_ms)}/{formatDurationMs(row.latency.ttfb_p95_ms)}
+                            {" · "}
+                            TTFT {formatDurationMs(row.latency.ttft_p50_ms)}/{formatDurationMs(row.latency.ttft_p95_ms)}
+                          </div>
+                          <div>
+                            总 {formatDurationMs(row.latency.duration_p50_ms)}/{formatDurationMs(row.latency.duration_p95_ms)}
+                          </div>
+                        </td>
+                        <td className="mono-num whitespace-nowrap text-xs">
+                          {usageSum ? (
+                            <span>
+                              <strong className="text-foreground">{formatCompactTokens(usageSum.total)}</strong>
+                              <span className="text-muted-foreground"> (↑{formatCompactTokens(usageSum.input)} ↓{formatCompactTokens(usageSum.output)})</span>
+                            </span>
+                          ) : (
+                            <span className="text-muted-foreground">—</span>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </Panel>
+      )}
+
+      {byAttempt && (
         <Panel title="已保存 Attempt 尝试">
           {attempts.isLoading && <Loading />}
           {attempts.error && (
@@ -1511,12 +1835,18 @@ export function ObservationsPage() {
                     <th scope="col">上游接入</th>
                     <th scope="col">上游凭据</th>
                     <th scope="col">出站 / 报告 model</th>
+                    <th scope="col">形态</th>
+                    <th scope="col">耗时 / 速度</th>
                     <th scope="col">状态</th>
                     <th scope="col">原始报告</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {attemptItems.map((item, idx) => (
+                  {attemptItems.map((item, idx) => {
+                    const modeInfo = responseModeLabel(item.response_mode);
+                    const totalMs = attemptTotalMs(item);
+                    const tpsLabel = formatTokensPerSec(computeDerivedTokensPerSec(item));
+                    return (
                     <tr key={(item.request_id ?? "req") + "/" + (item.ordinal ?? idx)}>
                       <td>
                         <div className="flex flex-wrap items-center gap-1.5">
@@ -1569,6 +1899,33 @@ export function ObservationsPage() {
                           )}
                         </div>
                       </td>
+                      <td className="whitespace-nowrap">
+                        {modeInfo ? <Badge tone={modeInfo.tone} dot={false}>{modeInfo.label}</Badge> : <span className="text-muted-foreground">—</span>}
+                      </td>
+                      <td className="mono-num whitespace-nowrap text-xs text-muted-foreground">
+                        {item.ttfb_ms != null || item.ttft_ms != null || totalMs != null || tpsLabel ? (
+                          <div title={[
+                            `TTFB: ${formatDurationMs(item.ttfb_ms)}`,
+                            `TTFT: ${formatDurationMs(item.ttft_ms)}`,
+                            `总耗时: ${formatDurationMs(totalMs)}`,
+                            tpsLabel ? `估算输出速率: ${tpsLabel}（基于输出 Token 与 总耗时 - TTFT）` : "",
+                          ].filter(Boolean).join(" · ")}>
+                            <div className="flex items-baseline gap-1.5">
+                              <span className="font-medium text-foreground">{formatDurationMs(totalMs)}</span>
+                              {tpsLabel && <span className="text-[11px]">{tpsLabel}</span>}
+                            </div>
+                            {(item.ttfb_ms != null || item.ttft_ms != null) && (
+                              <div className="text-[11px]">
+                                {item.ttfb_ms != null ? `B:${formatDurationMs(item.ttfb_ms)}` : ""}
+                                {item.ttfb_ms != null && item.ttft_ms != null ? " " : ""}
+                                {item.ttft_ms != null ? `T:${formatDurationMs(item.ttft_ms)}` : ""}
+                              </div>
+                            )}
+                          </div>
+                        ) : (
+                          <span>—</span>
+                        )}
+                      </td>
                       <td>
                         <AttemptStatusBadges
                           status={item.status}
@@ -1587,7 +1944,8 @@ export function ObservationsPage() {
                         )}
                       </td>
                     </tr>
-                  ))}
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
