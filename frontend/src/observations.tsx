@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { BarChart3, CalendarClock, CircleAlert, Eraser, RotateCcw, Search, X } from "lucide-react";
+import { CalendarClock, ChevronDown, ChevronUp, CircleAlert, Copy, Check, Eraser, Filter, RotateCcw, Search, X } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import { api, listQuery, type MutationResult } from "./api";
 import {
@@ -266,15 +266,220 @@ function AttemptStatusBadges({ status, state, transportError }: {
   </div>;
 }
 
-function formatOperationLabel(operation?: string): string {
-  if (!operation) return "—";
+const shortOperationLabels: Record<string, string> = {
+  stream_generate_content: "流式生成",
+  generate_content: "生成",
+  count_tokens: "预计数",
+  responses: "Responses",
+  "responses/compact": "Responses 压缩",
+  "chat/completions": "Chat",
+  messages: "Messages",
+  "messages/count_tokens": "Messages 预计数",
+};
+
+function parseOperationParts(operation?: string): { protocolLabel?: string; shortOp: string; fullLabel: string } {
+  if (!operation) return { shortOp: "—", fullLabel: "—" };
   const parts = operation.split("/");
-  if (parts.length === 3) {
-    const [family, version, op] = parts;
-    const familyLabel = Object.hasOwn(protocols, family) ? protocols[family as Protocol] : family;
-    return `${familyLabel} · ${version}/${op}`;
+  if (parts.length >= 3) {
+    const family = parts[0];
+    const version = parts[1];
+    const op = parts.slice(2).join("/");
+    const protocolLabel = Object.hasOwn(protocols, family) ? protocols[family as Protocol] : family;
+    const shortOp = shortOperationLabels[op] ?? op;
+    return { protocolLabel, shortOp, fullLabel: `${protocolLabel} · ${version}/${op}` };
   }
-  return operation;
+  return { shortOp: shortOperationLabels[operation] ?? operation, fullLabel: operation };
+}
+
+function formatOperationLabel(operation?: string): string {
+  return parseOperationParts(operation).fullLabel;
+}
+
+function parseCounterNumber(counter?: Counter): number {
+  if (!counter?.value) return 0;
+  const parsed = Number(counter.value);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+}
+
+function formatCompactTokens(value: number): string {
+  if (!Number.isFinite(value) || value <= 0) return "0";
+  if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(1).replace(/\.0$/, "")}M`;
+  if (value >= 1_000) return `${(value / 1_000).toFixed(1).replace(/\.0$/, "")}k`;
+  return String(Math.round(value));
+}
+
+type ParsedUsageSummary = {
+  input: number;
+  output: number;
+  total: number;
+  cacheRead: number;
+  cachePct: number;
+  freshInput: number;
+  reasoning: number;
+};
+
+function extractUsageSummary(counters?: Record<string, Counter>): ParsedUsageSummary | undefined {
+  if (!counters) return undefined;
+  const input = parseCounterNumber(counters.input) || parseCounterNumber(counters.input_count);
+  const output = parseCounterNumber(counters.output);
+  const cachedIncluded = parseCounterNumber(counters.cached_input) || parseCounterNumber(counters.cached_input_count);
+  const cacheReadSeparate = parseCounterNumber(counters.cache_read_input);
+  const cacheCreateSeparate = parseCounterNumber(counters.cache_creation_input);
+  const reasoning = parseCounterNumber(counters.reasoning)
+    || parseCounterNumber(counters.thinking_output)
+    || parseCounterNumber(counters.thoughts);
+  const explicitTotal = parseCounterNumber(counters.total) || parseCounterNumber(counters.total_count);
+
+  const cacheRead = cacheReadSeparate > 0 ? cacheReadSeparate : cachedIncluded;
+  const totalInputForRatio = cacheReadSeparate > 0
+    ? input + cacheReadSeparate + cacheCreateSeparate
+    : input;
+  const freshInput = cacheReadSeparate > 0
+    ? input + cacheCreateSeparate
+    : Math.max(0, input - cachedIncluded);
+  const total = explicitTotal > 0 ? explicitTotal : totalInputForRatio + output;
+
+  if (total <= 0 && input <= 0 && output <= 0) return undefined;
+
+  const cachePct = cacheRead > 0 && totalInputForRatio > 0
+    ? Math.min(100, Math.round((cacheRead / totalInputForRatio) * 100))
+    : 0;
+
+  return {
+    input: totalInputForRatio,
+    output,
+    total,
+    cacheRead,
+    cachePct,
+    freshInput,
+    reasoning,
+  };
+}
+
+const generationSemantics = new Set([
+  "openai_generation",
+  "anthropic_generation",
+  "gemini_generation",
+]);
+
+function aggregateGenerationStats(groups?: UsageGroup[]): {
+  summary?: ParsedUsageSummary;
+  semanticsList: string[];
+} {
+  if (!groups?.length) return { semanticsList: [] };
+  const genGroups = groups.filter((g) => generationSemantics.has(g.semantics));
+  if (!genGroups.length) return { semanticsList: [] };
+
+  let input = 0;
+  let output = 0;
+  let total = 0;
+  let cacheRead = 0;
+  let freshInput = 0;
+  let reasoning = 0;
+  const semanticsList: string[] = [];
+
+  for (const group of genGroups) {
+    const s = extractUsageSummary(group.counters);
+    if (!s) continue;
+    semanticsList.push(group.semantics);
+    input += s.input;
+    output += s.output;
+    total += s.total;
+    cacheRead += s.cacheRead;
+    freshInput += s.freshInput;
+    reasoning += s.reasoning;
+  }
+
+  if (!semanticsList.length) return { semanticsList: [] };
+
+  const cachePct = cacheRead > 0 && input > 0
+    ? Math.min(100, Math.round((cacheRead / input) * 100))
+    : 0;
+
+  return {
+    summary: { input, output, total, cacheRead, cachePct, freshInput, reasoning },
+    semanticsList,
+  };
+}
+
+function resolveRequestUsageSummary(item: Observation): ParsedUsageSummary | undefined {
+  const fromDelivery = extractUsageSummary(item.usage_views?.delivery?.counters);
+  if (fromDelivery) return fromDelivery;
+  const firstGroup = item.usage_views?.groups?.[0]?.counters;
+  return extractUsageSummary(firstGroup);
+}
+
+function resolveReportedModelMismatch(item: Observation): string | undefined {
+  const deliveredOrdinal = item.delivery?.attempt;
+  const deliveredAttempt = deliveredOrdinal && item.attempts && deliveredOrdinal > 0 && deliveredOrdinal <= item.attempts.length
+    ? item.attempts[deliveredOrdinal - 1]
+    : item.attempts?.find((a) => !!a.reported_model);
+  const reported = deliveredAttempt?.reported_model?.trim();
+  if (!reported) return undefined;
+  const expected = (item.model || deliveredAttempt?.wire_model || "").trim();
+  if (!expected || reported === expected) return undefined;
+  return reported;
+}
+
+function UsageRingCell({ summary }: { summary?: ParsedUsageSummary }) {
+  if (!summary) return <span className="text-muted-foreground">—</span>;
+  const circ = 2 * Math.PI * 11;
+  const denom = Math.max(1, summary.cacheRead + summary.freshInput + summary.output);
+  const cacheLen = (summary.cacheRead / denom) * circ;
+  const freshInLen = (summary.freshInput / denom) * circ;
+  const outLen = Math.max(0, circ - cacheLen - freshInLen);
+
+  const tooltip = [
+    `总计 ${summary.total.toLocaleString("en-US")}`,
+    `输入 ${summary.input.toLocaleString("en-US")}`,
+    `输出 ${summary.output.toLocaleString("en-US")}`,
+    summary.cacheRead > 0 ? `缓存 ${summary.cacheRead.toLocaleString("en-US")} (${summary.cachePct}%)` : "",
+    summary.reasoning > 0 ? `思考 ${summary.reasoning.toLocaleString("en-US")}` : "",
+  ].filter(Boolean).join(" · ");
+
+  return (
+    <div className="flex items-center gap-2.5 mono-num" title={tooltip}>
+      <svg width="28" height="28" viewBox="0 0 28 28" className="shrink-0 -rotate-90" aria-hidden="true">
+        <circle cx="14" cy="14" r="11" fill="none" stroke="var(--muted)" strokeWidth="3.5" />
+        {cacheLen > 0 && (
+          <circle
+            cx="14" cy="14" r="11" fill="none" stroke="var(--good-fg)" strokeWidth="3.5"
+            strokeDasharray={`${cacheLen.toFixed(2)} ${circ.toFixed(2)}`} strokeDashoffset="0"
+          />
+        )}
+        {freshInLen > 0 && (
+          <circle
+            cx="14" cy="14" r="11" fill="none" stroke="#3b82f6" strokeWidth="3.5"
+            strokeDasharray={`${freshInLen.toFixed(2)} ${circ.toFixed(2)}`} strokeDashoffset={(-cacheLen).toFixed(2)}
+          />
+        )}
+        {outLen > 0 && (
+          <circle
+            cx="14" cy="14" r="11" fill="none" stroke="#8b5cf6" strokeWidth="3.5"
+            strokeDasharray={`${outLen.toFixed(2)} ${circ.toFixed(2)}`} strokeDashoffset={(-(cacheLen + freshInLen)).toFixed(2)}
+          />
+        )}
+      </svg>
+      <div className="min-w-0 leading-tight">
+        <div className="flex flex-wrap items-baseline gap-1.5">
+          <strong className="text-[13px] font-semibold text-foreground">{formatCompactTokens(summary.total)}</strong>
+          {summary.cacheRead > 0 && (
+            <span className="text-[11.5px] font-medium" style={{ color: "var(--good-fg)" }}>
+              缓 {summary.cachePct}%
+            </span>
+          )}
+          {summary.reasoning > 0 && (
+            <span className="text-[11.5px] font-medium text-violet-600 dark:text-violet-400">
+              思 {formatCompactTokens(summary.reasoning)}
+            </span>
+          )}
+        </div>
+        <div className="mt-0.5 text-[11.5px] text-muted-foreground">
+          ↑ {formatCompactTokens(summary.input)} · ↓ {formatCompactTokens(summary.output)}
+        </div>
+      </div>
+    </div>
+  );
 }
 
 function CallerIdentityCell({ callerId, keys }: { callerId?: string; keys?: GatewayKey[] }) {
@@ -282,14 +487,14 @@ function CallerIdentityCell({ callerId, keys }: { callerId?: string; keys?: Gate
   const matched = keys?.find((entry) => entry.id === callerId);
   if (matched) {
     const displayName = matched.display_name?.trim();
-    return <span className="inline-flex flex-wrap items-center gap-1.5">
+    return <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
       <span className={displayName ? "font-medium text-foreground" : "text-muted-foreground"}>
         {displayName || "Key"}
       </span>
       <IdPill id={callerId} />
     </span>;
   }
-  return <span className="mono-num text-xs text-muted-foreground">Key #{callerId}</span>;
+  return <span className="mono-num whitespace-nowrap text-xs text-muted-foreground">Key #{callerId}</span>;
 }
 
 function ResourceIdFilter<T extends Item>({
@@ -425,8 +630,9 @@ export function ObservationsPage() {
   const [byAttempt, setByAttempt] = useState(false);
 
   const [statsView, setStatsView] = useState<"delivery" | "all">("delivery");
-  const [showStatsPanel, setShowStatsPanel] = useState(false);
+  const [showStatsDetail, setShowStatsDetail] = useState(false);
   const [showClearPanel, setShowClearPanel] = useState(false);
+  const [copiedId, setCopiedId] = useState<string>();
 
   const [clearUntil, setClearUntil] = useState("");
   const [clearScope, setClearScope] = useState<"main" | "text">("text");
@@ -466,7 +672,6 @@ export function ObservationsPage() {
 
   const stats = useQuery({
     queryKey: ["observation-stats", filters, byAttempt, statsView],
-    enabled: showStatsPanel,
     queryFn: ({ signal }) => {
       const path = byAttempt ? "/observations/attempts/stats?" : "/observations/stats?view=" + statsView + "&";
       return api<{ stats: StatsPayload; coverage?: unknown }>(path + queryFilter(filters, byAttempt), { signal });
@@ -476,24 +681,38 @@ export function ObservationsPage() {
   const items = query.data?.items ?? [];
   const attemptItems = attempts.data?.items ?? [];
   const selected = !byAttempt && selection ? items.find((item) => item.id === selection) : undefined;
-  const coverage = (showStatsPanel && stats.data ? stats.data : byAttempt ? attempts.data : query.data)?.coverage;
+  const coverage = (stats.data ?? (byAttempt ? attempts.data : query.data))?.coverage;
+  const knownGaps = parseKnownGaps(coverage);
   const timeRangeError = hasInvalidTimeOrder(draft.since, draft.until) ? "开始时间不能晚于结束时间。" : undefined;
+
+  useEffect(() => {
+    if (!selected) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setSelection(undefined);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [selected]);
 
   useEffect(() => {
     if (!selected || !pendingFocusDrawer.current) return;
     pendingFocusDrawer.current = false;
-    const heading = drawerHeadingRef.current;
-    if (heading) {
-      heading.focus({ preventScroll: true });
-      if (typeof heading.scrollIntoView === "function") {
-        heading.scrollIntoView({ behavior: "smooth", block: "nearest" });
-      }
-    }
+    drawerHeadingRef.current?.focus({ preventScroll: true });
   }, [selected]);
 
   function selectRequest(id: string) {
     pendingFocusDrawer.current = true;
     setSelection(id);
+  }
+
+  function copyRequestId(id: string) {
+    if (typeof navigator !== "undefined" && navigator.clipboard) {
+      void navigator.clipboard.writeText(id);
+    }
+    setCopiedId(id);
+    window.setTimeout(() => {
+      setCopiedId((prev) => (prev === id ? undefined : prev));
+    }, 1500);
   }
 
   function applyTimePreset(preset: { key: TimePresetKey; durationMs: number }) {
@@ -518,26 +737,22 @@ export function ObservationsPage() {
   }
 
   async function refresh() {
-    const result = await (byAttempt ? attempts.refetch() : query.refetch());
-    if (showStatsPanel) await stats.refetch();
+    const [result] = await Promise.all([
+      byAttempt ? attempts.refetch() : query.refetch(),
+      stats.refetch(),
+    ]);
     if (result.isSuccess) clear.clearError();
   }
 
-  const isSplitView = !byAttempt && !!selected;
+  const aggregatedStats = aggregateGenerationStats(stats.data?.stats.groups);
+  const aggregatedSummary = aggregatedStats.summary;
+  const aggregatedSemantics = aggregatedStats.semanticsList;
 
   return <>
     <PageHeader
       title="用量与观测"
-      description="查询已保存的请求、Attempt 发送尝试、上游用量报告与策略诊断。"
+      description="直出当前筛选范围的用量汇总与单请求 Token 消耗；支持按上游 / 凭据切入 Attempt 排查与策略诊断。"
       actions={<>
-        <Button
-          variant={showStatsPanel ? "default" : "outline"}
-          aria-pressed={showStatsPanel}
-          aria-expanded={showStatsPanel}
-          onClick={() => setShowStatsPanel((prev) => !prev)}
-        >
-          <BarChart3 size={14} />聚合统计
-        </Button>
         <Button
           variant={showClearPanel ? "default" : "outline"}
           aria-pressed={showClearPanel}
@@ -547,16 +762,173 @@ export function ObservationsPage() {
           <Eraser size={14} />清理历史记录…
         </Button>
         <RefreshButton
-          busy={byAttempt ? attempts.isFetching : query.isFetching}
+          busy={(byAttempt ? attempts.isFetching : query.isFetching) || stats.isFetching}
           onClick={() => void refresh()}
         />
       </>}
     />
 
     <div className="section-stack">
+      <CoverageBanner value={coverage} />
+
+      {/* 顶部常驻用量概览条 */}
+      <Panel>
+        <div className="grid gap-3 p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <span className="text-[13px] font-semibold text-foreground">
+                {byAttempt ? "Attempt 尝试用量汇总" : "当前筛选范围用量汇总"}
+              </span>
+              {knownGaps.length === 0 && (
+                <span
+                  role="status"
+                  title="统计与列表仅涵盖已落库样本；当前所选时段未发现已知队列丢弃或写入缺口（样本不作计费级全覆盖承诺）。"
+                  className="inline-flex items-center gap-1.5 rounded-full border border-border bg-muted/50 px-2 py-0.5 text-[11.5px] text-muted-foreground"
+                >
+                  <span className="h-1.5 w-1.5 rounded-full" style={{ background: "var(--good-fg)" }} />
+                  未发现写入缺口 · 样本参考
+                </span>
+              )}
+              {aggregatedSemantics.length === 1 && (
+                <span className="inline-flex items-center rounded-full border border-border bg-muted/40 px-2 py-0.5 text-[11.5px] text-foreground">
+                  计量分组：{groupLabels[aggregatedSemantics[0]] ?? aggregatedSemantics[0]}
+                </span>
+              )}
+              {aggregatedSemantics.length > 1 && (
+                <span
+                  title="不同协议的输入/缓存口径略有差异，此处为实际生成类分组的参考合计；精确分组见右侧计量明细。"
+                  className="inline-flex items-center rounded-full border border-border bg-muted/40 px-2 py-0.5 text-[11.5px] text-foreground"
+                >
+                  参考合计 · 含 {aggregatedSemantics.length} 种计量语义
+                </span>
+              )}
+              {!!stats.data?.stats.unknown_start && (
+                <Badge tone="neutral">尝试开始时间未知 {stats.data.stats.unknown_start} 项</Badge>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {!byAttempt && (
+                <div className="view-switcher" role="group" aria-label="请求统计口径">
+                  <button
+                    type="button"
+                    data-active={statsView === "delivery"}
+                    aria-pressed={statsView === "delivery"}
+                    onClick={() => setStatsView("delivery")}
+                  >
+                    实际交付尝试
+                  </button>
+                  <button
+                    type="button"
+                    data-active={statsView === "all"}
+                    aria-pressed={statsView === "all"}
+                    onClick={() => setStatsView("all")}
+                  >
+                    全部尝试
+                  </button>
+                </div>
+              )}
+              {!!stats.data?.stats.groups.length && (
+                <Button
+                  variant="quiet"
+                  className="!min-h-7 !px-2 !py-0.5 !text-xs"
+                  aria-expanded={showStatsDetail}
+                  onClick={() => setShowStatsDetail((prev) => !prev)}
+                >
+                  {showStatsDetail ? <>收起明细 <ChevronUp size={13} /></> : <>计量明细 <ChevronDown size={13} /></>}
+                </Button>
+              )}
+            </div>
+          </div>
+
+          {stats.isLoading && <Loading />}
+          {stats.error && <ErrorNotice error={stats.error} reload={() => void stats.refetch()} />}
+
+          {stats.data && (
+            <>
+              <div className="grid grid-cols-2 gap-2.5 md:grid-cols-4">
+                <div className="rounded-[8px] border border-border bg-muted/25 px-3.5 py-2.5">
+                  <div className="text-xs text-muted-foreground">{byAttempt ? "已保存尝试" : "已保存请求"}</div>
+                  <div className="mt-1 flex items-baseline gap-2">
+                    <span className="mono-num text-lg font-semibold text-foreground">{stats.data.stats.count}</span>
+                    {!!stats.data.stats.unclassified && (
+                      <span className="text-[11.5px] text-muted-foreground">
+                        含 {stats.data.stats.unclassified} 项待核实
+                      </span>
+                    )}
+                  </div>
+                </div>
+                <div className="rounded-[8px] border border-border bg-muted/25 px-3.5 py-2.5">
+                  <div className="text-xs text-muted-foreground">输入 Tokens</div>
+                  <div className="mt-1 flex items-baseline gap-2">
+                    <span
+                      className="mono-num text-lg font-semibold text-foreground"
+                      title={aggregatedSummary ? aggregatedSummary.input.toLocaleString("en-US") : undefined}
+                    >
+                      {aggregatedSummary ? formatCompactTokens(aggregatedSummary.input) : "—"}
+                    </span>
+                    {aggregatedSummary && (
+                      <span className="mono-num text-[11.5px] text-muted-foreground">
+                        总计 {formatCompactTokens(aggregatedSummary.total)}
+                      </span>
+                    )}
+                  </div>
+                </div>
+                <div className="rounded-[8px] border border-border bg-muted/25 px-3.5 py-2.5">
+                  <div className="text-xs text-muted-foreground">输出 Tokens</div>
+                  <div className="mt-1 flex items-baseline gap-2">
+                    <span
+                      className="mono-num text-lg font-semibold text-foreground"
+                      title={aggregatedSummary ? aggregatedSummary.output.toLocaleString("en-US") : undefined}
+                    >
+                      {aggregatedSummary ? formatCompactTokens(aggregatedSummary.output) : "—"}
+                    </span>
+                    {aggregatedSummary && aggregatedSummary.reasoning > 0 && (
+                      <span className="mono-num text-[11.5px] text-muted-foreground">
+                        含思考 {formatCompactTokens(aggregatedSummary.reasoning)}
+                      </span>
+                    )}
+                  </div>
+                </div>
+                <div className="rounded-[8px] border border-border bg-muted/25 px-3.5 py-2.5">
+                  <div className="text-xs text-muted-foreground">缓存命中 Tokens</div>
+                  <div className="mt-1 flex items-baseline gap-2">
+                    <span
+                      className="mono-num text-lg font-semibold text-foreground"
+                      title={aggregatedSummary && aggregatedSummary.cacheRead > 0 ? aggregatedSummary.cacheRead.toLocaleString("en-US") : undefined}
+                    >
+                      {aggregatedSummary && aggregatedSummary.cacheRead > 0 ? formatCompactTokens(aggregatedSummary.cacheRead) : "—"}
+                    </span>
+                    {aggregatedSummary && aggregatedSummary.cacheRead > 0 && (
+                      <span className="mono-num text-[11.5px] font-medium" style={{ color: "var(--good-fg)" }}>
+                        命中率 {aggregatedSummary.cachePct}%
+                      </span>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              {showStatsDetail && !!stats.data.stats.groups.length && (
+                <div className="grid gap-3 border-t border-border pt-3">
+                  {stats.data.stats.groups.map((group) => (
+                    <div className="grid gap-2" key={group.semantics}>
+                      <h3 className="text-[12.5px] font-semibold text-muted-foreground">
+                        {groupLabels[group.semantics] ?? group.semantics}
+                      </h3>
+                      <CountTable counts={group.counters} />
+                    </div>
+                  ))}
+                </div>
+              )}
+            </>
+          )}
+        </div>
+      </Panel>
+
+      {/* 紧凑筛选栏 */}
       <Panel>
         <form
-          className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-3.5 p-4"
+          className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-3 p-4"
           onSubmit={(event) => {
             event.preventDefault();
             if (timeRangeError) {
@@ -569,32 +941,7 @@ export function ObservationsPage() {
             setFilters(normalized);
           }}
         >
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border pb-3">
-            <div className="view-switcher" role="group" aria-label="观测查询粒度">
-              <button
-                type="button"
-                data-active={!byAttempt}
-                aria-pressed={!byAttempt}
-                onClick={() => {
-                  setSelection(undefined);
-                  setByAttempt(false);
-                }}
-              >
-                按请求查询
-              </button>
-              <button
-                type="button"
-                data-active={byAttempt}
-                aria-pressed={byAttempt}
-                onClick={() => {
-                  setSelection(undefined);
-                  setByAttempt(true);
-                }}
-              >
-                按 Attempt 尝试查询
-              </button>
-            </div>
-
+          <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-border pb-3">
             <div className="catalog-controls" role="group" aria-label="快捷时间段">
               {timePresets.map((preset) => {
                 const active = timeMode === preset.key;
@@ -620,6 +967,19 @@ export function ObservationsPage() {
                 精确起止 / 上限 ({draft.limit || "50"})
               </Button>
             </div>
+
+            <Button
+              variant={byAttempt ? "default" : "outline"}
+              aria-pressed={byAttempt}
+              className="!min-h-7.5 !px-3 !py-1 !text-xs"
+              onClick={() => {
+                setSelection(undefined);
+                setByAttempt((prev) => !prev);
+              }}
+            >
+              <Filter size={13} />
+              {byAttempt ? "当前：Attempt 排查模式（点击返回请求）" : "按上游 / 凭据排查 (Attempts)"}
+            </Button>
           </div>
 
           <div className={byAttempt
@@ -721,8 +1081,6 @@ export function ObservationsPage() {
         </form>
       </Panel>
 
-      <CoverageBanner value={coverage} />
-
       {showClearPanel && (
         <Panel
           title="清理历史记录"
@@ -790,344 +1148,341 @@ export function ObservationsPage() {
         </Panel>
       )}
 
-      {showStatsPanel && (
-        <Panel
-          title={byAttempt ? "Attempt 尝试聚合统计" : "请求用量聚合统计"}
-          description="统计仅汇总当前筛选范围内的已落库记录，不同计量语义分组独立小计。"
-          actions={<>
-            {!byAttempt && (
-              <div className="view-switcher" role="group" aria-label="请求统计口径">
-                <button
-                  type="button"
-                  data-active={statsView === "delivery"}
-                  aria-pressed={statsView === "delivery"}
-                  onClick={() => setStatsView("delivery")}
-                >
-                  实际交付尝试
-                </button>
-                <button
-                  type="button"
-                  data-active={statsView === "all"}
-                  aria-pressed={statsView === "all"}
-                  onClick={() => setStatsView("all")}
-                >
-                  全部尝试
-                </button>
-              </div>
-            )}
-            <RefreshButton busy={stats.isFetching} label="刷新统计" onClick={() => void stats.refetch()} />
-            <Button variant="quiet" onClick={() => setShowStatsPanel(false)}>收起 <X size={14} /></Button>
-          </>}
-        >
-          <div className="form">
-            {stats.isLoading && <Loading />}
-            {stats.error && <ErrorNotice error={stats.error} reload={() => void stats.refetch()} />}
-            {stats.data && <>
-              <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                <span>
-                  共纳入 <strong className="mono-num text-foreground">{stats.data.stats.count}</strong> 条已保存{byAttempt ? "尝试" : "请求"}
-                </span>
-                <Badge tone="warn">保存覆盖待核实</Badge>
-                {!!stats.data.stats.unclassified && (
-                  <Badge tone="neutral">计量语义待核实 {stats.data.stats.unclassified} 项</Badge>
-                )}
-                {!!stats.data.stats.unknown_start && (
-                  <Badge tone="neutral">尝试开始时间未知 {stats.data.stats.unknown_start} 项</Badge>
-                )}
-              </div>
-              {!stats.data.stats.groups.length && (
-                <Empty>当前筛选范围内暂无可归组的用量计数</Empty>
+      {!byAttempt && (
+        <Panel title="已保存请求">
+          {query.isLoading && <Loading />}
+          {query.error && (
+            <div className="p-4">
+              <ErrorNotice error={query.error} reload={() => void refresh()} />
+            </div>
+          )}
+          {query.data && (
+            <div className="table-toolbar">
+              <span>
+                当前显示 <strong className="mono-num text-foreground">{items.length}</strong> 条请求
+                {items.length > 0 && " · 点击任意请求行可在右侧抽屉查看双视图用量、Attempts 与策略诊断"}
+              </span>
+              {selected && (
+                <Button variant="quiet" className="!min-h-7 !px-2 !py-0.5 !text-xs" onClick={() => setSelection(undefined)}>
+                  取消选中 #{selected.id.slice(0, 8)}
+                </Button>
               )}
-              {stats.data.stats.groups.map((group) => (
-                <div className="grid gap-2" key={group.semantics}>
-                  <h3 className="text-[13px] font-semibold">{groupLabels[group.semantics] ?? group.semantics}</h3>
-                  <CountTable counts={group.counters} />
-                </div>
-              ))}
-            </>}
-          </div>
+            </div>
+          )}
+          {query.data && !items.length && <Empty>暂无符合筛选条件的已保存请求记录</Empty>}
+          {!!items.length && (
+            <div className="table-scroll">
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th scope="col">时间 / 请求</th>
+                    <th scope="col">调用方</th>
+                    <th scope="col">模型 / 操作</th>
+                    <th scope="col">用量 (Tokens)</th>
+                    <th scope="col" className="text-right">状态与尝试</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {items.map((item) => {
+                    const isSelected = selected?.id === item.id;
+                    const stageInfo = resolveRequestStage(item);
+                    const attemptCount = item.attempts?.length ?? 0;
+                    const opParts = parseOperationParts(item.operation);
+                    const reportedMismatch = resolveReportedModelMismatch(item);
+                    const usageSummary = resolveRequestUsageSummary(item);
+                    const shortId = item.id.slice(0, 8);
+                    return (
+                      <tr
+                        key={item.id}
+                        className="cursor-pointer transition-colors"
+                        style={isSelected ? { background: "var(--brand-soft)" } : undefined}
+                        onClick={() => selectRequest(item.id)}
+                      >
+                        <td className="whitespace-nowrap">
+                          <div className="grid gap-0.5">
+                            <DateTime value={item.started_at} />
+                            <div className="inline-flex items-center gap-1">
+                              <button
+                                type="button"
+                                className="mono-num text-xs text-muted-foreground hover:text-foreground"
+                                title={`点击复制完整请求 ID: #${item.id}`}
+                                onClick={(event) => {
+                                  event.stopPropagation();
+                                  copyRequestId(item.id);
+                                }}
+                              >
+                                #{shortId}
+                              </button>
+                              <button
+                                type="button"
+                                aria-label={`复制请求 ID #${item.id}`}
+                                className="inline-flex items-center text-muted-foreground hover:text-foreground"
+                                onClick={(event) => {
+                                  event.stopPropagation();
+                                  copyRequestId(item.id);
+                                }}
+                              >
+                                {copiedId === item.id ? <Check size={11} /> : <Copy size={11} />}
+                              </button>
+                            </div>
+                          </div>
+                        </td>
+                        <td className="whitespace-nowrap">
+                          <CallerIdentityCell callerId={item.caller_id} keys={gatewayKeysQuery.data} />
+                        </td>
+                        <td>
+                          <div className="grid gap-1">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              {item.model ? (
+                                <code className="text-xs font-semibold text-foreground">{item.model}</code>
+                              ) : (
+                                <span className="text-xs text-muted-foreground">—</span>
+                              )}
+                              {reportedMismatch && (
+                                <span
+                                  className="mono-num inline-flex items-center rounded px-1.5 py-0.5 text-[11px] font-medium"
+                                  style={{ background: "var(--warn-bg)", color: "var(--warn-fg)" }}
+                                  title={`上游实际回报模型与请求模型不一致：${reportedMismatch}`}
+                                >
+                                  ↪ {reportedMismatch}
+                                </span>
+                              )}
+                            </div>
+                            <div className="flex items-center gap-1.5 text-xs" title={opParts.fullLabel}>
+                              {opParts.protocolLabel && (
+                                <span className="rounded bg-muted px-1.5 py-0.5 text-[11px] font-medium text-foreground">
+                                  {opParts.protocolLabel}
+                                </span>
+                              )}
+                              <span className="text-muted-foreground">{opParts.shortOp}</span>
+                            </div>
+                          </div>
+                        </td>
+                        <td className="whitespace-nowrap">
+                          <UsageRingCell summary={usageSummary} />
+                        </td>
+                        <td className="whitespace-nowrap text-right">
+                          <div className="inline-flex flex-wrap items-center justify-end gap-2">
+                            <span title={"阶段: " + item.stage}>
+                              <Badge tone={stageInfo.tone}>{stageInfo.label}</Badge>
+                            </span>
+                            <span className="mono-num text-xs text-muted-foreground">{attemptCount} 次尝试</span>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
         </Panel>
       )}
 
-      {!byAttempt && (
-        <div className={isSplitView ? "grid grid-cols-1 xl:grid-cols-12 gap-4 items-start" : undefined}>
-          <div className={isSplitView ? "min-w-0 xl:col-span-7" : undefined}>
-            <Panel title="已保存请求">
-              {query.isLoading && <Loading />}
-              {query.error && (
-                <div className="p-4">
-                  <ErrorNotice error={query.error} reload={() => void refresh()} />
+      {selected && (
+        <>
+          <div
+            aria-hidden="true"
+            className="fixed inset-0 z-40 bg-black/30 backdrop-blur-[1px]"
+            onClick={() => setSelection(undefined)}
+          />
+          <aside
+            aria-label={`请求 #${selected.id} 详情`}
+            className="fixed inset-y-0 right-0 z-50 flex w-full max-w-xl flex-col border-l border-border bg-card"
+            style={{ boxShadow: "var(--shadow)" }}
+          >
+            <div className="border-b border-border px-5 py-4">
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h2
+                      ref={drawerHeadingRef}
+                      tabIndex={-1}
+                      title={`#${selected.id}`}
+                      className="mono-num truncate text-[14.5px] font-semibold outline-none"
+                    >
+                      请求 #{selected.id}
+                    </h2>
+                    <Badge tone={resolveRequestStage(selected).tone}>
+                      {resolveRequestStage(selected).label}
+                    </Badge>
+                  </div>
+                  <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+                    <DateTime value={selected.started_at} />
+                    {selected.operation && <span>{formatOperationLabel(selected.operation)}</span>}
+                    {selected.model && <code>{selected.model}</code>}
+                  </div>
                 </div>
-              )}
-              {query.data && (
-                <div className="table-toolbar">
-                  <span>
-                    当前显示 <strong className="mono-num text-foreground">{items.length}</strong> 条请求
-                    {items.length > 0 && " · 点击任意请求行可在侧栏查看用量、Attempts 与策略诊断"}
-                  </span>
-                  {selected && (
-                    <Button variant="quiet" className="!min-h-7 !px-2 !py-0.5 !text-xs" onClick={() => setSelection(undefined)}>
-                      取消选中 #{selected.id.slice(0, 8)}
-                    </Button>
+                <Button
+                  variant="outline"
+                  className="!min-h-7.5 shrink-0 !px-2.5 !py-1 !text-xs"
+                  aria-label="关闭详情"
+                  onClick={() => setSelection(undefined)}
+                >
+                  关闭 <X size={13} />
+                </Button>
+              </div>
+
+              <div className="mt-2.5 flex flex-wrap items-center gap-2 text-xs">
+                {selected.caller_id && (
+                  gatewayKeysQuery.data?.some((k) => k.id === selected.caller_id)
+                    ? <ResourceReference category="gateway-keys" id={selected.caller_id} prefix="调用方:" chip />
+                    : <span className="id-pill">调用方: Key #{selected.caller_id}</span>
+                )}
+                {selected.request_profile_id && (
+                  !profilesQuery.data || profilesQuery.data.some((p) => p.id === selected.request_profile_id)
+                    ? <ResourceReference category="request-profiles" id={selected.request_profile_id} prefix="请求配置:" chip />
+                    : <span className="id-pill">请求配置 #{selected.request_profile_id}</span>
+                )}
+              </div>
+            </div>
+
+            <div className="setup-tabs px-5 pt-1.5" role="tablist" aria-label="请求详情视图">
+              <button
+                type="button"
+                role="tab"
+                id={tabsBaseId + "-tab-usage"}
+                aria-controls={tabsBaseId + "-panel-usage"}
+                aria-selected={drawerTab === "usage"}
+                onClick={() => setDrawerTab("usage")}
+              >
+                双视图用量
+              </button>
+              <button
+                type="button"
+                role="tab"
+                id={tabsBaseId + "-tab-attempts"}
+                aria-controls={tabsBaseId + "-panel-attempts"}
+                aria-selected={drawerTab === "attempts"}
+                onClick={() => setDrawerTab("attempts")}
+              >
+                Attempts ({selected.attempts?.length ?? 0})
+              </button>
+              <button
+                type="button"
+                role="tab"
+                id={tabsBaseId + "-tab-diagnostics"}
+                aria-controls={tabsBaseId + "-panel-diagnostics"}
+                aria-selected={drawerTab === "diagnostics"}
+                onClick={() => setDrawerTab("diagnostics")}
+              >
+                策略诊断
+              </button>
+            </div>
+
+            <div className="min-w-0 flex-1 overflow-y-auto">
+              {drawerTab === "usage" && (
+                <div
+                  role="tabpanel"
+                  id={tabsBaseId + "-panel-usage"}
+                  aria-labelledby={tabsBaseId + "-tab-usage"}
+                >
+                  {selected.usage_views ? (
+                    <RequestUsage value={selected.usage_views} delivery={selected.delivery} />
+                  ) : (
+                    <Empty>该请求暂无双视图用量数据</Empty>
                   )}
                 </div>
               )}
-              {query.data && !items.length && <Empty>暂无符合筛选条件的已保存请求记录</Empty>}
-              {!!items.length && (
-                <div className="table-scroll">
-                  <table className="data-table">
-                    <thead>
-                      <tr>
-                        <th scope="col">请求</th>
-                        <th scope="col">开始时间</th>
-                        <th scope="col">调用方</th>
-                        <th scope="col">原生操作 / 模型</th>
-                        <th scope="col">状态与尝试</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {items.map((item) => {
-                        const isSelected = selected?.id === item.id;
-                        const stageInfo = resolveRequestStage(item);
-                        const attemptCount = item.attempts?.length ?? 0;
-                        return (
-                          <tr
-                            key={item.id}
-                            className="cursor-pointer transition-colors"
-                            style={isSelected ? { background: "var(--brand-soft)" } : undefined}
-                            onClick={() => selectRequest(item.id)}
-                          >
-                            <td>
-                              <Button
-                                variant="quiet"
-                                className="mono-num !px-2 !py-1 !text-xs font-semibold"
-                                aria-pressed={isSelected}
-                                onClick={(event) => {
-                                  event.stopPropagation();
-                                  selectRequest(item.id);
-                                }}
-                              >
-                                #{item.id}
-                              </Button>
-                            </td>
-                            <td className="whitespace-nowrap">
-                              <DateTime value={item.started_at} />
-                            </td>
-                            <td>
-                              <CallerIdentityCell callerId={item.caller_id} keys={gatewayKeysQuery.data} />
-                            </td>
-                            <td>
-                              <div className="grid gap-0.5">
-                                <span className="text-xs text-muted-foreground">{formatOperationLabel(item.operation)}</span>
-                                {item.model ? <code className="text-xs font-medium">{item.model}</code> : <span className="text-xs text-muted-foreground">—</span>}
-                              </div>
-                            </td>
-                            <td>
-                              <div className="flex flex-wrap items-center gap-2">
-                                <span title={"阶段: " + item.stage}>
-                                  <Badge tone={stageInfo.tone}>{stageInfo.label}</Badge>
-                                </span>
-                                <span className="mono-num text-xs text-muted-foreground">{attemptCount} 次尝试</span>
-                              </div>
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-            </Panel>
-          </div>
 
-          {selected && (
-            <aside
-              aria-label={`请求 #${selected.id} 详情`}
-              className="surface order-first min-w-0 xl:order-none xl:col-span-5 xl:sticky xl:top-4 xl:flex xl:max-h-[calc(100dvh-2rem)] xl:flex-col"
-            >
-              <div className="border-b border-border px-4.5 py-3.5">
-                <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <h2
-                        ref={drawerHeadingRef}
-                        tabIndex={-1}
-                        className="mono-num truncate text-[14.5px] font-semibold outline-none"
+              {drawerTab === "attempts" && (
+                <div
+                  role="tabpanel"
+                  id={tabsBaseId + "-panel-attempts"}
+                  aria-labelledby={tabsBaseId + "-tab-attempts"}
+                  className="grid gap-3 p-5"
+                >
+                  {!selected.attempts?.length && <Empty>暂无本请求的已保存发送尝试</Empty>}
+                  {selected.attempts?.map((attempt, index) => {
+                    const ordinal = attempt.ordinal ?? index + 1;
+                    const isDelivered = selected.delivery?.attempt === ordinal && selected.delivery.state !== "unknown";
+                    const modelDrift = !!attempt.reported_model && !!attempt.wire_model && attempt.reported_model !== attempt.wire_model;
+                    return (
+                      <article
+                        key={ordinal}
+                        className="grid gap-2.5 rounded-[8px] border border-border p-3.5"
+                        style={{ background: isDelivered ? "var(--brand-soft)" : "var(--subtle)" }}
                       >
-                        请求 #{selected.id}
-                      </h2>
-                      <Badge tone={resolveRequestStage(selected).tone}>
-                        {resolveRequestStage(selected).label}
-                      </Badge>
-                    </div>
-                    <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
-                      <DateTime value={selected.started_at} />
-                      {selected.operation && <span>{formatOperationLabel(selected.operation)}</span>}
-                      {selected.model && <code>{selected.model}</code>}
-                    </div>
-                  </div>
-                  <Button
-                    variant="outline"
-                    className="!min-h-7.5 shrink-0 !px-2.5 !py-1 !text-xs"
-                    aria-label="关闭详情"
-                    onClick={() => setSelection(undefined)}
-                  >
-                    关闭详情 <X size={13} />
-                  </Button>
-                </div>
-
-                <div className="mt-2.5 flex flex-wrap items-center gap-2 text-xs">
-                  {selected.caller_id && (
-                    gatewayKeysQuery.data?.some((k) => k.id === selected.caller_id)
-                      ? <ResourceReference category="gateway-keys" id={selected.caller_id} prefix="调用方:" chip />
-                      : <span className="id-pill">调用方: Key #{selected.caller_id}</span>
-                  )}
-                  {selected.request_profile_id && (
-                    !profilesQuery.data || profilesQuery.data.some((p) => p.id === selected.request_profile_id)
-                      ? <ResourceReference category="request-profiles" id={selected.request_profile_id} prefix="请求配置:" chip />
-                      : <span className="id-pill">请求配置 #{selected.request_profile_id}</span>
-                  )}
-                </div>
-              </div>
-
-              <div className="setup-tabs px-4.5 pt-1.5" role="tablist" aria-label="请求详情视图">
-                <button
-                  type="button"
-                  role="tab"
-                  id={tabsBaseId + "-tab-usage"}
-                  aria-controls={tabsBaseId + "-panel-usage"}
-                  aria-selected={drawerTab === "usage"}
-                  onClick={() => setDrawerTab("usage")}
-                >
-                  双视图用量
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  id={tabsBaseId + "-tab-attempts"}
-                  aria-controls={tabsBaseId + "-panel-attempts"}
-                  aria-selected={drawerTab === "attempts"}
-                  onClick={() => setDrawerTab("attempts")}
-                >
-                  Attempts ({selected.attempts?.length ?? 0})
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  id={tabsBaseId + "-tab-diagnostics"}
-                  aria-controls={tabsBaseId + "-panel-diagnostics"}
-                  aria-selected={drawerTab === "diagnostics"}
-                  onClick={() => setDrawerTab("diagnostics")}
-                >
-                  策略诊断
-                </button>
-              </div>
-
-              <div className="min-w-0 xl:flex-1 xl:overflow-y-auto">
-                {drawerTab === "usage" && (
-                  <div
-                    role="tabpanel"
-                    id={tabsBaseId + "-panel-usage"}
-                    aria-labelledby={tabsBaseId + "-tab-usage"}
-                  >
-                    {selected.usage_views ? (
-                      <RequestUsage value={selected.usage_views} delivery={selected.delivery} />
-                    ) : (
-                      <Empty>该请求暂无双视图用量数据</Empty>
-                    )}
-                  </div>
-                )}
-
-                {drawerTab === "attempts" && (
-                  <div
-                    role="tabpanel"
-                    id={tabsBaseId + "-panel-attempts"}
-                    aria-labelledby={tabsBaseId + "-tab-attempts"}
-                    className="grid gap-3 p-4.5"
-                  >
-                    {!selected.attempts?.length && <Empty>暂无本请求的已保存发送尝试</Empty>}
-                    {selected.attempts?.map((attempt, index) => {
-                      const ordinal = attempt.ordinal ?? index + 1;
-                      const isDelivered = selected.delivery?.attempt === ordinal && selected.delivery.state !== "unknown";
-                      return (
-                        <article
-                          key={ordinal}
-                          className="grid gap-2.5 rounded-[8px] border border-border p-3.5"
-                          style={{ background: isDelivered ? "var(--brand-soft)" : "var(--subtle)" }}
-                        >
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <div className="flex flex-wrap items-center gap-2">
-                              <span className="id-pill">#{ordinal}</span>
-                              {isDelivered && (
-                                <Badge tone={selected.delivery?.state === "partial" ? "warn" : "good"}>
-                                  {selected.delivery?.state === "partial" ? "部分交付尝试" : "实际交付尝试"}
-                                </Badge>
-                              )}
-                              {attempt.started_at && (
-                                <span className="text-xs text-muted-foreground">
-                                  <DateTime value={attempt.started_at} />
-                                </span>
-                              )}
-                            </div>
-                            <AttemptStatusBadges
-                              status={attempt.status}
-                              state={attempt.state}
-                              transportError={attempt.transport_error}
-                            />
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="id-pill">#{ordinal}</span>
+                            {isDelivered && (
+                              <Badge tone={selected.delivery?.state === "partial" ? "warn" : "good"}>
+                                {selected.delivery?.state === "partial" ? "部分交付尝试" : "实际交付尝试"}
+                              </Badge>
+                            )}
+                            {attempt.started_at && (
+                              <span className="text-xs text-muted-foreground">
+                                <DateTime value={attempt.started_at} />
+                              </span>
+                            )}
                           </div>
+                          <AttemptStatusBadges
+                            status={attempt.status}
+                            state={attempt.state}
+                            transportError={attempt.transport_error}
+                          />
+                        </div>
 
-                          <div className="grid gap-1.5 text-xs sm:grid-cols-2">
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              <span className="text-muted-foreground">上游：</span>
-                              {attempt.upstream_id ? (
-                                <ResourceReference category="upstreams" id={attempt.upstream_id} />
-                              ) : (
-                                <span className="text-muted-foreground">—</span>
-                              )}
-                            </div>
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              <span className="text-muted-foreground">凭据：</span>
-                              {attempt.credential_id ? (
-                                <ResourceReference category="credentials" id={attempt.credential_id} />
-                              ) : (
-                                <span className="text-muted-foreground">—</span>
-                              )}
-                            </div>
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              <span className="text-muted-foreground">出站 model：</span>
-                              {attempt.wire_model ? <code>{attempt.wire_model}</code> : <span>—</span>}
-                            </div>
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              <span className="text-muted-foreground">报告 model：</span>
-                              {attempt.reported_model ? <code>{attempt.reported_model}</code> : <span>—</span>}
-                            </div>
+                        <div className="grid gap-1.5 text-xs sm:grid-cols-2">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="text-muted-foreground">上游：</span>
+                            {attempt.upstream_id ? (
+                              <ResourceReference category="upstreams" id={attempt.upstream_id} />
+                            ) : (
+                              <span className="text-muted-foreground">—</span>
+                            )}
                           </div>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="text-muted-foreground">凭据：</span>
+                            {attempt.credential_id ? (
+                              <ResourceReference category="credentials" id={attempt.credential_id} />
+                            ) : (
+                              <span className="text-muted-foreground">—</span>
+                            )}
+                          </div>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="text-muted-foreground">出站 model：</span>
+                            {attempt.wire_model ? <code>{attempt.wire_model}</code> : <span>—</span>}
+                          </div>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="text-muted-foreground">报告 model：</span>
+                            {attempt.reported_model ? (
+                              <code
+                                style={modelDrift ? { background: "var(--warn-bg)", color: "var(--warn-fg)" } : undefined}
+                              >
+                                {attempt.reported_model}
+                              </code>
+                            ) : (
+                              <span>—</span>
+                            )}
+                          </div>
+                        </div>
 
-                          {attempt.usage != null && (
-                            <details className="border-t border-border/70 pt-2">
-                              <summary className="text-xs font-medium text-primary">查看原始用量报告 (JSON)</summary>
-                              <pre className="json-view mt-2">{JSON.stringify(attempt.usage, null, 2)}</pre>
-                            </details>
-                          )}
-                        </article>
-                      );
-                    })}
-                  </div>
-                )}
+                        {attempt.usage != null && (
+                          <details className="border-t border-border/70 pt-2">
+                            <summary className="text-xs font-medium text-primary">查看原始用量报告 (JSON)</summary>
+                            <pre className="json-view mt-2">{JSON.stringify(attempt.usage, null, 2)}</pre>
+                          </details>
+                        )}
+                      </article>
+                    );
+                  })}
+                </div>
+              )}
 
-                {drawerTab === "diagnostics" && (
-                  <div
-                    role="tabpanel"
-                    id={tabsBaseId + "-panel-diagnostics"}
-                    aria-labelledby={tabsBaseId + "-tab-diagnostics"}
-                  >
-                    <Diagnostics key={selected.id} id={selected.id} />
-                  </div>
-                )}
-              </div>
-            </aside>
-          )}
-        </div>
+              {drawerTab === "diagnostics" && (
+                <div
+                  role="tabpanel"
+                  id={tabsBaseId + "-panel-diagnostics"}
+                  aria-labelledby={tabsBaseId + "-tab-diagnostics"}
+                >
+                  <Diagnostics key={selected.id} id={selected.id} />
+                </div>
+              )}
+            </div>
+          </aside>
+        </>
       )}
 
       {byAttempt && (
@@ -1165,7 +1520,21 @@ export function ObservationsPage() {
                     <tr key={(item.request_id ?? "req") + "/" + (item.ordinal ?? idx)}>
                       <td>
                         <div className="flex flex-wrap items-center gap-1.5">
-                          <code className="text-xs">{item.request_id ?? "—"}</code>
+                          {item.request_id ? (
+                            <button
+                              type="button"
+                              className="mono-num text-xs font-medium text-primary hover:underline"
+                              title={`点击切回请求视角并查看 #${item.request_id}`}
+                              onClick={() => {
+                                setByAttempt(false);
+                                selectRequest(item.request_id!);
+                              }}
+                            >
+                              #{item.request_id.slice(0, 8)}
+                            </button>
+                          ) : (
+                            <span className="text-muted-foreground">—</span>
+                          )}
                           {item.ordinal != null && <span className="id-pill">#{item.ordinal}</span>}
                         </div>
                       </td>
@@ -1187,10 +1556,16 @@ export function ObservationsPage() {
                         )}
                       </td>
                       <td>
-                        <div className="grid gap-0.5">
+                        <div className="grid gap-1">
                           {item.wire_model ? <code className="text-xs font-medium">{item.wire_model}</code> : <span className="text-muted-foreground">—</span>}
                           {item.reported_model && item.reported_model !== item.wire_model && (
-                            <span className="text-xs text-muted-foreground">报告: <code>{item.reported_model}</code></span>
+                            <span
+                              className="mono-num inline-flex w-fit items-center rounded px-1.5 py-0.5 text-[11px] font-medium"
+                              style={{ background: "var(--warn-bg)", color: "var(--warn-fg)" }}
+                              title={`上游回报模型与出站模型不一致：${item.reported_model}`}
+                            >
+                              ↪ {item.reported_model}
+                            </span>
                           )}
                         </div>
                       </td>
@@ -1442,16 +1817,7 @@ function parseKnownGaps(value: unknown): CoverageGap[] {
 
 function CoverageBanner({ value }: { value: unknown }) {
   const gaps = parseKnownGaps(value);
-
-  if (gaps.length === 0) {
-    return <div role="status" className="notice notice-warn items-center px-3.5 py-2.5 text-xs">
-      <CircleAlert size={15} />
-      <div>
-        <strong>ⓘ 保存覆盖待核实：</strong>
-        统计与列表仅涵盖已落库样本；当前所选时段未发现已知队列丢弃或写入缺口（样本不作计费级全覆盖承诺）。
-      </div>
-    </div>;
-  }
+  if (gaps.length === 0) return null;
 
   return <div role="alert" className="notice notice-warn px-3.5 py-3 text-xs">
     <CircleAlert size={16} />
