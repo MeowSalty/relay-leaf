@@ -42,6 +42,7 @@ export interface Resource<T extends Item> {
   secret?: boolean;
   canDelete?: boolean;
   Additional?: (props: { item: T; marks: Marks; reload: () => Promise<void> }) => ReactNode;
+  BeforeList?: () => ReactNode;
   label?: (item: T) => string;
 }
 
@@ -299,6 +300,7 @@ function ResourceList<T extends Item>({ resource }: { resource: Resource<T> }) {
       <RefreshButton busy={query.isFetching} onClick={() => void query.refetch()} />
       <Link className="button button-default" to="/$category/$id" params={{ category, id: "new" }}><Plus size={15} />新建{names.noun}</Link>
     </>} />
+    {resource.BeforeList && <resource.BeforeList />}
     <Panel>
       <div className="table-toolbar">
         <label className="table-search">

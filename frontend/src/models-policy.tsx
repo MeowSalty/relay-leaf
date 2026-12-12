@@ -34,11 +34,6 @@ const matchLabels: Record<Match["mode"], string> = {
   contains: "包含子串",
   regex: "正则表达式",
 };
-const matchHints: Record<Match["mode"], string> = {
-  exact: "与上游凭据名单中的 wire model 完整字符串一致时命中。",
-  contains: "wire model 包含此子串时命中（适合匹配带日期或供应商前缀的变体）。",
-  regex: "使用 Go RE2 语法匹配凭据名单中的 wire model。",
-};
 
 function modelPatch(before: Model, after: Model, marks: Marks) {
   const request_name = change(before.request_name, after.request_name, marks.request_name);
@@ -61,7 +56,7 @@ function ModelFields({ value, onChange }: { value: Model; onChange: (value: Mode
   return (
     <>
       <div className="form-grid">
-        <Field label="公开请求名" hint="客户端在请求体 model 字段中填写的公开模型名称。">
+        <Field label="公开请求名">
           <input
             required
             className="font-mono"
@@ -75,20 +70,27 @@ function ModelFields({ value, onChange }: { value: Model; onChange: (value: Mode
 
       <div className="profile-section-card">
         <div className="profile-section-head">
-          <div>
-            <h3>Models.dev 基准目录关联</h3>
-            <p>可选关联标准目录基准 ID，便于检索候选 wire model 并在刷新目录时同步检查关联范围。</p>
+          <h3>Models.dev 基准目录关联</h3>
+          <div className="flex flex-wrap items-center gap-2">
+            {value.catalog_id ? (
+              <>
+                <Badge tone={value.next_follow ?? value.follow_catalog ? "good" : "neutral"}>
+                  {value.next_follow ?? value.follow_catalog ? "跟随更新" : "仅关联基准"}
+                </Badge>
+                <Button
+                  variant="quiet"
+                  onClick={() => onChange({ ...value, catalog_id: null, follow_catalog: false, next_follow: false })}
+                >
+                  取消关联
+                </Button>
+              </>
+            ) : (
+              <Badge tone="neutral" dot={false}>未关联</Badge>
+            )}
           </div>
-          {value.catalog_id ? (
-            <Badge tone={value.next_follow ?? value.follow_catalog ? "good" : "neutral"}>
-              {value.next_follow ?? value.follow_catalog ? "跟随更新" : "仅关联基准"}
-            </Badge>
-          ) : (
-            <Badge tone="neutral" dot={false}>未关联</Badge>
-          )}
         </div>
 
-        <Field label="Models.dev 目录 ID" hint="格式通常为 provider/model-id，也可通过下方目录查询直接选取。">
+        <Field label="Models.dev 目录 ID">
           <input
             className="font-mono"
             placeholder="例如 openai/gpt-4.1（留空表示不关联）"
@@ -101,7 +103,7 @@ function ModelFields({ value, onChange }: { value: Model; onChange: (value: Mode
         </Field>
 
         {value.catalog_id && value.id && value.follow_catalog && value.next_follow !== undefined ? (
-          <Field label="新目录的跟随方式" hint="更改已开启跟随的基准 ID 时，请明确新基准是否继续跟随目录更新。">
+          <Field label="新目录的跟随方式">
             <select
               required
               value={value.next_follow == null ? "" : String(value.next_follow)}
@@ -119,7 +121,7 @@ function ModelFields({ value, onChange }: { value: Model; onChange: (value: Mode
             <div className="profile-toggle-row">
               <div>
                 <div className="text-[13px] font-medium">跟随该目录 ID 更新</div>
-                <div className="text-xs text-muted-foreground">启用后，刷新 Models.dev 目录时按最新基准信息核查关联候选。</div>
+                <div className="text-xs text-muted-foreground">更新目录时自动同步该基准下的 wire model 范围，不影响手工规则。</div>
               </div>
               <input
                 type="checkbox"
@@ -132,15 +134,17 @@ function ModelFields({ value, onChange }: { value: Model; onChange: (value: Mode
         )}
 
         <CatalogPicker
+          defaultOpen={!value.id}
           currentCatalogID={value.catalog_id}
-          onPick={(catalog_id) => {
-            const split = catalog_id.indexOf("/");
-            const defaultName = split > 0 && split + 1 < catalog_id.length ? catalog_id.slice(split + 1) : "";
+          onPick={(entry) => {
+            const split = entry.id.indexOf("/");
+            const defaultName = split > 0 && split + 1 < entry.id.length ? entry.id.slice(split + 1) : "";
             onChange({
               ...value,
-              catalog_id,
+              catalog_id: entry.id,
               next_follow: null,
               request_name: !value.id && !value.request_name ? defaultName : value.request_name,
+              display_name: !value.display_name?.trim() && entry.name ? entry.name : value.display_name,
             });
           }}
         />
@@ -149,7 +153,91 @@ function ModelFields({ value, onChange }: { value: Model; onChange: (value: Mode
   );
 }
 
-function CatalogPicker({ currentCatalogID, onPick }: { currentCatalogID: string | null; onPick: (id: string) => void }) {
+async function invalidateCatalogQueries(client: ReturnType<typeof useQueryClient>) {
+  await Promise.all([
+    client.invalidateQueries({ queryKey: ["catalog-status"] }),
+    client.invalidateQueries({ queryKey: ["catalog"] }),
+    client.invalidateQueries({ queryKey: ["catalog-candidates"] }),
+    refreshResources(client),
+  ]);
+}
+
+function CatalogStatusStrip() {
+  const client = useQueryClient();
+  const operation = useOperation<MutationResult>();
+  const query = useQuery({
+    queryKey: ["catalog-status"],
+    queryFn: ({ signal }) => api<{ fetched_at?: string }>("/catalog?limit=1", { signal }),
+  });
+  const fetchedAt = query.data?.fetched_at;
+
+  return (
+    <div className="mb-4 grid gap-3">
+      <section aria-label="Models.dev 基准目录状态" className="surface px-4.5 py-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+          <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+            <span className="font-semibold text-foreground">Models.dev 基准目录</span>
+            {query.isLoading ? (
+              <span className="text-muted-foreground">正在读取快照状态…</span>
+            ) : query.isError ? (
+              <Badge tone="danger">读取失败</Badge>
+            ) : fetchedAt ? (
+              <>
+                <Badge tone="good">已缓存</Badge>
+                <span className="inline-flex items-center gap-1.5 text-muted-foreground">
+                  <span>最近更新于</span>
+                  <DateTime value={fetchedAt} />
+                </span>
+              </>
+            ) : (
+              <Badge tone="warn">尚未拉取</Badge>
+            )}
+          </div>
+          <Confirm
+            label={<><RefreshCw size={14} className={operation.busy ? "animate-spin" : ""} />更新目录</>}
+            title="更新 Models.dev 基准目录"
+            description="从 Models.dev 下载最新完整目录快照并写入本地数据库。保存后，开启「跟随更新」的公开模型将按新目录重新核查候选范围。"
+            dangerous={false}
+            disabled={operation.busy || operation.blocked}
+            onConfirm={() =>
+              void operation.run(
+                () => api("/catalog/refresh", { method: "POST", body: {} }),
+                () => invalidateCatalogQueries(client),
+              )
+            }
+          />
+        </div>
+      </section>
+      {query.error && (
+        <ErrorNotice error={query.error} message="暂时无法读取本地目录快照状态。" reload={() => void query.refetch()} />
+      )}
+      <MutationNotice data={operation.data} />
+      {operation.error && (
+        <ErrorNotice
+          error={operation.error}
+          reload={
+            operation.blocked
+              ? () =>
+                  void query.refetch().then((evidence) => {
+                    if (evidence.isSuccess) operation.clearError();
+                  })
+              : undefined
+          }
+        />
+      )}
+    </div>
+  );
+}
+
+function CatalogPicker({
+  defaultOpen = false,
+  currentCatalogID,
+  onPick,
+}: {
+  defaultOpen?: boolean;
+  currentCatalogID: string | null;
+  onPick: (entry: { id: string; name: string }) => void;
+}) {
   const client = useQueryClient();
   const [search, setSearch] = useState("");
   const [term, setTerm] = useState<string>();
@@ -164,15 +252,16 @@ function CatalogPicker({ currentCatalogID, onPick }: { currentCatalogID: string 
       ),
   });
   return (
-    <details className="field-group bg-card">
+    <details className="field-group bg-card" open={defaultOpen}>
       <summary>
         <strong>查询 Models.dev 目录</strong>
-        <span>从本地已保存快照检索或在线刷新目录</span>
       </summary>
       <div className="field-group-content">
-        <div className="catalog-input-line">
-          <Field label="目录搜索词">
+        <div className="field">
+          <label htmlFor="models-catalog-search">目录搜索词</label>
+          <div className="catalog-input-line">
             <input
+              id="models-catalog-search"
               placeholder="输入模型名称或 provider/model 关键字…"
               value={search}
               onChange={(event) => setSearch(event.target.value)}
@@ -184,35 +273,35 @@ function CatalogPicker({ currentCatalogID, onPick }: { currentCatalogID: string 
                 }
               }}
             />
-          </Field>
-          <div className="form-actions">
-            <Button
-              variant="outline"
-              disabled={query.isFetching}
-              onClick={() => {
-                if (term === search) void query.refetch();
-                else setTerm(search);
-              }}
-            >
-              <Search size={14} />搜索已保存目录
-            </Button>
-            <Confirm
-              label={<><RefreshCw size={14} />刷新目录</>}
-              title="刷新 Models.dev 目录"
-              description="从 Models.dev 下载完整目录快照。保存后，启用跟随的公开模型关联将按新目录检查。"
-              dangerous={false}
-              disabled={operation.busy || operation.blocked}
-              onConfirm={() =>
-                void operation.run(
-                  () => api("/catalog/refresh", { method: "POST", body: {} }),
-                  async () => {
-                    setTerm(search);
-                    await query.refetch();
-                    await client.invalidateQueries({ queryKey: ["catalog-candidates"] });
-                  },
-                )
-              }
-            />
+            <div className="form-actions">
+              <Button
+                variant="outline"
+                disabled={query.isFetching}
+                onClick={() => {
+                  if (term === search) void query.refetch();
+                  else setTerm(search);
+                }}
+              >
+                <Search size={14} />搜索目录
+              </Button>
+              <Confirm
+                label={<><RefreshCw size={14} className={operation.busy ? "animate-spin" : ""} />更新目录</>}
+                title="更新 Models.dev 基准目录"
+                description="从 Models.dev 下载完整目录快照。保存后，启用跟随的公开模型关联将按新目录检查。"
+                dangerous={false}
+                disabled={operation.busy || operation.blocked}
+                onConfirm={() =>
+                  void operation.run(
+                    () => api("/catalog/refresh", { method: "POST", body: {} }),
+                    async () => {
+                      setTerm(search);
+                      await invalidateCatalogQueries(client);
+                      await query.refetch();
+                    },
+                  )
+                }
+              />
+            </div>
           </div>
         </div>
         <MutationNotice data={operation.data} />
@@ -239,7 +328,13 @@ function CatalogPicker({ currentCatalogID, onPick }: { currentCatalogID: string 
             目录快照更新时间：<DateTime value={query.data.fetched_at} />
           </p>
         )}
-        {query.data?.items?.length === 0 && <Empty>当前已保存目录中无匹配条目</Empty>}
+        {query.data?.items?.length === 0 && (
+          <Empty>
+            {query.data.fetched_at
+              ? "当前已保存目录中无匹配条目"
+              : "本地尚未拉取 Models.dev 快照，可点击右侧「更新目录」获取"}
+          </Empty>
+        )}
         {!!query.data?.items?.length && (
           <div className="table-scroll rounded-[7px] border border-border">
             <table className="data-table">
@@ -261,7 +356,7 @@ function CatalogPicker({ currentCatalogID, onPick }: { currentCatalogID: string 
                         {active ? (
                           <Badge tone="good"><Check size={12} />当前已选</Badge>
                         ) : (
-                          <Button variant="outline" onClick={() => onPick(entry.id)}>关联基准</Button>
+                          <Button variant="outline" onClick={() => onPick(entry)}>关联基准</Button>
                         )}
                       </td>
                     </tr>
@@ -280,7 +375,7 @@ function RuleFields({ value, onChange }: { value: Rule; onChange: (value: Rule) 
   return (
     <>
       <div className="form-grid">
-        <Field label="匹配方式" hint={matchHints[value.mode]}>
+        <Field label="匹配方式" hint={value.mode === "regex" ? "使用 Go RE2 语法。" : undefined}>
           <select
             value={value.mode}
             onChange={(event) => onChange({ ...value, mode: event.target.value as Match["mode"] })}
@@ -290,7 +385,7 @@ function RuleFields({ value, onChange }: { value: Rule; onChange: (value: Rule) 
             ))}
           </select>
         </Field>
-        <Field label="匹配模式 (wire model)" hint="填写上游接口实际接收或目录登记的模型名或匹配表达式。">
+        <Field label="匹配模式 (wire model)">
           <input
             required
             className="font-mono"
@@ -379,11 +474,11 @@ function ModelRules({ item, marks, reload }: { item: Model; marks: Marks; reload
   }
 
   const exactPatterns = new Set(rules.filter((rule) => rule.mode === "exact").map((rule) => rule.pattern));
+  const showRulesBody = !!(operation.data || operation.error || item.catalog_id || draft);
 
   return (
     <Panel
       title="实际 wire model 匹配规则"
-      description="将客户端公开请求名映射到上游凭据已采纳的 wire model；多条规则并集生效。"
       actions={
         <div className="flex flex-wrap items-center gap-2">
           {rules.length > 0 && (
@@ -401,64 +496,59 @@ function ModelRules({ item, marks, reload }: { item: Model; marks: Marks; reload
         </div>
       }
     >
-      <div className="form">
-        <MutationNotice data={operation.data} />
-        {operation.error && (
-          <ErrorNotice error={operation.error} reload={operation.blocked ? () => void refresh() : undefined} />
-        )}
+      {showRulesBody && (
+        <div className="form">
+          <MutationNotice data={operation.data} />
+          {operation.error && (
+            <ErrorNotice error={operation.error} reload={operation.blocked ? () => void refresh() : undefined} />
+          )}
 
-        <CatalogCandidates
-          baseID={item.catalog_id}
-          existingExactPatterns={exactPatterns}
-          onPick={(wireID) => {
-            setDraft({ ...initialRule, pattern: wireID });
-            setEditBase(undefined);
-          }}
-        />
-
-        {draft && (
-          <form
-            className="profile-section-card"
-            onSubmit={(event) => {
-              event.preventDefault();
-              submit();
+          <CatalogCandidates
+            baseID={item.catalog_id}
+            existingExactPatterns={exactPatterns}
+            onPick={(wireID) => {
+              setDraft({ ...initialRule, pattern: wireID });
+              setEditBase(undefined);
             }}
-          >
-            <div className="profile-section-head">
-              <div>
+          />
+
+          {draft && (
+            <form
+              className="profile-section-card"
+              onSubmit={(event) => {
+                event.preventDefault();
+                submit();
+              }}
+            >
+              <div className="profile-section-head">
                 <h3 className="inline-flex flex-wrap items-center gap-2">
                   <span>{editBase ? "编辑匹配规则" : "新建匹配规则"}</span>
                   {editBase && draft.id && <IdPill id={draft.id} />}
                 </h3>
-                <p>
-                  {editBase
-                    ? "调整此规则的匹配模式或启用状态，保存时按当前编辑基线校验。"
-                    : "填写新的 wire model 匹配条件，保存后立即加入当前公开模型。"}
-                </p>
               </div>
-            </div>
-            <RuleFields value={draft} onChange={setDraft} />
-            <div className="form-actions">
-              <Button type="submit" disabled={operation.busy || operation.blocked}>
-                <Save size={14} />{editBase ? "保存规则" : "创建规则"}
-              </Button>
-              <Button
-                variant="outline"
-                onClick={() => {
-                  setDraft(undefined);
-                  setEditBase(undefined);
-                }}
-              >
-                取消
-              </Button>
-            </div>
-          </form>
-        )}
-      </div>
+              <RuleFields value={draft} onChange={setDraft} />
+              <div className="form-actions">
+                <Button type="submit" disabled={operation.busy || operation.blocked}>
+                  <Save size={14} />{editBase ? "保存规则" : "创建规则"}
+                </Button>
+                <Button
+                  variant="outline"
+                  onClick={() => {
+                    setDraft(undefined);
+                    setEditBase(undefined);
+                  }}
+                >
+                  取消
+                </Button>
+              </div>
+            </form>
+          )}
+        </div>
+      )}
 
-      {!rules.length && <Empty>暂无匹配规则，点击右上角「添加规则」或从基准候选中采纳。</Empty>}
+      {!rules.length && <Empty>暂无匹配规则</Empty>}
       {!!rules.length && (
-        <div className="table-scroll border-t border-border">
+        <div className={showRulesBody ? "table-scroll border-t border-border" : "table-scroll"}>
           <table className="data-table">
             <thead>
               <tr>
@@ -543,6 +633,7 @@ export const modelResource: Resource<Model> = {
   Editor: ModelFields,
   patch: modelPatch,
   Additional: ModelRules,
+  BeforeList: CatalogStatusStrip,
   label: (item) => item.request_name,
   create: ({ request_name, display_name, catalog_id, follow_catalog }) => ({
     request_name,
@@ -671,6 +762,8 @@ function CatalogCandidates({ baseID, existingExactPatterns, onPick }: {
   existingExactPatterns?: ReadonlySet<string>;
   onPick: (id: string) => void;
 }) {
+  const client = useQueryClient();
+  const refreshOperation = useOperation<MutationResult>();
   const query = useQuery({
     queryKey: ["catalog-candidates", baseID],
     enabled: !!baseID,
@@ -685,33 +778,53 @@ function CatalogCandidates({ baseID, existingExactPatterns, onPick }: {
       }>("/catalog?" + new URLSearchParams({ base_id: baseID ?? "" }), { signal }),
   });
 
-  if (!baseID) {
-    return (
-      <p className="text-xs text-muted-foreground">
-        关联 Models.dev 基准后可自动对照凭据名单展示候选 wire model；也可直接点击右上角「添加规则」手工配置。
-      </p>
-    );
-  }
+  if (!baseID) return null;
 
   return (
     <section aria-label="目录实际调用 ID" className="profile-section-card">
       <div className="profile-section-head">
-        <div>
-          <h3 className="inline-flex flex-wrap items-center gap-2">
-            <span>Models.dev 基准候选对照</span>
-            <code className="rounded bg-card px-1.5 py-0.5 text-xs font-normal">{baseID}</code>
-          </h3>
-          <p>按完整 wire ID 与各上游凭据已采纳名单精确对照；点击采纳后请确认保存规则（名单命中不代表上游实时连通）。</p>
-        </div>
+        <h3 className="inline-flex flex-wrap items-center gap-2">
+          <span>Models.dev 基准候选对照</span>
+          <code className="rounded bg-card px-1.5 py-0.5 text-xs font-normal">{baseID}</code>
+        </h3>
       </div>
 
+      <MutationNotice data={refreshOperation.data} />
+      {refreshOperation.error && (
+        <ErrorNotice
+          error={refreshOperation.error}
+          reload={
+            refreshOperation.blocked
+              ? () =>
+                  void query.refetch().then((evidence) => {
+                    if (evidence.isSuccess) refreshOperation.clearError();
+                  })
+              : undefined
+          }
+        />
+      )}
       {query.isLoading && <Loading />}
       {query.error && <ErrorNotice error={query.error} reload={() => void query.refetch()} />}
       {query.data && !query.data.base_found && (
         <div role="status" className="notice notice-warn">
-          <div>
-            <strong>当前本地目录快照中未找到关联基准 <code>{baseID}</code></strong>
-            <p>原有基准关联与已保存的匹配规则均不受影响；可在上方刷新 Models.dev 目录后重新核查。</p>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <strong>当前本地目录快照中未找到关联基准 <code>{baseID}</code></strong>
+              <p>原有基准关联与已保存的匹配规则均不受影响；可更新 Models.dev 目录后重新核查。</p>
+            </div>
+            <Confirm
+              label={<><RefreshCw size={14} className={refreshOperation.busy ? "animate-spin" : ""} />更新目录</>}
+              title="更新 Models.dev 基准目录"
+              description="从 Models.dev 下载最新完整目录快照并写入本地数据库。保存后，将重新核查当前关联基准及启用跟随的公开模型。"
+              dangerous={false}
+              disabled={refreshOperation.busy || refreshOperation.blocked}
+              onConfirm={() =>
+                void refreshOperation.run(
+                  () => api("/catalog/refresh", { method: "POST", body: {} }),
+                  () => invalidateCatalogQueries(client),
+                )
+              }
+            />
           </div>
         </div>
       )}
