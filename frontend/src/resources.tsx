@@ -26,7 +26,7 @@ export const resourceNames: Record<ResourceCategory, { title: string; noun: stri
     description: "为调用方发放独立认证 Key 并绑定请求配置；每个 Key 的编号即观测记录中的调用方编号。",
     idColumnTitle: "编号（调用方 ID）",
   },
-  models: { title: "模型映射", noun: "公开模型", description: "维护客户端公开请求名、Models.dev 基准关联和实际 wire model 匹配规则。" },
+  models: { title: "公开模型", noun: "公开模型", description: "维护客户端公开请求名、Models.dev 基准关联和实际 wire model 匹配规则。" },
   policies: { title: "策略源码", noun: "策略", description: "维护可挂接到请求配置、上游与凭据的 Starlark 请求/响应策略脚本。" },
 };
 

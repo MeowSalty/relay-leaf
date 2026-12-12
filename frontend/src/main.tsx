@@ -26,7 +26,7 @@ const groups = [
     { path: "upstreams", title: "上游接入", icon: Cable },
     { path: "request-profiles", title: "请求配置", icon: Settings2 },
     { path: "gateway-keys", title: "网关 Key", icon: ScanLine },
-    { path: "models", title: "模型映射", icon: GitFork },
+    { path: "models", title: "公开模型", icon: GitFork },
     { path: "policies", title: "策略源码", icon: CodeXml },
     { path: "label-rename", title: "标签改名", icon: Shuffle },
   ] },

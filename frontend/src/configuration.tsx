@@ -1366,7 +1366,7 @@ export function ProfileFields({ value, onChange }: EditorProps<Profile>) {
       <div className="profile-toggle-row">
         <div>
           <strong className="text-[13px]">允许未登记 model 原生直通</strong>
-          <p className="text-xs text-muted-foreground">开启后，未在「模型映射」注册的请求 model 可直接转发给满足准入条件的目标。</p>
+          <p className="text-xs text-muted-foreground">开启后，未在「公开模型」注册的请求 model 可直接转发给满足准入条件的目标。</p>
         </div>
         <input type="checkbox" aria-label="允许未登记 model 原生直通" checked={value.allow_native_passthrough}
           onChange={(event) => onChange({ ...value, allow_native_passthrough: event.target.checked })} />

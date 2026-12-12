@@ -288,9 +288,9 @@ const exactMessageTranslations: Record<string, string> = {
   "gateway key does not exist": "所请求的网关 Key 不存在或已被删除。",
   "policy does not exist": "所请求的策略源码不存在或已被删除。",
   "policy is still referenced": "无法删除此策略源码：当前仍有配置对象挂接引用此策略。",
-  "model does not exist": "所请求的公开模型映射不存在或已被删除。",
-  "public model or rule does not exist": "所请求的公开模型映射或匹配规则不存在，或已被删除。",
-  "public model request name is already registered": "该公开请求名已被其他模型映射占用，请更换名称。",
+  "model does not exist": "所请求的公开模型不存在或已被删除。",
+  "public model or rule does not exist": "所请求的公开模型或匹配规则不存在，或已被删除。",
+  "public model request name is already registered": "该公开请求名已被其他公开模型占用，请更换名称。",
   "session capacity exceeded": "当前活动管理会话数已达上限，请稍后再试。",
 };
 
