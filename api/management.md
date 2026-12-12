@@ -45,7 +45,7 @@
 | 资源 | 标记结构 |
 | --- | --- |
 | 上游 | `{enabled:m,display_name:m,labels:m,default_base_url:m,connections:{responses:{base_url:m,endpoints:{"v1/generate":m,"v1/compact":m}},...}}` |
-| 凭据 | `{enabled:m,display_name:m,labels:m,material:m,authentication:{responses:m,...},model_access:m}`。认证 PATCH 按接口提交各自标记。`model_access` 作为整体编辑字段。 |
+| 凭据 | `{enabled:m,display_name:m,labels:m,material:m,concurrency_limit:m,weight:m,priority:m,recovery_memory:m,policy_id:m,authentication:{responses:m,...},model_access:m}`。认证 PATCH 按接口提交各自标记。`model_access` 作为整体编辑字段。 |
 | 请求配置 | `{display_name:m,upstream_allow_mode:m,credential_allow_mode:m,allow_native_passthrough:m,conditions:{[id]:{objects:m,labels:m}}}` |
 | 网关 Key | `{enabled:m,display_name:m,request_profile_id:m}` |
 
@@ -73,13 +73,13 @@
 
 `DELETE /policies/{id}` 删除未引用的源码。仍有引用时返回 `conflict`，`details` 包含 `upstream_ids`、`credential_ids`、`request_profile_ids`。
 
-请求配置的 `routing` 建立和编辑使用 `{soft_affinity?,selection?,upstream_weights?,upstream_priorities?,credential_weights?,track_responses?,session_header?,allow_model_independent?,allow_retries?,max_attempts?,allow_possible_duplicate?,failover_statuses?,failover_transport_failure?,failover_transport_errors?,failover_duplicate_transport_errors?,same_target_retry?,retry_order?,same_target_max_attempts?,same_target_retry_delay_ms?}`。
+请求配置的 `routing` 建立和编辑使用 `{soft_affinity?,selection?,upstream_weights?,upstream_priorities?,credential_weights?,credential_priorities?,track_responses?,session_header?,allow_model_independent?,allow_retries?,max_attempts?,allow_possible_duplicate?,failover_statuses?,failover_transport_failure?,failover_transport_errors?,failover_duplicate_transport_errors?,same_target_retry?,retry_order?,same_target_max_attempts?,same_target_retry_delay_ms?}`。
 
 `routing.soft_affinity` 显式启用客户会话软粘性，默认关闭。设置 `session_sources` 或 `session_header` 只声明来源，不开启软粘性，也不改变独立的 `track_responses`。
 
-`selection` 取 `weighted` 或 `priority`，省略时缺少内置多目标选择声明。权重和优先级的键为编号字符串。PATCH 的 `routing` 带独立字段标记。
+`selection` 取 `weighted` 或 `priority`，省略时缺少内置多目标选择声明。`upstream_weights`、`upstream_priorities`、`credential_weights` 与 `credential_priorities` 的键为编号字符串，语义为**请求配置按需覆盖**：仅当对象 ID 显式出现在映射中时覆写该对象的默认权重或优先级（包含显式覆写优先级为 `0`），未出现的对象自动继承其自身默认值；权重取值 `1–1,000,000`，优先级为非负整数（高值优先）。PATCH 的 `routing` 带独立字段标记。
 
-上游 `runtime_settings` 为 `{concurrency_limit?,cooldown_ms?,cooldown_statuses?,cooldown_transport_failure?}`，凭据有独立的 `concurrency_limit`。0 或省略代表关闭相应限制。PATCH 以同名标记编辑。
+上游 `runtime_settings` 为 `{concurrency_limit?,weight?,priority?,cooldown_ms?,cooldown_statuses?,cooldown_transport_failure?,recovery_memory?}`，凭据有独立的 `concurrency_limit`、`weight` 与 `priority`。其中 `concurrency_limit` 与 `cooldown_ms` 为 0 或省略代表关闭相应限制；`weight` 合法范围为 `0`（省略/未设，运行时按 `1` 处理）或 `1–1,000,000`；`priority` 为非负整数（默认 `0`，高值优先）。非法值返回 `400 invalid_input`。上游随 `runtime_settings` 标记编辑，凭据 `concurrency_limit`、`weight`、`priority` 各自以同名标记编辑。
 
 请求配置的 `routing.max_attempts` 是单次请求总尝试数，含首次调用，可设为 1 到 32，缺省为 3。后续尝试需开启 `allow_retries`。内置故障转移/重试与脚本显式继续动作默认允许原样重放当前未修改的业务正文；单次请求累计纯退避等待硬上限为 60 秒（不含上游通信与响应耗时）。
 
