@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type ClipboardEvent } from "react";
 import { Check, Plus, RefreshCw, Search, SlidersHorizontal, X } from "lucide-react";
 import { api, APIError, type MutationResult } from "./api";
 import { modelAccessPayload, type Authentication, type CatalogFilter, type ModelAccess, type Protocol } from "./configuration";
@@ -13,6 +13,21 @@ function withChoices(values: string[], ids: string[], checked: boolean) {
   if (checked) return [...new Set([...values, ...ids])];
   const removed = new Set(ids);
   return values.filter((id) => !removed.has(id));
+}
+
+function parseModelIDs(raw: string): string[] {
+  return [...new Set(raw.split(/[\s,，;；]+/).map((s) => s.trim()).filter(Boolean))];
+}
+
+function pasteMultilineIDs(event: ClipboardEvent<HTMLInputElement>, current: string, setValue: (next: string) => void) {
+  const text = event.clipboardData.getData("text");
+  if (!/[\r\n]/.test(text)) return;
+  event.preventDefault();
+  const normalized = text.replace(/[\r\n]+/g, ", ");
+  const input = event.currentTarget;
+  const start = input.selectionStart ?? current.length;
+  const end = input.selectionEnd ?? current.length;
+  setValue(current.slice(0, start) + normalized + current.slice(end));
 }
 
 type CatalogSnapshot = {
@@ -127,11 +142,11 @@ function useReadPreview<Input extends object, Result>(path: string, input: Input
 }
 
 const ranges = [
-  ["none", "不采纳目录"],
+  ["none", "不使用目录"],
   ["all", "全部目录"],
   ["exclude", "排除部分"],
   ["selected", "仅选部分"],
-  ["regex", "按正则规则"],
+  ["regex", "正则匹配"],
 ] as const;
 type Range = typeof ranges[number][0];
 
@@ -253,18 +268,19 @@ export function CredentialCatalogFields({ id, family, access, savedAccess, onCha
   function removeManual(model: string) {
     onChange({ ...access, models: withChoices(manual, [model], false) });
   }
+  const newManualIDs = useMemo(() => parseModelIDs(manualID).filter((m) => !manualIDs.has(m)), [manualID, manualIDs]);
+  const newExcludeIDs = useMemo(() => parseModelIDs(excludeID).filter((m) => !excludedIDs.has(m)), [excludeID, excludedIDs]);
+
   function addManual() {
-    const model = manualID.trim();
-    if (!model || manualIDs.has(model)) return;
-    adoptManual([model]);
+    if (!newManualIDs.length) return;
+    adoptManual(newManualIDs);
     setManualID("");
     setShowManual(false);
     manualButton.current?.focus();
   }
   function addExclusion() {
-    const model = excludeID.trim();
-    if (!filter || !model || excludedIDs.has(model)) return;
-    exclude([model], true);
+    if (!filter || !newExcludeIDs.length) return;
+    exclude(newExcludeIDs, true);
     setExcludeID("");
   }
   async function verify() {
@@ -301,11 +317,11 @@ export function CredentialCatalogFields({ id, family, access, savedAccess, onCha
     const inCandidate = candidateIDs.has(model);
     const hand = manualIDs.has(model);
     if ((inSaved || inCandidate) && hand) {
-      return inSaved ? "目录快照 + 手工保留" : "在线候选 + 手工保留";
+      return inSaved ? "目录快照 + 手动" : "在线预览 + 手动";
     }
-    if (inSaved) return candidateList && !inCandidate ? "已存快照（新预览未见）" : "上游目录快照";
-    if (inCandidate) return "本次在线候选预览";
-    if (hand) return "手工补充保留";
+    if (inSaved) return candidateList && !inCandidate ? "已存快照（新预览未见）" : "目录快照";
+    if (inCandidate) return "在线预览";
+    if (hand) return "手动添加";
     return directory ? "已勾选（当前目录暂缺）" : "已勾选（待核实目录）";
   }
 
@@ -317,37 +333,37 @@ export function CredentialCatalogFields({ id, family, access, savedAccess, onCha
 
     if (!filter) {
       return hand
-        ? { tone: "good", text: "已纳入（手工）" }
-        : { tone: "neutral", text: "未采纳目录", dot: false };
+        ? { tone: "good", text: "已纳入（手动）" }
+        : { tone: "neutral", text: "未纳入", dot: false };
     }
     if (!inDirectory) {
-      if (hand) return { tone: "good", text: "已纳入（手工保留）" };
+      if (hand) return { tone: "good", text: "已纳入（手动）" };
       if (chosen) {
         return {
           tone: "warn",
-          text: (directory ? "已勾选 · 目录暂缺" : "已勾选 · 目录待获取") + (excludedHere ? " · 仍排除" : ""),
+          text: (directory ? "已勾选 · 目录暂缺" : "已勾选 · 目录待获取") + (excludedHere ? " · 已排除" : ""),
         };
       }
       return { tone: "neutral", text: "不在当前目录", dot: false };
     }
     if (excludedHere) {
-      if (hand) return { tone: "good", text: "已纳入（手工兜底）" };
-      return { tone: "danger", text: chosen ? "× 已排除（覆盖勾选）" : "× 已排除", dot: false };
+      if (hand) return { tone: "good", text: "已纳入（手动）" };
+      return { tone: "danger", text: "已排除", dot: false };
     }
     if (filter.mode === "selected") {
-      if (chosen) return { tone: "good", text: hand ? "已纳入（勾选 + 手工）" : "已勾选纳入" };
-      return hand ? { tone: "good", text: "已纳入（手工兜底）" } : { tone: "neutral", text: "未勾选", dot: false };
+      if (chosen) return { tone: "good", text: "已纳入" };
+      return hand ? { tone: "good", text: "已纳入（手动）" } : { tone: "neutral", text: "未勾选", dot: false };
     }
     if (filter.mode === "regex") {
       if (!matchedIDs) {
-        return hand ? { tone: "good", text: "已纳入（手工 · 正则待预览）" } : { tone: "warn", text: "待预览正则命中" };
+        return hand ? { tone: "good", text: "已纳入（手动）" } : { tone: "warn", text: "待预览" };
       }
       if (matchedIDs.has(model)) {
-        return { tone: "good", text: hand ? "正则命中 + 手工" : "正则命中纳入" };
+        return { tone: "good", text: "已纳入" };
       }
-      return hand ? { tone: "good", text: "已纳入（手工兜底）" } : { tone: "neutral", text: "正则未命中", dot: false };
+      return hand ? { tone: "good", text: "已纳入（手动）" } : { tone: "neutral", text: "未命中", dot: false };
     }
-    return { tone: "good", text: hand ? "已纳入（目录 + 手工）" : "已纳入" };
+    return { tone: "good", text: "已纳入" };
   }
 
   // Filtering and pagination for the unified single table
@@ -367,10 +383,10 @@ export function CredentialCatalogFields({ id, family, access, savedAccess, onCha
   const start = currentPage * pageSize;
   const visibleRows = filteredRows.slice(start, start + pageSize);
 
-  return <section className="credential-catalog" aria-label="模型目录与范围工作台">
+  return <section className="credential-catalog" aria-label="模型目录">
     <div className="credential-catalog-heading">
       <div>
-        <h3>模型目录与范围工作台</h3>
+        <h3>模型目录</h3>
         <p>为公开模型映射提供可发现的实际 model ID；未登记 model 原生直通由请求配置单独授权。</p>
       </div>
     </div>
@@ -381,25 +397,25 @@ export function CredentialCatalogFields({ id, family, access, savedAccess, onCha
         <div className="flex flex-wrap items-center gap-2">
           <strong className="text-[13px]">
             {saved
-              ? `已存完整目录快照 · ${saved.models.length} 项`
+              ? `已存目录快照 · ${saved.models.length} 项`
               : candidateList
-                ? `本次在线候选预览 · ${candidateList.length} 项`
+                ? `在线预览 · ${candidateList.length} 项`
                 : snapshot.isLoading
                   ? "正在读取已存目录…"
-                  : "尚无完整目录快照（总数未知）"}
+                  : "尚无目录快照"}
           </strong>
           {candidateList && saved && <Badge tone="warn" dot={false}>当前展示在线预览 {candidateList.length} 项</Badge>}
           {snapshot.data?.refresh.state === "refresh_failed" && <Badge tone="warn">上次刷新失败（保留既有快照）</Badge>}
         </div>
         <p role="status" className="text-xs text-muted-foreground">
-          手工保留 <strong className="mono-num text-foreground">{manual.length}</strong> 项
-          {filter && <> · 额外排除 <strong className="mono-num text-foreground">{excluded.length}</strong> 项</>}
+          手动添加 <strong className="mono-num text-foreground">{manual.length}</strong> 项
+          {filter && <> · 已排除 <strong className="mono-num text-foreground">{excluded.length}</strong> 项</>}
           {snapshot.data?.refresh.last_success_at && <> · 上次刷新 <DateTime value={snapshot.data.refresh.last_success_at} /></>}
         </p>
       </div>
 
       <div className="flex flex-wrap items-center gap-2.5">
-        <label className="checkbox text-xs" title={!filter ? "选择目录采纳范围后可开启自动更新" : undefined}>
+        <label className="checkbox text-xs" title={!filter ? "选择目录范围后可开启自动更新" : undefined}>
           <input type="checkbox" checked={!!access.auto_update} disabled={!filter}
             onChange={(event) => onChange({ ...access, auto_update: event.target.checked })} />
           自动更新
@@ -408,20 +424,20 @@ export function CredentialCatalogFields({ id, family, access, savedAccess, onCha
         {canUpdate && !usesDraft && (
           <Button variant="outline" disabled={updating || (updateUnknown && !snapshotChecked)} onClick={() => void updateSaved()}>
             <RefreshCw size={13} className={updating ? "animate-spin" : ""} />
-            {updating ? "正在刷新目录…" : "刷新并采用目录"}
+            {updating ? "正在刷新目录…" : "刷新目录"}
           </Button>
         )}
 
         {(!canUpdate || usesDraft || candidateList !== undefined) && (
           <Button ref={fetchButton} variant="outline" disabled={!ready || updating || candidates.pending} onClick={() => void candidates.load()}>
             <RefreshCw size={13} className={candidates.pending ? "animate-spin" : ""} />
-            {candidates.pending ? "正在在线获取…" : candidateList ? "重新获取预览" : "在线获取目录预览"}
+            {candidates.pending ? "正在获取预览…" : candidateList ? "重新获取预览" : "获取目录预览"}
           </Button>
         )}
 
         {canUpdate && !usesDraft && candidateList === undefined && (
           <Button ref={fetchButton} variant="quiet" disabled={updating || candidates.pending} onClick={() => void candidates.load()}>
-            只读预览新候选
+            预览最新目录
           </Button>
         )}
 
@@ -434,14 +450,14 @@ export function CredentialCatalogFields({ id, family, access, savedAccess, onCha
     </div>
 
     {!ready && usesDraft && (
-      <p className="text-xs text-muted-foreground">提示：填写有效接口 Base URL、认证方式及密钥材料后，可点击「在线获取目录预览」拉取真实模型列表。</p>
+      <p className="text-xs text-muted-foreground">提示：填写有效接口 Base URL、认证方式及密钥材料后，可点击「获取目录预览」拉取模型列表。</p>
     )}
     {id && !canUpdate && filter && (
-      <p className="text-xs text-muted-foreground">提示：保存当前凭据的目录采纳范围后，即可持久刷新并采用完整目录快照。</p>
+      <p className="text-xs text-muted-foreground">提示：保存当前凭据的目录范围后，即可持久刷新并采用完整目录快照。</p>
     )}
     {!id && filter && (
       <p className="text-xs text-muted-foreground">
-        提示：目录采纳范围（{ranges.find(([k]) => k === range)?.[1]}）将随新凭据一并保存{access.auto_update ? "并在后台自动拉取首份快照" : "，保存后可在凭据详情刷新完整快照"}；保存前也可将下方预览条目直接加入手工保留。
+        提示：目录范围（{ranges.find(([k]) => k === range)?.[1]}）将随新凭据一并保存{access.auto_update ? "并在后台自动拉取首份快照" : "，保存后可在凭据详情刷新完整快照"}；保存前也可将下方预览条目直接加入手动保留。
       </p>
     )}
 
@@ -469,8 +485,8 @@ export function CredentialCatalogFields({ id, family, access, savedAccess, onCha
 
     {/* 2. Single Segmented Range Picker + Quick Exclusion & Manual Add Strip */}
     <div className="flex flex-wrap items-center justify-between gap-2.5" data-field={field + ".catalog_filter"} tabIndex={-1}>
-      <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="目录采纳范围">
-        <span className="text-xs font-medium text-muted-foreground">采纳范围：</span>
+      <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="目录范围">
+        <span className="text-xs font-medium text-muted-foreground">目录范围：</span>
         {ranges.map(([key, label]) => {
           const active = range === key;
           const disabled = key === "none" && !canStopCatalog;
@@ -483,7 +499,7 @@ export function CredentialCatalogFields({ id, family, access, savedAccess, onCha
             className="min-h-7.5 px-2.5 py-1 text-xs"
             aria-pressed={active}
             disabled={disabled}
-            title={disabled ? "切回不采纳目录前，请先关闭自动更新并清除额外排除项" : undefined}
+            title={disabled ? "切回不使用目录前，请先关闭自动更新并清除排除项" : undefined}
             onClick={() => changeRange(key)}
           >
             {label}{suffix}
@@ -495,31 +511,31 @@ export function CredentialCatalogFields({ id, family, access, savedAccess, onCha
         {excluded.length > 0 && (
           <Button variant="outline" className="min-h-7.5 px-2.5 py-1 text-xs" aria-expanded={showExclusions} aria-controls={uid + "-exclusions"}
             onClick={() => setShowExclusions(!showExclusions)}>
-            额外排除 {excluded.length} 项
+            排除项 {excluded.length}
           </Button>
         )}
         <Button variant="outline" className="min-h-7.5 px-2.5 py-1 text-xs" ref={manualButton} aria-expanded={showManual}
           onClick={() => setShowManual(!showManual)}>
-          <Plus size={13} />手工补充模型 ID
+          <Plus size={13} />手动添加模型
         </Button>
       </div>
     </div>
 
     {filter && !canStopCatalog && (
-      <p className="text-xs text-muted-foreground">如需切回「不采纳目录」，请先关闭自动更新并清空额外排除项。</p>
+      <p className="text-xs text-muted-foreground">如需切回「不使用目录」，请先关闭自动更新并清空排除项。</p>
     )}
 
     {/* Expandable Exclusion Pills Strip */}
-    <section id={uid + "-exclusions"} className="catalog-exclusions" aria-label="额外排除模型" hidden={!showExclusions || !excluded.length}>
+    <section id={uid + "-exclusions"} className="catalog-exclusions" aria-label="目录排除项" hidden={!showExclusions || !excluded.length}>
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="text-xs font-semibold">已设定的目录排除项（仅扣除目录贡献，不覆盖手工保留）：</span>
+        <span className="text-xs font-semibold">已设定的目录排除项（仅扣除目录贡献，不影响手动添加项）：</span>
         <Button variant="quiet" className="min-h-7 px-2 py-0.5 text-xs" onClick={() => removeExclusion()}>清除全部排除项</Button>
       </div>
       <div className="flex flex-wrap gap-1.5">
         {excluded.map((model) => (
           <span key={model} className="badge badge-danger font-mono">
             <span>{model}</span>
-            {manualIDs.has(model) && <span className="font-sans opacity-80">（手工仍保留）</span>}
+            {manualIDs.has(model) && <span className="font-sans opacity-80">（手动保留）</span>}
             <button
               type="button"
               aria-label={"取消排除 " + model}
@@ -539,16 +555,26 @@ export function CredentialCatalogFields({ id, family, access, savedAccess, onCha
 
     {/* Expandable Manual Model ID Input */}
     {showManual && (
-      <div className="catalog-input-line rounded-[8px] border border-border p-3" style={{ background: "var(--subtle)" }}>
-        <Field label="手工补充完整模型 ID" hint="手工保留的模型始终参与公开映射发现，不受目录缺失或目录排除影响。">
-          <input autoFocus placeholder="例如 deepseek-reasoner 或 claude-opus-4-6" value={manualID}
+      <div className="field rounded-[8px] border border-border p-3" style={{ background: "var(--subtle)" }}>
+        <label htmlFor={uid + "-manual-id"}>手动添加模型 ID</label>
+        <div className="catalog-input-line">
+          <input
+            id={uid + "-manual-id"}
+            autoFocus
+            placeholder="例如 deepseek-reasoner, claude-opus-4-6（支持逗号、空格或换行分隔多个）"
+            value={manualID}
             onChange={(event) => setManualID(event.target.value)}
-            onKeyDown={(event) => { if (event.key === "Enter" && !event.nativeEvent.isComposing) { event.preventDefault(); addManual(); } }} />
-        </Field>
-        <div className="flex items-center gap-1.5">
-          <Button variant="default" disabled={!manualID.trim() || manualIDs.has(manualID.trim())} onClick={addManual}>添加保留</Button>
-          <Button variant="quiet" onClick={() => setShowManual(false)}>收起</Button>
+            onPaste={(event) => pasteMultilineIDs(event, manualID, setManualID)}
+            onKeyDown={(event) => { if (event.key === "Enter" && !event.nativeEvent.isComposing) { event.preventDefault(); addManual(); } }}
+          />
+          <div className="flex items-center gap-1.5">
+            <Button variant="default" disabled={!newManualIDs.length} onClick={addManual}>
+              {newManualIDs.length > 1 ? `添加 (${newManualIDs.length})` : "添加"}
+            </Button>
+            <Button variant="quiet" onClick={() => setShowManual(false)}>收起</Button>
+          </div>
         </div>
+        <small>手动添加的模型始终参与公开映射发现，不受目录缺失或目录排除影响。</small>
       </div>
     )}
 
@@ -567,11 +593,11 @@ export function CredentialCatalogFields({ id, family, access, savedAccess, onCha
         </div>
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
           <Button variant="outline" className="min-h-7.5 px-2.5 py-1 text-xs" disabled={preview.pending} onClick={() => void preview.load()}>
-            {preview.pending ? "正在核算正则命中…" : "预览正则命中结果"}
+            {preview.pending ? "正在预览正则命中…" : "预览正则命中结果"}
           </Button>
           {preview.data?.state === "available" && (
             <span className="text-muted-foreground">
-              目录命中 <strong className="mono-num text-foreground">{preview.data.matched_total}</strong> 项 · 合并手工后生效 <strong className="mono-num text-foreground">{preview.data.effective_total}</strong> 项
+              目录命中 <strong className="mono-num text-foreground">{preview.data.matched_total}</strong> 项 · 合并手动后生效 <strong className="mono-num text-foreground">{preview.data.effective_total}</strong> 项
             </span>
           )}
         </div>
@@ -604,7 +630,7 @@ export function CredentialCatalogFields({ id, family, access, savedAccess, onCha
               <option value="all">全部条目 ({rows.length})</option>
               {filter?.mode === "selected" && <option value="selected">已勾选 ({selected.length})</option>}
               {excluded.length > 0 && <option value="excluded">已排除 ({excluded.length})</option>}
-              {manual.length > 0 && <option value="manual">手工保留 ({manual.length})</option>}
+              {manual.length > 0 && <option value="manual">手动添加 ({manual.length})</option>}
             </select>
           )}
         </div>
@@ -665,19 +691,19 @@ export function CredentialCatalogFields({ id, family, access, savedAccess, onCha
                         <Button
                           variant="quiet"
                           className="min-h-7 px-2 py-0.5 text-xs"
-                          aria-label={"移除手工模型 " + model}
+                          aria-label={"移除手动项 " + model}
                           onClick={() => removeManual(model)}
                         >
-                          移除手工项
+                          移除手动项
                         </Button>
                       ) : (!saved || !filter) && (
                         <Button
                           variant="outline"
                           className="min-h-7 px-2 py-0.5 text-xs"
-                          aria-label={"加入手工保留 " + model}
+                          aria-label={"手动保留 " + model}
                           onClick={() => adoptManual([model])}
                         >
-                          加入手工保留
+                          手动保留
                         </Button>
                       )}
                     </div>
@@ -691,7 +717,7 @@ export function CredentialCatalogFields({ id, family, access, savedAccess, onCha
         <Empty>
           {needle || activeSubsetSet
             ? "没有匹配当前搜索或筛选条件的模型 ID。"
-            : "当前暂无模型条目；可点击上方「在线获取目录预览」拉取模型目录，或点击「手工补充模型 ID」直接添加。"}
+            : "当前暂无模型条目；可点击上方「获取目录预览」拉取模型目录，或点击「手动添加模型」直接添加。"}
         </Empty>
       )}
 
@@ -714,7 +740,7 @@ export function CredentialCatalogFields({ id, family, access, savedAccess, onCha
             {(!filter || !saved) && visibleRows.some((m) => !manualIDs.has(m)) && (
               <Button variant="outline" className="min-h-7.5 px-2.5 py-1 text-xs"
                 onClick={() => adoptManual(visibleRows)}>
-                本页加入手工保留
+                本页手动保留
               </Button>
             )}
           </div>
@@ -726,15 +752,15 @@ export function CredentialCatalogFields({ id, family, access, savedAccess, onCha
     <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs">
       <div className="flex flex-wrap items-center gap-2">
         <Button variant="quiet" className="min-h-7.5 px-2 py-1 text-xs" aria-expanded={advancedVisible} onClick={() => setShowAdvanced(!showAdvanced)}>
-          <SlidersHorizontal size={13} />{advancedVisible ? "收起目录高级设置" : "目录高级设置与完整核算"}
+          <SlidersHorizontal size={13} />{advancedVisible ? "收起目录高级设置" : "目录高级设置"}
         </Button>
         {filter && preview.data?.state === "available" && (
           <span role="status" className="text-muted-foreground">
-            {saved || previewInput.credential_id ? "快照核算" : "候选核算"}：目录贡献 <strong className="mono-num text-foreground">{preview.data.matched_total}</strong> 项 · 合并生效 <strong className="mono-num text-foreground">{preview.data.effective_total}</strong> 项
+            {saved || previewInput.credential_id ? "生效预览" : "候选预览"}：目录贡献 <strong className="mono-num text-foreground">{preview.data.matched_total}</strong> 项 · 合并生效 <strong className="mono-num text-foreground">{preview.data.effective_total}</strong> 项
           </span>
         )}
         {filter && preview.data?.state === "absent" && (
-          <span role="status" className="text-muted-foreground">尚无完整目录快照，当前仅手工保留 {manual.length} 项参与映射。</span>
+          <span role="status" className="text-muted-foreground">尚无目录快照，当前仅手动添加 {manual.length} 项参与映射。</span>
         )}
       </div>
     </div>
@@ -746,18 +772,28 @@ export function CredentialCatalogFields({ id, family, access, savedAccess, onCha
             <input data-field={field + ".catalog_path"} placeholder="留空使用默认路径" value={access.catalog_path ?? ""}
               onChange={(event) => onChange({ ...access, catalog_path: event.target.value || undefined })} />
           </Field>
-          <div className="catalog-input-line">
-            <Field label="按完整 ID 预置目录排除项" hint="可在目录拉取前预先登记需排除的目录模型 ID。">
-              <input placeholder="输入要从目录排除的模型 ID" value={excludeID} onChange={(event) => setExcludeID(event.target.value)}
-                onKeyDown={(event) => { if (event.key === "Enter" && !event.nativeEvent.isComposing) { event.preventDefault(); addExclusion(); } }} />
-            </Field>
-            <Button variant="outline" disabled={!filter || !excludeID.trim() || excludedIDs.has(excludeID.trim())} onClick={addExclusion}>添加排除</Button>
+          <div className="field">
+            <label htmlFor={uid + "-exclude-id"}>预置目录排除项</label>
+            <div className="catalog-input-line">
+              <input
+                id={uid + "-exclude-id"}
+                placeholder="输入要排除的模型 ID（支持逗号、空格或换行分隔多个）"
+                value={excludeID}
+                onChange={(event) => setExcludeID(event.target.value)}
+                onPaste={(event) => pasteMultilineIDs(event, excludeID, setExcludeID)}
+                onKeyDown={(event) => { if (event.key === "Enter" && !event.nativeEvent.isComposing) { event.preventDefault(); addExclusion(); } }}
+              />
+              <Button variant="outline" disabled={!filter || !newExcludeIDs.length} onClick={addExclusion}>
+                {newExcludeIDs.length > 1 ? `添加排除 (${newExcludeIDs.length})` : "添加排除"}
+              </Button>
+            </div>
+            <small>可在目录拉取前预先登记需排除的目录模型 ID。</small>
           </div>
         </div>
         {filter && (
           <div className="flex flex-wrap items-center gap-2">
             <Button variant="outline" className="min-h-8 text-xs" disabled={preview.pending} onClick={() => void preview.load()}>
-              {preview.pending ? "正在核算完整名单…" : "核算目录贡献与合并生效数"}
+              {preview.pending ? "正在预览生效数量…" : "预览生效数量"}
             </Button>
             {preview.error && filter.mode !== "regex" && (
               <ErrorNotice error={preview.error} message={catalogError(preview.error, "暂时无法计算目录预览。", true)}

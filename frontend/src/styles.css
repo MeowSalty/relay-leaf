@@ -432,7 +432,7 @@
   .catalog-range-active[aria-expanded=true] svg { transform: rotate(180deg); }
   .catalog-exclusions { @apply grid min-w-0 gap-2 border-y border-border py-2; }
   .catalog-model-head { @apply border-t border-border pt-2; }
-  .catalog-input-line { @apply grid min-w-0 items-end gap-2 sm:grid-cols-[minmax(0,1fr)_auto]; }
+  .catalog-input-line { @apply grid min-w-0 items-center gap-2 sm:grid-cols-[minmax(0,1fr)_auto]; }
   .operation-fields { @apply grid gap-3 border-t border-border pt-3; }
   .operation-field { @apply grid min-w-0 items-start gap-x-3 gap-y-1 sm:grid-cols-[minmax(8rem,.65fr)_minmax(0,1.35fr)]; }
   .catalog-list { @apply gap-3; }
