@@ -674,6 +674,7 @@ func (r *Runtime) send(w http.ResponseWriter, request *http.Request, key databas
 			policies.memory.adopt(record.ID+":"+strconv.Itoa(len(record.Attempts)+1), written.Load(), deliveryComplete)
 			record.Attempts = append(record.Attempts, attempt)
 		}
+		r.health.record(attempt)
 	}()
 	if onStart != nil {
 		onStart()

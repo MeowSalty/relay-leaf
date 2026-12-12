@@ -1,0 +1,237 @@
+package management
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"relay-leaf/backend/internal/database"
+	"relay-leaf/backend/internal/gateway"
+)
+
+func TestRuntimeHealthCooldownClearAndGroupedAttemptStats(t *testing.T) {
+	ctx := t.Context()
+	store, err := database.Open(ctx, database.Config{SQLitePath: filepath.Join(t.TempDir(), "relay.db")}, database.ReadWriteCreate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	if err := store.Initialize(ctx, "keeper", []byte("keeper-password")); err != nil {
+		t.Fatal(err)
+	}
+	runtime := gateway.NewRuntime(store)
+	if err := runtime.Refresh(ctx); err != nil {
+		t.Fatal(err)
+	}
+	worker, stopWorker := context.WithCancel(ctx)
+	stopped := make(chan struct{})
+	go func() { defer close(stopped); runtime.Observe(worker) }()
+	t.Cleanup(func() { stopWorker(); <-stopped })
+
+	admin := New(store, runtime)
+
+	var mode atomic.Int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		switch mode.Load() {
+		case 0:
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = io.WriteString(w, "event: message_start\ndata: {\"message\":{\"model\":\"wire\",\"usage\":{\"input_tokens\":5,\"output_tokens\":0}}}\n\n")
+			_, _ = io.WriteString(w, "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n")
+		case 1:
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"model":"wire","usage":{"input_tokens":3,"output_tokens":2}}`)
+		default:
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusTooManyRequests)
+			_, _ = io.WriteString(w, `{"error":"rate_limited"}`)
+		}
+	}))
+	t.Cleanup(upstream.Close)
+
+	login := adminCall(admin, http.MethodPost, "/session", `{"username":"keeper","password":"keeper-password"}`, nil)
+	if login.Code != http.StatusOK {
+		t.Fatalf("login failed: %d %s", login.Code, login.Body)
+	}
+	cookie := login.Result().Cookies()[0]
+
+	created := adminCall(admin, http.MethodPost, "/minimal-access", `{
+"upstream":{"connections":{"messages":{"base_url":"`+upstream.URL+`/vendor","endpoints":{"v1/generate":"/messages"}}},"runtime_settings":{"cooldown_ms":60000,"cooldown_statuses":[429]}},
+"credential":{"authentication":{"messages":{"mode":"bearer"}},"material":"secret","model_access":{"messages":{"mode":"discovery","models":["wire"]}}},
+"allow_native_passthrough":true}`, cookie)
+	if created.Code != http.StatusCreated {
+		t.Fatalf("minimal-access failed: %d %s", created.Code, created.Body)
+	}
+	var cfg struct {
+		UpstreamID   string `json:"upstream_id"`
+		CredentialID string `json:"credential_id"`
+		KeyID        string `json:"gateway_key_id"`
+		Material     string `json:"material"`
+	}
+	if err := json.Unmarshal(created.Body.Bytes(), &cfg); err != nil {
+		t.Fatal(err)
+	}
+
+	callGateway := func(wantStatus int) {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(`{"model":"wire"}`))
+		req.Header.Set("x-api-key", cfg.Material)
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		runtime.ServeHTTP(rec, req)
+		if rec.Code != wantStatus {
+			t.Fatalf("gateway status = %d, want %d: %s", rec.Code, wantStatus, rec.Body)
+		}
+	}
+
+	// 1. SSE success
+	mode.Store(0)
+	callGateway(http.StatusOK)
+	// 2. Non-stream success
+	mode.Store(1)
+	callGateway(http.StatusOK)
+	// 3. 429 triggers passive cooldown
+	mode.Store(2)
+	callGateway(http.StatusTooManyRequests)
+
+	// Invalid upstream_id query param -> 400.
+	if bad := adminCall(admin, http.MethodGet, "/runtime/health?upstream_id=abc", "", cookie); bad.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for invalid upstream_id, got %d: %s", bad.Code, bad.Body)
+	}
+
+	// GET /runtime/health?upstream_id=...
+	healthResp := adminCall(admin, http.MethodGet, "/runtime/health?upstream_id="+cfg.UpstreamID, "", cookie)
+	if healthResp.Code != http.StatusOK {
+		t.Fatalf("runtime health failed: %d %s", healthResp.Code, healthResp.Body)
+	}
+	var health gateway.RuntimeHealth
+	if err := json.Unmarshal(healthResp.Body.Bytes(), &health); err != nil {
+		t.Fatal(err)
+	}
+	if health.Scope != "current_process" || health.WindowSeconds != 3600 || health.BucketSeconds != 300 {
+		t.Fatalf("unexpected health header: %+v", health)
+	}
+	if len(health.Upstreams) != 1 || len(health.Upstreams[0].Buckets) != 12 {
+		t.Fatalf("expected 1 upstream with 12 buckets, got %+v", health.Upstreams)
+	}
+	if health.Upstreams[0].Window.Total != 3 || health.Upstreams[0].Window.Success2xx != 2 || health.Upstreams[0].Window.RateLimited429 != 1 {
+		t.Fatalf("unexpected upstream window: %+v", health.Upstreams[0].Window)
+	}
+	if len(health.Cooldowns) != 1 || health.Cooldowns[0].Trigger != "status_429" || health.Cooldowns[0].TriggerStatus != 429 {
+		t.Fatalf("unexpected cooldowns: %+v", health.Cooldowns)
+	}
+
+	// Invalid clear payloads -> 400.
+	if bad := adminCall(admin, http.MethodPost, "/runtime/cooldowns/clear", `{}`, cookie); bad.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for empty clear body, got %d", bad.Code)
+	}
+	if bad := adminCall(admin, http.MethodPost, "/runtime/cooldowns/clear", `{"upstream_id":"`+cfg.UpstreamID+`","credential_id":"`+cfg.CredentialID+`"}`, cookie); bad.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for mixed clear body, got %d", bad.Code)
+	}
+
+	// Exact clear -> cleared: 1, repeat -> cleared: 0.
+	exactBody := `{"credential_id":"` + cfg.CredentialID + `","native_interface":"messages","version":"v1","operation":"generate","wire_model":"wire"}`
+	clearedResp := adminCall(admin, http.MethodPost, "/runtime/cooldowns/clear", exactBody, cookie)
+	if clearedResp.Code != http.StatusOK || !strings.Contains(clearedResp.Body.String(), `"cleared":1`) {
+		t.Fatalf("exact clear failed: %d %s", clearedResp.Code, clearedResp.Body)
+	}
+	clearedAgain := adminCall(admin, http.MethodPost, "/runtime/cooldowns/clear", exactBody, cookie)
+	if clearedAgain.Code != http.StatusOK || !strings.Contains(clearedAgain.Body.String(), `"cleared":0`) {
+		t.Fatalf("idempotent clear failed: %d %s", clearedAgain.Code, clearedAgain.Body)
+	}
+
+	// Trigger cooldown again, then test upstream-wide clear and revoked-session protection.
+	mode.Store(2)
+	callGateway(http.StatusTooManyRequests)
+
+	// Create a second admin, log in, then disable it so its session is revoked in DB.
+	createSecond := adminCall(admin, http.MethodPost, "/accounts", `{"username":"temp","password":"temp-password"}`, cookie)
+	if createSecond.Code != http.StatusCreated {
+		t.Fatalf("create second admin failed: %d %s", createSecond.Code, createSecond.Body)
+	}
+	var second struct {
+		ID string `json:"id"`
+	}
+	_ = json.Unmarshal(createSecond.Body.Bytes(), &second)
+	secondLogin := adminCall(admin, http.MethodPost, "/session", `{"username":"temp","password":"temp-password"}`, nil)
+	if secondLogin.Code != http.StatusOK {
+		t.Fatalf("second login failed: %d", secondLogin.Code)
+	}
+	secondCookie := secondLogin.Result().Cookies()[0]
+	disableSecond := adminCall(admin, http.MethodPost, "/accounts/"+second.ID+"/state", `{"enabled":false}`, cookie)
+	if disableSecond.Code != http.StatusOK {
+		t.Fatalf("disable second admin failed: %d %s", disableSecond.Code, disableSecond.Body)
+	}
+	revokedClear := adminCall(admin, http.MethodPost, "/runtime/cooldowns/clear", `{"upstream_id":"`+cfg.UpstreamID+`"}`, secondCookie)
+	if revokedClear.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 for revoked admin session, got %d: %s", revokedClear.Code, revokedClear.Body)
+	}
+	// Cooldown must still be active after revoked attempt!
+	stillCooling := adminCall(admin, http.MethodPost, "/runtime/cooldowns/clear", `{"upstream_id":"`+cfg.UpstreamID+`"}`, cookie)
+	if stillCooling.Code != http.StatusOK || !strings.Contains(stillCooling.Body.String(), `"cleared":1`) {
+		t.Fatalf("expected active admin to clear 1 cooldown, got %d: %s", stillCooling.Code, stillCooling.Body)
+	}
+
+	// Wait for observation worker to persist the 4 attempts.
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		statsResp := adminCall(admin, http.MethodGet, "/observations/attempts/stats?group_by=upstream", "", cookie)
+		if statsResp.Code != http.StatusOK {
+			t.Fatalf("attempt stats failed: %d %s", statsResp.Code, statsResp.Body)
+		}
+		var payload struct {
+			Stats struct {
+				Count    int `json:"count"`
+				Outcomes struct {
+					Total          int `json:"total"`
+					Success2xx     int `json:"success_2xx"`
+					RateLimited429 int `json:"rate_limited_429"`
+				} `json:"outcomes"`
+				Latency struct {
+					TTFBSamples     int    `json:"ttfb_samples"`
+					TTFTSamples     int    `json:"ttft_samples"`
+					DurationSamples int    `json:"duration_samples"`
+					TTFBP50Ms       *int64 `json:"ttfb_p50_ms"`
+					TTFTP50Ms       *int64 `json:"ttft_p50_ms"`
+				} `json:"latency"`
+			} `json:"stats"`
+			Breakdown struct {
+				GroupBy string `json:"group_by"`
+				Items   []struct {
+					Key   string `json:"key"`
+					Count int    `json:"count"`
+				} `json:"items"`
+			} `json:"breakdown"`
+		}
+		if err := json.Unmarshal(statsResp.Body.Bytes(), &payload); err != nil {
+			t.Fatal(err)
+		}
+		if payload.Stats.Count == 4 {
+			if payload.Stats.Outcomes.Success2xx != 2 || payload.Stats.Outcomes.RateLimited429 != 2 {
+				t.Fatalf("unexpected outcomes: %+v", payload.Stats.Outcomes)
+			}
+			if payload.Stats.Latency.TTFBSamples != 4 || payload.Stats.Latency.TTFTSamples != 1 || payload.Stats.Latency.DurationSamples != 4 {
+				t.Fatalf("unexpected latency samples: %+v", payload.Stats.Latency)
+			}
+			if payload.Breakdown.GroupBy != "upstream" || len(payload.Breakdown.Items) != 1 || payload.Breakdown.Items[0].Key != cfg.UpstreamID || payload.Breakdown.Items[0].Count != 4 {
+				t.Fatalf("unexpected breakdown: %+v", payload.Breakdown)
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for 4 observations, last count=%d body=%s", payload.Stats.Count, statsResp.Body)
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+
+	// Verify invalid group_by -> 400.
+	if bad := adminCall(admin, http.MethodGet, "/observations/attempts/stats?group_by=unknown", "", cookie); bad.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for invalid group_by, got %d: %s", bad.Code, bad.Body)
+	}
+}

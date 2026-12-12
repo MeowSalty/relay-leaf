@@ -1,0 +1,86 @@
+package management
+
+import (
+	"net/http"
+	"strings"
+	"time"
+
+	"relay-leaf/backend/internal/database"
+	"relay-leaf/backend/internal/gateway"
+	"relay-leaf/backend/internal/logging"
+)
+
+func (s *Server) runtimeHealth(req *http.Request) response {
+	var upstreamID int64
+	if value := req.URL.Query().Get("upstream_id"); value != "" {
+		id, err := parseID(value)
+		if err != nil {
+			return response{err: errInvalidInput}
+		}
+		upstreamID = id
+	}
+	return readResult(s.runtime.Health(time.Now().UTC(), upstreamID), nil)
+}
+
+func (s *Server) clearCooldowns(w http.ResponseWriter, req *http.Request, auth database.AdminAuthorization) response {
+	var input struct {
+		UpstreamID      string `json:"upstream_id"`
+		CredentialID    string `json:"credential_id"`
+		NativeInterface string `json:"native_interface"`
+		Version         string `json:"version"`
+		Operation       string `json:"operation"`
+		WireModel       string `json:"wire_model"`
+	}
+	if err := decode(w, req, &input); err != nil {
+		return response{err: err}
+	}
+
+	var selector gateway.CooldownClearSelector
+	hasUpstream := input.UpstreamID != ""
+	hasTargetField := input.CredentialID != "" || input.NativeInterface != "" || input.Version != "" || input.Operation != "" || input.WireModel != ""
+
+	switch {
+	case hasUpstream && !hasTargetField:
+		id, err := parseID(input.UpstreamID)
+		if err != nil {
+			return response{err: errInvalidInput}
+		}
+		selector.UpstreamID = id
+	case !hasUpstream && input.CredentialID != "" &&
+		strings.TrimSpace(input.NativeInterface) != "" &&
+		strings.TrimSpace(input.Version) != "" &&
+		strings.TrimSpace(input.Operation) != "" &&
+		strings.TrimSpace(input.WireModel) != "":
+		id, err := parseID(input.CredentialID)
+		if err != nil {
+			return response{err: errInvalidInput}
+		}
+		selector = gateway.CooldownClearSelector{
+			CredentialID:    id,
+			NativeInterface: database.NativeInterface(input.NativeInterface),
+			Version:         input.Version,
+			Operation:       database.NativeOperation(input.Operation),
+			WireModel:       input.WireModel,
+		}
+	default:
+		return response{err: errInvalidInput}
+	}
+
+	var cleared int
+	err := s.store.DeliverAdmin(req.Context(), auth, func(database.AdminAccount) error {
+		cleared = s.runtime.ClearCooldowns(selector)
+		return nil
+	})
+	if err == nil {
+		logging.FromContext(req.Context()).Info("management.runtime.cooldowns_cleared",
+			"account_id", auth.AccountID,
+			"upstream_id", selector.UpstreamID,
+			"credential_id", selector.CredentialID,
+			"native_interface", string(selector.NativeInterface),
+			"operation", string(selector.Operation),
+			"wire_model", selector.WireModel,
+			"cleared", cleared,
+		)
+	}
+	return writeResult(http.StatusOK, map[string]any{"cleared": cleared}, err)
+}

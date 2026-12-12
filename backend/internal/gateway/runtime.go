@@ -33,6 +33,8 @@ var (
 )
 
 type Runtime struct {
+	startedAt                     time.Time
+	health                        *healthTracker
 	logger                        *slog.Logger
 	loggers                       atomic.Pointer[runtimeLoggers]
 	refreshGen                    atomic.Uint64
@@ -120,6 +122,8 @@ func NewRuntime(store *database.Store) *Runtime {
 	transport.DisableCompression = true
 	discard := logging.Discard()
 	runtime := &Runtime{
+		startedAt:          time.Now().UTC(),
+		health:             newHealthTracker(),
 		logger:             discard,
 		throttler:          logging.NewThrottler(30 * time.Second),
 		store:              store,

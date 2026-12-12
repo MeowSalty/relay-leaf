@@ -67,6 +67,10 @@ func (s *Server) dispatch(w http.ResponseWriter, req *http.Request, path string,
 		return readResult(map[string]string{"initialization": string(state), "publication": publication}, nil)
 	case "GET /publication":
 		return readResult(map[string]any{"items": s.runtime.Publication()}, nil)
+	case "GET /runtime/health":
+		return s.runtimeHealth(req)
+	case "POST /runtime/cooldowns/clear":
+		return s.clearCooldowns(w, req, auth)
 	case "GET /accounts":
 		accounts, err := s.store.AdminAccounts(ctx)
 		return readResult(map[string]any{"items": accounts}, err)

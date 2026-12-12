@@ -17,8 +17,24 @@ type cooldownKey struct {
 }
 
 type cooldownState struct {
-	until     time.Time
-	transport [sha256.Size]byte
+	until         time.Time
+	transport     [sha256.Size]byte
+	upstreamID    int64
+	trigger       string
+	triggerStatus int
+}
+
+func cooldownTrigger(status int) string {
+	switch {
+	case status == 0:
+		return "transport_failure"
+	case status == 429:
+		return "status_429"
+	case status >= 400 && status < 500:
+		return "status_4xx"
+	default:
+		return "status_5xx"
+	}
 }
 
 func securityKey(selected target, op operation, model string) cooldownKey {
@@ -64,7 +80,13 @@ func (r *Runtime) noteUpstreamOutcome(selected target, op operation, model strin
 	tableFull := false
 	if r.cooldowns[key].until.Before(until) {
 		if len(r.cooldowns) < 32768 || r.cooling(key) {
-			r.cooldowns[key] = cooldownState{until: until, transport: transport}
+			r.cooldowns[key] = cooldownState{
+				until:         until,
+				transport:     transport,
+				upstreamID:    selected.upstream.ID,
+				trigger:       cooldownTrigger(status),
+				triggerStatus: status,
+			}
 			activated = true
 		} else {
 			tableFull = true
