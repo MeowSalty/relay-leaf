@@ -433,6 +433,31 @@
   .catalog-exclusions { @apply grid min-w-0 gap-2 border-y border-border py-2; }
   .catalog-model-head { @apply border-t border-border pt-2; }
   .catalog-input-line { @apply grid min-w-0 items-center gap-2 sm:grid-cols-[minmax(0,1fr)_auto]; }
+  .catalog-combobox { @apply relative min-w-0; }
+  .catalog-combobox-input-wrap { @apply relative flex items-center; }
+  .catalog-combobox-input { @apply w-full pr-8; }
+  .catalog-combobox-clear {
+    @apply absolute right-1.5 inline-flex size-6 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-muted hover:text-foreground;
+  }
+  .catalog-combobox-popover {
+    @apply fixed z-50 overflow-hidden rounded-[8px] border border-border bg-card;
+    box-shadow: var(--shadow);
+  }
+  .catalog-combobox-list { @apply divide-y divide-border overflow-y-auto; }
+  .catalog-combobox-option {
+    @apply flex w-full items-center justify-between gap-3 px-3 py-2 text-left transition-colors hover:bg-muted/60;
+  }
+  .catalog-combobox-option[data-active=true] { @apply bg-muted; }
+  .catalog-combobox-empty { @apply px-3 py-2.5 text-xs text-muted-foreground; }
+  .catalog-picker-chips { @apply flex flex-wrap gap-1.5; }
+  .catalog-picker-chip {
+    @apply inline-flex max-w-full items-center gap-1.5 rounded-full border border-border bg-card px-2.5 py-1 text-xs text-foreground transition-colors hover:border-foreground/40;
+  }
+  .catalog-picker-chip[data-active=true] {
+    background: var(--brand-soft);
+    color: var(--good-fg);
+    border-color: var(--good-border);
+  }
   .operation-fields { @apply grid gap-3 border-t border-border pt-3; }
   .operation-field { @apply grid min-w-0 items-start gap-x-3 gap-y-1 sm:grid-cols-[minmax(8rem,.65fr)_minmax(0,1.35fr)]; }
   .catalog-list { @apply gap-3; }

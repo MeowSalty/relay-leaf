@@ -1,12 +1,14 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, Plus, RefreshCw, Save, Search, Trash2 } from "lucide-react";
-import { lazy, Suspense, useState } from "react";
+import { Link } from "@tanstack/react-router";
+import { ArrowUpRight, Check, ListPlus, Plus, RefreshCw, Save, Search, Trash2, X } from "lucide-react";
+import { lazy, Suspense, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { api, APIError, change, type Marks, type MutationResult } from "./api";
 import { Identity, protocols, type Item, type Protocol } from "./configuration";
 import { refreshResources, type Resource, useOperation } from "./resources";
 import {
-  Badge, Button, Checkbox, Confirm, DateTime, Empty, ErrorNotice, Field, IdPill, Loading,
-  MutationNotice, Panel, ResourceReference,
+  Badge, Button, Checkbox, Confirm, CreationActions, DateTime, Empty, ErrorNotice, Field, IdPill, Loading,
+  MutationNotice, PageHeader, Panel, ResourceReference, UnsavedChangesGuard,
 } from "./ui";
 
 const SourceEditor = lazy(() => import("./source-editor"));
@@ -52,57 +54,336 @@ function modelPatch(before: Model, after: Model, marks: Marks) {
   );
 }
 
-function ModelFields({ value, onChange }: { value: Model; onChange: (value: Model) => void }) {
+type CatalogEntry = { id: string; name: string };
+type CatalogSearchResponse = { items: CatalogEntry[]; fetched_at?: string };
+
+function defaultRequestNameFromCatalog(catalogID: string) {
+  const split = catalogID.indexOf("/");
+  return split > 0 && split + 1 < catalogID.length ? catalogID.slice(split + 1) : catalogID;
+}
+
+function useDebouncedValue(value: string, delay = 180) {
+  const [debounced, setDebounced] = useState(value);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDebounced(value), delay);
+    return () => window.clearTimeout(timer);
+  }, [value, delay]);
+  return debounced;
+}
+
+function CatalogRefreshHint() {
+  const client = useQueryClient();
+  const operation = useOperation<MutationResult>();
+  const statusQuery = useQuery({
+    queryKey: ["catalog-status"],
+    queryFn: ({ signal }) => api<{ fetched_at?: string }>("/catalog?limit=1", { signal }),
+  });
+  const fetchedAt = statusQuery.data?.fetched_at;
+
   return (
-    <>
-      <div className="form-grid">
-        <Field label="公开请求名">
-          <input
-            required
-            className="font-mono"
-            placeholder="例如 gpt-4.1 或 claude-sonnet-4-5"
-            value={value.request_name}
-            onChange={(event) => onChange({ ...value, request_name: event.target.value })}
-          />
-        </Field>
-        <Identity value={value} onChange={(next) => onChange({ ...value, ...next })} />
+    <div className="grid gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs text-muted-foreground">
+        <span className="inline-flex flex-wrap items-center gap-1.5">
+          {statusQuery.isLoading ? (
+            "正在读取本地目录快照状态…"
+          ) : statusQuery.isError ? (
+            "暂时无法读取本地目录快照状态"
+          ) : fetchedAt ? (
+            <>
+              <span>本地目录快照更新于</span>
+              <DateTime value={fetchedAt} />
+            </>
+          ) : (
+            "本地尚未拉取 Models.dev 目录快照，可直接手填或先更新目录"
+          )}
+        </span>
+        <Confirm
+          label={<><RefreshCw size={12} className={operation.busy ? "animate-spin" : ""} />更新目录</>}
+          title="更新 Models.dev 基准目录"
+          description="从 Models.dev 下载最新完整目录快照并写入本地数据库。保存后，开启「跟随更新」的公开模型将按新目录重新核查候选范围。"
+          dangerous={false}
+          disabled={operation.busy || operation.blocked}
+          onConfirm={() =>
+            void operation.run(
+              () => api("/catalog/refresh", { method: "POST", body: {} }),
+              () => invalidateCatalogQueries(client),
+            )
+          }
+        />
+      </div>
+      <MutationNotice data={operation.data} />
+      {operation.error && (
+        <ErrorNotice
+          error={operation.error}
+          reload={
+            operation.blocked
+              ? () =>
+                  void statusQuery.refetch().then((evidence) => {
+                    if (evidence.isSuccess) operation.clearError();
+                  })
+              : undefined
+          }
+        />
+      )}
+    </div>
+  );
+}
+
+function CatalogCombobox({
+  value,
+  onChange,
+  onPick,
+  onClear,
+  placeholder = "输入关键字搜索或手填，例如 openai/gpt-4.1（留空表示不关联）",
+  disabled = false,
+  ariaLabel = "Models.dev 目录 ID",
+}: {
+  value: string;
+  onChange: (next: string) => void;
+  onPick: (entry: CatalogEntry) => void;
+  onClear?: () => void;
+  placeholder?: string;
+  disabled?: boolean;
+  ariaLabel?: string;
+}) {
+  const listId = useId();
+  const [open, setOpen] = useState(false);
+  const [activeIndex, setActiveIndex] = useState(-1);
+  const [popoverStyle, setPopoverStyle] = useState<{
+    left: number;
+    width: number;
+    top?: number;
+    bottom?: number;
+    maxHeight: number;
+  }>();
+  const anchorRef = useRef<HTMLDivElement>(null);
+  const closeTimer = useRef<number | undefined>(undefined);
+  const debounced = useDebouncedValue(value.trim(), 180);
+
+  const query = useQuery({
+    queryKey: ["catalog", "combobox", debounced],
+    enabled: open,
+    queryFn: ({ signal }) =>
+      api<CatalogSearchResponse>(
+        "/catalog?" + new URLSearchParams({ q: debounced, limit: "20" }),
+        { signal },
+      ),
+  });
+
+  const items = query.data?.items ?? [];
+
+  useEffect(() => {
+    setActiveIndex(-1);
+  }, [debounced, open]);
+
+  useEffect(() => () => {
+    if (closeTimer.current !== undefined) window.clearTimeout(closeTimer.current);
+  }, []);
+
+  useLayoutEffect(() => {
+    if (!open || disabled) return;
+    function updatePosition() {
+      const rect = anchorRef.current?.getBoundingClientRect();
+      if (!rect) return;
+      const gap = 4;
+      const margin = 12;
+      const spaceBelow = window.innerHeight - rect.bottom - gap - margin;
+      const spaceAbove = rect.top - gap - margin;
+      const flipUp = spaceBelow < 180 && spaceAbove > spaceBelow;
+      const maxHeight = Math.max(120, Math.min(260, flipUp ? spaceAbove : spaceBelow));
+      setPopoverStyle(
+        flipUp
+          ? { left: rect.left, width: rect.width, bottom: window.innerHeight - rect.top + gap, maxHeight }
+          : { left: rect.left, width: rect.width, top: rect.bottom + gap, maxHeight },
+      );
+    }
+    updatePosition();
+    window.addEventListener("scroll", updatePosition, true);
+    window.addEventListener("resize", updatePosition);
+    return () => {
+      window.removeEventListener("scroll", updatePosition, true);
+      window.removeEventListener("resize", updatePosition);
+    };
+  }, [open, disabled]);
+
+  function selectEntry(entry: CatalogEntry) {
+    if (closeTimer.current !== undefined) window.clearTimeout(closeTimer.current);
+    onPick(entry);
+    setOpen(false);
+    setActiveIndex(-1);
+  }
+
+  return (
+    <div className="catalog-combobox">
+      <div ref={anchorRef} className="catalog-combobox-input-wrap">
+        <input
+          type="text"
+          role="combobox"
+          aria-label={ariaLabel}
+          aria-expanded={open}
+          aria-controls={open ? listId : undefined}
+          aria-autocomplete="list"
+          autoComplete="off"
+          disabled={disabled}
+          className="font-mono catalog-combobox-input"
+          placeholder={placeholder}
+          value={value}
+          onFocus={() => {
+            if (closeTimer.current !== undefined) window.clearTimeout(closeTimer.current);
+            setOpen(true);
+          }}
+          onBlur={() => {
+            closeTimer.current = window.setTimeout(() => setOpen(false), 140);
+          }}
+          onChange={(event) => {
+            onChange(event.target.value);
+            if (!open) setOpen(true);
+          }}
+          onKeyDown={(event) => {
+            if (event.nativeEvent.isComposing) return;
+            if (event.key === "ArrowDown") {
+              event.preventDefault();
+              if (!open) {
+                setOpen(true);
+                return;
+              }
+              if (items.length > 0) setActiveIndex((idx) => (idx + 1) % items.length);
+            } else if (event.key === "ArrowUp") {
+              event.preventDefault();
+              if (items.length > 0) setActiveIndex((idx) => (idx <= 0 ? items.length - 1 : idx - 1));
+            } else if (event.key === "Enter" && open && activeIndex >= 0 && items[activeIndex]) {
+              event.preventDefault();
+              selectEntry(items[activeIndex]);
+            } else if (event.key === "Escape" && open) {
+              event.preventDefault();
+              setOpen(false);
+            }
+          }}
+        />
+        {value && !disabled && (
+          <button
+            type="button"
+            className="catalog-combobox-clear"
+            aria-label="清除 Models.dev 目录关联"
+            title="取消关联"
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={() => {
+              if (onClear) onClear();
+              else onChange("");
+            }}
+          >
+            <X size={14} />
+          </button>
+        )}
       </div>
 
-      <div className="profile-section-card">
-        <div className="profile-section-head">
-          <h3>Models.dev 基准目录关联</h3>
-          <div className="flex flex-wrap items-center gap-2">
-            {value.catalog_id ? (
-              <>
-                <Badge tone={value.next_follow ?? value.follow_catalog ? "good" : "neutral"}>
-                  {value.next_follow ?? value.follow_catalog ? "跟随更新" : "仅关联基准"}
-                </Badge>
-                <Button
-                  variant="quiet"
-                  onClick={() => onChange({ ...value, catalog_id: null, follow_catalog: false, next_follow: false })}
-                >
-                  取消关联
-                </Button>
-              </>
-            ) : (
-              <Badge tone="neutral" dot={false}>未关联</Badge>
-            )}
-          </div>
+      {open && !disabled && popoverStyle && createPortal(
+        <div
+          id={listId}
+          role="listbox"
+          className="catalog-combobox-popover"
+          style={{
+            left: popoverStyle.left,
+            width: popoverStyle.width,
+            top: popoverStyle.top,
+            bottom: popoverStyle.bottom,
+          }}
+        >
+          {query.isFetching && !items.length && (
+            <div className="catalog-combobox-empty">正在检索本地目录快照…</div>
+          )}
+          {query.isError && (
+            <div className="catalog-combobox-empty text-destructive">
+              目录查询失败，仍可直接手填目录 ID。
+            </div>
+          )}
+          {!query.isFetching && !query.isError && items.length === 0 && (
+            <div className="catalog-combobox-empty">
+              {query.data?.fetched_at
+                ? "本地快照中无匹配条目，可直接保留手填值。"
+                : "本地尚未拉取目录快照，可直接手填或点击下方「更新目录」。"}
+            </div>
+          )}
+          {items.length > 0 && (
+            <div className="catalog-combobox-list" style={{ maxHeight: popoverStyle.maxHeight }}>
+              {items.map((entry, index) => {
+                const selected = value.trim() === entry.id;
+                const active = index === activeIndex;
+                return (
+                  <button
+                    key={entry.id}
+                    type="button"
+                    role="option"
+                    aria-selected={selected}
+                    data-active={active || undefined}
+                    className="catalog-combobox-option"
+                    onMouseDown={(event) => {
+                      event.preventDefault();
+                      selectEntry(entry);
+                    }}
+                    onMouseEnter={() => setActiveIndex(index)}
+                  >
+                    <span className="min-w-0 grid gap-0.5">
+                      <span className="truncate text-[13px] font-medium text-foreground">{entry.name}</span>
+                      <code className="truncate text-xs text-muted-foreground">{entry.id}</code>
+                    </span>
+                    {selected ? (
+                      <Badge tone="good" className="shrink-0"><Check size={12} />已选</Badge>
+                    ) : (
+                      <span className="shrink-0 text-xs text-muted-foreground">选择</span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>,
+        document.body,
+      )}
+    </div>
+  );
+}
+
+function ModelFields({ value, onChange }: { value: Model; onChange: (value: Model) => void }) {
+  const followEffective = value.next_follow ?? value.follow_catalog;
+  const requireFollowChoice = !!(value.catalog_id && value.id && value.follow_catalog && value.next_follow !== undefined);
+
+  return (
+    <>
+      <div className="grid gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <label className="text-[13px] font-medium text-foreground">Models.dev 目录 ID</label>
+          {value.catalog_id ? (
+            <Badge tone={followEffective ? "good" : "neutral"}>
+              {followEffective ? "跟随更新" : "仅关联基准"}
+            </Badge>
+          ) : (
+            <Badge tone="neutral" dot={false}>未关联</Badge>
+          )}
         </div>
 
-        <Field label="Models.dev 目录 ID">
-          <input
-            className="font-mono"
-            placeholder="例如 openai/gpt-4.1（留空表示不关联）"
-            value={value.catalog_id ?? ""}
-            onChange={(event) => {
-              const catalog_id = event.target.value || null;
-              onChange({ ...value, catalog_id, next_follow: catalog_id ? null : false });
-            }}
-          />
-        </Field>
+        <CatalogCombobox
+          value={value.catalog_id ?? ""}
+          onChange={(next) => {
+            const catalog_id = next || null;
+            onChange({ ...value, catalog_id, next_follow: catalog_id ? null : false });
+          }}
+          onClear={() => onChange({ ...value, catalog_id: null, follow_catalog: false, next_follow: false })}
+          onPick={(entry) => {
+            const defaultName = defaultRequestNameFromCatalog(entry.id);
+            onChange({
+              ...value,
+              catalog_id: entry.id,
+              next_follow: null,
+              request_name: !value.id && !value.request_name ? defaultName : value.request_name,
+              display_name: !value.display_name?.trim() && entry.name ? entry.name : value.display_name,
+            });
+          }}
+        />
 
-        {value.catalog_id && value.id && value.follow_catalog && value.next_follow !== undefined ? (
+        <CatalogRefreshHint />
+
+        {requireFollowChoice ? (
           <Field label="新目录的跟随方式">
             <select
               required
@@ -126,28 +407,627 @@ function ModelFields({ value, onChange }: { value: Model; onChange: (value: Mode
               <input
                 type="checkbox"
                 aria-label="跟随该目录 ID"
-                checked={value.next_follow ?? value.follow_catalog}
+                checked={followEffective}
                 onChange={(event) => onChange({ ...value, follow_catalog: event.target.checked, next_follow: undefined })}
               />
             </div>
           )
         )}
+      </div>
 
-        <CatalogPicker
-          defaultOpen={!value.id}
-          currentCatalogID={value.catalog_id}
-          onPick={(entry) => {
-            const split = entry.id.indexOf("/");
-            const defaultName = split > 0 && split + 1 < entry.id.length ? entry.id.slice(split + 1) : "";
-            onChange({
-              ...value,
-              catalog_id: entry.id,
-              next_follow: null,
-              request_name: !value.id && !value.request_name ? defaultName : value.request_name,
-              display_name: !value.display_name?.trim() && entry.name ? entry.name : value.display_name,
-            });
-          }}
+      <div className="form-grid">
+        <Field label="公开请求名">
+          <input
+            required
+            className="font-mono"
+            placeholder="例如 gpt-4.1 或 claude-sonnet-4-5"
+            value={value.request_name}
+            onChange={(event) => onChange({ ...value, request_name: event.target.value })}
+          />
+        </Field>
+        <Identity value={value} onChange={(next) => onChange({ ...value, ...next })} />
+      </div>
+    </>
+  );
+}
+
+type DraftRowStatus =
+  | { kind: "idle" }
+  | { kind: "submitting" }
+  | { kind: "created"; id: string; result: MutationResult }
+  | { kind: "unknown"; message: string }
+  | { kind: "error"; message: string };
+
+type ModelDraftRow = {
+  uid: number;
+  request_name: string;
+  display_name: string;
+  catalog_id: string;
+  follow_catalog: boolean;
+  status: DraftRowStatus;
+};
+
+function makeEmptyDraftRow(uid: number): ModelDraftRow {
+  return { uid, request_name: "", display_name: "", catalog_id: "", follow_catalog: false, status: { kind: "idle" } };
+}
+
+function isRowTouched(row: ModelDraftRow) {
+  return !!(row.request_name.trim() || row.display_name.trim() || row.catalog_id.trim() || row.follow_catalog);
+}
+
+function errorMessageOf(error: unknown) {
+  if (error instanceof APIError) return error.problem.message || error.message;
+  if (error instanceof Error) return error.message;
+  return "提交失败，请重试。";
+}
+
+function BatchCatalogPicker({
+  selectedCatalogIDs,
+  onToggle,
+  onClose,
+}: {
+  selectedCatalogIDs: ReadonlySet<string>;
+  onToggle: (entry: CatalogEntry) => void;
+  onClose: () => void;
+}) {
+  const [search, setSearch] = useState("");
+  const debounced = useDebouncedValue(search.trim(), 180);
+  const query = useQuery({
+    queryKey: ["catalog", "batch-picker", debounced],
+    queryFn: ({ signal }) =>
+      api<CatalogSearchResponse>(
+        "/catalog?" + new URLSearchParams({ q: debounced, limit: "30" }),
+        { signal },
+      ),
+  });
+  const items = query.data?.items ?? [];
+
+  return (
+    <div className="profile-section-card">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h3 className="text-[13.5px] font-semibold text-foreground">从 Models.dev 目录快速多选</h3>
+          <p className="text-xs text-muted-foreground">点击模型即可加入或移出下方待创建队列，不遮挡下方表单。</p>
+        </div>
+        <Button variant="quiet" onClick={onClose}>
+          <X size={14} />收起
+        </Button>
+      </div>
+
+      <label className="table-search bg-card">
+        <Search size={15} />
+        <input
+          aria-label="搜索 Models.dev 目录"
+          placeholder="输入模型名称或 provider/model 过滤，例如 glm、gpt、claude…"
+          value={search}
+          onChange={(event) => setSearch(event.target.value)}
         />
+      </label>
+
+      <CatalogRefreshHint />
+
+      {query.isFetching && !items.length && <Loading />}
+      {query.error && <ErrorNotice error={query.error} reload={() => void query.refetch()} />}
+      {!query.isFetching && !query.error && items.length === 0 && (
+        <Empty>
+          {query.data?.fetched_at
+            ? "当前本地快照中无匹配条目"
+            : "本地尚未拉取 Models.dev 快照，可点击上方「更新目录」获取"}
+        </Empty>
+      )}
+      {items.length > 0 && (
+        <div className="catalog-picker-chips" role="group" aria-label="Models.dev 目录候选">
+          {items.map((entry) => {
+            const active = selectedCatalogIDs.has(entry.id);
+            return (
+              <button
+                key={entry.id}
+                type="button"
+                aria-pressed={active}
+                data-active={active || undefined}
+                className="catalog-picker-chip"
+                onClick={() => onToggle(entry)}
+              >
+                {active ? <Check size={13} /> : <Plus size={13} />}
+                <span className="font-medium">{entry.name}</span>
+                <code className="text-[11px] opacity-80">{defaultRequestNameFromCatalog(entry.id)}</code>
+              </button>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function NewModelsPage() {
+  const client = useQueryClient();
+  const nextUid = useRef(2);
+  const [rows, setRows] = useState<ModelDraftRow[]>(() => [makeEmptyDraftRow(1)]);
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [singleResult, setSingleResult] = useState<MutationResult>();
+  const [singleError, setSingleError] = useState<Error>();
+  const [batchSummary, setBatchSummary] = useState<{ created: number; failed: number; unknown: number }>();
+
+  const isMulti = rows.length > 1;
+  const singleCreatedId = !isMulti && rows[0]?.status.kind === "created" ? rows[0].status.id : undefined;
+  const hasPendingDirty = rows.some((row) => row.status.kind !== "created" && isRowTouched(row));
+  const selectedCatalogIDs = new Set(rows.map((row) => row.catalog_id.trim()).filter(Boolean));
+  const pendingRows = rows.filter((row) => row.status.kind !== "created" && row.status.kind !== "unknown");
+
+  function updateRow(uid: number, patch: Partial<ModelDraftRow>) {
+    setRows((current) =>
+      current.map((row) => {
+        if (row.uid !== uid) return row;
+        const next = { ...row, ...patch };
+        if (row.status.kind === "error") next.status = { kind: "idle" };
+        return next;
+      }),
+    );
+    setSingleError(undefined);
+    setBatchSummary(undefined);
+  }
+
+  function addEmptyRow() {
+    const uid = nextUid.current++;
+    setRows((current) => [...current, makeEmptyDraftRow(uid)]);
+    setSingleResult(undefined);
+    setSingleError(undefined);
+    setBatchSummary(undefined);
+  }
+
+  function removeRow(uid: number) {
+    setRows((current) => {
+      if (current.length <= 1) return [makeEmptyDraftRow(nextUid.current++)];
+      return current.filter((row) => row.uid !== uid);
+    });
+    setBatchSummary(undefined);
+  }
+
+  function toggleCatalogEntry(entry: CatalogEntry) {
+    setRows((current) => {
+      const existingIndex = current.findIndex((row) => row.catalog_id.trim() === entry.id);
+      if (existingIndex >= 0) {
+        if (current[existingIndex].status.kind === "created" || current[existingIndex].status.kind === "unknown") {
+          return current;
+        }
+        if (current.length === 1) return [makeEmptyDraftRow(nextUid.current++)];
+        return current.filter((_, index) => index !== existingIndex);
+      }
+      const nextDraft = {
+        request_name: defaultRequestNameFromCatalog(entry.id),
+        display_name: entry.name,
+        catalog_id: entry.id,
+        follow_catalog: true,
+        status: { kind: "idle" as const },
+      };
+      if (current.length === 1 && !isRowTouched(current[0]) && current[0].status.kind === "idle") {
+        return [{ ...current[0], ...nextDraft }];
+      }
+      return [...current, { uid: nextUid.current++, ...nextDraft }];
+    });
+    setSingleResult(undefined);
+    setSingleError(undefined);
+    setBatchSummary(undefined);
+  }
+
+  function resetAll() {
+    setRows([makeEmptyDraftRow(nextUid.current++)]);
+    setSingleResult(undefined);
+    setSingleError(undefined);
+    setBatchSummary(undefined);
+  }
+
+  async function submitAll() {
+    if (submitting || pendingRows.length === 0) return;
+
+    // Validate pending rows and detect duplicate request names within batch
+    const seenNames = new Set<string>();
+    for (const row of rows) {
+      if (row.status.kind === "created" || row.status.kind === "unknown") {
+        const existingName = row.request_name.trim();
+        if (existingName) seenNames.add(existingName);
+      }
+    }
+
+    let validationFailed = false;
+    const validated = rows.map((row) => {
+      if (row.status.kind === "created" || row.status.kind === "unknown") return row;
+      const req = row.request_name.trim();
+      if (!req) {
+        validationFailed = true;
+        return { ...row, status: { kind: "error" as const, message: "请填写公开请求名。" } };
+      }
+      if (seenNames.has(req)) {
+        validationFailed = true;
+        return { ...row, status: { kind: "error" as const, message: "与本批其他条目的公开请求名重复。" } };
+      }
+      seenNames.add(req);
+      return row;
+    });
+
+    if (validationFailed) {
+      setRows(validated);
+      if (!isMulti) {
+        setSingleError(new Error("请先填写公开请求名。"));
+      }
+      return;
+    }
+
+    setSubmitting(true);
+    setSingleError(undefined);
+    setSingleResult(undefined);
+    setBatchSummary(undefined);
+
+    let created = 0;
+    let failed = 0;
+    let unknown = 0;
+    const snapshot = validated;
+
+    for (const row of snapshot) {
+      if (row.status.kind === "created" || row.status.kind === "unknown") continue;
+      setRows((current) =>
+        current.map((item) => (item.uid === row.uid ? { ...item, status: { kind: "submitting" } } : item)),
+      );
+      const catalogID = row.catalog_id.trim() || null;
+      const body = {
+        request_name: row.request_name.trim(),
+        display_name: row.display_name.trim(),
+        catalog_id: catalogID,
+        follow_catalog: !!catalogID && row.follow_catalog,
+      };
+      try {
+        const result = await api<MutationResult>("/models", { method: "POST", body });
+        created++;
+        const id = result.id ?? "";
+        setRows((current) =>
+          current.map((item) => (item.uid === row.uid ? { ...item, status: { kind: "created", id, result } } : item)),
+        );
+        if (!isMulti) setSingleResult(result);
+      } catch (error) {
+        const isUnknown = error instanceof APIError && error.problem.code === "commit_unknown";
+        if (isUnknown) {
+          unknown++;
+          setRows((current) =>
+            current.map((item) =>
+              item.uid === row.uid
+                ? { ...item, status: { kind: "unknown", message: "提交结果未知，请前往公开模型列表核实后再决定是否重试。" } }
+                : item,
+            ),
+          );
+        } else {
+          failed++;
+          setRows((current) =>
+            current.map((item) =>
+              item.uid === row.uid ? { ...item, status: { kind: "error", message: errorMessageOf(error) } } : item,
+            ),
+          );
+        }
+        if (!isMulti) {
+          setSingleError(error instanceof Error ? error : new Error(errorMessageOf(error)));
+        }
+      }
+    }
+
+    if (created > 0) {
+      await refreshResources(client);
+    }
+    if (isMulti) {
+      setBatchSummary({ created, failed, unknown });
+    }
+    setSubmitting(false);
+  }
+
+  const singleRow = rows[0];
+  const singleBlocked = !isMulti && singleRow?.status.kind === "unknown";
+
+  return (
+    <>
+      <UnsavedChangesGuard dirty={hasPendingDirty} />
+      <PageHeader
+        title="新建公开模型"
+        description="维护客户端公开请求名、Models.dev 基准关联和实际 wire model 匹配规则。支持单条创建或一次批量添加多个模型。"
+        parent={<Link to="/$category" params={{ category: "models" }}>公开模型</Link>}
+      />
+
+      <div className="section-stack">
+        {!isMulti && <MutationNotice data={singleResult} />}
+        {!isMulti && singleError && <ErrorNotice error={singleError} />}
+        {singleBlocked && (
+          <div>
+            <Link className="button button-outline" to="/$category" params={{ category: "models" }}>
+              查看当前公开模型列表核实
+            </Link>
+          </div>
+        )}
+
+        {singleCreatedId ? (
+          <CreationActions
+            openCategory="models"
+            openId={singleCreatedId}
+            openLabel="打开新建公开模型"
+            onCreateAnother={resetAll}
+            createAnotherLabel="继续新建公开模型"
+            listCategory="models"
+            listLabel="返回公开模型列表"
+          />
+        ) : (
+          <Panel
+            title={isMulti ? `基本设置（共 ${rows.length} 条）` : "基本设置"}
+            actions={
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  variant={pickerOpen ? "default" : "outline"}
+                  disabled={submitting}
+                  onClick={() => setPickerOpen((open) => !open)}
+                >
+                  <ListPlus size={14} />从目录批量挑选
+                </Button>
+                <Button variant="outline" disabled={submitting} onClick={addEmptyRow}>
+                  <Plus size={14} />再加一条
+                </Button>
+              </div>
+            }
+          >
+            <form
+              className="form"
+              onSubmit={(event) => {
+                event.preventDefault();
+                void submitAll();
+              }}
+            >
+              {pickerOpen && (
+                <BatchCatalogPicker
+                  selectedCatalogIDs={selectedCatalogIDs}
+                  onToggle={toggleCatalogEntry}
+                  onClose={() => setPickerOpen(false)}
+                />
+              )}
+
+              {batchSummary && (
+                <div
+                  role="status"
+                  className={
+                    batchSummary.failed > 0 || batchSummary.unknown > 0
+                      ? "notice notice-warn"
+                      : "notice notice-good"
+                  }
+                >
+                  <div>
+                    <strong>
+                      批量提交完成：成功 {batchSummary.created} 条
+                      {batchSummary.failed > 0 ? `，失败 ${batchSummary.failed} 条` : ""}
+                      {batchSummary.unknown > 0 ? `，结果未知 ${batchSummary.unknown} 条` : ""}
+                    </strong>
+                    <p>
+                      {batchSummary.failed > 0 || batchSummary.unknown > 0
+                        ? "已成功的条目已锁定；可修正失败条目后继续提交，结果未知的条目请先在列表中核实。"
+                        : "所有公开模型均已创建，可点击对应条目进入详情配置匹配规则，或返回列表查看。"}
+                    </p>
+                  </div>
+                </div>
+              )}
+
+              {!isMulti && singleRow ? (
+                <fieldset disabled={submitting} className="resource-fields">
+                  <div className="grid gap-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <label className="text-[13px] font-medium text-foreground">Models.dev 目录 ID</label>
+                      {singleRow.catalog_id.trim() ? (
+                        <Badge tone={singleRow.follow_catalog ? "good" : "neutral"}>
+                          {singleRow.follow_catalog ? "跟随更新" : "仅关联基准"}
+                        </Badge>
+                      ) : (
+                        <Badge tone="neutral" dot={false}>未关联</Badge>
+                      )}
+                    </div>
+                    <CatalogCombobox
+                      value={singleRow.catalog_id}
+                      onChange={(next) =>
+                        updateRow(singleRow.uid, {
+                          catalog_id: next,
+                          follow_catalog: next.trim() ? singleRow.follow_catalog : false,
+                        })
+                      }
+                      onClear={() => updateRow(singleRow.uid, { catalog_id: "", follow_catalog: false })}
+                      onPick={(entry) =>
+                        updateRow(singleRow.uid, {
+                          catalog_id: entry.id,
+                          request_name: singleRow.request_name.trim()
+                            ? singleRow.request_name
+                            : defaultRequestNameFromCatalog(entry.id),
+                          display_name: singleRow.display_name.trim() ? singleRow.display_name : entry.name,
+                        })
+                      }
+                    />
+                    {!pickerOpen && <CatalogRefreshHint />}
+                    {singleRow.catalog_id.trim() && (
+                      <div className="profile-toggle-row">
+                        <div>
+                          <div className="text-[13px] font-medium">跟随该目录 ID 更新</div>
+                          <div className="text-xs text-muted-foreground">
+                            更新目录时自动同步该基准下的 wire model 范围，不影响手工规则。
+                          </div>
+                        </div>
+                        <input
+                          type="checkbox"
+                          aria-label="跟随该目录 ID"
+                          checked={singleRow.follow_catalog}
+                          onChange={(event) => updateRow(singleRow.uid, { follow_catalog: event.target.checked })}
+                        />
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="form-grid">
+                    <Field label="公开请求名">
+                      <input
+                        required
+                        className="font-mono"
+                        placeholder="例如 gpt-4.1 或 claude-sonnet-4-5"
+                        value={singleRow.request_name}
+                        onChange={(event) => updateRow(singleRow.uid, { request_name: event.target.value })}
+                      />
+                    </Field>
+                    <Field label="显示名称">
+                      <input
+                        placeholder="可选，留空时展示公开请求名"
+                        value={singleRow.display_name}
+                        onChange={(event) => updateRow(singleRow.uid, { display_name: event.target.value })}
+                      />
+                    </Field>
+                  </div>
+                </fieldset>
+              ) : (
+                <div className="grid gap-3">
+                  {!pickerOpen && <CatalogRefreshHint />}
+                  {rows.map((row, index) => {
+                    const locked = submitting || row.status.kind === "created" || row.status.kind === "unknown";
+                    const hasCatalog = !!row.catalog_id.trim();
+                    return (
+                      <div key={row.uid} className="profile-section-card">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="mono-num text-xs font-medium text-muted-foreground">#{index + 1}</span>
+                            {row.status.kind === "submitting" && <Badge tone="neutral">提交中…</Badge>}
+                            {row.status.kind === "created" && (
+                              <>
+                                <Badge tone="good">已创建</Badge>
+                                {row.status.id && (
+                                  <Link
+                                    className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline"
+                                    to="/$category/$id"
+                                    params={{ category: "models", id: row.status.id }}
+                                  >
+                                    打开详情 <ArrowUpRight size={12} />
+                                  </Link>
+                                )}
+                              </>
+                            )}
+                            {row.status.kind === "unknown" && (
+                              <Badge tone="warn">结果未知</Badge>
+                            )}
+                            {row.status.kind === "error" && (
+                              <Badge tone="danger">未创建</Badge>
+                            )}
+                          </div>
+                          <div className="flex flex-wrap items-center gap-3">
+                            <label
+                              className={
+                                hasCatalog
+                                  ? "inline-flex items-center gap-1.5 text-xs text-foreground"
+                                  : "inline-flex items-center gap-1.5 text-xs text-muted-foreground opacity-60"
+                              }
+                            >
+                              <input
+                                type="checkbox"
+                                disabled={locked || !hasCatalog}
+                                checked={hasCatalog && row.follow_catalog}
+                                onChange={(event) => updateRow(row.uid, { follow_catalog: event.target.checked })}
+                              />
+                              跟随更新
+                            </label>
+                            {row.status.kind !== "created" && row.status.kind !== "unknown" && (
+                              <Button
+                                variant="quiet"
+                                disabled={submitting}
+                                onClick={() => removeRow(row.uid)}
+                              >
+                                <Trash2 size={13} />移除
+                              </Button>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="grid gap-3 md:grid-cols-3">
+                          <div className="field">
+                            <span>Models.dev 目录 ID</span>
+                            <CatalogCombobox
+                              disabled={locked}
+                              value={row.catalog_id}
+                              placeholder="搜索或留空"
+                              ariaLabel={`第 ${index + 1} 条 Models.dev 目录 ID`}
+                              onChange={(next) =>
+                                updateRow(row.uid, {
+                                  catalog_id: next,
+                                  follow_catalog: next.trim() ? row.follow_catalog : false,
+                                })
+                              }
+                              onClear={() => updateRow(row.uid, { catalog_id: "", follow_catalog: false })}
+                              onPick={(entry) =>
+                                updateRow(row.uid, {
+                                  catalog_id: entry.id,
+                                  request_name: row.request_name.trim()
+                                    ? row.request_name
+                                    : defaultRequestNameFromCatalog(entry.id),
+                                  display_name: row.display_name.trim() ? row.display_name : entry.name,
+                                })
+                              }
+                            />
+                          </div>
+                          <Field label="公开请求名">
+                            <input
+                              required
+                              disabled={locked}
+                              className="font-mono"
+                              placeholder="例如 glm-5.3-flash"
+                              value={row.request_name}
+                              onChange={(event) => updateRow(row.uid, { request_name: event.target.value })}
+                            />
+                          </Field>
+                          <Field label="显示名称">
+                            <input
+                              disabled={locked}
+                              placeholder="可选"
+                              value={row.display_name}
+                              onChange={(event) => updateRow(row.uid, { display_name: event.target.value })}
+                            />
+                          </Field>
+                        </div>
+
+                        {(row.status.kind === "error" || row.status.kind === "unknown") && (
+                          <p
+                            role="alert"
+                            className={
+                              row.status.kind === "unknown"
+                                ? "text-xs text-[var(--warn-fg)]"
+                                : "text-xs text-destructive"
+                            }
+                          >
+                            {row.status.message}
+                          </p>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              <div className="form-actions">
+                {pendingRows.length > 0 ? (
+                  <Button type="submit" disabled={submitting || singleBlocked}>
+                    <Save size={14} />
+                    {submitting
+                      ? "正在提交…"
+                      : isMulti
+                        ? `批量创建 (${pendingRows.length})`
+                        : "创建公开模型"}
+                  </Button>
+                ) : (
+                  <Button variant="default" onClick={resetAll}>
+                    <Plus size={14} />继续新建公开模型
+                  </Button>
+                )}
+                {isMulti && (
+                  <Link className="button button-outline" to="/$category" params={{ category: "models" }}>
+                    返回公开模型列表
+                  </Link>
+                )}
+              </div>
+            </form>
+          </Panel>
+        )}
       </div>
     </>
   );
@@ -226,148 +1106,6 @@ function CatalogStatusStrip() {
         />
       )}
     </div>
-  );
-}
-
-function CatalogPicker({
-  defaultOpen = false,
-  currentCatalogID,
-  onPick,
-}: {
-  defaultOpen?: boolean;
-  currentCatalogID: string | null;
-  onPick: (entry: { id: string; name: string }) => void;
-}) {
-  const client = useQueryClient();
-  const [search, setSearch] = useState("");
-  const [term, setTerm] = useState<string>();
-  const operation = useOperation<MutationResult>();
-  const query = useQuery({
-    queryKey: ["catalog", term],
-    enabled: term !== undefined,
-    queryFn: ({ signal }) =>
-      api<{ items: { id: string; name: string }[]; fetched_at?: string }>(
-        "/catalog?" + new URLSearchParams({ q: term ?? "", limit: "20" }),
-        { signal },
-      ),
-  });
-  return (
-    <details className="field-group bg-card" open={defaultOpen}>
-      <summary>
-        <strong>查询 Models.dev 目录</strong>
-      </summary>
-      <div className="field-group-content">
-        <div className="field">
-          <label htmlFor="models-catalog-search">目录搜索词</label>
-          <div className="catalog-input-line">
-            <input
-              id="models-catalog-search"
-              placeholder="输入模型名称或 provider/model 关键字…"
-              value={search}
-              onChange={(event) => setSearch(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === "Enter" && !event.nativeEvent.isComposing) {
-                  event.preventDefault();
-                  if (term === search) void query.refetch();
-                  else setTerm(search);
-                }
-              }}
-            />
-            <div className="form-actions">
-              <Button
-                variant="outline"
-                disabled={query.isFetching}
-                onClick={() => {
-                  if (term === search) void query.refetch();
-                  else setTerm(search);
-                }}
-              >
-                <Search size={14} />搜索目录
-              </Button>
-              <Confirm
-                label={<><RefreshCw size={14} className={operation.busy ? "animate-spin" : ""} />更新目录</>}
-                title="更新 Models.dev 基准目录"
-                description="从 Models.dev 下载完整目录快照。保存后，启用跟随的公开模型关联将按新目录检查。"
-                dangerous={false}
-                disabled={operation.busy || operation.blocked}
-                onConfirm={() =>
-                  void operation.run(
-                    () => api("/catalog/refresh", { method: "POST", body: {} }),
-                    async () => {
-                      setTerm(search);
-                      await invalidateCatalogQueries(client);
-                      await query.refetch();
-                    },
-                  )
-                }
-              />
-            </div>
-          </div>
-        </div>
-        <MutationNotice data={operation.data} />
-        {operation.error && (
-          <ErrorNotice
-            error={operation.error}
-            reload={
-              operation.blocked
-                ? () => {
-                    if (term === undefined) setTerm(search);
-                    else
-                      void query.refetch().then((evidence) => {
-                        if (evidence.isSuccess) operation.clearError();
-                      });
-                  }
-                : undefined
-            }
-          />
-        )}
-        {query.isFetching && <Loading />}
-        {query.error && <ErrorNotice error={query.error} />}
-        {query.data?.fetched_at && (
-          <p className="text-xs text-muted-foreground">
-            目录快照更新时间：<DateTime value={query.data.fetched_at} />
-          </p>
-        )}
-        {query.data?.items?.length === 0 && (
-          <Empty>
-            {query.data.fetched_at
-              ? "当前已保存目录中无匹配条目"
-              : "本地尚未拉取 Models.dev 快照，可点击右侧「更新目录」获取"}
-          </Empty>
-        )}
-        {!!query.data?.items?.length && (
-          <div className="table-scroll rounded-[7px] border border-border">
-            <table className="data-table">
-              <thead>
-                <tr>
-                  <th scope="col">名称</th>
-                  <th scope="col">基准 ID</th>
-                  <th scope="col" className="text-right">操作</th>
-                </tr>
-              </thead>
-              <tbody>
-                {query.data.items.map((entry) => {
-                  const active = currentCatalogID === entry.id;
-                  return (
-                    <tr key={entry.id}>
-                      <td className="font-medium">{entry.name}</td>
-                      <td><code className="text-xs">{entry.id}</code></td>
-                      <td className="text-right">
-                        {active ? (
-                          <Badge tone="good"><Check size={12} />当前已选</Badge>
-                        ) : (
-                          <Button variant="outline" onClick={() => onPick(entry)}>关联基准</Button>
-                        )}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </div>
-    </details>
   );
 }
 

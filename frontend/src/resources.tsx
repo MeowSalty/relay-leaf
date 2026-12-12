@@ -13,7 +13,7 @@ import {
   Badge, Button, Confirm, CreationActions, CredentialLayout, Empty, ErrorNotice, IdPill, Loading, MutationNotice,
   PageHeader, Panel, RefreshButton, ResourceReference, SecretValue, UnsavedChangesGuard, applicationLabels, revealInvalid,
 } from "./ui";
-import { modelResource, policyResource } from "./models-policy";
+import { modelResource, NewModelsPage, policyResource } from "./models-policy";
 
 export type ResourceCategory = "upstreams" | "credentials" | "request-profiles" | "gateway-keys" | "models" | "policies";
 export const resourceNames: Record<ResourceCategory, { title: string; noun: string; description: string; idColumnTitle?: string }> = {
@@ -157,7 +157,7 @@ export function ResourcePage({ category, id }: { category: ResourceCategory; id?
       : <ResourceView key={category} resource={credentials} id={id} />;
     case "request-profiles": return <ResourceView key={category} resource={profiles} id={id} />;
     case "gateway-keys": return <ResourceView key={category} resource={keys} id={id} />;
-    case "models": return <ResourceView key={category} resource={modelResource} id={id} />;
+    case "models": return id === "new" ? <NewModelsPage /> : <ResourceView key={category} resource={modelResource} id={id} />;
     case "policies": return <ResourceView key={category} resource={policyResource} id={id} />;
   }
 }
