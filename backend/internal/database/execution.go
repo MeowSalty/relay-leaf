@@ -165,7 +165,8 @@ func readExecutionCredential(ctx context.Context, tx transaction, id int64) (Exe
 		return ExecutionCredential{}, err
 	}
 	if err := validateUpstreamCredential(NewUpstreamCredential{UpstreamID: credential.UpstreamID, DisplayName: credential.DisplayName,
-		Authentication: credential.Authentication, Material: material, ConcurrencyLimit: credential.ConcurrencyLimit}); err != nil {
+		Authentication: credential.Authentication, Material: material, ConcurrencyLimit: credential.ConcurrencyLimit,
+		Weight: credential.Weight, Priority: credential.Priority}); err != nil {
 		return ExecutionCredential{}, fmt.Errorf("%w: invalid execution credential", ErrUnverifiedDatabase)
 	}
 	var rows []struct {

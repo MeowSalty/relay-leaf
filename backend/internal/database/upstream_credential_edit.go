@@ -15,6 +15,8 @@ type UpstreamCredentialEditMarks struct {
 	Enabled          EditMark                     `json:"enabled"`
 	RecoveryMemory   EditMark                     `json:"recovery_memory"`
 	ConcurrencyLimit EditMark                     `json:"concurrency_limit"`
+	Weight           EditMark                     `json:"weight"`
+	Priority         EditMark                     `json:"priority"`
 	PolicyID         EditMark                     `json:"policy_id"`
 	DisplayName      EditMark                     `json:"display_name"`
 	Labels           EditMark                     `json:"labels"`
@@ -27,6 +29,8 @@ type UpstreamCredentialEditMarks struct {
 type UpstreamCredentialEdit struct {
 	RecoveryMemory   *FieldEdit[bool]                             `json:"recovery_memory"`
 	ConcurrencyLimit *FieldEdit[int]                              `json:"concurrency_limit"`
+	Weight           *FieldEdit[int]                              `json:"weight"`
+	Priority         *FieldEdit[int]                              `json:"priority"`
 	PolicyID         *FieldEdit[*string]                          `json:"policy_id"`
 	DisplayName      *FieldEdit[*string]                          `json:"display_name"`
 	Labels           *FieldEdit[[]string]                         `json:"labels"`
@@ -50,6 +54,8 @@ func (s *Store) GetUpstreamCredentialForEdit(ctx context.Context, id int64) (Ups
 		Enabled:          editSigningKey.mark("credential", id, "enabled", current.Enabled),
 		RecoveryMemory:   editSigningKey.mark("credential", id, "recovery_memory", current.RecoveryMemory),
 		ConcurrencyLimit: editSigningKey.mark("credential", id, "concurrency_limit", current.ConcurrencyLimit),
+		Weight:           editSigningKey.mark("credential", id, "weight", current.Weight),
+		Priority:         editSigningKey.mark("credential", id, "priority", current.Priority),
 		PolicyID:         editSigningKey.mark("credential", id, "policy_id", current.PolicyID),
 		DisplayName:      editSigningKey.mark("credential", id, "display_name", current.DisplayName),
 		Labels:           editSigningKey.mark("credential", id, "labels", current.Labels),
@@ -82,10 +88,16 @@ func (s *Store) UpdateUpstreamCredential(ctx context.Context, id int64, edit Ups
 		if err := checkEdit(edit.ConcurrencyLimit, "credential", id, "concurrency_limit", current.ConcurrencyLimit); err != nil {
 			return err
 		}
+		if err := checkEdit(edit.Weight, "credential", id, "weight", current.Weight); err != nil {
+			return err
+		}
+		if err := checkEdit(edit.Priority, "credential", id, "priority", current.Priority); err != nil {
+			return err
+		}
 		if err := checkEdit(edit.RecoveryMemory, "credential", id, "recovery_memory", current.RecoveryMemory); err != nil {
 			return err
 		}
-		if edit.DisplayName != nil || edit.Labels != nil || edit.Material != nil || edit.ModelAccess != nil || edit.PolicyID != nil || edit.ConcurrencyLimit != nil || edit.RecoveryMemory != nil {
+		if edit.DisplayName != nil || edit.Labels != nil || edit.Material != nil || edit.ModelAccess != nil || edit.PolicyID != nil || edit.ConcurrencyLimit != nil || edit.Weight != nil || edit.Priority != nil || edit.RecoveryMemory != nil {
 			update := tx.UpstreamCredential.UpdateOneID(id)
 			if edit.RecoveryMemory != nil {
 				update.SetRecoveryMemory(edit.RecoveryMemory.Value)
@@ -95,6 +107,18 @@ func (s *Store) UpdateUpstreamCredential(ctx context.Context, id int64, edit Ups
 					return ErrInvalidUpstreamCredential
 				}
 				update.SetConcurrencyLimit(edit.ConcurrencyLimit.Value)
+			}
+			if edit.Weight != nil {
+				if !validDefaultWeight(edit.Weight.Value) {
+					return fmt.Errorf("%w: invalid weight", ErrInvalidUpstreamCredential)
+				}
+				update.SetWeight(edit.Weight.Value)
+			}
+			if edit.Priority != nil {
+				if !validSelectionPriority(edit.Priority.Value) {
+					return fmt.Errorf("%w: invalid priority", ErrInvalidUpstreamCredential)
+				}
+				update.SetPriority(edit.Priority.Value)
 			}
 			if edit.PolicyID != nil {
 				policyID, err := checkedPolicyID(ctx, tx, edit.PolicyID.Value)

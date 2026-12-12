@@ -9,13 +9,15 @@ import (
 type UpstreamRuntime struct {
 	RecoveryMemory           bool  `json:"recovery_memory,omitempty"`
 	ConcurrencyLimit         int   `json:"concurrency_limit,omitempty"`
+	Weight                   int   `json:"weight,omitempty"`
+	Priority                 int   `json:"priority,omitempty"`
 	CooldownMilliseconds     int64 `json:"cooldown_ms,omitempty"`
 	CooldownStatuses         []int `json:"cooldown_statuses,omitempty"`
 	CooldownTransportFailure bool  `json:"cooldown_transport_failure,omitempty"`
 }
 
 func (input UpstreamRuntime) Validate() error {
-	if !validConcurrencyLimit(input.ConcurrencyLimit) || input.CooldownMilliseconds < 0 || input.CooldownMilliseconds > 24*60*60*1000 {
+	if !validConcurrencyLimit(input.ConcurrencyLimit) || !validDefaultWeight(input.Weight) || !validSelectionPriority(input.Priority) || input.CooldownMilliseconds < 0 || input.CooldownMilliseconds > 24*60*60*1000 {
 		return fmt.Errorf("%w: invalid runtime limit", ErrInvalidUpstream)
 	}
 	if input.CooldownMilliseconds == 0 && (len(input.CooldownStatuses) != 0 || input.CooldownTransportFailure) {

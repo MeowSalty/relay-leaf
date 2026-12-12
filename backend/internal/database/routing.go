@@ -22,6 +22,7 @@ type Routing struct {
 	UpstreamWeights                  map[int64]int       `json:"upstream_weights,omitempty"`
 	UpstreamPriorities               map[int64]int       `json:"upstream_priorities,omitempty"`
 	CredentialWeights                map[int64]int       `json:"credential_weights,omitempty"`
+	CredentialPriorities             map[int64]int       `json:"credential_priorities,omitempty"`
 	TrackResponses                   bool                `json:"track_responses,omitempty"`
 	SessionHeader                    string              `json:"session_header,omitempty"`
 	AllowModelIndependent            bool                `json:"allow_model_independent,omitempty"`
@@ -92,14 +93,19 @@ func encodeRouting(routing Routing) (json.RawMessage, error) {
 	}
 	for _, weights := range []map[int64]int{routing.UpstreamWeights, routing.CredentialWeights} {
 		for id, weight := range weights {
-			if id <= 0 || weight <= 0 || weight > 1_000_000 {
+			if id <= 0 || !validSelectionWeight(weight) {
 				return nil, fmt.Errorf("%w: invalid selection weight", ErrInvalidRequestProfile)
 			}
 		}
 	}
 	for id, value := range routing.UpstreamPriorities {
-		if id <= 0 || value < 0 {
+		if id <= 0 || !validSelectionPriority(value) {
 			return nil, fmt.Errorf("%w: invalid upstream priority", ErrInvalidRequestProfile)
+		}
+	}
+	for id, value := range routing.CredentialPriorities {
+		if id <= 0 || !validSelectionPriority(value) {
+			return nil, fmt.Errorf("%w: invalid credential priority", ErrInvalidRequestProfile)
 		}
 	}
 	if routing.SessionHeader != "" {
@@ -125,3 +131,9 @@ func decodeRouting(encoded []byte) (Routing, error) {
 	}
 	return routing, nil
 }
+
+func validSelectionWeight(weight int) bool { return weight >= 1 && weight <= 1_000_000 }
+
+func validDefaultWeight(weight int) bool { return weight == 0 || validSelectionWeight(weight) }
+
+func validSelectionPriority(priority int) bool { return priority >= 0 }

@@ -95,6 +95,16 @@ func ConcurrencyLimit(v int) predicate.UpstreamCredential {
 	return predicate.UpstreamCredential(sql.FieldEQ(FieldConcurrencyLimit, v))
 }
 
+// Weight applies equality check predicate on the "weight" field. It's identical to WeightEQ.
+func Weight(v int) predicate.UpstreamCredential {
+	return predicate.UpstreamCredential(sql.FieldEQ(FieldWeight, v))
+}
+
+// Priority applies equality check predicate on the "priority" field. It's identical to PriorityEQ.
+func Priority(v int) predicate.UpstreamCredential {
+	return predicate.UpstreamCredential(sql.FieldEQ(FieldPriority, v))
+}
+
 // UpstreamIDEQ applies the EQ predicate on the "upstream_id" field.
 func UpstreamIDEQ(v int64) predicate.UpstreamCredential {
 	return predicate.UpstreamCredential(sql.FieldEQ(FieldUpstreamID, v))
@@ -403,6 +413,86 @@ func ConcurrencyLimitLT(v int) predicate.UpstreamCredential {
 // ConcurrencyLimitLTE applies the LTE predicate on the "concurrency_limit" field.
 func ConcurrencyLimitLTE(v int) predicate.UpstreamCredential {
 	return predicate.UpstreamCredential(sql.FieldLTE(FieldConcurrencyLimit, v))
+}
+
+// WeightEQ applies the EQ predicate on the "weight" field.
+func WeightEQ(v int) predicate.UpstreamCredential {
+	return predicate.UpstreamCredential(sql.FieldEQ(FieldWeight, v))
+}
+
+// WeightNEQ applies the NEQ predicate on the "weight" field.
+func WeightNEQ(v int) predicate.UpstreamCredential {
+	return predicate.UpstreamCredential(sql.FieldNEQ(FieldWeight, v))
+}
+
+// WeightIn applies the In predicate on the "weight" field.
+func WeightIn(vs ...int) predicate.UpstreamCredential {
+	return predicate.UpstreamCredential(sql.FieldIn(FieldWeight, vs...))
+}
+
+// WeightNotIn applies the NotIn predicate on the "weight" field.
+func WeightNotIn(vs ...int) predicate.UpstreamCredential {
+	return predicate.UpstreamCredential(sql.FieldNotIn(FieldWeight, vs...))
+}
+
+// WeightGT applies the GT predicate on the "weight" field.
+func WeightGT(v int) predicate.UpstreamCredential {
+	return predicate.UpstreamCredential(sql.FieldGT(FieldWeight, v))
+}
+
+// WeightGTE applies the GTE predicate on the "weight" field.
+func WeightGTE(v int) predicate.UpstreamCredential {
+	return predicate.UpstreamCredential(sql.FieldGTE(FieldWeight, v))
+}
+
+// WeightLT applies the LT predicate on the "weight" field.
+func WeightLT(v int) predicate.UpstreamCredential {
+	return predicate.UpstreamCredential(sql.FieldLT(FieldWeight, v))
+}
+
+// WeightLTE applies the LTE predicate on the "weight" field.
+func WeightLTE(v int) predicate.UpstreamCredential {
+	return predicate.UpstreamCredential(sql.FieldLTE(FieldWeight, v))
+}
+
+// PriorityEQ applies the EQ predicate on the "priority" field.
+func PriorityEQ(v int) predicate.UpstreamCredential {
+	return predicate.UpstreamCredential(sql.FieldEQ(FieldPriority, v))
+}
+
+// PriorityNEQ applies the NEQ predicate on the "priority" field.
+func PriorityNEQ(v int) predicate.UpstreamCredential {
+	return predicate.UpstreamCredential(sql.FieldNEQ(FieldPriority, v))
+}
+
+// PriorityIn applies the In predicate on the "priority" field.
+func PriorityIn(vs ...int) predicate.UpstreamCredential {
+	return predicate.UpstreamCredential(sql.FieldIn(FieldPriority, vs...))
+}
+
+// PriorityNotIn applies the NotIn predicate on the "priority" field.
+func PriorityNotIn(vs ...int) predicate.UpstreamCredential {
+	return predicate.UpstreamCredential(sql.FieldNotIn(FieldPriority, vs...))
+}
+
+// PriorityGT applies the GT predicate on the "priority" field.
+func PriorityGT(v int) predicate.UpstreamCredential {
+	return predicate.UpstreamCredential(sql.FieldGT(FieldPriority, v))
+}
+
+// PriorityGTE applies the GTE predicate on the "priority" field.
+func PriorityGTE(v int) predicate.UpstreamCredential {
+	return predicate.UpstreamCredential(sql.FieldGTE(FieldPriority, v))
+}
+
+// PriorityLT applies the LT predicate on the "priority" field.
+func PriorityLT(v int) predicate.UpstreamCredential {
+	return predicate.UpstreamCredential(sql.FieldLT(FieldPriority, v))
+}
+
+// PriorityLTE applies the LTE predicate on the "priority" field.
+func PriorityLTE(v int) predicate.UpstreamCredential {
+	return predicate.UpstreamCredential(sql.FieldLTE(FieldPriority, v))
 }
 
 // ModelSnapshotIsNil applies the IsNil predicate on the "model_snapshot" field.

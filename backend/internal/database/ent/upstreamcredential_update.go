@@ -186,6 +186,48 @@ func (_u *UpstreamCredentialUpdate) AddConcurrencyLimit(v int) *UpstreamCredenti
 	return _u
 }
 
+// SetWeight sets the "weight" field.
+func (_u *UpstreamCredentialUpdate) SetWeight(v int) *UpstreamCredentialUpdate {
+	_u.mutation.ResetWeight()
+	_u.mutation.SetWeight(v)
+	return _u
+}
+
+// SetNillableWeight sets the "weight" field if the given value is not nil.
+func (_u *UpstreamCredentialUpdate) SetNillableWeight(v *int) *UpstreamCredentialUpdate {
+	if v != nil {
+		_u.SetWeight(*v)
+	}
+	return _u
+}
+
+// AddWeight adds value to the "weight" field.
+func (_u *UpstreamCredentialUpdate) AddWeight(v int) *UpstreamCredentialUpdate {
+	_u.mutation.AddWeight(v)
+	return _u
+}
+
+// SetPriority sets the "priority" field.
+func (_u *UpstreamCredentialUpdate) SetPriority(v int) *UpstreamCredentialUpdate {
+	_u.mutation.ResetPriority()
+	_u.mutation.SetPriority(v)
+	return _u
+}
+
+// SetNillablePriority sets the "priority" field if the given value is not nil.
+func (_u *UpstreamCredentialUpdate) SetNillablePriority(v *int) *UpstreamCredentialUpdate {
+	if v != nil {
+		_u.SetPriority(*v)
+	}
+	return _u
+}
+
+// AddPriority adds value to the "priority" field.
+func (_u *UpstreamCredentialUpdate) AddPriority(v int) *UpstreamCredentialUpdate {
+	_u.mutation.AddPriority(v)
+	return _u
+}
+
 // SetModelSnapshot sets the "model_snapshot" field.
 func (_u *UpstreamCredentialUpdate) SetModelSnapshot(v map[string][]string) *UpstreamCredentialUpdate {
 	_u.mutation.SetModelSnapshot(v)
@@ -310,6 +352,18 @@ func (_u *UpstreamCredentialUpdate) sqlSave(ctx context.Context) (_node int, err
 	}
 	if value, ok := _u.mutation.AddedConcurrencyLimit(); ok {
 		_spec.AddField(upstreamcredential.FieldConcurrencyLimit, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.Weight(); ok {
+		_spec.SetField(upstreamcredential.FieldWeight, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.AddedWeight(); ok {
+		_spec.AddField(upstreamcredential.FieldWeight, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.Priority(); ok {
+		_spec.SetField(upstreamcredential.FieldPriority, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.AddedPriority(); ok {
+		_spec.AddField(upstreamcredential.FieldPriority, field.TypeInt, value)
 	}
 	if value, ok := _u.mutation.ModelSnapshot(); ok {
 		_spec.SetField(upstreamcredential.FieldModelSnapshot, field.TypeJSON, value)
@@ -526,6 +580,48 @@ func (_u *UpstreamCredentialUpdateOne) AddConcurrencyLimit(v int) *UpstreamCrede
 	return _u
 }
 
+// SetWeight sets the "weight" field.
+func (_u *UpstreamCredentialUpdateOne) SetWeight(v int) *UpstreamCredentialUpdateOne {
+	_u.mutation.ResetWeight()
+	_u.mutation.SetWeight(v)
+	return _u
+}
+
+// SetNillableWeight sets the "weight" field if the given value is not nil.
+func (_u *UpstreamCredentialUpdateOne) SetNillableWeight(v *int) *UpstreamCredentialUpdateOne {
+	if v != nil {
+		_u.SetWeight(*v)
+	}
+	return _u
+}
+
+// AddWeight adds value to the "weight" field.
+func (_u *UpstreamCredentialUpdateOne) AddWeight(v int) *UpstreamCredentialUpdateOne {
+	_u.mutation.AddWeight(v)
+	return _u
+}
+
+// SetPriority sets the "priority" field.
+func (_u *UpstreamCredentialUpdateOne) SetPriority(v int) *UpstreamCredentialUpdateOne {
+	_u.mutation.ResetPriority()
+	_u.mutation.SetPriority(v)
+	return _u
+}
+
+// SetNillablePriority sets the "priority" field if the given value is not nil.
+func (_u *UpstreamCredentialUpdateOne) SetNillablePriority(v *int) *UpstreamCredentialUpdateOne {
+	if v != nil {
+		_u.SetPriority(*v)
+	}
+	return _u
+}
+
+// AddPriority adds value to the "priority" field.
+func (_u *UpstreamCredentialUpdateOne) AddPriority(v int) *UpstreamCredentialUpdateOne {
+	_u.mutation.AddPriority(v)
+	return _u
+}
+
 // SetModelSnapshot sets the "model_snapshot" field.
 func (_u *UpstreamCredentialUpdateOne) SetModelSnapshot(v map[string][]string) *UpstreamCredentialUpdateOne {
 	_u.mutation.SetModelSnapshot(v)
@@ -680,6 +776,18 @@ func (_u *UpstreamCredentialUpdateOne) sqlSave(ctx context.Context) (_node *Upst
 	}
 	if value, ok := _u.mutation.AddedConcurrencyLimit(); ok {
 		_spec.AddField(upstreamcredential.FieldConcurrencyLimit, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.Weight(); ok {
+		_spec.SetField(upstreamcredential.FieldWeight, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.AddedWeight(); ok {
+		_spec.AddField(upstreamcredential.FieldWeight, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.Priority(); ok {
+		_spec.SetField(upstreamcredential.FieldPriority, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.AddedPriority(); ok {
+		_spec.AddField(upstreamcredential.FieldPriority, field.TypeInt, value)
 	}
 	if value, ok := _u.mutation.ModelSnapshot(); ok {
 		_spec.SetField(upstreamcredential.FieldModelSnapshot, field.TypeJSON, value)

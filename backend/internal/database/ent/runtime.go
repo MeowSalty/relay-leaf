@@ -111,4 +111,12 @@ func init() {
 	upstreamcredentialDescConcurrencyLimit := upstreamcredentialFields[10].Descriptor()
 	// upstreamcredential.DefaultConcurrencyLimit holds the default value on creation for the concurrency_limit field.
 	upstreamcredential.DefaultConcurrencyLimit = upstreamcredentialDescConcurrencyLimit.Default.(int)
+	// upstreamcredentialDescWeight is the schema descriptor for weight field.
+	upstreamcredentialDescWeight := upstreamcredentialFields[11].Descriptor()
+	// upstreamcredential.DefaultWeight holds the default value on creation for the weight field.
+	upstreamcredential.DefaultWeight = upstreamcredentialDescWeight.Default.(int)
+	// upstreamcredentialDescPriority is the schema descriptor for priority field.
+	upstreamcredentialDescPriority := upstreamcredentialFields[12].Descriptor()
+	// upstreamcredential.DefaultPriority holds the default value on creation for the priority field.
+	upstreamcredential.DefaultPriority = upstreamcredentialDescPriority.Default.(int)
 }

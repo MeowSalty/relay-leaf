@@ -24,6 +24,8 @@ var (
 type UpstreamCredential struct {
 	RecoveryMemory   bool                             `json:"recovery_memory"`
 	ConcurrencyLimit int                              `json:"concurrency_limit"`
+	Weight           int                              `json:"weight"`
+	Priority         int                              `json:"priority"`
 	PolicyID         *string                          `json:"policy_id"`
 	ID               int64                            `json:"id,string"`
 	UpstreamID       int64                            `json:"upstream_id,string"`
@@ -38,6 +40,8 @@ type UpstreamCredential struct {
 type NewUpstreamCredential struct {
 	RecoveryMemory   bool                             `json:"recovery_memory"`
 	ConcurrencyLimit int                              `json:"concurrency_limit"`
+	Weight           int                              `json:"weight"`
+	Priority         int                              `json:"priority"`
 	PolicyID         *string                          `json:"policy_id"`
 	UpstreamID       int64                            `json:"upstream_id,string"`
 	DisplayName      *string                          `json:"display_name"`
@@ -104,7 +108,8 @@ func createUpstreamCredential(ctx context.Context, tx transaction, input NewUpst
 	}
 	builder := tx.UpstreamCredential.Create().SetUpstreamID(input.UpstreamID).
 		SetNillableDisplayName(input.DisplayName).SetMaterial(input.Material).SetNillablePolicyID(policyID).
-		SetConcurrencyLimit(input.ConcurrencyLimit).SetRecoveryMemory(input.RecoveryMemory)
+		SetConcurrencyLimit(input.ConcurrencyLimit).SetRecoveryMemory(input.RecoveryMemory).
+		SetWeight(input.Weight).SetPriority(input.Priority)
 	access, err := encodeModelAccess(input.ModelAccess)
 	if err != nil {
 		return 0, err
@@ -153,6 +158,8 @@ func readUpstreamCredential(ctx context.Context, tx transaction, id int64, mater
 			PolicyID         *int64  `sql:"policy_id"`
 			ConcurrencyLimit int     `sql:"concurrency_limit"`
 			RecoveryMemory   bool    `sql:"recovery_memory"`
+			Weight           int     `sql:"weight"`
+			Priority         int     `sql:"priority"`
 			NativeInterface  *string `sql:"native_interface"`
 			Mode             *string `sql:"mode"`
 			HeaderName       *string `sql:"header_name"`
@@ -166,7 +173,7 @@ func readUpstreamCredential(ctx context.Context, tx transaction, id int64, mater
 			root.LeftJoin(auth).On(auth.C(upstreamcredentialauth.FieldCredentialID), root.C(upstreamcredential.FieldID)).
 				LeftJoin(owner).On(owner.C(upstream.FieldID), root.C(upstreamcredential.FieldUpstreamID)).
 				Select(root.C(upstreamcredential.FieldDisplayName), root.C(upstreamcredential.FieldLabels),
-					root.C(upstreamcredential.FieldModelAccess), root.C(upstreamcredential.FieldEnabled), root.C(upstreamcredential.FieldRestrictionGeneration), root.C(upstreamcredential.FieldPolicyID), root.C(upstreamcredential.FieldConcurrencyLimit), root.C(upstreamcredential.FieldRecoveryMemory),
+					root.C(upstreamcredential.FieldModelAccess), root.C(upstreamcredential.FieldEnabled), root.C(upstreamcredential.FieldRestrictionGeneration), root.C(upstreamcredential.FieldPolicyID), root.C(upstreamcredential.FieldConcurrencyLimit), root.C(upstreamcredential.FieldRecoveryMemory), root.C(upstreamcredential.FieldWeight), root.C(upstreamcredential.FieldPriority),
 					auth.C(upstreamcredentialauth.FieldNativeInterface), auth.C(upstreamcredentialauth.FieldMode),
 					auth.C(upstreamcredentialauth.FieldHeaderName), auth.C(upstreamcredentialauth.FieldPrefix)).
 				AppendSelectAs(owner.C(upstream.FieldID), "upstream_id")
@@ -200,6 +207,8 @@ func readUpstreamCredential(ctx context.Context, tx transaction, id int64, mater
 		result = UpstreamCredential{
 			RecoveryMemory:   rows[0].RecoveryMemory,
 			ConcurrencyLimit: rows[0].ConcurrencyLimit,
+			Weight:           rows[0].Weight,
+			Priority:         rows[0].Priority,
 			ID:               id,
 			UpstreamID:       *rows[0].UpstreamID,
 			DisplayName:      rows[0].DisplayName,

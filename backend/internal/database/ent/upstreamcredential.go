@@ -39,6 +39,10 @@ type UpstreamCredential struct {
 	RecoveryMemory bool `json:"recovery_memory,omitempty"`
 	// ConcurrencyLimit holds the value of the "concurrency_limit" field.
 	ConcurrencyLimit int `json:"concurrency_limit,omitempty"`
+	// Weight holds the value of the "weight" field.
+	Weight int `json:"weight,omitempty"`
+	// Priority holds the value of the "priority" field.
+	Priority int `json:"priority,omitempty"`
 	// ModelSnapshot holds the value of the "model_snapshot" field.
 	ModelSnapshot map[string][]string `json:"model_snapshot,omitempty"`
 	// Edges holds the relations/edges for other nodes in the graph.
@@ -89,7 +93,7 @@ func (*UpstreamCredential) scanValues(columns []string) ([]any, error) {
 			values[i] = new([]byte)
 		case upstreamcredential.FieldEnabled, upstreamcredential.FieldRecoveryMemory:
 			values[i] = new(sql.NullBool)
-		case upstreamcredential.FieldID, upstreamcredential.FieldUpstreamID, upstreamcredential.FieldRestrictionGeneration, upstreamcredential.FieldPolicyID, upstreamcredential.FieldConcurrencyLimit:
+		case upstreamcredential.FieldID, upstreamcredential.FieldUpstreamID, upstreamcredential.FieldRestrictionGeneration, upstreamcredential.FieldPolicyID, upstreamcredential.FieldConcurrencyLimit, upstreamcredential.FieldWeight, upstreamcredential.FieldPriority:
 			values[i] = new(sql.NullInt64)
 		case upstreamcredential.FieldDisplayName, upstreamcredential.FieldMaterial:
 			values[i] = new(sql.NullString)
@@ -180,6 +184,18 @@ func (_m *UpstreamCredential) assignValues(columns []string, values []any) error
 			} else if value.Valid {
 				_m.ConcurrencyLimit = int(value.Int64)
 			}
+		case upstreamcredential.FieldWeight:
+			if value, ok := values[i].(*sql.NullInt64); !ok {
+				return fmt.Errorf("unexpected type %T for field weight", values[i])
+			} else if value.Valid {
+				_m.Weight = int(value.Int64)
+			}
+		case upstreamcredential.FieldPriority:
+			if value, ok := values[i].(*sql.NullInt64); !ok {
+				return fmt.Errorf("unexpected type %T for field priority", values[i])
+			} else if value.Valid {
+				_m.Priority = int(value.Int64)
+			}
 		case upstreamcredential.FieldModelSnapshot:
 			if value, ok := values[i].(*[]byte); !ok {
 				return fmt.Errorf("unexpected type %T for field model_snapshot", values[i])
@@ -266,6 +282,12 @@ func (_m *UpstreamCredential) String() string {
 	builder.WriteString(", ")
 	builder.WriteString("concurrency_limit=")
 	builder.WriteString(fmt.Sprintf("%v", _m.ConcurrencyLimit))
+	builder.WriteString(", ")
+	builder.WriteString("weight=")
+	builder.WriteString(fmt.Sprintf("%v", _m.Weight))
+	builder.WriteString(", ")
+	builder.WriteString("priority=")
+	builder.WriteString(fmt.Sprintf("%v", _m.Priority))
 	builder.WriteString(", ")
 	builder.WriteString("model_snapshot=")
 	builder.WriteString(fmt.Sprintf("%v", _m.ModelSnapshot))

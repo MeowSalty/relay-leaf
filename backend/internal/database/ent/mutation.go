@@ -9714,6 +9714,10 @@ type UpstreamCredentialMutation struct {
 	recovery_memory           *bool
 	concurrency_limit         *int
 	addconcurrency_limit      *int
+	weight                    *int
+	addweight                 *int
+	priority                  *int
+	addpriority               *int
 	model_snapshot            *map[string][]string
 	clearedFields             map[string]struct{}
 	upstream                  *int64
@@ -10297,6 +10301,118 @@ func (m *UpstreamCredentialMutation) ResetConcurrencyLimit() {
 	m.addconcurrency_limit = nil
 }
 
+// SetWeight sets the "weight" field.
+func (m *UpstreamCredentialMutation) SetWeight(i int) {
+	m.weight = &i
+	m.addweight = nil
+}
+
+// Weight returns the value of the "weight" field in the mutation.
+func (m *UpstreamCredentialMutation) Weight() (r int, exists bool) {
+	v := m.weight
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldWeight returns the old "weight" field's value of the UpstreamCredential entity.
+// If the UpstreamCredential object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *UpstreamCredentialMutation) OldWeight(ctx context.Context) (v int, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldWeight is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldWeight requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldWeight: %w", err)
+	}
+	return oldValue.Weight, nil
+}
+
+// AddWeight adds i to the "weight" field.
+func (m *UpstreamCredentialMutation) AddWeight(i int) {
+	if m.addweight != nil {
+		*m.addweight += i
+	} else {
+		m.addweight = &i
+	}
+}
+
+// AddedWeight returns the value that was added to the "weight" field in this mutation.
+func (m *UpstreamCredentialMutation) AddedWeight() (r int, exists bool) {
+	v := m.addweight
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetWeight resets all changes to the "weight" field.
+func (m *UpstreamCredentialMutation) ResetWeight() {
+	m.weight = nil
+	m.addweight = nil
+}
+
+// SetPriority sets the "priority" field.
+func (m *UpstreamCredentialMutation) SetPriority(i int) {
+	m.priority = &i
+	m.addpriority = nil
+}
+
+// Priority returns the value of the "priority" field in the mutation.
+func (m *UpstreamCredentialMutation) Priority() (r int, exists bool) {
+	v := m.priority
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldPriority returns the old "priority" field's value of the UpstreamCredential entity.
+// If the UpstreamCredential object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *UpstreamCredentialMutation) OldPriority(ctx context.Context) (v int, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldPriority is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldPriority requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldPriority: %w", err)
+	}
+	return oldValue.Priority, nil
+}
+
+// AddPriority adds i to the "priority" field.
+func (m *UpstreamCredentialMutation) AddPriority(i int) {
+	if m.addpriority != nil {
+		*m.addpriority += i
+	} else {
+		m.addpriority = &i
+	}
+}
+
+// AddedPriority returns the value that was added to the "priority" field in this mutation.
+func (m *UpstreamCredentialMutation) AddedPriority() (r int, exists bool) {
+	v := m.addpriority
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetPriority resets all changes to the "priority" field.
+func (m *UpstreamCredentialMutation) ResetPriority() {
+	m.priority = nil
+	m.addpriority = nil
+}
+
 // SetModelSnapshot sets the "model_snapshot" field.
 func (m *UpstreamCredentialMutation) SetModelSnapshot(value map[string][]string) {
 	m.model_snapshot = &value
@@ -10434,7 +10550,7 @@ func (m *UpstreamCredentialMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *UpstreamCredentialMutation) Fields() []string {
-	fields := make([]string, 0, 11)
+	fields := make([]string, 0, 13)
 	if m.upstream != nil {
 		fields = append(fields, upstreamcredential.FieldUpstreamID)
 	}
@@ -10464,6 +10580,12 @@ func (m *UpstreamCredentialMutation) Fields() []string {
 	}
 	if m.concurrency_limit != nil {
 		fields = append(fields, upstreamcredential.FieldConcurrencyLimit)
+	}
+	if m.weight != nil {
+		fields = append(fields, upstreamcredential.FieldWeight)
+	}
+	if m.priority != nil {
+		fields = append(fields, upstreamcredential.FieldPriority)
 	}
 	if m.model_snapshot != nil {
 		fields = append(fields, upstreamcredential.FieldModelSnapshot)
@@ -10496,6 +10618,10 @@ func (m *UpstreamCredentialMutation) Field(name string) (ent.Value, bool) {
 		return m.RecoveryMemory()
 	case upstreamcredential.FieldConcurrencyLimit:
 		return m.ConcurrencyLimit()
+	case upstreamcredential.FieldWeight:
+		return m.Weight()
+	case upstreamcredential.FieldPriority:
+		return m.Priority()
 	case upstreamcredential.FieldModelSnapshot:
 		return m.ModelSnapshot()
 	}
@@ -10527,6 +10653,10 @@ func (m *UpstreamCredentialMutation) OldField(ctx context.Context, name string) 
 		return m.OldRecoveryMemory(ctx)
 	case upstreamcredential.FieldConcurrencyLimit:
 		return m.OldConcurrencyLimit(ctx)
+	case upstreamcredential.FieldWeight:
+		return m.OldWeight(ctx)
+	case upstreamcredential.FieldPriority:
+		return m.OldPriority(ctx)
 	case upstreamcredential.FieldModelSnapshot:
 		return m.OldModelSnapshot(ctx)
 	}
@@ -10608,6 +10738,20 @@ func (m *UpstreamCredentialMutation) SetField(name string, value ent.Value) erro
 		}
 		m.SetConcurrencyLimit(v)
 		return nil
+	case upstreamcredential.FieldWeight:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetWeight(v)
+		return nil
+	case upstreamcredential.FieldPriority:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetPriority(v)
+		return nil
 	case upstreamcredential.FieldModelSnapshot:
 		v, ok := value.(map[string][]string)
 		if !ok {
@@ -10629,6 +10773,12 @@ func (m *UpstreamCredentialMutation) AddedFields() []string {
 	if m.addconcurrency_limit != nil {
 		fields = append(fields, upstreamcredential.FieldConcurrencyLimit)
 	}
+	if m.addweight != nil {
+		fields = append(fields, upstreamcredential.FieldWeight)
+	}
+	if m.addpriority != nil {
+		fields = append(fields, upstreamcredential.FieldPriority)
+	}
 	return fields
 }
 
@@ -10641,6 +10791,10 @@ func (m *UpstreamCredentialMutation) AddedField(name string) (ent.Value, bool) {
 		return m.AddedRestrictionGeneration()
 	case upstreamcredential.FieldConcurrencyLimit:
 		return m.AddedConcurrencyLimit()
+	case upstreamcredential.FieldWeight:
+		return m.AddedWeight()
+	case upstreamcredential.FieldPriority:
+		return m.AddedPriority()
 	}
 	return nil, false
 }
@@ -10663,6 +10817,20 @@ func (m *UpstreamCredentialMutation) AddField(name string, value ent.Value) erro
 			return fmt.Errorf("unexpected type %T for field %s", value, name)
 		}
 		m.AddConcurrencyLimit(v)
+		return nil
+	case upstreamcredential.FieldWeight:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddWeight(v)
+		return nil
+	case upstreamcredential.FieldPriority:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddPriority(v)
 		return nil
 	}
 	return fmt.Errorf("unknown UpstreamCredential numeric field %s", name)
@@ -10753,6 +10921,12 @@ func (m *UpstreamCredentialMutation) ResetField(name string) error {
 		return nil
 	case upstreamcredential.FieldConcurrencyLimit:
 		m.ResetConcurrencyLimit()
+		return nil
+	case upstreamcredential.FieldWeight:
+		m.ResetWeight()
+		return nil
+	case upstreamcredential.FieldPriority:
+		m.ResetPriority()
 		return nil
 	case upstreamcredential.FieldModelSnapshot:
 		m.ResetModelSnapshot()

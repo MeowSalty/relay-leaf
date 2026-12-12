@@ -130,6 +130,34 @@ func (_c *UpstreamCredentialCreate) SetNillableConcurrencyLimit(v *int) *Upstrea
 	return _c
 }
 
+// SetWeight sets the "weight" field.
+func (_c *UpstreamCredentialCreate) SetWeight(v int) *UpstreamCredentialCreate {
+	_c.mutation.SetWeight(v)
+	return _c
+}
+
+// SetNillableWeight sets the "weight" field if the given value is not nil.
+func (_c *UpstreamCredentialCreate) SetNillableWeight(v *int) *UpstreamCredentialCreate {
+	if v != nil {
+		_c.SetWeight(*v)
+	}
+	return _c
+}
+
+// SetPriority sets the "priority" field.
+func (_c *UpstreamCredentialCreate) SetPriority(v int) *UpstreamCredentialCreate {
+	_c.mutation.SetPriority(v)
+	return _c
+}
+
+// SetNillablePriority sets the "priority" field if the given value is not nil.
+func (_c *UpstreamCredentialCreate) SetNillablePriority(v *int) *UpstreamCredentialCreate {
+	if v != nil {
+		_c.SetPriority(*v)
+	}
+	return _c
+}
+
 // SetModelSnapshot sets the "model_snapshot" field.
 func (_c *UpstreamCredentialCreate) SetModelSnapshot(v map[string][]string) *UpstreamCredentialCreate {
 	_c.mutation.SetModelSnapshot(v)
@@ -203,6 +231,14 @@ func (_c *UpstreamCredentialCreate) defaults() {
 		v := upstreamcredential.DefaultConcurrencyLimit
 		_c.mutation.SetConcurrencyLimit(v)
 	}
+	if _, ok := _c.mutation.Weight(); !ok {
+		v := upstreamcredential.DefaultWeight
+		_c.mutation.SetWeight(v)
+	}
+	if _, ok := _c.mutation.Priority(); !ok {
+		v := upstreamcredential.DefaultPriority
+		_c.mutation.SetPriority(v)
+	}
 }
 
 // check runs all checks and user-defined validators on the builder.
@@ -224,6 +260,12 @@ func (_c *UpstreamCredentialCreate) check() error {
 	}
 	if _, ok := _c.mutation.ConcurrencyLimit(); !ok {
 		return &ValidationError{Name: "concurrency_limit", err: errors.New(`ent: missing required field "UpstreamCredential.concurrency_limit"`)}
+	}
+	if _, ok := _c.mutation.Weight(); !ok {
+		return &ValidationError{Name: "weight", err: errors.New(`ent: missing required field "UpstreamCredential.weight"`)}
+	}
+	if _, ok := _c.mutation.Priority(); !ok {
+		return &ValidationError{Name: "priority", err: errors.New(`ent: missing required field "UpstreamCredential.priority"`)}
 	}
 	if len(_c.mutation.UpstreamIDs()) == 0 {
 		return &ValidationError{Name: "upstream", err: errors.New(`ent: missing required edge "UpstreamCredential.upstream"`)}
@@ -292,6 +334,14 @@ func (_c *UpstreamCredentialCreate) createSpec() (*UpstreamCredential, *sqlgraph
 	if value, ok := _c.mutation.ConcurrencyLimit(); ok {
 		_spec.SetField(upstreamcredential.FieldConcurrencyLimit, field.TypeInt, value)
 		_node.ConcurrencyLimit = value
+	}
+	if value, ok := _c.mutation.Weight(); ok {
+		_spec.SetField(upstreamcredential.FieldWeight, field.TypeInt, value)
+		_node.Weight = value
+	}
+	if value, ok := _c.mutation.Priority(); ok {
+		_spec.SetField(upstreamcredential.FieldPriority, field.TypeInt, value)
+		_node.Priority = value
 	}
 	if value, ok := _c.mutation.ModelSnapshot(); ok {
 		_spec.SetField(upstreamcredential.FieldModelSnapshot, field.TypeJSON, value)

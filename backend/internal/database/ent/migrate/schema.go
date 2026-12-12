@@ -404,6 +404,8 @@ var (
 		{Name: "model_access", Type: field.TypeJSON, Nullable: true},
 		{Name: "recovery_memory", Type: field.TypeBool, Default: false},
 		{Name: "concurrency_limit", Type: field.TypeInt, Default: 0},
+		{Name: "weight", Type: field.TypeInt, Default: 0},
+		{Name: "priority", Type: field.TypeInt, Default: 0},
 		{Name: "model_snapshot", Type: field.TypeJSON, Nullable: true},
 		{Name: "upstream_id", Type: field.TypeInt64},
 		{Name: "policy_id", Type: field.TypeInt64, Nullable: true},
@@ -416,13 +418,13 @@ var (
 		ForeignKeys: []*schema.ForeignKey{
 			{
 				Symbol:     "relay_upstream_credentials_relay_upstreams_upstream",
-				Columns:    []*schema.Column{RelayUpstreamCredentialsColumns[10]},
+				Columns:    []*schema.Column{RelayUpstreamCredentialsColumns[12]},
 				RefColumns: []*schema.Column{RelayUpstreamsColumns[0]},
 				OnDelete:   schema.NoAction,
 			},
 			{
 				Symbol:     "relay_upstream_credentials_relay_policy_sources_policy",
-				Columns:    []*schema.Column{RelayUpstreamCredentialsColumns[11]},
+				Columns:    []*schema.Column{RelayUpstreamCredentialsColumns[13]},
 				RefColumns: []*schema.Column{RelayPolicySourcesColumns[0]},
 				OnDelete:   schema.NoAction,
 			},
@@ -431,7 +433,7 @@ var (
 			{
 				Name:    "upstreamcredential_upstream_id",
 				Unique:  false,
-				Columns: []*schema.Column{RelayUpstreamCredentialsColumns[10]},
+				Columns: []*schema.Column{RelayUpstreamCredentialsColumns[12]},
 			},
 		},
 	}

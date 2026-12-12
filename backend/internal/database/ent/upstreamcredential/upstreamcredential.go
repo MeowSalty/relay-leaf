@@ -32,6 +32,10 @@ const (
 	FieldRecoveryMemory = "recovery_memory"
 	// FieldConcurrencyLimit holds the string denoting the concurrency_limit field in the database.
 	FieldConcurrencyLimit = "concurrency_limit"
+	// FieldWeight holds the string denoting the weight field in the database.
+	FieldWeight = "weight"
+	// FieldPriority holds the string denoting the priority field in the database.
+	FieldPriority = "priority"
 	// FieldModelSnapshot holds the string denoting the model_snapshot field in the database.
 	FieldModelSnapshot = "model_snapshot"
 	// EdgeUpstream holds the string denoting the upstream edge name in mutations.
@@ -69,6 +73,8 @@ var Columns = []string{
 	FieldPolicyID,
 	FieldRecoveryMemory,
 	FieldConcurrencyLimit,
+	FieldWeight,
+	FieldPriority,
 	FieldModelSnapshot,
 }
 
@@ -91,6 +97,10 @@ var (
 	DefaultRecoveryMemory bool
 	// DefaultConcurrencyLimit holds the default value on creation for the "concurrency_limit" field.
 	DefaultConcurrencyLimit int
+	// DefaultWeight holds the default value on creation for the "weight" field.
+	DefaultWeight int
+	// DefaultPriority holds the default value on creation for the "priority" field.
+	DefaultPriority int
 )
 
 // OrderOption defines the ordering options for the UpstreamCredential queries.
@@ -139,6 +149,16 @@ func ByRecoveryMemory(opts ...sql.OrderTermOption) OrderOption {
 // ByConcurrencyLimit orders the results by the concurrency_limit field.
 func ByConcurrencyLimit(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldConcurrencyLimit, opts...).ToFunc()
+}
+
+// ByWeight orders the results by the weight field.
+func ByWeight(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldWeight, opts...).ToFunc()
+}
+
+// ByPriority orders the results by the priority field.
+func ByPriority(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldPriority, opts...).ToFunc()
 }
 
 // ByUpstreamField orders the results by upstream field.

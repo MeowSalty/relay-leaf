@@ -20,6 +20,8 @@ type NewMinimalAccessCredential struct {
 	RecoveryMemory   bool
 	PolicyID         *string
 	ConcurrencyLimit int
+	Weight           int
+	Priority         int
 	DisplayName      *string
 	Labels           []string
 	Authentication   map[NativeInterface]UpstreamAuth
@@ -62,6 +64,8 @@ func (s *Store) CreateMinimalAccess(ctx context.Context, input NewMinimalAccess)
 			ModelAccess:      input.Credential.ModelAccess,
 			PolicyID:         input.Credential.PolicyID,
 			ConcurrencyLimit: input.Credential.ConcurrencyLimit,
+			Weight:           input.Credential.Weight,
+			Priority:         input.Credential.Priority,
 			RecoveryMemory:   input.Credential.RecoveryMemory,
 			Material:         input.Credential.Material,
 		})

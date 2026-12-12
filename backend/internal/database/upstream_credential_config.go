@@ -10,6 +10,12 @@ func validateUpstreamCredential(input NewUpstreamCredential) error {
 	if !validConcurrencyLimit(input.ConcurrencyLimit) {
 		return fmt.Errorf("%w: invalid concurrency limit", ErrInvalidUpstreamCredential)
 	}
+	if !validDefaultWeight(input.Weight) {
+		return fmt.Errorf("%w: invalid weight", ErrInvalidUpstreamCredential)
+	}
+	if !validSelectionPriority(input.Priority) {
+		return fmt.Errorf("%w: invalid priority", ErrInvalidUpstreamCredential)
+	}
 	if input.UpstreamID <= 0 {
 		return fmt.Errorf("%w: upstream ID must be positive", ErrInvalidUpstreamCredential)
 	}

@@ -293,6 +293,7 @@ func (s *Server) createMinimalAccess(w http.ResponseWriter, req *http.Request) r
 				DisplayName: input.Credential.DisplayName, Labels: input.Credential.Labels, Authentication: input.Credential.Authentication,
 				Material: input.Credential.Material, ModelAccess: input.Credential.ModelAccess,
 				PolicyID: input.Credential.PolicyID, ConcurrencyLimit: input.Credential.ConcurrencyLimit,
+				Weight: input.Credential.Weight, Priority: input.Credential.Priority,
 				RecoveryMemory: input.Credential.RecoveryMemory,
 			},
 			RequestProfileDisplayName: input.RequestProfileDisplayName,

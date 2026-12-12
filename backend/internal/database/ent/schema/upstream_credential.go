@@ -36,6 +36,8 @@ func (UpstreamCredential) Fields() []ent.Field {
 		field.Int64("policy_id").Optional().Nillable(),
 		field.Bool("recovery_memory").Default(false),
 		field.Int("concurrency_limit").Default(0),
+		field.Int("weight").Default(0),
+		field.Int("priority").Default(0),
 		field.JSON("model_snapshot", map[string][]string{}).Optional(),
 	}
 }
