@@ -22,33 +22,79 @@ func selectCandidate(candidates []candidateModel, routing database.Routing) (can
 	for _, candidate := range participatingCandidates(candidates, routing) {
 		groups[candidate.upstream.ID] = append(groups[candidate.upstream.ID], candidate)
 	}
-	upstream := weightedGroup(groups, routing.UpstreamWeights)
+	upstream := weightedGroup(groups, func(_ int64, group []candidateModel) int {
+		return effectiveUpstreamWeight(group[0].upstream, routing)
+	})
 	clear(groups)
 	for _, candidate := range upstream {
 		groups[candidate.credential.ID] = append(groups[candidate.credential.ID], candidate)
 	}
-	credential := weightedGroup(groups, routing.CredentialWeights)
+	credential := weightedGroup(groups, func(_ int64, group []candidateModel) int {
+		return effectiveCredentialWeight(group[0].credential, routing)
+	})
 	return credential[rand.IntN(len(credential))], true
+}
+
+func effectiveUpstreamWeight(upstream database.Upstream, routing database.Routing) int {
+	if weight, ok := routing.UpstreamWeights[upstream.ID]; ok {
+		return max(1, weight)
+	}
+	return max(1, upstream.RuntimeSettings.Weight)
+}
+
+func effectiveUpstreamPriority(upstream database.Upstream, routing database.Routing) int {
+	if priority, ok := routing.UpstreamPriorities[upstream.ID]; ok {
+		return priority
+	}
+	return max(0, upstream.RuntimeSettings.Priority)
+}
+
+func effectiveCredentialWeight(credential database.ExecutionCredential, routing database.Routing) int {
+	if weight, ok := routing.CredentialWeights[credential.ID]; ok {
+		return max(1, weight)
+	}
+	return max(1, credential.Weight)
+}
+
+func effectiveCredentialPriority(credential database.ExecutionCredential, routing database.Routing) int {
+	if priority, ok := routing.CredentialPriorities[credential.ID]; ok {
+		return priority
+	}
+	return max(0, credential.Priority)
 }
 
 func participatingCandidates(candidates []candidateModel, routing database.Routing) []candidateModel {
 	if routing.Selection != "priority" || len(candidates) < 2 {
 		return candidates
 	}
-	priority := 0
+	maxUpstreamPriority := 0
 	for _, candidate := range candidates {
-		priority = max(priority, routing.UpstreamPriorities[candidate.upstream.ID])
+		maxUpstreamPriority = max(maxUpstreamPriority, effectiveUpstreamPriority(candidate.upstream, routing))
+	}
+	maxCredPriorityByUpstream := make(map[int64]int)
+	for _, candidate := range candidates {
+		if effectiveUpstreamPriority(candidate.upstream, routing) != maxUpstreamPriority {
+			continue
+		}
+		uid := candidate.upstream.ID
+		credPrio := effectiveCredentialPriority(candidate.credential, routing)
+		if cur, exists := maxCredPriorityByUpstream[uid]; !exists || credPrio > cur {
+			maxCredPriorityByUpstream[uid] = credPrio
+		}
 	}
 	return slices.DeleteFunc(slices.Clone(candidates), func(candidate candidateModel) bool {
-		return routing.UpstreamPriorities[candidate.upstream.ID] != priority
+		if effectiveUpstreamPriority(candidate.upstream, routing) != maxUpstreamPriority {
+			return true
+		}
+		return effectiveCredentialPriority(candidate.credential, routing) != maxCredPriorityByUpstream[candidate.upstream.ID]
 	})
 }
 
-func weightedGroup(groups map[int64][]candidateModel, weights map[int64]int) []candidateModel {
+func weightedGroup(groups map[int64][]candidateModel, weightOf func(id int64, group []candidateModel) int) []candidateModel {
 	total := int64(0)
 	var chosen []candidateModel
 	for id, group := range groups {
-		weight := int64(max(1, weights[id]))
+		weight := int64(max(1, weightOf(id, group)))
 		total += weight
 		if rand.Int64N(total) < weight {
 			chosen = group
