@@ -39,7 +39,7 @@ export interface Item {
 type PolicyLink = { policy_id?: string | null };
 type ConfigItem = Item & PolicyLink & { labels?: string[]; enabled?: boolean };
 export type Connection = { base_url: string | null; endpoints: Record<string, string> | null };
-type UpstreamRuntime = { concurrency_limit?: number; cooldown_ms?: number; cooldown_statuses?: number[]; cooldown_transport_failure?: boolean; recovery_memory?: boolean };
+type UpstreamRuntime = { concurrency_limit?: number; weight?: number; priority?: number; cooldown_ms?: number; cooldown_statuses?: number[]; cooldown_transport_failure?: boolean; recovery_memory?: boolean };
 export type Upstream = ConfigItem & {
   default_base_url?: string | null;
   connections: PerProtocol<Connection>;
@@ -67,6 +67,8 @@ export type Credential = ConfigItem & {
   material_set?: boolean;
   material?: string;
   concurrency_limit?: number;
+  weight?: number;
+  priority?: number;
   recovery_memory?: boolean;
 };
 
@@ -118,6 +120,7 @@ type Routing = {
   upstream_weights?: Record<string, number>;
   upstream_priorities?: Record<string, number>;
   credential_weights?: Record<string, number>;
+  credential_priorities?: Record<string, number>;
   track_responses?: boolean;
   soft_affinity?: boolean;
   session_header?: string;
@@ -233,6 +236,8 @@ export function credentialPayload(value: Credential, includeUpstream = true) {
     labels: value.labels ?? [],
     policy_id: value.policy_id ?? undefined,
     concurrency_limit: value.concurrency_limit,
+    weight: value.weight,
+    priority: value.priority,
     recovery_memory: value.recovery_memory,
     authentication: entries(value.authentication),
     model_access: accessPayload(value.model_access),
@@ -247,7 +252,7 @@ export function patchCredential(original: Credential, edited: Credential, marks:
   ])));
   const modelAccess = change(accessPayload(original.model_access), accessPayload(edited.model_access), marks.model_access);
   return {
-    ...compare(original, edited, ["display_name", "labels", "policy_id", "concurrency_limit", "recovery_memory"], marks),
+    ...compare(original, edited, ["display_name", "labels", "policy_id", "concurrency_limit", "weight", "priority", "recovery_memory"], marks),
     ...(Object.keys(authentication).length ? { authentication } : {}),
     ...(modelAccess ? { model_access: modelAccess } : {}),
     ...(edited.material ? { material: change(null, edited.material, marks.material) } : {}),
@@ -649,15 +654,21 @@ function EndpointPathField({ label, field, value, onChange, baseURL, standardPat
   </div>;
 }
 
-function LimitInput({ label, value, onChange, max = 100000 }: EditorProps<number | undefined> & { label: string; max?: number }) {
-  return <Field label={label} hint="留空或填 0 关闭此限制。">
-    <input type="number" min="0" max={max} className="mono-num" value={value ?? ""} onChange={(event) =>
-      onChange(event.target.value === "" ? undefined : event.target.valueAsNumber)} />
+function LimitInput({ label, value, onChange, max = 100000, hint = "留空或填 0 关闭此限制。", placeholder }: EditorProps<number | undefined> & { label: string; max?: number; hint?: string; placeholder?: string }) {
+  return <Field label={label} hint={hint}>
+    <input type="number" min="0" max={max} step="1" placeholder={placeholder} className="mono-num" value={value ?? ""} onChange={(event) =>
+      onChange(event.target.value === "" || Number.isNaN(event.target.valueAsNumber) ? undefined : event.target.valueAsNumber)} />
   </Field>;
 }
 
 function UpstreamRuntimeFields({ value, onChange, policy }: EditorProps<UpstreamRuntime> & { policy: boolean }) {
-  return <fieldset className="form-fieldset"><legend>并发限制与故障冷却</legend>
+  return <fieldset className="form-fieldset"><legend>调度权重、并发限制与故障冷却</legend>
+    <div className="form-grid">
+      <LimitInput label="默认权重" max={1_000_000} placeholder="1" hint="全局默认分流权重（1–1,000,000）；留空或填 0 按 1 处理，可在请求配置中按需覆盖。"
+        value={value.weight} onChange={(weight) => onChange({ ...value, weight })} />
+      <LimitInput label="默认优先级" max={1_000_000_000} placeholder="0" hint="整数优先级主备层级（非负整数，数值越大越优先）；留空默认 0，可在请求配置中按需覆盖。"
+        value={value.priority} onChange={(priority) => onChange({ ...value, priority })} />
+    </div>
     <div className="form-grid">
       <LimitInput label="并发在途请求上限" value={value.concurrency_limit} onChange={(concurrency_limit) => onChange({ ...value, concurrency_limit })} />
       <LimitInput label="冷却持续时长（毫秒）" max={86_400_000} value={value.cooldown_ms} onChange={(cooldown_ms) => onChange({ ...value, cooldown_ms })} />
@@ -773,8 +784,14 @@ export function CredentialFields({ value, saved, onChange, hideUpstream = false,
       </Field>
     </div>
     <details className="credential-advanced">
-      <summary>凭据标签、并发与策略高级设置</summary>
+      <summary>凭据标签、调度权重、并发与策略高级设置</summary>
       <div className="credential-fields">
+        <div className="form-grid">
+          <LimitInput label="默认权重" max={1_000_000} placeholder="1" hint="全局默认分流权重（1–1,000,000）；留空或填 0 按 1 处理，可在请求配置中按需覆盖。"
+            value={value.weight} onChange={(weight) => onChange({ ...value, weight: weight ?? 0 })} />
+          <LimitInput label="默认优先级" max={1_000_000_000} placeholder="0" hint="同上游内凭据优先级（非负整数，数值越大越优先）；留空默认 0，可在请求配置中按需覆盖。"
+            value={value.priority} onChange={(priority) => onChange({ ...value, priority: priority ?? 0 })} />
+        </div>
         <Field label="标签" hint="每行输入一个标签，标签可以包含空格。">
           <StringRows value={value.labels ?? []} onChange={(labels) => onChange({ ...value, labels })} />
         </Field>
@@ -1216,7 +1233,7 @@ function ObjectNumberMapEditor({ target, label, kindLabel, min, max = 1_000_000,
     <div className="flex items-center justify-between gap-2">
       <span className="text-[13px] font-semibold">{label}</span>
       <span className="text-xs text-muted-foreground">
-        {min === 0 ? "整数优先级（数值越小/越前按策略主备分层，最小为 0）" : "正整数权重（未单独指定的目标默认权重为 1）"}
+        {min === 0 ? "非负整数，数值越大越优先；未填写的对象自动继承自身默认优先级" : "正整数权重（1–1,000,000）；未填写的对象自动继承自身默认权重"}
       </span>
     </div>
 
@@ -1448,8 +1465,8 @@ function RoutingFields({ value, onChange, policy }: EditorProps<Routing> & { pol
     <section className="profile-section-card">
       <div className="profile-section-head">
         <div>
-          <h3>2. 多候选调度与可视化权重</h3>
-          <p>当一个请求同时匹配多个合法上游或凭据候选时，须声明明确的选择策略；单一候选无需策略即可直接命中。</p>
+          <h3>2. 多候选调度与按需覆盖</h3>
+          <p>当一个请求同时匹配多个合法上游或凭据候选时，须声明明确的选择策略；下方映射仅作用于当前请求配置的按需覆盖，未填写的对象将自动继承其自身默认权重与优先级。</p>
         </div>
         <div className="w-full sm:w-56">
           <select aria-label="多候选选择策略" value={value.selection ?? ""} onChange={(event) =>
@@ -1464,7 +1481,7 @@ function RoutingFields({ value, onChange, policy }: EditorProps<Routing> & { pol
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         <ObjectNumberMapEditor
           target="upstreams"
-          label="上游接入权重"
+          label="上游权重覆盖"
           kindLabel="权重"
           min={1}
           showShare
@@ -1473,7 +1490,7 @@ function RoutingFields({ value, onChange, policy }: EditorProps<Routing> & { pol
         />
         <ObjectNumberMapEditor
           target="credentials"
-          label="所属凭据权重"
+          label="凭据权重覆盖"
           kindLabel="权重"
           min={1}
           showShare
@@ -1483,14 +1500,22 @@ function RoutingFields({ value, onChange, policy }: EditorProps<Routing> & { pol
       </div>
 
       {value.selection === "priority" && (
-        <div className="border-t border-border pt-3">
+        <div className="grid grid-cols-1 gap-4 border-t border-border pt-3 lg:grid-cols-2">
           <ObjectNumberMapEditor
             target="upstreams"
-            label="上游主备优先级分层"
+            label="上游主备优先级覆盖"
             kindLabel="优先级"
             min={0}
             values={value.upstream_priorities}
             onChange={(upstream_priorities) => onChange({ ...value, upstream_priorities })}
+          />
+          <ObjectNumberMapEditor
+            target="credentials"
+            label="凭据主备优先级覆盖"
+            kindLabel="优先级"
+            min={0}
+            values={value.credential_priorities}
+            onChange={(credential_priorities) => onChange({ ...value, credential_priorities })}
           />
         </div>
       )}
