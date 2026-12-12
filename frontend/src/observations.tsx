@@ -202,9 +202,9 @@ function resolveRequestStage(item: Observation): { label: string; tone: "good" |
     const status = deliveredAttempt?.status;
     if (deliveryState === "partial") return { label: "部分交付", tone: "warn" };
     if (deliveryState === "unknown") return { label: "交付待核实", tone: "warn" };
-    if (status && status >= 500) return { label: `已交付 (${status})`, tone: "danger" };
-    if (status && status >= 400) return { label: `已交付 (${status})`, tone: "warn" };
-    return { label: "已交付", tone: "good" };
+    if (status && status >= 500) return { label: `上游错误 (${status})`, tone: "danger" };
+    if (status && status >= 400) return { label: `上游错误 (${status})`, tone: "warn" };
+    return { label: "成功", tone: "good" };
   }
   if (item.stage === "canceled") {
     return { label: "客户端已取消", tone: "warn" };
