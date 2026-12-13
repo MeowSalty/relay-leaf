@@ -439,9 +439,23 @@ func (r *Runtime) strictStreamResponse(w http.ResponseWriter, req *http.Request,
 			}
 			if err == nil {
 				if !committed {
-					commitUpstream(w, response)
-					committed = true
-					streamWriter, closeKeepAlive = newSSEStreamWriter(w, response.Header, routing)
+					precommitted := false
+					if p := findPrecommit(w); p != nil {
+						var ok bool
+						streamWriter, _, _, precommitted, ok = p.handoff(w, response)
+						if !ok {
+							return
+						}
+						if precommitted {
+							closeKeepAlive = p.Close
+							committed = true
+						}
+					}
+					if !precommitted {
+						commitUpstream(w, response)
+						committed = true
+						streamWriter, closeKeepAlive = newSSEStreamWriter(w, response.Header, routing)
+					}
 				}
 				if _, err := streamWriter.Write(frame); err != nil {
 					return

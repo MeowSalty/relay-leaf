@@ -281,6 +281,16 @@ func (r *Runtime) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	replayRequest, replayBody := req, body
+	if profile.routing.SSEKeepAlivePrecommit {
+		if interval := sseKeepAliveInterval(profile.routing); interval > 0 && isStreamingRequest(op, req, body) {
+			if inspection != nil && body == nil {
+				_ = http.NewResponseController(w).EnableFullDuplex()
+			}
+			precommit := startPrecommitSSE(w, op, interval)
+			defer precommit.Close()
+			w = precommit
+		}
+	}
 	attempted := make(map[cooldownKey]int)
 	var cumulativeWait time.Duration
 	var previous *failureFacts
@@ -515,6 +525,13 @@ func (r *Runtime) prepareSend(w http.ResponseWriter, req *http.Request, key data
 	if err != nil {
 		gatewayError(w, http.StatusBadGateway, "invalid_target", "outbound request cannot be formed")
 		return true, nil
+	}
+	if p := findPrecommit(w); p != nil {
+		if !isStreamingRequest(op, req, body) {
+			p.cancelIfIdle()
+		} else {
+			outbound.Header.Set("Accept-Encoding", "identity")
+		}
 	}
 	if inspection != nil && body == nil {
 		// HTTP/1 clients and providers can each make progress before the upload ends.
@@ -855,7 +872,55 @@ func (r *Runtime) send(w http.ResponseWriter, request *http.Request, key databas
 		}
 	}
 	if strict && response.StatusCode >= 200 && response.StatusCode < 300 {
+		if !stream {
+			if p := findPrecommit(w); p != nil && p.handleNonStreamResponse(response) {
+				return nil
+			}
+		}
 		r.strictResponse(w, request.WithContext(ctx), response, key, selected, stream, policies, routing)
+		return nil
+	}
+	if stream && response.StatusCode >= 200 && response.StatusCode < 300 {
+		var streamWriter io.Writer
+		closeKeepAlive := func() {}
+		precommitted := false
+		if p := findPrecommit(w); p != nil {
+			var bodyReader io.Reader
+			var closeBody func()
+			var ok bool
+			streamWriter, bodyReader, closeBody, precommitted, ok = p.handoff(w, response)
+			defer closeBody()
+			if !ok {
+				return nil
+			}
+			if precommitted {
+				closeKeepAlive = p.Close
+				if bodyReader != response.Body {
+					response.Body = &prefixedBody{Reader: bodyReader, closer: response.Body}
+				}
+			}
+		}
+		if !precommitted {
+			commitUpstream(w, response)
+			if err := http.NewResponseController(w).Flush(); err != nil && !errors.Is(err, http.ErrNotSupported) {
+				return nil
+			}
+			streamWriter, closeKeepAlive = newSSEStreamWriter(w, response.Header, routing)
+		}
+		defer closeKeepAlive()
+		if policies.has(policy.ResponseFrame) {
+			policies.transformFrames(ctx, w, streamWriter, closeKeepAlive, response)
+			return nil
+		}
+		if _, err := io.Copy(streamWriter, response.Body); err != nil {
+			logDeliveryAborted(reqLogger, attemptNum, selected.upstream.ID, "response_aborted", "stream_copy")
+			panic(http.ErrAbortHandler)
+		}
+		closeKeepAlive()
+		finishDelivery(w)
+		return nil
+	}
+	if p := findPrecommit(w); p != nil && p.handleNonStreamResponse(response) {
 		return nil
 	}
 	commitUpstream(w, response)
@@ -968,6 +1033,9 @@ func (w flushWriter) Write(p []byte) (int, error) {
 }
 
 func gatewayError(w http.ResponseWriter, status int, code, message string) {
+	if p := findPrecommit(w); p != nil && p.writeGatewayError(status, code, message) {
+		return
+	}
 	recordGatewayError(w, status, code)
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
