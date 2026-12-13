@@ -21,6 +21,15 @@ var (
 	sseKeepAliveInterval = func(routing database.Routing) time.Duration {
 		return routing.SSEKeepAliveInterval()
 	}
+	sseKeepAlivePrecommitDelay = func(routing database.Routing) time.Duration {
+		if !routing.SSEKeepAlivePrecommitEnabled() {
+			return 0
+		}
+		if routing.SSEKeepAlivePrecommitDelaySec > 0 {
+			return time.Duration(routing.SSEKeepAlivePrecommitDelaySec) * time.Second
+		}
+		return sseKeepAliveInterval(routing)
+	}
 )
 
 func canInjectSSEKeepAlive(headers http.Header) bool {
@@ -196,6 +205,7 @@ const (
 type precommitSSE struct {
 	http.ResponseWriter
 	op       operation
+	delay    time.Duration
 	interval time.Duration
 
 	mu           sync.Mutex
@@ -210,10 +220,14 @@ type precommitSSE struct {
 	closeOnce sync.Once
 }
 
-func startPrecommitSSE(w http.ResponseWriter, op operation, interval time.Duration) *precommitSSE {
+func startPrecommitSSE(w http.ResponseWriter, op operation, delay, interval time.Duration) *precommitSSE {
+	if delay <= 0 {
+		delay = interval
+	}
 	p := &precommitSSE{
 		ResponseWriter: w,
 		op:             op,
+		delay:          delay,
 		interval:       interval,
 		state:          precommitIdle,
 		lastActivity:   time.Now(),
@@ -431,7 +445,7 @@ func (p *precommitSSE) handleNonStreamResponse(response *http.Response) bool {
 
 func (p *precommitSSE) loop() {
 	defer close(p.done)
-	timer := time.NewTimer(p.interval)
+	timer := time.NewTimer(p.delay)
 	defer timer.Stop()
 	for {
 		select {
@@ -455,8 +469,8 @@ func (p *precommitSSE) tick() (time.Duration, bool) {
 	}
 	if p.state == precommitIdle {
 		elapsed := time.Since(p.lastActivity)
-		if elapsed < p.interval {
-			return p.interval - elapsed, true
+		if elapsed < p.delay {
+			return p.delay - elapsed, true
 		}
 		header := p.ResponseWriter.Header()
 		header.Set("Content-Type", "text/event-stream; charset=utf-8")

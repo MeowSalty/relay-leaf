@@ -445,3 +445,182 @@ func TestPrecommitSSEEndToEnd(t *testing.T) {
 		}
 	})
 }
+
+func TestPrecommitSSECustomDelay(t *testing.T) {
+	prevInterval := sseKeepAliveInterval
+	prevDelay := sseKeepAlivePrecommitDelay
+	sseKeepAliveInterval = func(routing database.Routing) time.Duration {
+		if routing.SSEKeepAliveIntervalSec <= 0 {
+			return 0
+		}
+		return 35 * time.Millisecond
+	}
+	sseKeepAlivePrecommitDelay = func(routing database.Routing) time.Duration {
+		if !routing.SSEKeepAlivePrecommitEnabled() {
+			return 0
+		}
+		if routing.SSEKeepAlivePrecommitDelaySec > 0 {
+			return 180 * time.Millisecond
+		}
+		return sseKeepAliveInterval(routing)
+	}
+	t.Cleanup(func() {
+		sseKeepAliveInterval = prevInterval
+		sseKeepAlivePrecommitDelay = prevDelay
+	})
+
+	ctx := t.Context()
+	store, err := database.Open(ctx, database.Config{SQLitePath: filepath.Join(t.TempDir(), "precommit-delay.db")}, database.ReadWriteCreate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	if err := store.Initialize(ctx, "fixture", []byte("fixture password")); err != nil {
+		t.Fatal(err)
+	}
+
+	var mode atomic.Value
+	mode.Store("medium_error")
+
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		switch mode.Load().(string) {
+		case "medium_error":
+			// Slower than interval (35ms), faster than precommit delay (180ms).
+			time.Sleep(75 * time.Millisecond)
+			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("X-Upstream-Trace", "err-429")
+			w.WriteHeader(http.StatusTooManyRequests)
+			_, _ = w.Write([]byte(`{"error":{"code":429,"message":"still before delay"}}`))
+		case "medium_stream":
+			// Headers arrive between interval (35ms) and precommit delay (180ms),
+			// then stream stalls longer than interval so post-commit keepalive fires.
+			time.Sleep(75 * time.Millisecond)
+			w.Header().Set("Content-Type", "text/event-stream")
+			w.Header().Set("X-Upstream-Trace", "ok-stream")
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte("data: {\"part\":1}\n\n"))
+			if flusher, ok := w.(http.Flusher); ok {
+				flusher.Flush()
+			}
+			time.Sleep(90 * time.Millisecond)
+			_, _ = w.Write([]byte("data: {\"part\":2}\n\n"))
+		case "slow_stream":
+			// Exceeds precommit delay (180ms) plus multiple interval ticks (35ms).
+			time.Sleep(310 * time.Millisecond)
+			w.Header().Set("Content-Type", "text/event-stream")
+			w.Header().Set("X-Upstream-Trace", "should-not-passthrough")
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte("data: {\"part\":\"late\"}\n\n"))
+		}
+	}))
+	t.Cleanup(upstream.Close)
+
+	ids, _, err := store.CreateMinimalAccess(ctx, database.NewMinimalAccess{
+		Upstream: database.UpstreamConfig{Connections: map[database.NativeInterface]database.UpstreamConnection{
+			database.NativeGemini: {
+				BaseURL: upstream.URL,
+				Endpoints: map[database.NativeEndpoint]string{
+					{Version: database.NativeVersionV1Beta, Operation: database.OperationStreamGenerateContent}: "/v1beta/models/{model}:streamGenerateContent",
+				},
+			},
+		}},
+		Credential: database.NewMinimalAccessCredential{
+			Material: "fixture-token",
+			Authentication: map[database.NativeInterface]database.UpstreamAuth{
+				database.NativeGemini: {Mode: database.UpstreamAuthHeader, HeaderName: "x-goog-api-key"},
+			},
+			ModelAccess: map[database.NativeInterface]database.ModelAccess{
+				database.NativeGemini: {Mode: database.ModelAccessDiscovery},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	profileID, err := store.CreateRequestProfile(ctx, database.NewRequestProfile{
+		AllowNativePassthrough: true,
+		TargetSelection: &database.NewTargetSelection{
+			Upstream:   database.NewTargetRange{AllowMode: database.TargetAllowAll},
+			Credential: database.NewTargetRange{AllowMode: database.TargetAllowAll},
+		},
+		Routing: database.Routing{
+			Selection:                     "priority",
+			UpstreamPriorities:            map[int64]int{ids.UpstreamID: 100},
+			SSEKeepAliveIntervalSec:       15,
+			SSEKeepAlivePrecommit:         true,
+			SSEKeepAlivePrecommitDelaySec: 45,
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, keyMaterial, err := store.CreateGatewayKey(ctx, database.NewGatewayKey{RequestProfileID: profileID})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	runtime := NewRuntime(store)
+	runtime.transport.Proxy = nil
+	t.Cleanup(runtime.transport.CloseIdleConnections)
+	_ = runtime.Refresh(ctx)
+
+	newReq := func() *http.Request {
+		req := httptest.NewRequest(http.MethodPost, "/v1beta/models/gemini-4-neon:streamGenerateContent?alt=sse", strings.NewReader(`{"contents":[]}`))
+		req.Header.Set("x-goog-api-key", keyMaterial)
+		return req
+	}
+
+	t.Run("error between interval and precommit delay stays transparent", func(t *testing.T) {
+		mode.Store("medium_error")
+		rec := newSyncResponseRecorder()
+		runtime.ServeHTTP(rec, newReq())
+
+		if rec.status != http.StatusTooManyRequests {
+			t.Fatalf("status = %d, want 429", rec.status)
+		}
+		if got := rec.Header().Get("X-Upstream-Trace"); got != "err-429" {
+			t.Fatalf("X-Upstream-Trace = %q, want err-429", got)
+		}
+		if body := rec.BodyString(); strings.Contains(body, ": keep-alive") || !strings.Contains(body, "still before delay") {
+			t.Fatalf("unexpected body: %q", body)
+		}
+	})
+
+	t.Run("stream between interval and precommit delay keeps headers and uses interval keepalive", func(t *testing.T) {
+		mode.Store("medium_stream")
+		rec := newSyncResponseRecorder()
+		runtime.ServeHTTP(rec, newReq())
+
+		if rec.status != http.StatusOK {
+			t.Fatalf("status = %d, want 200", rec.status)
+		}
+		if got := rec.Header().Get("X-Upstream-Trace"); got != "ok-stream" {
+			t.Fatalf("X-Upstream-Trace = %q, want ok-stream (no premature precommit)", got)
+		}
+		body := rec.BodyString()
+		if !strings.Contains(body, `data: {"part":1}`) || !strings.Contains(body, `: keep-alive`) || !strings.Contains(body, `data: {"part":2}`) {
+			t.Fatalf("expected transparent stream with post-commit keep-alive, got %q", body)
+		}
+	})
+
+	t.Run("wait beyond precommit delay triggers precommit then ticks at interval", func(t *testing.T) {
+		mode.Store("slow_stream")
+		rec := newSyncResponseRecorder()
+		runtime.ServeHTTP(rec, newReq())
+
+		if rec.status != http.StatusOK {
+			t.Fatalf("status = %d, want 200", rec.status)
+		}
+		if got := rec.Header().Get("X-Upstream-Trace"); got != "" {
+			t.Fatalf("expected precommit to drop upstream headers, got X-Upstream-Trace=%q", got)
+		}
+		body := rec.BodyString()
+		if count := strings.Count(body, ": keep-alive\n\n"); count < 2 {
+			t.Fatalf("expected >= 2 keep-alive frames after delay at shorter interval, got %d in %q", count, body)
+		}
+		if !strings.Contains(body, `data: {"part":"late"}`) {
+			t.Fatalf("expected upstream SSE payload after precommit, got %q", body)
+		}
+	})
+}

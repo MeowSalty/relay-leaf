@@ -293,7 +293,11 @@ func (r *Runtime) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 			if inspection != nil && body == nil {
 				_ = http.NewResponseController(w).EnableFullDuplex()
 			}
-			precommit := startPrecommitSSE(w, op, interval)
+			delay := sseKeepAlivePrecommitDelay(profile.routing)
+			if delay <= 0 {
+				delay = interval
+			}
+			precommit := startPrecommitSSE(w, op, delay, interval)
 			defer precommit.Close()
 			w = precommit
 		}
