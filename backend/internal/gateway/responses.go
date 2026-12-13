@@ -329,9 +329,9 @@ func sseData(frame []byte) []byte {
 	return data
 }
 
-func (r *Runtime) strictResponse(w http.ResponseWriter, req *http.Request, response *http.Response, key database.ExecutionKey, selected target, stream bool, policies responsePolicy) {
+func (r *Runtime) strictResponse(w http.ResponseWriter, req *http.Request, response *http.Response, key database.ExecutionKey, selected target, stream bool, policies responsePolicy, routing database.Routing) {
 	if stream {
-		r.strictStreamResponse(w, req, response, key, selected, policies, streamDecisionTimeout)
+		r.strictStreamResponse(w, req, response, key, selected, policies, routing, streamDecisionTimeout)
 		return
 	}
 	r.strictJSONResponse(w, req, response, key, selected, policies, streamDecisionTimeout)
@@ -370,7 +370,7 @@ func (r *Runtime) strictJSONResponse(w http.ResponseWriter, req *http.Request, r
 	}
 }
 
-func (r *Runtime) strictStreamResponse(w http.ResponseWriter, req *http.Request, response *http.Response, key database.ExecutionKey, selected target, policies responsePolicy, firstIDWait time.Duration) {
+func (r *Runtime) strictStreamResponse(w http.ResponseWriter, req *http.Request, response *http.Response, key database.ExecutionKey, selected target, policies responsePolicy, routing database.Routing, firstIDWait time.Duration) {
 	if encoding := response.Header.Get("Content-Encoding"); encoding != "" && encoding != "identity" {
 		gatewayError(w, http.StatusBadGateway, "continuation_unavailable", "strict streaming requires an inspectable response encoding")
 		return
@@ -387,6 +387,9 @@ func (r *Runtime) strictStreamResponse(w http.ResponseWriter, req *http.Request,
 	binding := responseBinding(req, selected)
 	var seen string
 	committed := false
+	var streamWriter io.Writer
+	closeKeepAlive := func() {}
+	defer func() { closeKeepAlive() }()
 	for {
 		frame, err := readSSEFrame(reader)
 		conflicted := false
@@ -438,8 +441,9 @@ func (r *Runtime) strictStreamResponse(w http.ResponseWriter, req *http.Request,
 				if !committed {
 					commitUpstream(w, response)
 					committed = true
+					streamWriter, closeKeepAlive = newSSEStreamWriter(w, response.Header, routing)
 				}
-				if _, err := (flushWriter{w}).Write(frame); err != nil {
+				if _, err := streamWriter.Write(frame); err != nil {
 					return
 				}
 			}
@@ -451,6 +455,7 @@ func (r *Runtime) strictStreamResponse(w http.ResponseWriter, req *http.Request,
 				logDeliveryAborted(policies.logger, policies.attempt, selected.upstream.ID, "response_aborted", "missing_response_id")
 				panic(http.ErrAbortHandler)
 			} else {
+				closeKeepAlive()
 				finishDelivery(w)
 			}
 			return

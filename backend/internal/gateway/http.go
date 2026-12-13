@@ -855,7 +855,7 @@ func (r *Runtime) send(w http.ResponseWriter, request *http.Request, key databas
 		}
 	}
 	if strict && response.StatusCode >= 200 && response.StatusCode < 300 {
-		r.strictResponse(w, request.WithContext(ctx), response, key, selected, stream, policies)
+		r.strictResponse(w, request.WithContext(ctx), response, key, selected, stream, policies, routing)
 		return nil
 	}
 	commitUpstream(w, response)
@@ -863,14 +863,17 @@ func (r *Runtime) send(w http.ResponseWriter, request *http.Request, key databas
 		if err := http.NewResponseController(w).Flush(); err != nil && !errors.Is(err, http.ErrNotSupported) {
 			return nil
 		}
+		streamWriter, closeKeepAlive := newSSEStreamWriter(w, response.Header, routing)
+		defer closeKeepAlive()
 		if policies.has(policy.ResponseFrame) {
-			policies.transformFrames(ctx, w, response)
+			policies.transformFrames(ctx, w, streamWriter, closeKeepAlive, response)
 			return nil
 		}
-		if _, err := io.Copy(flushWriter{w}, response.Body); err != nil {
+		if _, err := io.Copy(streamWriter, response.Body); err != nil {
 			logDeliveryAborted(reqLogger, attemptNum, selected.upstream.ID, "response_aborted", "stream_copy")
 			panic(http.ErrAbortHandler)
 		}
+		closeKeepAlive()
 		finishDelivery(w)
 		return nil
 	}

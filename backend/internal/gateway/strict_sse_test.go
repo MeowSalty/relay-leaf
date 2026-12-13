@@ -45,7 +45,7 @@ func TestStrictSSEDeliveryAndConflict(t *testing.T) {
 					panic(found)
 				}
 			}()
-			runtime.strictStreamResponse(response, req, upstream, key, selected, responsePolicy{programs: programs, responseCandidates: candidates}, wait)
+			runtime.strictStreamResponse(response, req, upstream, key, selected, responsePolicy{programs: programs, responseCandidates: candidates}, database.Routing{}, wait)
 		}()
 		return response, aborted
 	}

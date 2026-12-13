@@ -170,11 +170,12 @@ func (p responsePolicy) has(window policy.Window) bool {
 	return false
 }
 
-func (p responsePolicy) transformFrames(ctx context.Context, w http.ResponseWriter, response *http.Response) {
+func (p responsePolicy) transformFrames(ctx context.Context, w http.ResponseWriter, dst io.Writer, closeKeepAlive func(), response *http.Response) {
 	reader := bufio.NewReader(response.Body)
 	for {
 		frame, err := readSSEFrame(reader)
 		if err == io.EOF && len(frame) == 0 {
+			closeKeepAlive()
 			finishDelivery(w)
 			return
 		}
@@ -184,7 +185,7 @@ func (p responsePolicy) transformFrames(ctx context.Context, w http.ResponseWrit
 		}
 		if p.skipFrames > 0 {
 			p.skipFrames--
-			if _, err := (flushWriter{w}).Write(frame); err != nil {
+			if _, err := dst.Write(frame); err != nil {
 				return
 			}
 			continue
@@ -200,7 +201,7 @@ func (p responsePolicy) transformFrames(ctx context.Context, w http.ResponseWrit
 			}
 			frame = result.Body.Bytes
 		}
-		if _, err := (flushWriter{w}).Write(frame); err != nil {
+		if _, err := dst.Write(frame); err != nil {
 			return
 		}
 	}
