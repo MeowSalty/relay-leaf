@@ -235,3 +235,169 @@ func TestRuntimeHealthCooldownClearAndGroupedAttemptStats(t *testing.T) {
 		t.Fatalf("expected 400 for invalid group_by, got %d: %s", bad.Code, bad.Body)
 	}
 }
+
+func TestRuntimeInFlightEndpointLifecycle(t *testing.T) {
+	ctx := t.Context()
+	store, err := database.Open(ctx, database.Config{SQLitePath: filepath.Join(t.TempDir(), "relay.db")}, database.ReadWriteCreate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	if err := store.Initialize(ctx, "keeper", []byte("keeper-password")); err != nil {
+		t.Fatal(err)
+	}
+	runtime := gateway.NewRuntime(store)
+	if err := runtime.Refresh(ctx); err != nil {
+		t.Fatal(err)
+	}
+	admin := New(store, runtime)
+
+	entered := make(chan struct{})
+	sendHeaders := make(chan struct{})
+	finishStream := make(chan struct{})
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		close(entered)
+		<-sendHeaders
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.WriteString(w, "event: message_start\ndata: {\"message\":{\"model\":\"wire\",\"usage\":{\"input_tokens\":4,\"output_tokens\":0}}}\n\n")
+		if flusher, ok := w.(http.Flusher); ok {
+			flusher.Flush()
+		}
+		<-finishStream
+		_, _ = io.WriteString(w, "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n")
+	}))
+	t.Cleanup(upstream.Close)
+
+	gw := httptest.NewServer(runtime)
+	t.Cleanup(gw.Close)
+
+	login := adminCall(admin, http.MethodPost, "/session", `{"username":"keeper","password":"keeper-password"}`, nil)
+	if login.Code != http.StatusOK {
+		t.Fatalf("login failed: %d %s", login.Code, login.Body)
+	}
+	cookie := login.Result().Cookies()[0]
+
+	created := adminCall(admin, http.MethodPost, "/minimal-access", `{
+"upstream":{"connections":{"messages":{"base_url":"`+upstream.URL+`/vendor","endpoints":{"v1/generate":"/messages"}}}},
+"credential":{"authentication":{"messages":{"mode":"bearer"}},"material":"secret","model_access":{"messages":{"mode":"discovery","models":["wire"]}}},
+"allow_native_passthrough":true}`, cookie)
+	if created.Code != http.StatusCreated {
+		t.Fatalf("minimal-access failed: %d %s", created.Code, created.Body)
+	}
+	var cfg struct {
+		UpstreamID   string `json:"upstream_id"`
+		CredentialID string `json:"credential_id"`
+		KeyID        string `json:"gateway_key_id"`
+		Material     string `json:"material"`
+	}
+	if err := json.Unmarshal(created.Body.Bytes(), &cfg); err != nil {
+		t.Fatal(err)
+	}
+
+	// Invalid query parameters -> 400.
+	for _, path := range []string{
+		"/runtime/in-flight?caller_id=abc",
+		"/runtime/in-flight?upstream_id=abc",
+		"/runtime/in-flight?credential_id=abc",
+		"/runtime/in-flight?limit=0",
+		"/runtime/in-flight?limit=201",
+	} {
+		if bad := adminCall(admin, http.MethodGet, path, "", cookie); bad.Code != http.StatusBadRequest {
+			t.Fatalf("expected 400 for %s, got %d: %s", path, bad.Code, bad.Body)
+		}
+	}
+
+	// Start a live streaming request against the gateway.
+	done := make(chan error, 1)
+	go func() {
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost, gw.URL+"/v1/messages", strings.NewReader(`{"model":"wire"}`))
+		if err != nil {
+			done <- err
+			return
+		}
+		req.Header.Set("x-api-key", cfg.Material)
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			done <- err
+			return
+		}
+		defer func() { _ = resp.Body.Close() }()
+		_, err = io.Copy(io.Discard, resp.Body)
+		done <- err
+	}()
+
+	<-entered
+
+	// Phase 1: waiting for upstream response headers.
+	resp1 := adminCall(admin, http.MethodGet, "/runtime/in-flight?upstream_id="+cfg.UpstreamID+"&wire_model=wire", "", cookie)
+	if resp1.Code != http.StatusOK {
+		t.Fatalf("in-flight failed: %d %s", resp1.Code, resp1.Body)
+	}
+	var snap1 gateway.InFlightSnapshot
+	if err := json.Unmarshal(resp1.Body.Bytes(), &snap1); err != nil {
+		t.Fatal(err)
+	}
+	if snap1.Scope != "current_process" || snap1.Total != 1 || len(snap1.Items) != 1 {
+		t.Fatalf("unexpected phase-1 snapshot: %+v", snap1)
+	}
+	item1 := snap1.Items[0]
+	if item1.Stage != "attempt" || item1.Model != "wire" || item1.CurrentAttempt == nil || item1.CurrentAttempt.Phase != "waiting_response" {
+		t.Fatalf("unexpected phase-1 item: %+v", item1)
+	}
+
+	// Mismatched wire_model filter returns empty.
+	miss := adminCall(admin, http.MethodGet, "/runtime/in-flight?wire_model=other", "", cookie)
+	if miss.Code != http.StatusOK || !strings.Contains(miss.Body.String(), `"total":0`) {
+		t.Fatalf("expected empty filtered snapshot, got %d %s", miss.Code, miss.Body)
+	}
+
+	// Phase 2: release headers & first SSE event, wait until phase == streaming with TTFB and TTFT populated.
+	close(sendHeaders)
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		resp2 := adminCall(admin, http.MethodGet, "/runtime/in-flight?caller_id="+cfg.KeyID, "", cookie)
+		if resp2.Code != http.StatusOK {
+			t.Fatalf("in-flight phase-2 failed: %d %s", resp2.Code, resp2.Body)
+		}
+		var snap2 gateway.InFlightSnapshot
+		if err := json.Unmarshal(resp2.Body.Bytes(), &snap2); err != nil {
+			t.Fatal(err)
+		}
+		if len(snap2.Items) == 1 && snap2.Items[0].CurrentAttempt != nil &&
+			snap2.Items[0].CurrentAttempt.Phase == "streaming" &&
+			snap2.Items[0].CurrentAttempt.TTFBMs != nil &&
+			snap2.Items[0].CurrentAttempt.TTFTMs != nil {
+			if snap2.Items[0].Stage != "delivery" || snap2.Items[0].CurrentAttempt.Status != 200 || snap2.Items[0].CurrentAttempt.ResponseMode != "sse" {
+				t.Fatalf("unexpected phase-2 item: %+v", snap2.Items[0])
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for streaming phase, last=%s", resp2.Body)
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+
+	// Phase 3: finish stream and confirm in-flight clears to 0.
+	close(finishStream)
+	if err := <-done; err != nil {
+		t.Fatalf("gateway request failed: %v", err)
+	}
+	deadline = time.Now().Add(2 * time.Second)
+	for {
+		resp3 := adminCall(admin, http.MethodGet, "/runtime/in-flight", "", cookie)
+		var snap3 gateway.InFlightSnapshot
+		if err := json.Unmarshal(resp3.Body.Bytes(), &snap3); err != nil {
+			t.Fatal(err)
+		}
+		if snap3.Total == 0 && len(snap3.Items) == 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for in-flight to clear, last=%+v", snap3)
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+}

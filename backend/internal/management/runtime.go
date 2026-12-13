@@ -2,6 +2,7 @@ package management
 
 import (
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -20,6 +21,43 @@ func (s *Server) runtimeHealth(req *http.Request) response {
 		upstreamID = id
 	}
 	return readResult(s.runtime.Health(time.Now().UTC(), upstreamID), nil)
+}
+
+func (s *Server) runtimeInFlight(req *http.Request) response {
+	query := req.URL.Query()
+	filter := gateway.InFlightQuery{
+		WireModel: query.Get("wire_model"),
+		Limit:     200,
+	}
+	if value := query.Get("caller_id"); value != "" {
+		id, err := parseID(value)
+		if err != nil {
+			return response{err: errInvalidInput}
+		}
+		filter.CallerID = id
+	}
+	if value := query.Get("upstream_id"); value != "" {
+		id, err := parseID(value)
+		if err != nil {
+			return response{err: errInvalidInput}
+		}
+		filter.UpstreamID = id
+	}
+	if value := query.Get("credential_id"); value != "" {
+		id, err := parseID(value)
+		if err != nil {
+			return response{err: errInvalidInput}
+		}
+		filter.CredentialID = id
+	}
+	if value := query.Get("limit"); value != "" {
+		limit, err := strconv.Atoi(value)
+		if err != nil || limit < 1 || limit > 200 {
+			return response{err: errInvalidInput}
+		}
+		filter.Limit = limit
+	}
+	return readResult(s.runtime.InFlight(time.Now().UTC(), filter), nil)
 }
 
 func (s *Server) clearCooldowns(w http.ResponseWriter, req *http.Request, auth database.AdminAuthorization) response {

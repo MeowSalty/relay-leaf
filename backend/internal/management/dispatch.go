@@ -69,6 +69,8 @@ func (s *Server) dispatch(w http.ResponseWriter, req *http.Request, path string,
 		return readResult(map[string]any{"items": s.runtime.Publication()}, nil)
 	case "GET /runtime/health":
 		return s.runtimeHealth(req)
+	case "GET /runtime/in-flight":
+		return s.runtimeInFlight(req)
 	case "POST /runtime/cooldowns/clear":
 		return s.clearCooldowns(w, req, auth)
 	case "GET /accounts":
