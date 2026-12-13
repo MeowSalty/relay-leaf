@@ -23,6 +23,7 @@ func TestClassifyAttemptOutcome(t *testing.T) {
 		{"server_500", Attempt{Status: 500}, "server_or_transport"},
 		{"server_503", Attempt{Status: 503}, "server_or_transport"},
 		{"transport_zero", Attempt{Status: 0, State: "transport_failure"}, "server_or_transport"},
+		{"transport_after_200", Attempt{Status: 200, State: "transport_failure", TransportError: "timeout"}, "server_or_transport"},
 	}
 	var counts OutcomeCounts
 	for _, tc := range cases {
@@ -34,11 +35,11 @@ func TestClassifyAttemptOutcome(t *testing.T) {
 		})
 	}
 	want := OutcomeCounts{
-		Total:             9,
+		Total:             10,
 		Success2xx:        2,
 		RateLimited429:    1,
 		Client4xx:         2,
-		ServerOrTransport: 3,
+		ServerOrTransport: 4,
 		Canceled:          1,
 	}
 	if counts != want {

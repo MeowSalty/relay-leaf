@@ -82,6 +82,9 @@ func ClassifyAttemptOutcome(a Attempt) string {
 	if a.Canceled {
 		return "canceled"
 	}
+	if a.State == "transport_failure" {
+		return "server_or_transport"
+	}
 	if a.Status >= 200 && a.Status < 300 {
 		return "success_2xx"
 	}
