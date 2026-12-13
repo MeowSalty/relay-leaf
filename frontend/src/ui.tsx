@@ -277,7 +277,7 @@ const exactMessageTranslations: Record<string, string> = {
   "invalid management input": "提交的配置字段取值无效，请检查表单输入。",
   "invalid upstream configuration": "上游连接配置无效，请检查默认地址、接口地址与操作路径。",
   "invalid upstream credential configuration": "凭据配置无效，请检查认证方式、Header 名称、材料及模型名单规则。",
-  "invalid request profile configuration": "请求配置无效，请检查准入条件、权重优先级与重试状态码（400–599）。",
+  "invalid request profile configuration": "请求配置无效，请检查准入条件、权重优先级、重试状态码（400–599）与超时/保活范围。",
   "invalid gateway key": "网关 Key 配置无效，请选择有效的请求配置。",
   "invalid target label rename": "标签名称无效：标签不能为空且不能包含控制字符。",
   "invalid security restriction": "启停限制参数无效或缺少状态基线标记，请刷新后重试。",

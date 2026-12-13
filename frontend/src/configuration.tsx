@@ -142,6 +142,9 @@ type Routing = {
   sse_keepalive_interval_sec?: number;
   sse_keepalive_precommit?: boolean;
   sse_keepalive_precommit_delay_sec?: number;
+  stream_first_byte_timeout_sec?: number;
+  stream_idle_timeout_sec?: number;
+  non_stream_timeout_sec?: number;
 };
 type SessionSource = { id: string; kind: "header" | "query" | "json"; name: string; group?: string };
 export type Profile = Item & PolicyLink & {
@@ -1539,12 +1542,12 @@ function RoutingFields({ value, onChange, policy }: EditorProps<Routing> & { pol
       )}
     </section>
 
-    {/* Card 3: Failover, Retry Permissions & Status Code Pills */}
+    {/* Card 3: Failover, Retry Permissions & Upstream Attempt Timeouts */}
     <section className="profile-section-card">
       <div className="profile-section-head">
         <div>
-          <h3>3. 故障转移、重试许可与状态码触发器</h3>
-          <p>按发送事实严格区分未发送失败与可能已送达上游后的重复执行许可，避免无授权的副作用重放。</p>
+          <h3>3. 故障转移、重试许可与上游超时</h3>
+          <p>按发送事实严格区分未发送失败与可能已送达上游后的重复执行许可，并限制单次上游尝试的等待耗时。</p>
         </div>
         <Checkbox label="开启后续尝试（重试 / 故障转移）" checked={!!value.allow_retries}
           onChange={(allow_retries) => onChange({ ...value, allow_retries })} />
@@ -1629,6 +1632,65 @@ function RoutingFields({ value, onChange, policy }: EditorProps<Routing> & { pol
           </div>
         </div>
       )}
+
+      <div className="rounded-[8px] border border-border bg-card p-3.5 space-y-3">
+        <div>
+          <strong className="text-xs font-semibold">上游单次尝试超时</strong>
+          <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
+            单位秒（0–3600），默认留空或填 0 表示不限（兼容长思考模型）。响应头前/首包超时如需自动换源或重试，须开启重试并在「传输失败的重复发送许可」中勾选「响应等待超时」（timeout）；流式空闲超时与下方 SSE 流内保活可安全配合使用。
+          </p>
+        </div>
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+          <Field label="流式首包超时（秒）" hint="等待流式响应头及 2xx SSE 首个非空原始数据块的上限；超时按 timeout 参与冷却及获准换源/重试。">
+            <input
+              data-field="routing.stream_first_byte_timeout_sec"
+              type="number"
+              min={0}
+              max={3600}
+              step={1}
+              placeholder="0（不限）"
+              className="mono-num"
+              value={value.stream_first_byte_timeout_sec ?? ""}
+              onChange={(event) => onChange({
+                ...value,
+                stream_first_byte_timeout_sec: event.target.value === "" || Number.isNaN(event.target.valueAsNumber) ? undefined : event.target.valueAsNumber,
+              })}
+            />
+          </Field>
+          <Field label="流式空闲超时（秒）" hint="SSE 响应读取阶段等待上游下次数据的最大静默间隔（不受保活注释与慢客户端背压影响）；超时中断并冷却，不重试。">
+            <input
+              data-field="routing.stream_idle_timeout_sec"
+              type="number"
+              min={0}
+              max={3600}
+              step={1}
+              placeholder="0（不限）"
+              className="mono-num"
+              value={value.stream_idle_timeout_sec ?? ""}
+              onChange={(event) => onChange({
+                ...value,
+                stream_idle_timeout_sec: event.target.value === "" || Number.isNaN(event.target.valueAsNumber) ? undefined : event.target.valueAsNumber,
+              })}
+            />
+          </Field>
+          <Field label="非流式请求超时（秒）" hint="非流式请求（含 compact 与 count_tokens）单次尝试从发起到响应读取完成的总上限。">
+            <input
+              data-field="routing.non_stream_timeout_sec"
+              type="number"
+              min={0}
+              max={3600}
+              step={1}
+              placeholder="0（不限）"
+              className="mono-num"
+              value={value.non_stream_timeout_sec ?? ""}
+              onChange={(event) => onChange({
+                ...value,
+                non_stream_timeout_sec: event.target.value === "" || Number.isNaN(event.target.valueAsNumber) ? undefined : event.target.valueAsNumber,
+              })}
+            />
+          </Field>
+        </div>
+      </div>
     </section>
 
     {/* Card 4: Session Affinity, Responses Continuation & Policy Diagnostics */}
