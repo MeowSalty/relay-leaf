@@ -73,7 +73,7 @@
 
 `DELETE /policies/{id}` 删除未引用的源码。仍有引用时返回 `conflict`，`details` 包含 `upstream_ids`、`credential_ids`、`request_profile_ids`。
 
-请求配置的 `routing` 建立和编辑使用 `{soft_affinity?,selection?,upstream_weights?,upstream_priorities?,credential_weights?,credential_priorities?,track_responses?,session_header?,allow_model_independent?,allow_retries?,max_attempts?,allow_possible_duplicate?,failover_statuses?,failover_transport_failure?,failover_transport_errors?,failover_duplicate_transport_errors?,same_target_retry?,retry_order?,same_target_max_attempts?,same_target_retry_delay_ms?}`。
+请求配置的 `routing` 建立和编辑使用 `{soft_affinity?,selection?,upstream_weights?,upstream_priorities?,credential_weights?,credential_priorities?,track_responses?,session_header?,allow_model_independent?,allow_retries?,max_attempts?,allow_possible_duplicate?,failover_statuses?,failover_transport_failure?,failover_transport_errors?,failover_duplicate_transport_errors?,same_target_retry?,retry_order?,same_target_max_attempts?,same_target_retry_delay_ms?,sse_keepalive_interval_sec?}`。
 
 `routing.soft_affinity` 显式启用客户会话软粘性，默认关闭。设置 `session_sources` 或 `session_header` 只声明来源，不开启软粘性，也不改变独立的 `track_responses`。
 
@@ -88,6 +88,8 @@
 已发送或发送事实未知的传输失败仍须命中 `failover_duplicate_transport_errors` 才允许重发；确认未发送的传输失败（如 `connect`）无需命中重复发送列表。脚本主动申请继续且请求可能已送达上游时，仍受独立的 `allow_possible_duplicate` 约束。重复执行许可缺省关闭。
 
 开启 `same_target_retry`（默认 `false`）后，内置规则支持对同一逻辑候选进行退避重试：`retry_order` 可选 `failover_first`（默认，先 0ms 切换未尝试可用候选，无则同渠道退避重试）或 `same_target_first`（先同渠道退避重试至单候选上限，再 0ms 切换未尝试可用候选）；`same_target_max_attempts` 为单候选尝试次数上限（含首次，范围 `1–32`，0 或省略表示跟随 `max_attempts`）；`same_target_retry_delay_ms` 为同渠道重试基础间隔（范围 `0–30000` 毫秒，默认 `0`）。当 `same_target_retry` 为 `false` 时，落库会省略其子字段，但非法取值仍返回 `400 invalid_input`。
+
+`routing.sse_keepalive_interval_sec` 配置已提交 SSE 流的空闲保活间隔（范围 `0–300` 秒，0 或省略表示关闭）。启用后，当上游已返回未压缩（无 `Content-Encoding` 或 `identity`）的 `text/event-stream` 且响应已向客户端提交时，若在 SSE 帧边界空闲达到设定间隔，网关向客户端写入标准注释帧 `: keep-alive\n\n` 并立即刷新；该保活不会在上游响应头返回前提前提交响应，也不影响重试边界、观测报告与 TTFT 统计。
 
 `GET /catalog?q=...&limit=...` 查询已保存的 Models.dev 目录，返回 `{items:[{id,name}],fetched_at?}`。`POST /catalog/refresh` 接收 `{}` 并显式刷新。下载失败使用下述 `catalog_fetch_failed` 格式。
 
