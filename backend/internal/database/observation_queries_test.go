@@ -193,3 +193,125 @@ func TestObservationAttemptStatsOutcomesLatencyAndBreakdown(t *testing.T) {
 		}
 	})
 }
+
+func TestObservationAndAttemptCursorPagination(t *testing.T) {
+	testMaintenanceDatabases(t, func(t *testing.T, config Config) {
+		ctx, store := maintenanceStore(t, config)
+		now := time.Now().UTC().Truncate(time.Second)
+		t1 := now.Add(-5 * time.Minute)
+		t2 := now.Add(-4 * time.Minute)
+		t3 := now.Add(-3 * time.Minute)
+
+		// Include same-timestamp tie-breakers and multi-attempt / unknown-start attempts.
+		records := []observation.Request{
+			{
+				ID: "req-1", StartedAt: t1, CallerID: 1,
+				Attempts: []observation.Attempt{
+					{StartedAt: t1, UpstreamID: 1, WireModel: "m"},
+					{UpstreamID: 1, WireModel: "m"}, // unknown start, sorts last
+				},
+			},
+			{
+				ID: "req-2a", StartedAt: t2, CallerID: 1,
+				Attempts: []observation.Attempt{
+					{StartedAt: t2, UpstreamID: 1, WireModel: "m"},
+					{StartedAt: t2, UpstreamID: 1, WireModel: "m"},
+				},
+			},
+			{
+				ID: "req-2b", StartedAt: t2, CallerID: 1,
+				Attempts: []observation.Attempt{
+					{StartedAt: t2, UpstreamID: 1, WireModel: "m"},
+				},
+			},
+			{
+				ID: "req-3", StartedAt: t3, CallerID: 1,
+				Attempts: []observation.Attempt{
+					{StartedAt: t3, UpstreamID: 1, WireModel: "m"},
+				},
+			},
+		}
+		for _, rec := range records {
+			encoded, _ := json.Marshal(rec)
+			if err := store.SaveObservation(ctx, rec.ID, rec.StartedAt, rec.CallerID, encoded); err != nil {
+				t.Fatal(err)
+			}
+		}
+
+		// Request pagination: expected order req-3, req-2b, req-2a, req-1.
+		var gotReqs []string
+		var cursor string
+		for page := 0; page < 5; page++ {
+			rows, next, err := store.ObservationsPage(ctx, ObservationQuery{Limit: 2, Cursor: cursor})
+			if err != nil {
+				t.Fatalf("page %d: %v", page, err)
+			}
+			for _, raw := range rows {
+				var rec struct {
+					ID string `json:"id"`
+				}
+				if err := json.Unmarshal(raw, &rec); err != nil {
+					t.Fatal(err)
+				}
+				gotReqs = append(gotReqs, rec.ID)
+			}
+			if page == 0 && next == "" {
+				t.Fatal("expected next_cursor on page 0")
+			}
+			if next == "" {
+				break
+			}
+			cursor = next
+		}
+		wantReqs := []string{"req-3", "req-2b", "req-2a", "req-1"}
+		if strings.Join(gotReqs, ",") != strings.Join(wantReqs, ",") {
+			t.Fatalf("request pagination got=%v want=%v", gotReqs, wantReqs)
+		}
+
+		// Invalid request cursor and cross-type cursor must fail with ErrInvalidObservationRange.
+		if _, _, err := store.ObservationsPage(ctx, ObservationQuery{Limit: 2, Cursor: "not-valid-base64!!!"}); err != ErrInvalidObservationRange {
+			t.Fatalf("expected ErrInvalidObservationRange for bad request cursor, got %v", err)
+		}
+
+		// Attempt pagination: expected order:
+		// (t3, req-3, 1), (t2, req-2b, 1), (t2, req-2a, 2), (t2, req-2a, 1), (t1, req-1, 1), (zero, req-1, 2)
+		var gotAttempts []string
+		var firstAttemptCursor string
+		cursor = ""
+		for page := 0; page < 10; page++ {
+			items, next, err := store.QueryAttemptsPage(ctx, AttemptQuery{ObservationQuery: ObservationQuery{Limit: 2, Cursor: cursor}})
+			if err != nil {
+				t.Fatalf("attempt page %d: %v", page, err)
+			}
+			for _, item := range items {
+				gotAttempts = append(gotAttempts, item.RequestID+"#"+string(rune('0'+item.Ordinal)))
+			}
+			if page == 0 {
+				firstAttemptCursor = next
+			}
+			if next == "" {
+				break
+			}
+			cursor = next
+		}
+		wantAttempts := []string{"req-3#1", "req-2b#1", "req-2a#2", "req-2a#1", "req-1#1", "req-1#2"}
+		if strings.Join(gotAttempts, ",") != strings.Join(wantAttempts, ",") {
+			t.Fatalf("attempt pagination got=%v want=%v", gotAttempts, wantAttempts)
+		}
+
+		// Passing attempt cursor to ObservationsPage and vice versa must be rejected.
+		if firstAttemptCursor == "" {
+			t.Fatal("expected non-empty first attempt cursor")
+		}
+		if _, _, err := store.ObservationsPage(ctx, ObservationQuery{Limit: 2, Cursor: firstAttemptCursor}); err != ErrInvalidObservationRange {
+			t.Fatalf("expected ErrInvalidObservationRange when passing attempt cursor to requests, got %v", err)
+		}
+		_, reqCursor, err := store.ObservationsPage(ctx, ObservationQuery{Limit: 2})
+		if err != nil || reqCursor == "" {
+			t.Fatalf("expected request cursor, got %q err=%v", reqCursor, err)
+		}
+		if _, _, err := store.QueryAttemptsPage(ctx, AttemptQuery{ObservationQuery: ObservationQuery{Limit: 2, Cursor: reqCursor}}); err != ErrInvalidObservationRange {
+			t.Fatalf("expected ErrInvalidObservationRange when passing request cursor to attempts, got %v", err)
+		}
+	})
+}

@@ -1,10 +1,13 @@
 package database
 
 import (
+	"bytes"
 	"cmp"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"io"
 	"math/big"
 	"slices"
 	"strconv"
@@ -121,19 +124,76 @@ func attemptGroupKey(groupBy string, req observation.Request, attempt observatio
 	}
 }
 
+type attemptCursor struct {
+	StartedAt *time.Time `json:"t,omitempty"`
+	RequestID string     `json:"r"`
+	Ordinal   int        `json:"o"`
+}
+
+func encodeAttemptCursor(startedAt time.Time, requestID string, ordinal int) string {
+	cursor := attemptCursor{RequestID: requestID, Ordinal: ordinal}
+	if !startedAt.IsZero() {
+		utc := startedAt.UTC()
+		cursor.StartedAt = &utc
+	}
+	raw, _ := json.Marshal(cursor)
+	return base64.RawURLEncoding.EncodeToString(raw)
+}
+
+func decodeAttemptCursor(encoded string) (SavedAttempt, error) {
+	if len(encoded) == 0 || len(encoded) > 512 {
+		return SavedAttempt{}, ErrInvalidObservationRange
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(encoded)
+	if err != nil {
+		return SavedAttempt{}, ErrInvalidObservationRange
+	}
+	var cursor attemptCursor
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&cursor); err != nil {
+		return SavedAttempt{}, ErrInvalidObservationRange
+	}
+	if err := dec.Decode(&struct{}{}); err != io.EOF {
+		return SavedAttempt{}, ErrInvalidObservationRange
+	}
+	if cursor.RequestID == "" || cursor.Ordinal < 1 {
+		return SavedAttempt{}, ErrInvalidObservationRange
+	}
+	anchor := SavedAttempt{RequestID: cursor.RequestID, Ordinal: cursor.Ordinal}
+	if cursor.StartedAt != nil {
+		anchor.StartedAt = cursor.StartedAt.UTC()
+	}
+	return anchor, nil
+}
+
 func (s *Store) QueryAttempts(ctx context.Context, filter AttemptQuery, withList bool) ([]SavedAttempt, ObservationStats, error) {
-	items, stats, _, err := s.queryAttempts(ctx, filter, withList)
+	items, _, stats, _, err := s.queryAttempts(ctx, filter, withList)
 	return items, stats, err
 }
 
+func (s *Store) QueryAttemptsPage(ctx context.Context, filter AttemptQuery) ([]SavedAttempt, string, error) {
+	items, nextCursor, _, _, err := s.queryAttempts(ctx, filter, true)
+	return items, nextCursor, err
+}
+
 func (s *Store) QueryAttemptStats(ctx context.Context, filter AttemptQuery) (ObservationStats, *AttemptBreakdown, error) {
-	_, stats, breakdown, err := s.queryAttempts(ctx, filter, false)
+	_, _, stats, breakdown, err := s.queryAttempts(ctx, filter, false)
 	return stats, breakdown, err
 }
 
-func (s *Store) queryAttempts(ctx context.Context, filter AttemptQuery, withList bool) ([]SavedAttempt, ObservationStats, *AttemptBreakdown, error) {
+func (s *Store) queryAttempts(ctx context.Context, filter AttemptQuery, withList bool) ([]SavedAttempt, string, ObservationStats, *AttemptBreakdown, error) {
 	if filter.Limit < 1 || filter.Limit > 200 || (!filter.Since.IsZero() && !filter.Until.IsZero() && filter.Since.After(filter.Until)) || !validAttemptGroupBy(filter.GroupBy) {
-		return nil, ObservationStats{}, nil, ErrInvalidObservationRange
+		return nil, "", ObservationStats{}, nil, ErrInvalidObservationRange
+	}
+	var cursorAnchor SavedAttempt
+	hasCursor := withList && filter.Cursor != ""
+	if hasCursor {
+		var err error
+		cursorAnchor, err = decodeAttemptCursor(filter.Cursor)
+		if err != nil {
+			return nil, "", ObservationStats{}, nil, err
+		}
 	}
 	items := make([]SavedAttempt, 0)
 	overall := newAttemptAccumulator()
@@ -145,6 +205,7 @@ func (s *Store) queryAttempts(ctx context.Context, filter AttemptQuery, withList
 	err := s.readConfig(ctx, func(tx transaction) error {
 		groupFilter := filter.ObservationQuery
 		groupFilter.Since = time.Time{}
+		groupFilter.Cursor = ""
 		return walkObservationRows(ctx, tx, groupFilter, func(row *ent.RequestObservation, _ observationRetention) error {
 			var request observation.Request
 			if err := json.Unmarshal(row.Facts, &request); err != nil {
@@ -177,11 +238,14 @@ func (s *Store) queryAttempts(ctx context.Context, filter AttemptQuery, withList
 					bucket.add(attempt)
 				}
 				if withList {
-					items = append(items, SavedAttempt{RequestID: row.ID, Ordinal: i + 1, Attempt: attempt})
+					candidate := SavedAttempt{RequestID: row.ID, Ordinal: i + 1, Attempt: attempt}
+					if !hasCursor || compareSavedAttemptsDesc(cursorAnchor, candidate) < 0 {
+						items = append(items, candidate)
+					}
 				}
 			}
-			if len(items) > filter.Limit+observationReclaimBatch {
-				items = limitAttempts(items, filter.Limit)
+			if len(items) > filter.Limit+1+observationReclaimBatch {
+				items = limitAttempts(items, filter.Limit+1)
 			}
 			return nil
 		})
@@ -215,19 +279,28 @@ func (s *Store) queryAttempts(ctx context.Context, filter AttemptQuery, withList
 			Items:   breakdownItems,
 		}
 	}
-	return limitAttempts(items, filter.Limit), stats, breakdown, err
+	items = limitAttempts(items, filter.Limit+1)
+	var nextCursor string
+	if len(items) > filter.Limit {
+		items = items[:filter.Limit]
+		last := items[len(items)-1]
+		nextCursor = encodeAttemptCursor(last.StartedAt, last.RequestID, last.Ordinal)
+	}
+	return items, nextCursor, stats, breakdown, err
+}
+
+func compareSavedAttemptsDesc(a, b SavedAttempt) int {
+	if order := b.StartedAt.Compare(a.StartedAt); order != 0 {
+		return order
+	}
+	if order := strings.Compare(b.RequestID, a.RequestID); order != 0 {
+		return order
+	}
+	return b.Ordinal - a.Ordinal
 }
 
 func limitAttempts(items []SavedAttempt, limit int) []SavedAttempt {
-	slices.SortFunc(items, func(a, b SavedAttempt) int {
-		if order := b.StartedAt.Compare(a.StartedAt); order != 0 {
-			return order
-		}
-		if order := strings.Compare(b.RequestID, a.RequestID); order != 0 {
-			return order
-		}
-		return b.Ordinal - a.Ordinal
-	})
+	slices.SortFunc(items, compareSavedAttemptsDesc)
 	return items[:min(limit, len(items))]
 }
 

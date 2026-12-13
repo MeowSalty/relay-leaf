@@ -1,10 +1,13 @@
 package database
 
 import (
+	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	entsql "entgo.io/ent/dialect/sql"
 	"errors"
+	"io"
 	"relay-leaf/backend/internal/database/ent"
 	"relay-leaf/backend/internal/database/ent/observationretention"
 	"relay-leaf/backend/internal/database/ent/requestobservation"
@@ -25,6 +28,41 @@ type ObservationQuery struct {
 	Since, Until time.Time
 	CallerID     int64
 	Limit        int
+	Cursor       string
+}
+
+type observationCursor struct {
+	StartedAt time.Time `json:"t"`
+	ID        string    `json:"id"`
+}
+
+func encodeObservationCursor(startedAt time.Time, id string) string {
+	raw, _ := json.Marshal(observationCursor{StartedAt: startedAt.UTC(), ID: id})
+	return base64.RawURLEncoding.EncodeToString(raw)
+}
+
+func decodeObservationCursor(encoded string) (observationCursor, error) {
+	if len(encoded) == 0 || len(encoded) > 512 {
+		return observationCursor{}, ErrInvalidObservationRange
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(encoded)
+	if err != nil {
+		return observationCursor{}, ErrInvalidObservationRange
+	}
+	var cursor observationCursor
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&cursor); err != nil {
+		return observationCursor{}, ErrInvalidObservationRange
+	}
+	if err := dec.Decode(&struct{}{}); err != io.EOF {
+		return observationCursor{}, ErrInvalidObservationRange
+	}
+	if cursor.StartedAt.IsZero() || cursor.ID == "" {
+		return observationCursor{}, ErrInvalidObservationRange
+	}
+	cursor.StartedAt = cursor.StartedAt.UTC()
+	return cursor, nil
 }
 
 type ObservationRetentionPolicy struct {
@@ -216,10 +254,25 @@ func separateDiagnostics(detail json.RawMessage, started time.Time, retention ob
 }
 
 func (s *Store) Observations(ctx context.Context, input ObservationQuery) ([]json.RawMessage, error) {
+	items, _, err := s.ObservationsPage(ctx, input)
+	return items, err
+}
+
+func (s *Store) ObservationsPage(ctx context.Context, input ObservationQuery) ([]json.RawMessage, string, error) {
 	if input.Limit < 1 || input.Limit > 200 || (!input.Since.IsZero() && !input.Until.IsZero() && input.Since.After(input.Until)) {
-		return nil, ErrInvalidObservationRange
+		return nil, "", ErrInvalidObservationRange
+	}
+	var cursor observationCursor
+	hasCursor := input.Cursor != ""
+	if hasCursor {
+		var err error
+		cursor, err = decodeObservationCursor(input.Cursor)
+		if err != nil {
+			return nil, "", err
+		}
 	}
 	result := make([]json.RawMessage, 0)
+	var nextCursor string
 	err := s.readConfig(ctx, func(tx transaction) error {
 		retention, err := readObservationRetention(ctx, tx)
 		if err != nil {
@@ -236,16 +289,30 @@ func (s *Store) Observations(ctx context.Context, input ObservationQuery) ([]jso
 		if input.CallerID > 0 {
 			query.Where(requestobservation.CallerIDEQ(input.CallerID))
 		}
-		rows, err := query.Order(requestobservation.ByStartedAt(entsql.OrderDesc()), requestobservation.ByID(entsql.OrderDesc())).Limit(input.Limit).All(ctx)
+		if hasCursor {
+			query.Where(requestobservation.Or(
+				requestobservation.StartedAtLT(cursor.StartedAt),
+				requestobservation.And(
+					requestobservation.StartedAtEQ(cursor.StartedAt),
+					requestobservation.IDLT(cursor.ID),
+				),
+			))
+		}
+		rows, err := query.Order(requestobservation.ByStartedAt(entsql.OrderDesc()), requestobservation.ByID(entsql.OrderDesc())).Limit(input.Limit + 1).All(ctx)
 		if err != nil {
 			return dbError("read saved observations", err)
+		}
+		if len(rows) > input.Limit {
+			rows = rows[:input.Limit]
+			last := rows[len(rows)-1]
+			nextCursor = encodeObservationCursor(last.StartedAt, last.ID)
 		}
 		for _, row := range rows {
 			result = append(result, row.Facts)
 		}
 		return nil
 	})
-	return result, err
+	return result, nextCursor, err
 }
 
 func (s *Store) ClearObservations(ctx context.Context, scope string, until time.Time) (bool, error) {
