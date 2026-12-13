@@ -4,7 +4,9 @@ import (
 	"encoding/json"
 	"errors"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 )
 
 func TestRoutingSameTargetValidationAndNormalization(t *testing.T) {
@@ -176,7 +178,11 @@ func TestCreateRequestProfileRejectsInvalidSameTargetRouting(t *testing.T) {
 
 func TestRoutingSSEKeepAliveValidation(t *testing.T) {
 	for _, seconds := range []int{0, 1, 15, 300} {
-		raw, err := encodeRouting(Routing{SSEKeepAliveIntervalSec: seconds, SSEKeepAlivePrecommit: true})
+		raw, err := encodeRouting(Routing{
+			SSEKeepAliveIntervalSec:       seconds,
+			SSEKeepAlivePrecommit:         true,
+			SSEKeepAlivePrecommitDelaySec: 45,
+		})
 		if err != nil {
 			t.Fatalf("encodeRouting(%d) failed: %v", seconds, err)
 		}
@@ -191,10 +197,79 @@ func TestRoutingSSEKeepAliveValidation(t *testing.T) {
 		if decoded.SSEKeepAlivePrecommit != wantPrecommit || decoded.SSEKeepAlivePrecommitEnabled() != wantPrecommit {
 			t.Fatalf("precommit mismatch for %d: got %v, want %v", seconds, decoded.SSEKeepAlivePrecommit, wantPrecommit)
 		}
+		wantDelaySec := 0
+		wantDelay := time.Duration(0)
+		if wantPrecommit {
+			wantDelaySec = 45
+			wantDelay = 45 * time.Second
+		}
+		if decoded.SSEKeepAlivePrecommitDelaySec != wantDelaySec || decoded.SSEKeepAlivePrecommitDelay() != wantDelay {
+			t.Fatalf("precommit delay mismatch for %d: got (%d, %v), want (%d, %v)", seconds, decoded.SSEKeepAlivePrecommitDelaySec, decoded.SSEKeepAlivePrecommitDelay(), wantDelaySec, wantDelay)
+		}
 	}
+
+	// Default (0) precommit delay inherits interval, and explicit delays up to 600s round-trip (including delay < interval).
+	for _, tc := range []struct {
+		interval int
+		delay    int
+		want     time.Duration
+	}{
+		{interval: 15, delay: 0, want: 15 * time.Second},
+		{interval: 15, delay: 1, want: 1 * time.Second},
+		{interval: 30, delay: 10, want: 10 * time.Second},
+		{interval: 15, delay: 45, want: 45 * time.Second},
+		{interval: 15, delay: 600, want: 600 * time.Second},
+	} {
+		raw, err := encodeRouting(Routing{
+			SSEKeepAliveIntervalSec:       tc.interval,
+			SSEKeepAlivePrecommit:         true,
+			SSEKeepAlivePrecommitDelaySec: tc.delay,
+		})
+		if err != nil {
+			t.Fatalf("encodeRouting(%+v) failed: %v", tc, err)
+		}
+		decoded, err := decodeRouting(raw)
+		if err != nil {
+			t.Fatalf("decodeRouting(%+v) failed: %v", tc, err)
+		}
+		if decoded.SSEKeepAlivePrecommitDelaySec != tc.delay || decoded.SSEKeepAlivePrecommitDelay() != tc.want {
+			t.Fatalf("delay mismatch for %+v: got (%d, %v), want (%d, %v)", tc, decoded.SSEKeepAlivePrecommitDelaySec, decoded.SSEKeepAlivePrecommitDelay(), tc.delay, tc.want)
+		}
+	}
+
+	// Disabled precommit omits delay when saved.
+	raw, err := encodeRouting(Routing{
+		SSEKeepAliveIntervalSec:       15,
+		SSEKeepAlivePrecommit:         false,
+		SSEKeepAlivePrecommitDelaySec: 45,
+	})
+	if err != nil {
+		t.Fatalf("encodeRouting disabled precommit failed: %v", err)
+	}
+	if strings.Contains(string(raw), "sse_keepalive_precommit_delay_sec") {
+		t.Fatalf("expected delay to be omitted when precommit is disabled: %s", raw)
+	}
+	decoded, err := decodeRouting(raw)
+	if err != nil {
+		t.Fatalf("decodeRouting disabled precommit failed: %v", err)
+	}
+	if decoded.SSEKeepAlivePrecommitDelaySec != 0 || decoded.SSEKeepAlivePrecommitDelay() != 0 {
+		t.Fatalf("expected zero precommit delay when disabled, got (%d, %v)", decoded.SSEKeepAlivePrecommitDelaySec, decoded.SSEKeepAlivePrecommitDelay())
+	}
+
 	for _, seconds := range []int{-1, 301} {
 		if _, err := encodeRouting(Routing{SSEKeepAliveIntervalSec: seconds}); !errors.Is(err, ErrInvalidRequestProfile) {
-			t.Fatalf("expected ErrInvalidRequestProfile for %d, got %v", seconds, err)
+			t.Fatalf("expected ErrInvalidRequestProfile for interval %d, got %v", seconds, err)
+		}
+	}
+	for _, tc := range []Routing{
+		{SSEKeepAliveIntervalSec: 15, SSEKeepAlivePrecommit: true, SSEKeepAlivePrecommitDelaySec: -1},
+		{SSEKeepAliveIntervalSec: 15, SSEKeepAlivePrecommit: true, SSEKeepAlivePrecommitDelaySec: 601},
+		{SSEKeepAliveIntervalSec: 15, SSEKeepAlivePrecommit: false, SSEKeepAlivePrecommitDelaySec: -1},
+		{SSEKeepAliveIntervalSec: 0, SSEKeepAlivePrecommit: false, SSEKeepAlivePrecommitDelaySec: 601},
+	} {
+		if _, err := encodeRouting(tc); !errors.Is(err, ErrInvalidRequestProfile) {
+			t.Fatalf("expected ErrInvalidRequestProfile for %+v, got %v", tc, err)
 		}
 	}
 }
