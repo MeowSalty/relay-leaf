@@ -141,6 +141,7 @@ type Routing = {
   same_target_retry_delay_ms?: number;
   sse_keepalive_interval_sec?: number;
   sse_keepalive_precommit?: boolean;
+  sse_keepalive_precommit_delay_sec?: number;
 };
 type SessionSource = { id: string; kind: "header" | "query" | "json"; name: string; group?: string };
 export type Profile = Item & PolicyLink & {
@@ -289,7 +290,14 @@ function routingPayload(routing?: Routing): Routing | undefined {
     next = rest;
   }
   if (!next.sse_keepalive_interval_sec || next.sse_keepalive_interval_sec <= 0) {
-    const { sse_keepalive_precommit: _precommit, ...rest } = next;
+    const {
+      sse_keepalive_precommit: _precommit,
+      sse_keepalive_precommit_delay_sec: _precommitDelay,
+      ...rest
+    } = next;
+    next = rest;
+  } else if (!next.sse_keepalive_precommit) {
+    const { sse_keepalive_precommit_delay_sec: _precommitDelay, ...rest } = next;
     next = rest;
   }
   return next;
@@ -1678,19 +1686,38 @@ function RoutingFields({ value, onChange, policy }: EditorProps<Routing> & { pol
                 onChange({
                   ...value,
                   sse_keepalive_interval_sec: nextInterval,
-                  ...(nextInterval && nextInterval > 0 ? {} : { sse_keepalive_precommit: undefined }),
+                  ...(nextInterval && nextInterval > 0 ? {} : {
+                    sse_keepalive_precommit: undefined,
+                    sse_keepalive_precommit_delay_sec: undefined,
+                  }),
                 });
               }} />
           </Field>
           {!!value.sse_keepalive_interval_sec && value.sse_keepalive_interval_sec > 0 && (
-            <label className="profile-toggle-row cursor-pointer">
-              <div>
-                <strong className="text-[13px]">允许首响应头前预提交保活（慢 TTFB 兼容模式）</strong>
-                <p className="text-xs text-muted-foreground">仅对流式请求生效：上游超过上述间隔仍未返回响应头时提前提交 200 SSE 并发送保活注释。未输出业务事件前仍可换源/重试，但会放弃上游响应头透传，最终失败时改发对应协议的 SSE 错误帧。</p>
-              </div>
-              <input type="checkbox" checked={!!value.sse_keepalive_precommit}
-                onChange={(event) => onChange({ ...value, sse_keepalive_precommit: event.target.checked })} />
-            </label>
+            <>
+              <label className="profile-toggle-row cursor-pointer">
+                <div>
+                  <strong className="text-[13px]">允许首响应头前预提交保活（慢 TTFB 兼容模式）</strong>
+                  <p className="text-xs text-muted-foreground">仅对流式请求生效：等待上游响应头达到下方阈值（留空时沿用上方保活间隔）仍未返回时提前提交 200 SSE 并发送保活注释。未输出业务事件前仍可换源/重试，但会放弃上游响应头透传，最终失败时改发对应协议的 SSE 错误帧。</p>
+                </div>
+                <input type="checkbox" checked={!!value.sse_keepalive_precommit}
+                  onChange={(event) => onChange({
+                    ...value,
+                    sse_keepalive_precommit: event.target.checked,
+                    ...(event.target.checked ? {} : { sse_keepalive_precommit_delay_sec: undefined }),
+                  })} />
+              </label>
+              {!!value.sse_keepalive_precommit && (
+                <Field label="预提交等待阈值（秒）" hint="留空或 0 沿用上方保活间隔；范围 0–600（常见 60s 反代/客户端建议 45，Cloudflare 100s 建议 80）。按整请求累计等待耗时计算，跨换源/重试不重置。">
+                  <input type="number" min={0} max={600} step={1} placeholder={`沿用保活间隔（${value.sse_keepalive_interval_sec} 秒）`} className="mono-num max-w-56"
+                    value={value.sse_keepalive_precommit_delay_sec ?? ""}
+                    onChange={(event) => onChange({
+                      ...value,
+                      sse_keepalive_precommit_delay_sec: event.target.value === "" || Number.isNaN(event.target.valueAsNumber) ? undefined : event.target.valueAsNumber,
+                    })} />
+                </Field>
+              )}
+            </>
           )}
         </div>
         <SessionSources value={value.session_sources ?? []} onChange={(session_sources) => onChange({ ...value, session_sources })} />
