@@ -176,7 +176,7 @@ func TestCreateRequestProfileRejectsInvalidSameTargetRouting(t *testing.T) {
 
 func TestRoutingSSEKeepAliveValidation(t *testing.T) {
 	for _, seconds := range []int{0, 1, 15, 300} {
-		raw, err := encodeRouting(Routing{SSEKeepAliveIntervalSec: seconds})
+		raw, err := encodeRouting(Routing{SSEKeepAliveIntervalSec: seconds, SSEKeepAlivePrecommit: true})
 		if err != nil {
 			t.Fatalf("encodeRouting(%d) failed: %v", seconds, err)
 		}
@@ -186,6 +186,10 @@ func TestRoutingSSEKeepAliveValidation(t *testing.T) {
 		}
 		if decoded.SSEKeepAliveIntervalSec != seconds {
 			t.Fatalf("round-trip mismatch: got %d, want %d", decoded.SSEKeepAliveIntervalSec, seconds)
+		}
+		wantPrecommit := seconds > 0
+		if decoded.SSEKeepAlivePrecommit != wantPrecommit || decoded.SSEKeepAlivePrecommitEnabled() != wantPrecommit {
+			t.Fatalf("precommit mismatch for %d: got %v, want %v", seconds, decoded.SSEKeepAlivePrecommit, wantPrecommit)
 		}
 	}
 	for _, seconds := range []int{-1, 301} {

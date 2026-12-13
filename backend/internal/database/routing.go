@@ -39,6 +39,7 @@ type Routing struct {
 	SameTargetMaxAttempts            int                 `json:"same_target_max_attempts,omitempty"`
 	SameTargetRetryDelayMs           int                 `json:"same_target_retry_delay_ms,omitempty"`
 	SSEKeepAliveIntervalSec          int                 `json:"sse_keepalive_interval_sec,omitempty"`
+	SSEKeepAlivePrecommit            bool                `json:"sse_keepalive_precommit,omitempty"`
 }
 
 func (routing Routing) SSEKeepAliveInterval() time.Duration {
@@ -46,6 +47,10 @@ func (routing Routing) SSEKeepAliveInterval() time.Duration {
 		return 0
 	}
 	return time.Duration(routing.SSEKeepAliveIntervalSec) * time.Second
+}
+
+func (routing Routing) SSEKeepAlivePrecommitEnabled() bool {
+	return routing.SSEKeepAliveIntervalSec > 0 && routing.SSEKeepAlivePrecommit
 }
 
 func (routing Routing) AttemptLimit() int {
@@ -94,6 +99,9 @@ func encodeRouting(routing Routing) (json.RawMessage, error) {
 	}
 	if routing.SSEKeepAliveIntervalSec < 0 || routing.SSEKeepAliveIntervalSec > 300 {
 		return nil, fmt.Errorf("%w: invalid SSE keepalive interval", ErrInvalidRequestProfile)
+	}
+	if routing.SSEKeepAliveIntervalSec == 0 {
+		routing.SSEKeepAlivePrecommit = false
 	}
 	if !routing.SameTargetRetry {
 		routing.RetryOrder = ""
