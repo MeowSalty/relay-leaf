@@ -43,8 +43,13 @@ func (s *Server) serveObservations(w http.ResponseWriter, req *http.Request, pat
 		}
 		ctx := req.Context()
 		if len(path) == 1 {
-			rows, err := s.store.Observations(ctx, filter)
-			return observationRead(map[string]any{"items": rows, "coverage": s.observationCoverage(ctx, filter, len(path) > 1 && path[1] == "attempts")}, err)
+			filter.Cursor = query.Get("cursor")
+			rows, nextCursor, err := s.store.ObservationsPage(ctx, filter)
+			payload := map[string]any{"items": rows, "coverage": s.observationCoverage(ctx, filter, false)}
+			if nextCursor != "" {
+				payload["next_cursor"] = nextCursor
+			}
+			return observationRead(payload, err)
 		}
 		if len(path) == 2 && path[1] == "stats" {
 			view := query.Get("view")
@@ -86,8 +91,13 @@ func (s *Server) serveObservations(w http.ResponseWriter, req *http.Request, pat
 				}
 				return observationRead(payload, err)
 			}
-			items, _, err := s.store.QueryAttempts(ctx, attemptFilter, true)
-			return observationRead(map[string]any{"items": items, "coverage": s.observationCoverage(ctx, filter, true)}, err)
+			attemptFilter.Cursor = query.Get("cursor")
+			items, nextCursor, err := s.store.QueryAttemptsPage(ctx, attemptFilter)
+			payload := map[string]any{"items": items, "coverage": s.observationCoverage(ctx, filter, true)}
+			if nextCursor != "" {
+				payload["next_cursor"] = nextCursor
+			}
+			return observationRead(payload, err)
 		}
 		if len(path) == 3 && path[2] == "diagnostics" {
 			text := query.Get("text")
