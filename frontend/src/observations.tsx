@@ -1,5 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
-import { Activity, CalendarClock, ChevronDown, ChevronUp, CircleAlert, Copy, Check, Eraser, Filter, RotateCcw, Search, X } from "lucide-react";
+import {
+  Activity, CalendarClock, ChevronDown, ChevronLeft, ChevronRight, ChevronsLeft, ChevronUp,
+  CircleAlert, Copy, Check, Eraser, Filter, RotateCcw, Search, X,
+} from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import {
   api, formatDurationMs, formatSuccessRate, listQuery, runtimeInFlightQuery,
@@ -128,6 +131,9 @@ type TimePresetKey = "15m" | "1h" | "24h" | "7d" | "all";
 type ActiveTimeMode = TimePresetKey | "custom";
 type DrawerTab = "usage" | "attempts" | "diagnostics";
 
+const DEFAULT_TIME_PRESET: TimePresetKey = "15m";
+const pageSizeOptions = ["20", "50", "100", "200"] as const;
+
 const emptyFilters: Filters = {
   since: "",
   until: "",
@@ -145,6 +151,22 @@ const timePresets: { key: TimePresetKey; label: string; durationMs: number }[] =
   { key: "7d", label: "近 7 天", durationMs: 7 * 24 * 60 * 60 * 1000 },
   { key: "all", label: "不限时间", durationMs: 0 },
 ];
+
+function presetDurationMs(key: ActiveTimeMode): number {
+  return timePresets.find((preset) => preset.key === key)?.durationMs ?? 0;
+}
+
+function createPresetFilters(presetKey: TimePresetKey, base?: Partial<Filters>): Filters {
+  const durationMs = presetDurationMs(presetKey);
+  const since = durationMs > 0 ? toLocalDateTimeInput(new Date(Date.now() - durationMs)) : "";
+  return {
+    ...emptyFilters,
+    ...base,
+    since,
+    until: "",
+    limit: normalizeLimit(base?.limit ?? emptyFilters.limit),
+  };
+}
 
 function pad2(value: number): string {
   return String(value).padStart(2, "0");
@@ -167,7 +189,7 @@ function normalizeLimit(raw: string): string {
   return String(Math.min(200, Math.max(1, Math.trunc(num))));
 }
 
-function queryFilter(filters: Filters, attempts = false): string {
+function queryFilter(filters: Filters, attempts = false, cursor?: string): string {
   const query = new URLSearchParams({ limit: normalizeLimit(filters.limit) });
   const sinceISO = toISOOrEmpty(filters.since);
   const untilISO = toISOOrEmpty(filters.until);
@@ -179,6 +201,7 @@ function queryFilter(filters: Filters, attempts = false): string {
     if (filters.credential_id.trim()) query.set("credential_id", filters.credential_id.trim());
     if (filters.wire_model.trim()) query.set("wire_model", filters.wire_model.trim());
   }
+  if (cursor) query.set("cursor", cursor);
   return query.toString();
 }
 
@@ -189,8 +212,8 @@ function hasInvalidTimeOrder(since: string, until: string): boolean {
   return !Number.isNaN(start) && !Number.isNaN(end) && start > end;
 }
 
-function hasActiveFilter(filters: Filters, byAttempt: boolean): boolean {
-  if (filters.since || filters.until || filters.caller_id.trim() || filters.limit !== "50") return true;
+function hasActiveFilter(filters: Filters, timeMode: ActiveTimeMode, byAttempt: boolean): boolean {
+  if (timeMode !== DEFAULT_TIME_PRESET || filters.caller_id.trim()) return true;
   if (byAttempt && (filters.upstream_id.trim() || filters.credential_id.trim() || filters.wire_model.trim())) return true;
   return false;
 }
@@ -769,10 +792,13 @@ function ResourceIdFilter<T extends Item>({
 }
 
 export function ObservationsPage() {
-  const [draft, setDraft] = useState<Filters>(emptyFilters);
-  const [filters, setFilters] = useState<Filters>(emptyFilters);
-  const [timeMode, setTimeMode] = useState<ActiveTimeMode>("all");
+  const [initialFilters] = useState<Filters>(() => createPresetFilters(DEFAULT_TIME_PRESET));
+  const [draft, setDraft] = useState<Filters>(initialFilters);
+  const [filters, setFilters] = useState<Filters>(initialFilters);
+  const [timeMode, setTimeMode] = useState<ActiveTimeMode>(DEFAULT_TIME_PRESET);
   const [showTimeDetails, setShowTimeDetails] = useState(false);
+  const [requestCursors, setRequestCursors] = useState<(string | undefined)[]>([undefined]);
+  const [attemptCursors, setAttemptCursors] = useState<(string | undefined)[]>([undefined]);
 
   const [selection, setSelection] = useState<string>();
   const [drawerTab, setDrawerTab] = useState<DrawerTab>("usage");
@@ -794,6 +820,13 @@ export function ObservationsPage() {
   const pendingFocusDrawer = useRef(false);
   const tabsBaseId = useId();
 
+  const requestPage = requestCursors.length;
+  const attemptPage = attemptCursors.length;
+  const requestCursor = requestCursors[requestCursors.length - 1];
+  const attemptCursor = attemptCursors[attemptCursors.length - 1];
+  const isFirstPage = byAttempt ? attemptPage === 1 : requestPage === 1;
+  const activePresetDurationMs = presetDurationMs(timeMode);
+
   const gatewayKeysQuery = useQuery(listQuery<GatewayKey>("/gateway-keys"));
   const upstreamsQuery = useQuery({
     ...listQuery<Upstream>("/upstreams"),
@@ -808,22 +841,28 @@ export function ObservationsPage() {
     enabled: !byAttempt && !!selection,
   });
 
-  const pollInterval = autoRefresh ? 3000 : false;
+  const pollInterval = autoRefresh && isFirstPage ? 3000 : false;
 
   const query = useQuery({
-    queryKey: ["observations", filters],
+    queryKey: ["observations", filters, requestCursor],
     enabled: !byAttempt,
     refetchInterval: pollInterval,
     queryFn: ({ signal }) =>
-      api<{ items: Observation[]; coverage?: unknown }>("/observations?" + queryFilter(filters), { signal }),
+      api<{ items: Observation[]; next_cursor?: string; coverage?: unknown }>(
+        "/observations?" + queryFilter(filters, false, requestCursor),
+        { signal },
+      ),
   });
 
   const attempts = useQuery({
-    queryKey: ["observation-attempts", filters],
+    queryKey: ["observation-attempts", filters, attemptCursor],
     enabled: byAttempt,
     refetchInterval: pollInterval,
     queryFn: ({ signal }) =>
-      api<{ items: Attempt[]; coverage?: unknown }>("/observations/attempts?" + queryFilter(filters, true), { signal }),
+      api<{ items: Attempt[]; next_cursor?: string; coverage?: unknown }>(
+        "/observations/attempts?" + queryFilter(filters, true, attemptCursor),
+        { signal },
+      ),
   });
 
   const inFlightQuery = useQuery({
@@ -856,6 +895,16 @@ export function ObservationsPage() {
       ),
   });
 
+  useEffect(() => {
+    if (!autoRefresh || !isFirstPage || activePresetDurationMs <= 0) return;
+    const id = window.setInterval(() => {
+      const nextSince = toLocalDateTimeInput(new Date(Date.now() - activePresetDurationMs));
+      setFilters((prev) => (prev.since === nextSince && prev.until === "" ? prev : { ...prev, since: nextSince, until: "" }));
+      setDraft((prev) => (prev.since === nextSince && prev.until === "" ? prev : { ...prev, since: nextSince, until: "" }));
+    }, 15_000);
+    return () => window.clearInterval(id);
+  }, [autoRefresh, isFirstPage, activePresetDurationMs]);
+
   const items = query.data?.items ?? [];
   const attemptItems = attempts.data?.items ?? [];
   const rawInFlightItems = inFlightQuery.data?.items ?? [];
@@ -868,12 +917,14 @@ export function ObservationsPage() {
 
   const requestRows: RequestListRow[] = onlyInFlight
     ? liveInFlightRequests.map((item) => ({ kind: "inflight" as const, item }))
-    : [
-        ...items.map((item) => ({ kind: "saved" as const, item })),
-        ...liveInFlightRequests
-          .filter((item) => isWithinTimeRange(item.started_at, filters.since, filters.until))
-          .map((item) => ({ kind: "inflight" as const, item })),
-      ].sort((a, b) => compareTimestampDesc(a.item.started_at, b.item.started_at, a.item.id, b.item.id));
+    : requestPage === 1
+      ? [
+          ...items.map((item) => ({ kind: "saved" as const, item })),
+          ...liveInFlightRequests
+            .filter((item) => isWithinTimeRange(item.started_at, filters.since, filters.until))
+            .map((item) => ({ kind: "inflight" as const, item })),
+        ].sort((a, b) => compareTimestampDesc(a.item.started_at, b.item.started_at, a.item.id, b.item.id))
+      : items.map((item) => ({ kind: "saved" as const, item }));
   const visibleInFlightRequests = requestRows.reduce((acc, row) => acc + (row.kind === "inflight" ? 1 : 0), 0);
 
   const savedAttemptKeys = new Set(attemptItems.map((item) => `${item.request_id ?? ""}/${item.ordinal ?? ""}`));
@@ -893,22 +944,24 @@ export function ObservationsPage() {
             `${b.request.id}/${String(b.attempt.ordinal).padStart(4, "0")}`,
           ),
         )
-    : [
-        ...attemptItems.map((item) => ({ kind: "saved" as const, item })),
-        ...liveInFlightAttempts
-          .filter((request) => isWithinTimeRange(request.current_attempt.started_at, filters.since, filters.until))
-          .map((request) => ({ kind: "inflight" as const, request, attempt: request.current_attempt })),
-      ].sort((a, b) => {
-        const aTime = a.kind === "saved" ? a.item.started_at : a.attempt.started_at;
-        const bTime = b.kind === "saved" ? b.item.started_at : b.attempt.started_at;
-        const aKey = a.kind === "saved"
-          ? `${a.item.request_id ?? ""}/${String(a.item.ordinal ?? 0).padStart(4, "0")}`
-          : `${a.request.id}/${String(a.attempt.ordinal).padStart(4, "0")}`;
-        const bKey = b.kind === "saved"
-          ? `${b.item.request_id ?? ""}/${String(b.item.ordinal ?? 0).padStart(4, "0")}`
-          : `${b.request.id}/${String(b.attempt.ordinal).padStart(4, "0")}`;
-        return compareTimestampDesc(aTime, bTime, aKey, bKey);
-      });
+    : attemptPage === 1
+      ? [
+          ...attemptItems.map((item) => ({ kind: "saved" as const, item })),
+          ...liveInFlightAttempts
+            .filter((request) => isWithinTimeRange(request.current_attempt.started_at, filters.since, filters.until))
+            .map((request) => ({ kind: "inflight" as const, request, attempt: request.current_attempt })),
+        ].sort((a, b) => {
+          const aTime = a.kind === "saved" ? a.item.started_at : a.attempt.started_at;
+          const bTime = b.kind === "saved" ? b.item.started_at : b.attempt.started_at;
+          const aKey = a.kind === "saved"
+            ? `${a.item.request_id ?? ""}/${String(a.item.ordinal ?? 0).padStart(4, "0")}`
+            : `${a.request.id}/${String(a.attempt.ordinal).padStart(4, "0")}`;
+          const bKey = b.kind === "saved"
+            ? `${b.item.request_id ?? ""}/${String(b.item.ordinal ?? 0).padStart(4, "0")}`
+            : `${b.request.id}/${String(b.attempt.ordinal).padStart(4, "0")}`;
+          return compareTimestampDesc(aTime, bTime, aKey, bKey);
+        })
+      : attemptItems.map((item) => ({ kind: "saved" as const, item }));
   const visibleInFlightAttempts = attemptRows.reduce((acc, row) => acc + (row.kind === "inflight" ? 1 : 0), 0);
 
   const selected = !byAttempt && selection ? items.find((item) => item.id === selection) : undefined;
@@ -935,6 +988,11 @@ export function ObservationsPage() {
     drawerHeadingRef.current?.focus({ preventScroll: true });
   }, [drawerOpen]);
 
+  function resetPagination() {
+    setRequestCursors([undefined]);
+    setAttemptCursors([undefined]);
+  }
+
   function selectRequest(id: string) {
     pendingFocusDrawer.current = true;
     setSelection(id);
@@ -951,28 +1009,44 @@ export function ObservationsPage() {
   }
 
   function applyTimePreset(preset: { key: TimePresetKey; durationMs: number }) {
-    const since = preset.durationMs > 0 ? toLocalDateTimeInput(new Date(Date.now() - preset.durationMs)) : "";
-    const nextFilters: Filters = {
-      ...draft,
-      since,
-      until: "",
-      limit: normalizeLimit(draft.limit),
-    };
+    const nextFilters = createPresetFilters(preset.key, draft);
     setTimeMode(preset.key);
     setDraft(nextFilters);
     setSelection(undefined);
+    resetPagination();
     setFilters(nextFilters);
   }
 
+  function handlePageSizeChange(nextLimit: string) {
+    const limit = normalizeLimit(nextLimit);
+    setDraft((prev) => ({ ...prev, limit }));
+    setFilters((prev) => ({ ...prev, limit }));
+    setSelection(undefined);
+    resetPagination();
+  }
+
   function resetAllFilters() {
-    setTimeMode("all");
-    setDraft(emptyFilters);
+    const nextFilters = createPresetFilters(DEFAULT_TIME_PRESET, { limit: filters.limit });
+    setTimeMode(DEFAULT_TIME_PRESET);
+    setDraft(nextFilters);
     setSelection(undefined);
     setOnlyInFlight(false);
-    setFilters(emptyFilters);
+    resetPagination();
+    setFilters(nextFilters);
   }
 
   async function refresh() {
+    if (isFirstPage && activePresetDurationMs > 0) {
+      const nextSince = toLocalDateTimeInput(new Date(Date.now() - activePresetDurationMs));
+      if (nextSince !== filters.since || filters.until !== "") {
+        const nextFilters: Filters = { ...filters, since: nextSince, until: "" };
+        setFilters(nextFilters);
+        setDraft((prev) => (prev.since === filters.since && prev.until === filters.until ? { ...prev, since: nextSince, until: "" } : prev));
+        clear.clearError();
+        await inFlightQuery.refetch();
+        return;
+      }
+    }
     const [result] = await Promise.all([
       byAttempt ? attempts.refetch() : query.refetch(),
       inFlightQuery.refetch(),
@@ -1222,6 +1296,7 @@ export function ObservationsPage() {
             const normalized: Filters = { ...draft, limit: normalizeLimit(draft.limit) };
             setDraft(normalized);
             setSelection(undefined);
+            resetPagination();
             setFilters(normalized);
           }}
         >
@@ -1248,7 +1323,7 @@ export function ObservationsPage() {
                 onClick={() => setShowTimeDetails((prev) => !prev)}
               >
                 <CalendarClock size={13} />
-                精确起止 / 上限 ({draft.limit || "50"})
+                精确起止
               </Button>
             </div>
 
@@ -1258,6 +1333,7 @@ export function ObservationsPage() {
               className="!min-h-7.5 !px-3 !py-1 !text-xs"
               onClick={() => {
                 setSelection(undefined);
+                resetPagination();
                 setByAttempt((prev) => !prev);
               }}
             >
@@ -1317,7 +1393,7 @@ export function ObservationsPage() {
 
             <div className="form-actions">
               <Button type="submit">查询观测</Button>
-              {(hasActiveFilter(draft, byAttempt) || hasActiveFilter(filters, byAttempt)) && (
+              {(hasActiveFilter(draft, timeMode, byAttempt) || hasActiveFilter(filters, timeMode, byAttempt) || onlyInFlight) && (
                 <Button variant="quiet" onClick={resetAllFilters}>
                   <RotateCcw size={13} />重置
                 </Button>
@@ -1326,7 +1402,7 @@ export function ObservationsPage() {
           </div>
 
           {(showTimeDetails || timeMode === "custom" || !!timeRangeError) && (
-            <div className="grid grid-cols-1 items-start gap-3 rounded-[8px] border border-border bg-muted/35 p-3 sm:grid-cols-3">
+            <div className="grid grid-cols-1 items-start gap-3 rounded-[8px] border border-border bg-muted/35 p-3 sm:grid-cols-2">
               <Field label="开始时间（本地）" error={timeRangeError}>
                 <input
                   type="datetime-local"
@@ -1347,17 +1423,6 @@ export function ObservationsPage() {
                     setTimeMode(draft.since || until ? "custom" : "all");
                     setDraft({ ...draft, until });
                   }}
-                />
-              </Field>
-              <Field label="最多显示（1–200 条）">
-                <input
-                  type="number"
-                  required
-                  min="1"
-                  max="200"
-                  className="mono-num"
-                  value={draft.limit}
-                  onChange={(event) => setDraft({ ...draft, limit: event.target.value })}
                 />
               </Field>
             </div>
@@ -1465,30 +1530,23 @@ export function ObservationsPage() {
               <ErrorNotice error={inFlightQuery.error} reload={() => void refresh()} />
             </div>
           )}
-          {(query.data || inFlightQuery.data) && (
+          {(visibleInFlightRequests > 0 || (!onlyInFlight && Boolean(inFlightQuery.error))) && (
             <div className="table-toolbar">
               <span className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
-                <span>
-                  当前显示 <strong className="mono-num text-foreground">{requestRows.length}</strong> 条请求
-                </span>
                 {visibleInFlightRequests > 0 && (
                   <span>
-                    （含 <strong className="mono-num text-foreground">{visibleInFlightRequests}</strong> 条在途 · 来自进程内存，不计入上方统计与保存覆盖
+                    含 <strong className="mono-num text-foreground">{visibleInFlightRequests}</strong> 条在途 · 来自进程内存，不计入上方统计与保存覆盖
                     {inFlightQuery.data?.truncated
                       ? `；在途快照已截断至 ${inFlightQuery.data.items.length} / ${inFlightQuery.data.total} 条`
-                      : ""}）
+                      : ""}
                   </span>
                 )}
                 {!onlyInFlight && inFlightQuery.error && (
-                  <span style={{ color: "var(--warn-fg)" }}>· 在途快照读取失败，仅展示已保存记录</span>
+                  <span style={{ color: "var(--warn-fg)" }}>
+                    {visibleInFlightRequests > 0 ? "· " : ""}在途快照读取失败，仅展示已保存记录
+                  </span>
                 )}
-                {requestRows.length > 0 && " · 点击任意请求行可在右侧抽屉查看详情"}
               </span>
-              {(selected || selectedInFlight) && (
-                <Button variant="quiet" className="!min-h-7 !px-2 !py-0.5 !text-xs" onClick={() => setSelection(undefined)}>
-                  取消选中 #{(selected?.id ?? selectedInFlight?.id ?? "").slice(0, 8)}
-                </Button>
-              )}
             </div>
           )}
           {onlyInFlight && inFlightQuery.data && !requestRows.length && (
@@ -1764,6 +1822,31 @@ export function ObservationsPage() {
                 </tbody>
               </table>
             </div>
+          )}
+          {!onlyInFlight && (items.length > 0 || requestPage > 1) && (
+            <PaginationBar
+              page={requestPage}
+              savedCount={items.length}
+              pageSize={filters.limit}
+              hasNext={Boolean(query.data?.next_cursor)}
+              busy={query.isFetching}
+              autoRefreshPaused={autoRefresh && requestPage > 1}
+              onPageSizeChange={handlePageSizeChange}
+              onFirst={() => {
+                setSelection(undefined);
+                setRequestCursors([undefined]);
+              }}
+              onPrev={() => {
+                setSelection(undefined);
+                setRequestCursors((prev) => (prev.length > 1 ? prev.slice(0, -1) : prev));
+              }}
+              onNext={() => {
+                const next = query.data?.next_cursor;
+                if (!next) return;
+                setSelection(undefined);
+                setRequestCursors((prev) => [...prev, next]);
+              }}
+            />
           )}
         </Panel>
       )}
@@ -2304,19 +2387,18 @@ export function ObservationsPage() {
               <ErrorNotice error={inFlightQuery.error} reload={() => void inFlightQuery.refetch()} />
             </div>
           )}
-          {(attempts.data || inFlightQuery.data) && (
+          {(visibleInFlightAttempts > 0 || (!onlyInFlight && Boolean(inFlightQuery.error))) && (
             <div className="table-toolbar">
               <span className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
-                <span>
-                  当前显示 <strong className="mono-num text-foreground">{attemptRows.length}</strong> 条发送尝试
-                </span>
                 {visibleInFlightAttempts > 0 && (
                   <span>
-                    （含 <strong className="mono-num text-foreground">{visibleInFlightAttempts}</strong> 条在途 · 来自进程内存，不计入上方统计与保存覆盖）
+                    含 <strong className="mono-num text-foreground">{visibleInFlightAttempts}</strong> 条在途 · 来自进程内存，不计入上方统计与保存覆盖
                   </span>
                 )}
                 {!onlyInFlight && inFlightQuery.error && (
-                  <span style={{ color: "var(--warn-fg)" }}>· 在途快照读取失败，仅展示已保存记录</span>
+                  <span style={{ color: "var(--warn-fg)" }}>
+                    {visibleInFlightAttempts > 0 ? "· " : ""}在途快照读取失败，仅展示已保存记录
+                  </span>
                 )}
               </span>
             </div>
@@ -2431,6 +2513,7 @@ export function ObservationsPage() {
                               title={`点击切回请求视角并查看 #${item.request_id}`}
                               onClick={() => {
                                 setByAttempt(false);
+                                setRequestCursors([undefined]);
                                 selectRequest(item.request_id!);
                               }}
                             >
@@ -2524,10 +2607,112 @@ export function ObservationsPage() {
               </table>
             </div>
           )}
+          {!onlyInFlight && (attemptItems.length > 0 || attemptPage > 1) && (
+            <PaginationBar
+              page={attemptPage}
+              savedCount={attemptItems.length}
+              pageSize={filters.limit}
+              hasNext={Boolean(attempts.data?.next_cursor)}
+              busy={attempts.isFetching}
+              autoRefreshPaused={autoRefresh && attemptPage > 1}
+              onPageSizeChange={handlePageSizeChange}
+              onFirst={() => {
+                setAttemptCursors([undefined]);
+              }}
+              onPrev={() => {
+                setAttemptCursors((prev) => (prev.length > 1 ? prev.slice(0, -1) : prev));
+              }}
+              onNext={() => {
+                const next = attempts.data?.next_cursor;
+                if (!next) return;
+                setAttemptCursors((prev) => [...prev, next]);
+              }}
+            />
+          )}
         </Panel>
       )}
     </div>
   </>;
+}
+
+function PaginationBar({
+  page,
+  savedCount,
+  pageSize,
+  hasNext,
+  busy,
+  autoRefreshPaused,
+  onPageSizeChange,
+  onFirst,
+  onPrev,
+  onNext,
+}: {
+  page: number;
+  savedCount: number;
+  pageSize: string;
+  hasNext: boolean;
+  busy: boolean;
+  autoRefreshPaused: boolean;
+  onPageSizeChange: (nextSize: string) => void;
+  onFirst: () => void;
+  onPrev: () => void;
+  onNext: () => void;
+}) {
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-2.5 border-t border-border px-4.5 py-2.5 text-xs text-muted-foreground">
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+        <span className="mono-num">
+          第 <strong className="text-foreground">{page}</strong> 页 · 本页 <strong className="text-foreground">{savedCount}</strong> 条
+        </span>
+        {!hasNext && page > 1 && <span>· 已到末页</span>}
+        {autoRefreshPaused && <span>· 翻页浏览中，自动刷新已暂停</span>}
+      </div>
+
+      <div className="flex flex-wrap items-center gap-2">
+        <label className="inline-flex items-center gap-1.5">
+          <span>每页</span>
+          <select
+            aria-label="每页显示条数"
+            className="mono-num h-7.5 rounded-[7px] border border-border bg-card px-2 text-xs text-foreground"
+            value={pageSize}
+            onChange={(event) => onPageSizeChange(event.target.value)}
+          >
+            {pageSizeOptions.map((size) => (
+              <option key={size} value={size}>{size}</option>
+            ))}
+          </select>
+          <span>条</span>
+        </label>
+
+        <div className="inline-flex items-center gap-1.5">
+          <Button
+            variant="outline"
+            className="!min-h-7.5 !px-2 !py-1 !text-xs"
+            disabled={page <= 1 || busy}
+            onClick={onFirst}
+          >
+            <ChevronsLeft size={13} />首页
+          </Button>
+          <Button
+            variant="outline"
+            className="!min-h-7.5 !px-2.5 !py-1 !text-xs"
+            disabled={page <= 1 || busy}
+            onClick={onPrev}
+          >
+            <ChevronLeft size={13} />上一页
+          </Button>
+          <Button
+            variant="outline"
+            className="!min-h-7.5 !px-2.5 !py-1 !text-xs"
+            disabled={!hasNext || busy}
+            onClick={onNext}
+          >
+            下一页<ChevronRight size={13} />
+          </Button>
+        </div>
+      </div>
+    </div>
+  );
 }
 
 function Diagnostics({ id }: { id: string }) {
