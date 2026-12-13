@@ -27,7 +27,7 @@ go run ./cmd/relay-leaf serve --listen 127.0.0.1:8080
 
 管理 JSON 入口上限 2 MiB。需要检查的原生请求体缓冲上限 16 MiB，读取等待上限 30 秒，并受更早的请求或策略截止约束。Gemini 生成操作在无需正文信息时直接转发原流；显式读取、countTokens 双模型位置及其他必要检查仍适用读取预算。
 
-Starlark 默认每次回调的输入与输出额度各为 256 KiB。显式申请的响应预读与严格 Responses 的首个 ID 必要观察各有 5 秒等待上限。续试按请求配置的总尝试数和合计 60 秒纯退避等待上限执行。总尝试数含首次，缺省 3 次，可设为 1 到 32。回调约定和配置字段见[管理 API](../api/management.md#starlark-回调输入与预提交窗口)。
+Starlark 默认每次回调的输入与输出额度各为 256 KiB。显式申请的响应预读与严格 Responses 的首个 ID 必要观察各有 5 秒等待上限。续试按请求配置的总尝试数和合计 60 秒纯退避等待上限执行。总尝试数含首次，缺省 3 次，可设为 1 到 32。请求配置另可显式设置单次 attempt 的流式首包、流式空闲与非流式超时（0–3600 秒，默认 0 关闭）。回调约定和配置字段见[管理 API](../api/management.md#starlark-回调输入与预提交窗口)。
 
 默认使用当前工作目录的 `relay-leaf.db`。部署可通过 `RELAY_LEAF_SQLITE_PATH` 指定文件路径，父目录须已存在。PostgreSQL 部署设置 `RELAY_LEAF_DB_ENGINE=postgres`，并从部署环境通过 `RELAY_LEAF_POSTGRES_DSN` 提供含单一主机及库名的 PostgreSQL URL，使用专用空数据库，连接角色须具备 `public` 中的建表及读写权限。
 
