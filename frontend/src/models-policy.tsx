@@ -344,6 +344,20 @@ function CatalogCombobox({
   );
 }
 
+function nextFollowOnCatalogChange(prevCatalog: string | null | undefined, nextCatalog: string | null | undefined, currentFollow: boolean) {
+  const hasNext = !!nextCatalog?.trim();
+  if (!hasNext) return false;
+  const hadPrev = !!prevCatalog?.trim();
+  return hadPrev ? currentFollow : true;
+}
+
+function nextFollowForEdit(value: Model, nextCatalog: string | null): boolean | null {
+  const hasNext = !!nextCatalog?.trim();
+  if (!hasNext) return false;
+  if (value.id && value.follow_catalog) return null;
+  return nextFollowOnCatalogChange(value.catalog_id, nextCatalog, value.next_follow ?? value.follow_catalog);
+}
+
 function ModelFields({ value, onChange }: { value: Model; onChange: (value: Model) => void }) {
   const followEffective = value.next_follow ?? value.follow_catalog;
   const requireFollowChoice = !!(value.catalog_id && value.id && value.follow_catalog && value.next_follow !== undefined);
@@ -366,7 +380,7 @@ function ModelFields({ value, onChange }: { value: Model; onChange: (value: Mode
           value={value.catalog_id ?? ""}
           onChange={(next) => {
             const catalog_id = next || null;
-            onChange({ ...value, catalog_id, next_follow: catalog_id ? null : false });
+            onChange({ ...value, catalog_id, next_follow: nextFollowForEdit(value, catalog_id) });
           }}
           onClear={() => onChange({ ...value, catalog_id: null, follow_catalog: false, next_follow: false })}
           onPick={(entry) => {
@@ -374,7 +388,7 @@ function ModelFields({ value, onChange }: { value: Model; onChange: (value: Mode
             onChange({
               ...value,
               catalog_id: entry.id,
-              next_follow: null,
+              next_follow: nextFollowForEdit(value, entry.id),
               request_name: !value.id && !value.request_name ? defaultName : value.request_name,
               display_name: !value.display_name?.trim() && entry.name ? entry.name : value.display_name,
             });
@@ -402,7 +416,7 @@ function ModelFields({ value, onChange }: { value: Model; onChange: (value: Mode
             <div className="profile-toggle-row">
               <div>
                 <div className="text-[13px] font-medium">跟随该目录 ID 更新</div>
-                <div className="text-xs text-muted-foreground">更新目录时自动同步该基准下的 wire model 范围，不影响手工规则。</div>
+                <div className="text-xs text-muted-foreground">自动启用该基准下的全部 wire model 候选并随目录刷新同步，不影响额外手工规则。</div>
               </div>
               <input
                 type="checkbox"
@@ -827,13 +841,14 @@ export function NewModelsPage() {
                       onChange={(next) =>
                         updateRow(singleRow.uid, {
                           catalog_id: next,
-                          follow_catalog: next.trim() ? singleRow.follow_catalog : false,
+                          follow_catalog: nextFollowOnCatalogChange(singleRow.catalog_id, next, singleRow.follow_catalog),
                         })
                       }
                       onClear={() => updateRow(singleRow.uid, { catalog_id: "", follow_catalog: false })}
                       onPick={(entry) =>
                         updateRow(singleRow.uid, {
                           catalog_id: entry.id,
+                          follow_catalog: nextFollowOnCatalogChange(singleRow.catalog_id, entry.id, singleRow.follow_catalog),
                           request_name: singleRow.request_name.trim()
                             ? singleRow.request_name
                             : defaultRequestNameFromCatalog(entry.id),
@@ -847,7 +862,7 @@ export function NewModelsPage() {
                         <div>
                           <div className="text-[13px] font-medium">跟随该目录 ID 更新</div>
                           <div className="text-xs text-muted-foreground">
-                            更新目录时自动同步该基准下的 wire model 范围，不影响手工规则。
+                            自动启用该基准下的全部 wire model 候选并随目录刷新同步，不影响额外手工规则。
                           </div>
                         </div>
                         <input
@@ -951,13 +966,14 @@ export function NewModelsPage() {
                               onChange={(next) =>
                                 updateRow(row.uid, {
                                   catalog_id: next,
-                                  follow_catalog: next.trim() ? row.follow_catalog : false,
+                                  follow_catalog: nextFollowOnCatalogChange(row.catalog_id, next, row.follow_catalog),
                                 })
                               }
                               onClear={() => updateRow(row.uid, { catalog_id: "", follow_catalog: false })}
                               onPick={(entry) =>
                                 updateRow(row.uid, {
                                   catalog_id: entry.id,
+                                  follow_catalog: nextFollowOnCatalogChange(row.catalog_id, entry.id, row.follow_catalog),
                                   request_name: row.request_name.trim()
                                     ? row.request_name
                                     : defaultRequestNameFromCatalog(entry.id),
@@ -1243,6 +1259,7 @@ function ModelRules({ item, marks, reload }: { item: Model; marks: Marks; reload
 
           <CatalogCandidates
             baseID={item.catalog_id}
+            followCatalog={item.follow_catalog}
             existingExactPatterns={exactPatterns}
             onPick={(wireID) => {
               setDraft({ ...initialRule, pattern: wireID });
@@ -1284,7 +1301,13 @@ function ModelRules({ item, marks, reload }: { item: Model; marks: Marks; reload
         </div>
       )}
 
-      {!rules.length && <Empty>暂无匹配规则</Empty>}
+      {!rules.length && (
+        <Empty>
+          {item.follow_catalog && item.catalog_id
+            ? "暂无额外手工规则（当前已开启基准跟随，目录候选会自动参与匹配）"
+            : "暂无手工匹配规则"}
+        </Empty>
+      )}
       {!!rules.length && (
         <div className={showRulesBody ? "table-scroll border-t border-border" : "table-scroll"}>
           <table className="data-table">
@@ -1406,7 +1429,13 @@ export const modelResource: Resource<Model> = {
       title: "匹配规则",
       display: (item) => {
         const rules = item.rules ?? [];
-        if (!rules.length) return <span className="text-muted-foreground">暂无规则</span>;
+        if (!rules.length) {
+          return (
+            <span className="text-muted-foreground">
+              {item.follow_catalog && item.catalog_id ? "仅基准跟随" : "暂无规则"}
+            </span>
+          );
+        }
         const enabledCount = rules.filter((rule) => rule.enabled).length;
         return (
           <Badge tone={enabledCount > 0 ? "good" : "neutral"} dot={false} className="mono-num">
@@ -1495,8 +1524,9 @@ export const policyResource: Resource<Policy> = {
   ],
 };
 
-function CatalogCandidates({ baseID, existingExactPatterns, onPick }: {
+function CatalogCandidates({ baseID, followCatalog, existingExactPatterns, onPick }: {
   baseID: string | null;
+  followCatalog: boolean;
   existingExactPatterns?: ReadonlySet<string>;
   onPick: (id: string) => void;
 }) {
@@ -1521,10 +1551,22 @@ function CatalogCandidates({ baseID, existingExactPatterns, onPick }: {
   return (
     <section aria-label="目录实际调用 ID" className="profile-section-card">
       <div className="profile-section-head">
-        <h3 className="inline-flex flex-wrap items-center gap-2">
-          <span>Models.dev 基准候选对照</span>
-          <code className="rounded bg-card px-1.5 py-0.5 text-xs font-normal">{baseID}</code>
-        </h3>
+        <div className="grid gap-1">
+          <h3 className="inline-flex flex-wrap items-center gap-2">
+            <span>Models.dev 基准候选对照</span>
+            <code className="rounded bg-card px-1.5 py-0.5 text-xs font-normal">{baseID}</code>
+            {followCatalog ? (
+              <Badge tone="good">已自动跟随生效</Badge>
+            ) : (
+              <Badge tone="neutral">仅关联，未跟随</Badge>
+            )}
+          </h3>
+          <p className="text-xs text-muted-foreground">
+            {followCatalog
+              ? "以下基准候选 ID 已自动参与上游凭据名单匹配；仅在需要单独固化为静态手工规则（不受后续目录刷新影响）时才需手动采纳。"
+              : "当前未开启基准跟随，以下候选不会自动参与匹配；可开启上方「跟随更新」或按需采纳为手工精确规则。"}
+          </p>
+        </div>
       </div>
 
       <MutationNotice data={refreshOperation.data} />
@@ -1587,7 +1629,8 @@ function CatalogCandidates({ baseID, existingExactPatterns, onPick }: {
                     <td>
                       <div className="flex flex-wrap items-center gap-1.5">
                         <code className="text-xs font-medium">{candidate.wire_id}</code>
-                        {alreadyAdded && <Badge tone="good" dot={false}>已配置精确规则</Badge>}
+                        {followCatalog && <Badge tone="good" dot={false}>跟随生效</Badge>}
+                        {alreadyAdded && <Badge tone="neutral" dot={false}>已固化为手工规则</Badge>}
                       </div>
                     </td>
                     <td>
@@ -1616,8 +1659,8 @@ function CatalogCandidates({ baseID, existingExactPatterns, onPick }: {
                       )}
                     </td>
                     <td className="text-right">
-                      <Button variant="outline" onClick={() => onPick(candidate.wire_id)}>
-                        采纳为精确规则
+                      <Button variant={followCatalog ? "quiet" : "outline"} onClick={() => onPick(candidate.wire_id)}>
+                        {followCatalog ? "固化为手工规则" : "采纳为精确规则"}
                       </Button>
                     </td>
                   </tr>
