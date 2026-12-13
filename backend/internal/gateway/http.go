@@ -56,8 +56,10 @@ func (r *Runtime) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	w = tracker
 	record := observation.Request{ID: reqID, StartedAt: started.UTC(), Stage: "operation",
 		Delivery: &observation.Delivery{State: "none"}}
+	activeReq := r.inFlight.register(reqID, started)
 	clientContext := req.Context()
 	defer func() {
+		r.inFlight.unregister(reqID)
 		record.FinishedAt = time.Now().UTC()
 		if clientContext.Err() != nil {
 			record.Stage = "canceled"
@@ -115,6 +117,7 @@ func (r *Runtime) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	record.Operation = string(op.native) + "/" + op.endpoint.Version + "/" + string(op.endpoint.Operation)
+	activeReq.setOperation(record.Operation)
 	query, err := url.ParseQuery(req.URL.RawQuery)
 	if err != nil {
 		gatewayError(w, http.StatusBadRequest, "invalid_query", "query encoding is invalid")
@@ -129,6 +132,7 @@ func (r *Runtime) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	}
 	material, err := inboundKey(req, op, query)
 	record.Stage = "authentication"
+	activeReq.setStage("authentication")
 	if err != nil {
 		record.Authentication = "rejected"
 		gatewayError(w, http.StatusUnauthorized, "authentication_required", err.Error())
@@ -143,6 +147,7 @@ func (r *Runtime) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	record.Authentication = "accepted"
 	record.CallerID = key.ID
 	record.Stage = "configuration"
+	activeReq.setCaller(key.ID, "configuration")
 	if err != nil {
 		gatewayError(w, http.StatusServiceUnavailable, "configuration_unavailable", err.Error())
 		return
@@ -150,6 +155,7 @@ func (r *Runtime) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	record.RequestProfileID = profile.id
 	record.ProfileRevision = profile.revision
 	record.Stage = "input"
+	activeReq.setProfile(profile.id, "input")
 	var body []byte
 	var inspection *requestInspection
 	pathModelOnly := op.native == database.NativeGemini && op.endpoint.Operation != database.OperationCountTokens
@@ -170,6 +176,7 @@ func (r *Runtime) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	model, modelUsable := originalModel.value, originalModel.usable()
 	record.Model, record.ModelState = model, originalModel.state
 	record.Stage = "routing"
+	activeReq.setModel(model, "routing")
 	loadSessionBody := func() ([]byte, error) {
 		if body == nil && inspection != nil {
 			encoded, err := inspection.inspect(req.Context())
@@ -332,9 +339,11 @@ func (r *Runtime) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 			affinity.unlock = nil
 		}
 		cumulativeWait += next.plan.Delay
+		activeReq.setStage("waiting_retry")
 		if !waitRetryDelay(req.Context(), next.ready) {
 			return
 		}
+		activeReq.setStage("routing")
 		if next.plan.Action == policy.Reselect {
 			remaining := make([]candidateModel, 0, len(candidates))
 			for _, candidate := range candidates {
@@ -679,7 +688,13 @@ func (r *Runtime) send(w http.ResponseWriter, request *http.Request, key databas
 	if record != nil {
 		record.Stage = "attempt"
 	}
+	var activeReq *activeRequest
+	if record != nil {
+		activeReq = r.inFlight.get(record.ID)
+	}
+	activeReq.beginAttempt(attemptNum, attemptStart, selected.upstream.ID, selected.credential.ID, attempt.Native, attempt.Version, attempt.Operation, attempt.WireModel)
 	defer func() {
+		activeReq.finishAttempt()
 		attempt.FinishedAt = time.Now().UTC()
 		if request.Context().Err() != nil {
 			attempt.Canceled = true
@@ -756,14 +771,27 @@ func (r *Runtime) send(w http.ResponseWriter, request *http.Request, key databas
 	} else {
 		attempt.ResponseMode = "non_stream"
 	}
+	activeReq.setResponseHeaders(response.StatusCode, attempt.ResponseMode, ttfb)
 	policies.attemptFacts["attempt_state"] = "response_received"
 	policies.attemptFacts["sending"] = attempt.Sending
 	r.noteUpstreamOutcome(selected, policies.op, policies.model, response.StatusCode)
 	if record != nil {
-		observed := &capturedBody{ReadCloser: response.Body,
-			capture: observation.NewCapture(attempt.Native, attempt.Operation, response.Header.Get("Content-Type"), response.Header.Get("Content-Encoding"))}
+		observed := &capturedBody{
+			ReadCloser: response.Body,
+			capture:    observation.NewCapture(attempt.Native, attempt.Operation, response.Header.Get("Content-Type"), response.Header.Get("Content-Encoding")),
+		}
+		if attempt.ResponseMode == "sse" && activeReq != nil {
+			observed.onFirstEvent = func(firstAt time.Time) {
+				activeReq.setFirstEvent(max(int64(0), firstAt.Sub(attemptStart).Milliseconds()))
+			}
+		}
 		response.Body = observed
-		delivery := &responseDelivery{ResponseWriter: w}
+		delivery := &responseDelivery{
+			ResponseWriter: w,
+			onCommit: func() {
+				activeReq.setDelivering()
+			},
+		}
 		w = delivery
 		defer func() {
 			interrupted := ctx.Err() != nil
@@ -894,6 +922,7 @@ func (r *Runtime) send(w http.ResponseWriter, request *http.Request, key databas
 				return nil
 			}
 			if precommitted {
+				activeReq.setDelivering()
 				closeKeepAlive = p.Close
 				if bodyReader != response.Body {
 					response.Body = &prefixedBody{Reader: bodyReader, closer: response.Body}

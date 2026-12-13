@@ -19,14 +19,22 @@ import (
 
 type capturedBody struct {
 	io.ReadCloser
-	capture  *observation.Capture
-	complete bool
+	capture      *observation.Capture
+	complete     bool
+	onFirstEvent func(time.Time)
 }
 
 func (body *capturedBody) Read(buffer []byte) (int, error) {
 	n, err := body.ReadCloser.Read(buffer)
 	if n > 0 {
 		_, _ = body.capture.Write(buffer[:n])
+		if body.onFirstEvent != nil {
+			if firstAt := body.capture.FirstEventAt(); !firstAt.IsZero() {
+				cb := body.onFirstEvent
+				body.onFirstEvent = nil
+				cb(firstAt)
+			}
+		}
 	}
 	if err == io.EOF {
 		body.complete = true
@@ -164,6 +172,7 @@ type responseDelivery struct {
 	progress bool
 	complete bool
 	failed   bool
+	onCommit func()
 }
 
 type diagnosticPolicy struct {
@@ -240,6 +249,11 @@ func finishDelivery(w http.ResponseWriter) {
 func commitUpstream(w http.ResponseWriter, response *http.Response) {
 	if delivery, ok := w.(*responseDelivery); ok {
 		delivery.started = true
+		if delivery.onCommit != nil {
+			cb := delivery.onCommit
+			delivery.onCommit = nil
+			cb()
+		}
 	}
 	copyHeaders(w.Header(), response.Header)
 	w.WriteHeader(response.StatusCode)
