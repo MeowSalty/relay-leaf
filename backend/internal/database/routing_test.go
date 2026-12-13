@@ -173,3 +173,24 @@ func TestCreateRequestProfileRejectsInvalidSameTargetRouting(t *testing.T) {
 		t.Fatalf("expected ErrInvalidRequestProfile, got %v", err)
 	}
 }
+
+func TestRoutingSSEKeepAliveValidation(t *testing.T) {
+	for _, seconds := range []int{0, 1, 15, 300} {
+		raw, err := encodeRouting(Routing{SSEKeepAliveIntervalSec: seconds})
+		if err != nil {
+			t.Fatalf("encodeRouting(%d) failed: %v", seconds, err)
+		}
+		decoded, err := decodeRouting(raw)
+		if err != nil {
+			t.Fatalf("decodeRouting(%d) failed: %v", seconds, err)
+		}
+		if decoded.SSEKeepAliveIntervalSec != seconds {
+			t.Fatalf("round-trip mismatch: got %d, want %d", decoded.SSEKeepAliveIntervalSec, seconds)
+		}
+	}
+	for _, seconds := range []int{-1, 301} {
+		if _, err := encodeRouting(Routing{SSEKeepAliveIntervalSec: seconds}); !errors.Is(err, ErrInvalidRequestProfile) {
+			t.Fatalf("expected ErrInvalidRequestProfile for %d, got %v", seconds, err)
+		}
+	}
+}

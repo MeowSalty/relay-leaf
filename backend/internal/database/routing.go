@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"relay-leaf/backend/internal/sessionkey"
+	"time"
 )
 
 const (
@@ -37,6 +38,14 @@ type Routing struct {
 	RetryOrder                       string              `json:"retry_order,omitempty"`
 	SameTargetMaxAttempts            int                 `json:"same_target_max_attempts,omitempty"`
 	SameTargetRetryDelayMs           int                 `json:"same_target_retry_delay_ms,omitempty"`
+	SSEKeepAliveIntervalSec          int                 `json:"sse_keepalive_interval_sec,omitempty"`
+}
+
+func (routing Routing) SSEKeepAliveInterval() time.Duration {
+	if routing.SSEKeepAliveIntervalSec <= 0 {
+		return 0
+	}
+	return time.Duration(routing.SSEKeepAliveIntervalSec) * time.Second
 }
 
 func (routing Routing) AttemptLimit() int {
@@ -82,6 +91,9 @@ func encodeRouting(routing Routing) (json.RawMessage, error) {
 	}
 	if routing.SameTargetRetryDelayMs < 0 || routing.SameTargetRetryDelayMs > 30000 {
 		return nil, fmt.Errorf("%w: invalid same-target retry delay", ErrInvalidRequestProfile)
+	}
+	if routing.SSEKeepAliveIntervalSec < 0 || routing.SSEKeepAliveIntervalSec > 300 {
+		return nil, fmt.Errorf("%w: invalid SSE keepalive interval", ErrInvalidRequestProfile)
 	}
 	if !routing.SameTargetRetry {
 		routing.RetryOrder = ""
