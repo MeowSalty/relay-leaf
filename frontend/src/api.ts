@@ -226,6 +226,52 @@ export interface RuntimeHealth {
   cooldowns: ActiveCooldown[];
 }
 
+export interface InFlightAttempt {
+  ordinal: number;
+  started_at: string;
+  elapsed_ms: number;
+  upstream_id: string;
+  credential_id: string;
+  native: string;
+  version: string;
+  operation: string;
+  wire_model?: string;
+  phase: "waiting_response" | "response_headers" | "streaming" | "delivering" | string;
+  status?: number;
+  response_mode?: "sse" | "non_stream" | "none" | string;
+  ttfb_ms?: number;
+  ttft_ms?: number;
+}
+
+export interface InFlightRequest {
+  id: string;
+  started_at: string;
+  elapsed_ms: number;
+  caller_id?: string;
+  request_profile_id?: string;
+  operation?: string;
+  model?: string;
+  stage: string;
+  attempts_completed: number;
+  current_attempt?: InFlightAttempt;
+}
+
+export interface InFlightSnapshot {
+  scope: "current_process" | string;
+  captured_at: string;
+  total: number;
+  truncated: boolean;
+  items: InFlightRequest[];
+}
+
+export interface InFlightQueryParams {
+  caller_id?: string;
+  upstream_id?: string;
+  credential_id?: string;
+  wire_model?: string;
+  limit?: number;
+}
+
 export interface AttemptBreakdownItem {
   key: string;
   count: number;
@@ -250,6 +296,28 @@ export function runtimeHealthQuery(upstreamId?: string) {
   return queryOptions({
     queryKey: ["runtime-health", upstreamId ?? "all"] as const,
     queryFn: ({ signal }) => api<RuntimeHealth>(path, { signal }),
+  });
+}
+
+export function runtimeInFlightQuery(params: InFlightQueryParams = {}) {
+  const query = new URLSearchParams();
+  if (params.caller_id?.trim()) query.set("caller_id", params.caller_id.trim());
+  if (params.upstream_id?.trim()) query.set("upstream_id", params.upstream_id.trim());
+  if (params.credential_id?.trim()) query.set("credential_id", params.credential_id.trim());
+  if (params.wire_model?.trim()) query.set("wire_model", params.wire_model.trim());
+  if (params.limit != null) query.set("limit", String(params.limit));
+  const suffix = query.toString();
+  const path = suffix ? "/runtime/in-flight?" + suffix : "/runtime/in-flight";
+  return queryOptions({
+    queryKey: [
+      "runtime-in-flight",
+      params.caller_id?.trim() ?? "",
+      params.upstream_id?.trim() ?? "",
+      params.credential_id?.trim() ?? "",
+      params.wire_model?.trim() ?? "",
+      params.limit ?? 200,
+    ] as const,
+    queryFn: ({ signal }) => api<InFlightSnapshot>(path, { signal }),
   });
 }
 
