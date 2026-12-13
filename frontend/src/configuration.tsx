@@ -139,6 +139,7 @@ type Routing = {
   retry_order?: "failover_first" | "same_target_first";
   same_target_max_attempts?: number;
   same_target_retry_delay_ms?: number;
+  sse_keepalive_interval_sec?: number;
 };
 type SessionSource = { id: string; kind: "header" | "query" | "json"; name: string; group?: string };
 export type Profile = Item & PolicyLink & {
@@ -1659,6 +1660,14 @@ function RoutingFields({ value, onChange, policy }: EditorProps<Routing> & { pol
       </div>
 
       <div className="grid gap-3 pt-1">
+        <Field label="SSE 流内空闲保活间隔（秒）" hint="留空或 0 表示关闭；范围 1–300（建议 15）。仅在上游已返回未压缩 text/event-stream 且处于帧边界空闲时发送 : keep-alive 注释，不提前提交未返回响应头的请求。">
+          <input type="number" min={0} max={300} step={1} placeholder="0（关闭）" className="mono-num max-w-44"
+            value={value.sse_keepalive_interval_sec ?? ""}
+            onChange={(event) => onChange({
+              ...value,
+              sse_keepalive_interval_sec: event.target.value === "" || Number.isNaN(event.target.valueAsNumber) ? undefined : event.target.valueAsNumber,
+            })} />
+        </Field>
         <SessionSources value={value.session_sources ?? []} onChange={(session_sources) => onChange({ ...value, session_sources })} />
         {!value.session_sources?.length && (
           <Field label="简写客户会话 Header（可选）" hint="仅在未配置上方「有序客户会话来源」时生效，例如 X-Session-Id。">
