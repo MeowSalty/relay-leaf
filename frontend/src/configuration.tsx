@@ -140,6 +140,7 @@ type Routing = {
   same_target_max_attempts?: number;
   same_target_retry_delay_ms?: number;
   sse_keepalive_interval_sec?: number;
+  sse_keepalive_precommit?: boolean;
 };
 type SessionSource = { id: string; kind: "header" | "query" | "json"; name: string; group?: string };
 export type Profile = Item & PolicyLink & {
@@ -276,14 +277,22 @@ function accessPayload(value: PerProtocol<ModelAccess> = {}) {
 }
 
 function routingPayload(routing?: Routing): Routing | undefined {
-  if (!routing || routing.same_target_retry) return routing;
-  const {
-    retry_order: _retryOrder,
-    same_target_max_attempts: _sameTargetMaxAttempts,
-    same_target_retry_delay_ms: _sameTargetRetryDelayMs,
-    ...rest
-  } = routing;
-  return rest;
+  if (!routing) return routing;
+  let next: Routing = routing;
+  if (!next.same_target_retry) {
+    const {
+      retry_order: _retryOrder,
+      same_target_max_attempts: _sameTargetMaxAttempts,
+      same_target_retry_delay_ms: _sameTargetRetryDelayMs,
+      ...rest
+    } = next;
+    next = rest;
+  }
+  if (!next.sse_keepalive_interval_sec || next.sse_keepalive_interval_sec <= 0) {
+    const { sse_keepalive_precommit: _precommit, ...rest } = next;
+    next = rest;
+  }
+  return next;
 }
 
 export function profilePayload(value: Profile) {
@@ -1660,14 +1669,30 @@ function RoutingFields({ value, onChange, policy }: EditorProps<Routing> & { pol
       </div>
 
       <div className="grid gap-3 pt-1">
-        <Field label="SSE 流内空闲保活间隔（秒）" hint="留空或 0 表示关闭；范围 1–300（建议 15）。仅在上游已返回未压缩 text/event-stream 且处于帧边界空闲时发送 : keep-alive 注释，不提前提交未返回响应头的请求。">
-          <input type="number" min={0} max={300} step={1} placeholder="0（关闭）" className="mono-num max-w-44"
-            value={value.sse_keepalive_interval_sec ?? ""}
-            onChange={(event) => onChange({
-              ...value,
-              sse_keepalive_interval_sec: event.target.value === "" || Number.isNaN(event.target.valueAsNumber) ? undefined : event.target.valueAsNumber,
-            })} />
-        </Field>
+        <div className="grid gap-2.5 rounded-[8px] border border-border bg-card p-3.5">
+          <Field label="SSE 流内空闲保活间隔（秒）" hint="留空或 0 表示关闭；范围 1–300（建议 15）。上游已返回未压缩 text/event-stream 且在帧边界空闲时发送 : keep-alive 注释。">
+            <input type="number" min={0} max={300} step={1} placeholder="0（关闭）" className="mono-num max-w-44"
+              value={value.sse_keepalive_interval_sec ?? ""}
+              onChange={(event) => {
+                const nextInterval = event.target.value === "" || Number.isNaN(event.target.valueAsNumber) ? undefined : event.target.valueAsNumber;
+                onChange({
+                  ...value,
+                  sse_keepalive_interval_sec: nextInterval,
+                  ...(nextInterval && nextInterval > 0 ? {} : { sse_keepalive_precommit: undefined }),
+                });
+              }} />
+          </Field>
+          {!!value.sse_keepalive_interval_sec && value.sse_keepalive_interval_sec > 0 && (
+            <label className="profile-toggle-row cursor-pointer">
+              <div>
+                <strong className="text-[13px]">允许首响应头前预提交保活（慢 TTFB 兼容模式）</strong>
+                <p className="text-xs text-muted-foreground">仅对流式请求生效：上游超过上述间隔仍未返回响应头时提前提交 200 SSE 并发送保活注释。未输出业务事件前仍可换源/重试，但会放弃上游响应头透传，最终失败时改发对应协议的 SSE 错误帧。</p>
+              </div>
+              <input type="checkbox" checked={!!value.sse_keepalive_precommit}
+                onChange={(event) => onChange({ ...value, sse_keepalive_precommit: event.target.checked })} />
+            </label>
+          )}
+        </div>
         <SessionSources value={value.session_sources ?? []} onChange={(session_sources) => onChange({ ...value, session_sources })} />
         {!value.session_sources?.length && (
           <Field label="简写客户会话 Header（可选）" hint="仅在未配置上方「有序客户会话来源」时生效，例如 X-Session-Id。">
