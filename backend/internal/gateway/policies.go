@@ -31,6 +31,8 @@ type responsePolicy struct {
 	attempt            int
 	upstreamID         int64
 	credentialID       int64
+	streamingRequest   bool
+	nonStreamTimer     *attemptTimer
 	responseCandidates []candidateModel
 	previous           *failureFacts
 	skipFrames         int
@@ -180,7 +182,11 @@ func (p responsePolicy) transformFrames(ctx context.Context, w http.ResponseWrit
 			return
 		}
 		if err != nil {
-			logDeliveryAborted(p.logger, p.attempt, p.upstreamID, "response_aborted", "frame_read")
+			reason := "response_aborted"
+			if errors.Is(err, errUpstreamIdleTimeout) {
+				reason = "stream_idle_timeout"
+			}
+			logDeliveryAborted(p.logger, p.attempt, p.upstreamID, reason, "frame_read")
 			panic(http.ErrAbortHandler)
 		}
 		if p.skipFrames > 0 {

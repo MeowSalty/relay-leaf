@@ -361,9 +361,14 @@ func (r *Runtime) strictJSONResponse(w http.ResponseWriter, req *http.Request, r
 		}
 	}
 	if err != nil {
+		if req.Context().Err() == nil && policies.nonStreamTimer.Fired() {
+			gatewayError(w, http.StatusGatewayTimeout, "upstream_timeout", "upstream request timed out")
+			return
+		}
 		gatewayError(w, http.StatusBadGateway, "continuation_unavailable", "Responses reference cannot be delivered reliably")
 		return
 	}
+	policies.nonStreamTimer.Disarm()
 	commitUpstream(w, response)
 	if _, err := w.Write(body); err == nil {
 		finishDelivery(w)
@@ -488,8 +493,16 @@ func (r *Runtime) strictStreamResponse(w http.ResponseWriter, req *http.Request,
 				r.invalidateResponse(req.Context(), key.ID, seen, binding)
 			}
 			if committed {
-				logDeliveryAborted(policies.logger, policies.attempt, selected.upstream.ID, "response_aborted", "strict_stream_error")
+				reason := "response_aborted"
+				if errors.Is(err, errUpstreamIdleTimeout) {
+					reason = "stream_idle_timeout"
+				}
+				logDeliveryAborted(policies.logger, policies.attempt, selected.upstream.ID, reason, "strict_stream_error")
 				panic(http.ErrAbortHandler)
+			}
+			if req.Context().Err() == nil && errors.Is(err, errUpstreamIdleTimeout) {
+				gatewayError(w, http.StatusGatewayTimeout, "upstream_timeout", "upstream stream idle timeout")
+				return
 			}
 			gatewayError(w, http.StatusBadGateway, "continuation_unavailable", "Responses event cannot be delivered reliably")
 			return

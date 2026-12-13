@@ -539,8 +539,9 @@ func (r *Runtime) prepareSend(w http.ResponseWriter, req *http.Request, key data
 		gatewayError(w, http.StatusBadGateway, "invalid_target", "outbound request cannot be formed")
 		return true, nil
 	}
+	streamingReq := isStreamingRequest(op, req, body)
 	if p := findPrecommit(w); p != nil {
-		if !isStreamingRequest(op, req, body) {
+		if !streamingReq {
 			p.cancelIfIdle()
 		} else {
 			outbound.Header.Set("Accept-Encoding", "identity")
@@ -579,7 +580,8 @@ func (r *Runtime) prepareSend(w http.ResponseWriter, req *http.Request, key data
 	}
 	replay, _ := policyBody(originalRequest.Header, originalBody)
 	policies := responsePolicy{logger: reqLogger, attempt: attemptNum, upstreamID: selected.upstream.ID, credentialID: selected.credential.ID,
-		programs: responsePolicyPrograms(profile, selected.target), op: op, model: selected.wire,
+		streamingRequest: streamingReq,
+		programs:         responsePolicyPrograms(profile, selected.target), op: op, model: selected.wire,
 		selectedModel: selectedModel, originalModel: originalModel, replay: replay, memory: memory, record: record,
 		responseCandidates: responseCandidates,
 		previous:           previous,
@@ -647,7 +649,7 @@ func (r *Runtime) send(w http.ResponseWriter, request *http.Request, key databas
 	}
 	policies.upstreamID = selected.upstream.ID
 	policies.credentialID = selected.credential.ID
-	ctx, release, err := r.begin(request.Context(), key, selected, policies.op, policies.model)
+	parentCtx, release, err := r.begin(request.Context(), key, selected, policies.op, policies.model)
 	if err != nil {
 		if errors.Is(err, ErrRestricted) {
 			reqLogger.Warn("gateway.attempt.rejected",
@@ -677,7 +679,8 @@ func (r *Runtime) send(w http.ResponseWriter, request *http.Request, key databas
 	attempt.Sending = "unknown"
 	var written, connected, writeFailed atomic.Bool
 	var deliveryComplete bool
-	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
+	var transportCooldownNoted bool
+	parentCtx = httptrace.WithClientTrace(parentCtx, &httptrace.ClientTrace{
 		GotConn: func(httptrace.GotConnInfo) { connected.Store(true) },
 		WroteRequest: func(info httptrace.WroteRequestInfo) {
 			if info.Err == nil {
@@ -687,8 +690,17 @@ func (r *Runtime) send(w http.ResponseWriter, request *http.Request, key databas
 			}
 		},
 	})
-	ctx, cancelTransport := context.WithCancel(ctx)
+	transportCtx, cancelTransport := context.WithCancel(parentCtx)
 	defer cancelTransport()
+	var firstByteTimer, nonStreamTimer *attemptTimer
+	if policies.streamingRequest {
+		firstByteTimer = newAttemptTimer(streamFirstByteTimeout(routing), cancelTransport)
+		defer firstByteTimer.Disarm()
+	} else {
+		nonStreamTimer = newAttemptTimer(nonStreamTimeout(routing), cancelTransport)
+		defer nonStreamTimer.Disarm()
+	}
+	policies.nonStreamTimer = nonStreamTimer
 	if record != nil {
 		record.Stage = "attempt"
 	}
@@ -715,15 +727,31 @@ func (r *Runtime) send(w http.ResponseWriter, request *http.Request, key databas
 	if onStart != nil {
 		onStart()
 	}
-	response, err := r.transport.RoundTrip(outbound.WithContext(ctx))
-	policies.attemptFacts = map[string]any{"upstream_id": selected.upstream.ID, "credential_id": selected.credential.ID}
-	if err != nil {
-		attempt.ResponseMode = "none"
-		failure := classifyTransportFailure(err, connected.Load(), writeFailed.Load())
-		if failure.notSent {
-			attempt.Sending = "not_sent"
-		} else if written.Load() {
+	handlePrecommitTransportFailure := func(err error, timedOut, afterHeaders bool) *continuation {
+		if !afterHeaders {
+			attempt.ResponseMode = "none"
+		}
+		var failure attemptFailure
+		if afterHeaders {
+			if timedOut {
+				failure = attemptFailure{category: "timeout", notSent: false}
+			} else {
+				failure = classifyTransportFailure(err, true, false)
+			}
 			attempt.Sending = "sent"
+		} else {
+			failure = classifyTransportFailure(err, connected.Load(), writeFailed.Load())
+			if timedOut {
+				failure.category = "timeout"
+				if !connected.Load() && !written.Load() && !writeFailed.Load() {
+					failure.notSent = true
+				}
+			}
+			if failure.notSent {
+				attempt.Sending = "not_sent"
+			} else if written.Load() {
+				attempt.Sending = "sent"
+			}
 		}
 		reqLogger.Warn("gateway.attempt.transport_failed",
 			"attempt", attemptNum,
@@ -731,12 +759,13 @@ func (r *Runtime) send(w http.ResponseWriter, request *http.Request, key databas
 			"credential_id", selected.credential.ID,
 			"wire_model", policies.model,
 			"failure_class", failure.category,
-			"sent", written.Load(),
+			"sent", written.Load() || afterHeaders,
 			"sending", attempt.Sending,
 			"duration_ms", time.Since(attemptStart).Milliseconds(),
 			"err", sanitizeTargetError(err, selected.credential.Material),
 		)
-		if ctx.Err() == nil {
+		if parentCtx.Err() == nil {
+			transportCooldownNoted = true
 			r.noteUpstreamOutcome(selected, policies.op, policies.model, 0)
 		}
 		attempt.State = "transport_failure"
@@ -744,8 +773,8 @@ func (r *Runtime) send(w http.ResponseWriter, request *http.Request, key databas
 		policies.attemptFacts["attempt_state"] = attempt.State
 		policies.attemptFacts["sending"] = attempt.Sending
 		policies.attemptFacts["transport_error"] = failure.category
-		if ctx.Err() == nil {
-			decision, err := policies.run(ctx, policy.AttemptResult, &http.Response{}, nil)
+		if parentCtx.Err() == nil {
+			decision, err := policies.run(parentCtx, policy.AttemptResult, &http.Response{}, nil)
 			if err != nil {
 				gatewayError(w, 502, "policy_failure", "transport failure policy could not be evaluated")
 				return nil
@@ -755,16 +784,24 @@ func (r *Runtime) send(w http.ResponseWriter, request *http.Request, key databas
 			}
 		}
 		if request.Context().Err() == nil {
-			if ctx.Err() != nil {
+			if parentCtx.Err() != nil {
 				gatewayError(w, http.StatusServiceUnavailable, "upstream_aborted", "upstream invocation was aborted")
+			} else if timedOut {
+				gatewayError(w, http.StatusGatewayTimeout, "upstream_timeout", "upstream request timed out")
 			} else {
 				gatewayError(w, http.StatusBadGateway, "upstream_failure", "upstream transport failed")
 			}
 		}
 		return nil
 	}
-	if record == nil {
-		defer func() { _ = response.Body.Close() }()
+	roundTripTimer := nonStreamTimer
+	if policies.streamingRequest {
+		roundTripTimer = firstByteTimer
+	}
+	response, err := r.transport.RoundTrip(outbound.WithContext(transportCtx))
+	policies.attemptFacts = map[string]any{"upstream_id": selected.upstream.ID, "credential_id": selected.credential.ID}
+	if err != nil {
+		return handlePrecommitTransportFailure(err, parentCtx.Err() == nil && roundTripTimer.Fired(), false)
 	}
 	attempt.Status = response.StatusCode
 	attempt.Sending = "sent"
@@ -776,10 +813,48 @@ func (r *Runtime) send(w http.ResponseWriter, request *http.Request, key databas
 		attempt.ResponseMode = "non_stream"
 	}
 	activeReq.setResponseHeaders(response.StatusCode, attempt.ResponseMode, ttfb)
+	stream := attempt.ResponseMode == "sse"
+	if firstByteTimer != nil {
+		if stream && response.StatusCode >= 200 && response.StatusCode < 300 {
+			peeked, eof, peekErr := peekFirstChunk(response.Body)
+			if peekErr != nil {
+				_ = response.Body.Close()
+				return handlePrecommitTransportFailure(peekErr, parentCtx.Err() == nil && firstByteTimer.Fired(), true)
+			}
+			if !eof && !firstByteTimer.Disarm() {
+				_ = response.Body.Close()
+				return handlePrecommitTransportFailure(context.DeadlineExceeded, parentCtx.Err() == nil, true)
+			}
+			firstByteTimer.Disarm()
+			response.Body = peeked
+		} else if !firstByteTimer.Disarm() {
+			_ = response.Body.Close()
+			return handlePrecommitTransportFailure(context.DeadlineExceeded, parentCtx.Err() == nil, true)
+		}
+	}
 	policies.attemptFacts["attempt_state"] = "response_received"
 	policies.attemptFacts["sending"] = attempt.Sending
 	r.noteUpstreamOutcome(selected, policies.op, policies.model, response.StatusCode)
-	if record != nil {
+	var idleBody *idleTimeoutBody
+	if stream {
+		if wrapped := newIdleTimeoutBody(response.Body, streamIdleTimeout(routing), cancelTransport); wrapped != nil {
+			idleBody = wrapped
+			response.Body = wrapped
+		}
+	}
+	var bodyCompleted bool
+	if record == nil {
+		defer func() {
+			nonStreamTimer.Disarm()
+			idleBody.Disable()
+			cancelTransport()
+			_ = response.Body.Close()
+			if !bodyCompleted && parentCtx.Err() == nil && (nonStreamTimer.Fired() || idleBody.Fired()) && !transportCooldownNoted {
+				transportCooldownNoted = true
+				r.noteUpstreamOutcome(selected, policies.op, policies.model, 0)
+			}
+		}()
+	} else {
 		observed := &capturedBody{
 			ReadCloser: response.Body,
 			capture:    observation.NewCapture(attempt.Native, attempt.Operation, response.Header.Get("Content-Type"), response.Header.Get("Content-Encoding")),
@@ -798,7 +873,9 @@ func (r *Runtime) send(w http.ResponseWriter, request *http.Request, key databas
 		}
 		w = delivery
 		defer func() {
-			interrupted := ctx.Err() != nil
+			interrupted := parentCtx.Err() != nil || (transportCtx.Err() != nil && !delivery.complete)
+			nonStreamTimer.Disarm()
+			idleBody.Disable()
 			cancelTransport()
 			// A timed precommit read can still own the capture until body close
 			// waits for its exit. Take the final report after that handoff.
@@ -814,6 +891,12 @@ func (r *Runtime) send(w http.ResponseWriter, request *http.Request, key databas
 			attempt.State = "incomplete"
 			if observed.complete {
 				attempt.State = "ended"
+			} else if parentCtx.Err() == nil && (nonStreamTimer.Fired() || idleBody.Fired()) {
+				attempt.TransportError = "timeout"
+				if !transportCooldownNoted {
+					transportCooldownNoted = true
+					r.noteUpstreamOutcome(selected, policies.op, policies.model, 0)
+				}
 			}
 			if delivery.started {
 				state := "partial"
@@ -834,15 +917,14 @@ func (r *Runtime) send(w http.ResponseWriter, request *http.Request, key databas
 		gatewayError(w, http.StatusBadGateway, "upstream_upgrade", "upstream requested unsupported transport upgrade")
 		return nil
 	}
-	stream := strings.HasPrefix(strings.ToLower(response.Header.Get("Content-Type")), "text/event-stream")
-	headersResult, err := policies.run(ctx, policy.ResponseHeaders, response, nil)
+	headersResult, err := policies.run(parentCtx, policy.ResponseHeaders, response, nil)
 	if err != nil {
 		gatewayError(w, http.StatusBadGateway, "policy_failure", "response header policy failed")
 		return nil
 	}
 	decision := headersResult
 	if stream && headersResult.Buffer != nil {
-		pending, err := policies.prepareStream(ctx, cancelTransport, response, &decision, routing, strict, streamDecisionTimeout, contCtx)
+		pending, err := policies.prepareStream(parentCtx, cancelTransport, response, &decision, routing, strict, streamDecisionTimeout, contCtx)
 		if err != nil {
 			gatewayError(w, http.StatusBadGateway, "policy_failure", "response stream policy buffer failed")
 			return nil
@@ -855,11 +937,15 @@ func (r *Runtime) send(w http.ResponseWriter, request *http.Request, key databas
 	if !stream && headersResult.Buffer != nil {
 		decoded, available, err := readResponseWindow(response, headersResult.Buffer, streamDecisionTimeout)
 		if err != nil {
-			gatewayError(w, http.StatusBadGateway, "policy_failure", "response policy buffer was unavailable")
+			if parentCtx.Err() == nil && nonStreamTimer.Fired() {
+				gatewayError(w, http.StatusGatewayTimeout, "upstream_timeout", "upstream request timed out")
+			} else {
+				gatewayError(w, http.StatusBadGateway, "policy_failure", "response policy buffer was unavailable")
+			}
 			return nil
 		}
 		if !available {
-			if reqLogger.Enabled(ctx, slog.LevelDebug) {
+			if reqLogger.Enabled(parentCtx, slog.LevelDebug) {
 				reqLogger.Debug("gateway.stream.passthrough",
 					"mode", "body",
 					"attempt", attemptNum,
@@ -870,7 +956,7 @@ func (r *Runtime) send(w http.ResponseWriter, request *http.Request, key databas
 			}
 			decision.Continue = &policy.ContinuePlan{Action: policy.Stop}
 		} else {
-			result, err := policies.run(ctx, policy.ResponseBody, response, decoded, decision.Continue)
+			result, err := policies.run(parentCtx, policy.ResponseBody, response, decoded, decision.Continue)
 			if err == nil {
 				err = mergeDecision(&decision, result)
 			}
@@ -893,23 +979,27 @@ func (r *Runtime) send(w http.ResponseWriter, request *http.Request, key databas
 		}
 	}
 	if !stream || headersResult.Buffer == nil {
-		if err := policies.attemptResult(ctx, response, decisionBody, &decision); err != nil {
+		if err := policies.attemptResult(parentCtx, response, decisionBody, &decision); err != nil {
 			gatewayError(w, 502, "policy_failure", "attempt result policy failed")
 			return nil
 		}
 	}
-	if ctx.Err() == nil {
+	if parentCtx.Err() == nil {
 		if next := acceptedContinuation(routing, decision, attemptFailure{status: response.StatusCode}, contCtx); next != nil && accept(next) {
 			return next
 		}
 	}
+	idleBody.Enable()
 	if strict && response.StatusCode >= 200 && response.StatusCode < 300 {
 		if !stream {
 			if p := findPrecommit(w); p != nil && p.handleNonStreamResponse(response) {
 				return nil
 			}
 		}
-		r.strictResponse(w, request.WithContext(ctx), response, key, selected, stream, policies, routing)
+		r.strictResponse(w, request.WithContext(parentCtx), response, key, selected, stream, policies, routing)
+		idleBody.Disable()
+		nonStreamTimer.Disarm()
+		bodyCompleted = true
 		return nil
 	}
 	if stream && response.StatusCode >= 200 && response.StatusCode < 300 {
@@ -942,13 +1032,21 @@ func (r *Runtime) send(w http.ResponseWriter, request *http.Request, key databas
 		}
 		defer closeKeepAlive()
 		if policies.has(policy.ResponseFrame) {
-			policies.transformFrames(ctx, w, streamWriter, closeKeepAlive, response)
+			policies.transformFrames(parentCtx, w, streamWriter, closeKeepAlive, response)
+			idleBody.Disable()
+			bodyCompleted = true
 			return nil
 		}
 		if _, err := io.Copy(streamWriter, response.Body); err != nil {
-			logDeliveryAborted(reqLogger, attemptNum, selected.upstream.ID, "response_aborted", "stream_copy")
+			reason := "response_aborted"
+			if errors.Is(err, errUpstreamIdleTimeout) || (parentCtx.Err() == nil && idleBody.Fired()) {
+				reason = "stream_idle_timeout"
+			}
+			logDeliveryAborted(reqLogger, attemptNum, selected.upstream.ID, reason, "stream_copy")
 			panic(http.ErrAbortHandler)
 		}
+		idleBody.Disable()
+		bodyCompleted = true
 		closeKeepAlive()
 		finishDelivery(w)
 		return nil
@@ -964,21 +1062,35 @@ func (r *Runtime) send(w http.ResponseWriter, request *http.Request, key databas
 		streamWriter, closeKeepAlive := newSSEStreamWriter(w, response.Header, routing)
 		defer closeKeepAlive()
 		if policies.has(policy.ResponseFrame) {
-			policies.transformFrames(ctx, w, streamWriter, closeKeepAlive, response)
+			policies.transformFrames(parentCtx, w, streamWriter, closeKeepAlive, response)
+			idleBody.Disable()
+			bodyCompleted = true
 			return nil
 		}
 		if _, err := io.Copy(streamWriter, response.Body); err != nil {
-			logDeliveryAborted(reqLogger, attemptNum, selected.upstream.ID, "response_aborted", "stream_copy")
+			reason := "response_aborted"
+			if errors.Is(err, errUpstreamIdleTimeout) || (parentCtx.Err() == nil && idleBody.Fired()) {
+				reason = "stream_idle_timeout"
+			}
+			logDeliveryAborted(reqLogger, attemptNum, selected.upstream.ID, reason, "stream_copy")
 			panic(http.ErrAbortHandler)
 		}
+		idleBody.Disable()
+		bodyCompleted = true
 		closeKeepAlive()
 		finishDelivery(w)
 		return nil
 	}
 	if _, err := io.Copy(w, response.Body); err != nil {
-		logDeliveryAborted(reqLogger, attemptNum, selected.upstream.ID, "response_aborted", "body_copy")
+		reason := "response_aborted"
+		if parentCtx.Err() == nil && nonStreamTimer.Fired() {
+			reason = "non_stream_timeout"
+		}
+		logDeliveryAborted(reqLogger, attemptNum, selected.upstream.ID, reason, "body_copy")
 		panic(http.ErrAbortHandler)
 	}
+	nonStreamTimer.Disarm()
+	bodyCompleted = true
 	finishDelivery(w)
 	return nil
 }
