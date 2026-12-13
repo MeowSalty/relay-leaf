@@ -73,7 +73,7 @@
 
 `DELETE /policies/{id}` 删除未引用的源码。仍有引用时返回 `conflict`，`details` 包含 `upstream_ids`、`credential_ids`、`request_profile_ids`。
 
-请求配置的 `routing` 建立和编辑使用 `{soft_affinity?,selection?,upstream_weights?,upstream_priorities?,credential_weights?,credential_priorities?,track_responses?,session_header?,allow_model_independent?,allow_retries?,max_attempts?,allow_possible_duplicate?,failover_statuses?,failover_transport_failure?,failover_transport_errors?,failover_duplicate_transport_errors?,same_target_retry?,retry_order?,same_target_max_attempts?,same_target_retry_delay_ms?,sse_keepalive_interval_sec?,sse_keepalive_precommit?}`。
+请求配置的 `routing` 建立和编辑使用 `{soft_affinity?,selection?,upstream_weights?,upstream_priorities?,credential_weights?,credential_priorities?,track_responses?,session_header?,allow_model_independent?,allow_retries?,max_attempts?,allow_possible_duplicate?,failover_statuses?,failover_transport_failure?,failover_transport_errors?,failover_duplicate_transport_errors?,same_target_retry?,retry_order?,same_target_max_attempts?,same_target_retry_delay_ms?,sse_keepalive_interval_sec?,sse_keepalive_precommit?,sse_keepalive_precommit_delay_sec?}`。
 
 `routing.soft_affinity` 显式启用客户会话软粘性，默认关闭。设置 `session_sources` 或 `session_header` 只声明来源，不开启软粘性，也不改变独立的 `track_responses`。
 
@@ -91,7 +91,7 @@
 
 `routing.sse_keepalive_interval_sec` 配置已提交 SSE 流的空闲保活间隔（范围 `0–300` 秒，0 或省略表示关闭）。启用后，当上游已返回未压缩（无 `Content-Encoding` 或 `identity`）的 `text/event-stream` 且响应已向客户端提交时，若在 SSE 帧边界空闲达到设定间隔，网关向客户端写入标准注释帧 `: keep-alive\n\n` 并立即刷新；不影响重试边界、观测报告与 TTFT 统计。
 
-`routing.sse_keepalive_precommit`（默认 `false`，仅在 `sse_keepalive_interval_sec > 0` 时保留，否则落库省略）为显式慢 TTFB 兼容开关：仅对确认的流式请求（Gemini `streamGenerateContent?alt=sse` 或请求体顶层 `"stream": true`）生效；若等待上游响应头达到 `sse_keepalive_interval_sec` 仍未提交，网关提前向客户端写入 `200 text/event-stream` 并周期发送 `: keep-alive\n\n`，且出站请求将 `Accept-Encoding` 设为 `identity`（若上游仍返回 `gzip` 则解压续接）。在写出首个上游业务事件前仍允许按既有规则换源/重试；但一旦触发预提交，将放弃上游响应头透传，全部尝试失败或最终上游返回非 `2xx`/非 SSE 时，改为输出对应协议的 SSE 错误帧并关闭流（不伪造成功尾标，观测不记为正常 `committed`）。
+`routing.sse_keepalive_precommit`（默认 `false`，仅在 `sse_keepalive_interval_sec > 0` 时保留，否则落库省略）为显式慢 TTFB 兼容开关，可搭配 `routing.sse_keepalive_precommit_delay_sec`（范围 `0–600` 秒，0 或省略表示沿用 `sse_keepalive_interval_sec`；仅在 `sse_keepalive_interval_sec > 0` 且 `sse_keepalive_precommit` 为 `true` 时保留，否则落库省略，非法取值仍返回 `400 invalid_input`）：仅对确认的流式请求（Gemini `streamGenerateContent?alt=sse` 或请求体顶层 `"stream": true`）生效；若按整请求累计等待上游响应头（跨换源/重试不重置）达到有效预提交阈值仍未提交，网关提前向客户端写入 `200 text/event-stream` 并立即发送首帧 `: keep-alive\n\n`，此后按 `sse_keepalive_interval_sec` 周期继续保活，且出站请求将 `Accept-Encoding` 设为 `identity`（若上游仍返回 `gzip` 则解压续接）。在写出首个上游业务事件前仍允许按既有规则换源/重试；但一旦触发预提交，将放弃上游响应头透传，全部尝试失败或最终上游返回非 `2xx`/非 SSE 时，改为输出对应协议的 SSE 错误帧并关闭流（不伪造成功尾标，观测不记为正常 `committed`）。
 
 `GET /catalog?q=...&limit=...` 查询已保存的 Models.dev 目录，返回 `{items:[{id,name}],fetched_at?}`。`POST /catalog/refresh` 接收 `{}` 并显式刷新。下载失败使用下述 `catalog_fetch_failed` 格式。
 
