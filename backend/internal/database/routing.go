@@ -11,6 +11,7 @@ import (
 const (
 	RetryOrderFailoverFirst   = "failover_first"
 	RetryOrderSameTargetFirst = "same_target_first"
+	maxUpstreamTimeoutSec     = 3600
 )
 
 // Routing contains optional policy decisions attached to a request profile.
@@ -41,6 +42,30 @@ type Routing struct {
 	SSEKeepAliveIntervalSec          int                 `json:"sse_keepalive_interval_sec,omitempty"`
 	SSEKeepAlivePrecommit            bool                `json:"sse_keepalive_precommit,omitempty"`
 	SSEKeepAlivePrecommitDelaySec    int                 `json:"sse_keepalive_precommit_delay_sec,omitempty"`
+	StreamFirstByteTimeoutSec        int                 `json:"stream_first_byte_timeout_sec,omitempty"`
+	StreamIdleTimeoutSec             int                 `json:"stream_idle_timeout_sec,omitempty"`
+	NonStreamTimeoutSec              int                 `json:"non_stream_timeout_sec,omitempty"`
+}
+
+func (routing Routing) StreamFirstByteTimeout() time.Duration {
+	if routing.StreamFirstByteTimeoutSec <= 0 {
+		return 0
+	}
+	return time.Duration(routing.StreamFirstByteTimeoutSec) * time.Second
+}
+
+func (routing Routing) StreamIdleTimeout() time.Duration {
+	if routing.StreamIdleTimeoutSec <= 0 {
+		return 0
+	}
+	return time.Duration(routing.StreamIdleTimeoutSec) * time.Second
+}
+
+func (routing Routing) NonStreamTimeout() time.Duration {
+	if routing.NonStreamTimeoutSec <= 0 {
+		return 0
+	}
+	return time.Duration(routing.NonStreamTimeoutSec) * time.Second
 }
 
 func (routing Routing) SSEKeepAliveInterval() time.Duration {
@@ -113,6 +138,15 @@ func encodeRouting(routing Routing) (json.RawMessage, error) {
 	}
 	if routing.SSEKeepAlivePrecommitDelaySec < 0 || routing.SSEKeepAlivePrecommitDelaySec > 600 {
 		return nil, fmt.Errorf("%w: invalid SSE keepalive precommit delay", ErrInvalidRequestProfile)
+	}
+	if routing.StreamFirstByteTimeoutSec < 0 || routing.StreamFirstByteTimeoutSec > maxUpstreamTimeoutSec {
+		return nil, fmt.Errorf("%w: invalid stream first byte timeout", ErrInvalidRequestProfile)
+	}
+	if routing.StreamIdleTimeoutSec < 0 || routing.StreamIdleTimeoutSec > maxUpstreamTimeoutSec {
+		return nil, fmt.Errorf("%w: invalid stream idle timeout", ErrInvalidRequestProfile)
+	}
+	if routing.NonStreamTimeoutSec < 0 || routing.NonStreamTimeoutSec > maxUpstreamTimeoutSec {
+		return nil, fmt.Errorf("%w: invalid non-stream timeout", ErrInvalidRequestProfile)
 	}
 	if routing.SSEKeepAliveIntervalSec == 0 {
 		routing.SSEKeepAlivePrecommit = false

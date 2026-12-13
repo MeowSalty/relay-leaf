@@ -273,3 +273,54 @@ func TestRoutingSSEKeepAliveValidation(t *testing.T) {
 		}
 	}
 }
+
+func TestRoutingUpstreamTimeoutsValidation(t *testing.T) {
+	for _, tc := range []Routing{
+		{},
+		{StreamFirstByteTimeoutSec: 1, StreamIdleTimeoutSec: 1, NonStreamTimeoutSec: 1},
+		{StreamFirstByteTimeoutSec: 45, StreamIdleTimeoutSec: 90, NonStreamTimeoutSec: 120},
+		{StreamFirstByteTimeoutSec: 3600, StreamIdleTimeoutSec: 3600, NonStreamTimeoutSec: 3600},
+	} {
+		raw, err := encodeRouting(tc)
+		if err != nil {
+			t.Fatalf("encodeRouting(%+v) failed: %v", tc, err)
+		}
+		decoded, err := decodeRouting(raw)
+		if err != nil {
+			t.Fatalf("decodeRouting(%+v) failed: %v", tc, err)
+		}
+		if decoded.StreamFirstByteTimeoutSec != tc.StreamFirstByteTimeoutSec ||
+			decoded.StreamIdleTimeoutSec != tc.StreamIdleTimeoutSec ||
+			decoded.NonStreamTimeoutSec != tc.NonStreamTimeoutSec {
+			t.Fatalf("round-trip mismatch: got %+v, want %+v", decoded, tc)
+		}
+		if decoded.StreamFirstByteTimeout() != time.Duration(tc.StreamFirstByteTimeoutSec)*time.Second ||
+			decoded.StreamIdleTimeout() != time.Duration(tc.StreamIdleTimeoutSec)*time.Second ||
+			decoded.NonStreamTimeout() != time.Duration(tc.NonStreamTimeoutSec)*time.Second {
+			t.Fatalf("duration helpers mismatch for %+v", decoded)
+		}
+	}
+
+	raw, err := encodeRouting(Routing{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"stream_first_byte_timeout_sec", "stream_idle_timeout_sec", "non_stream_timeout_sec"} {
+		if strings.Contains(string(raw), key) {
+			t.Fatalf("expected zero %q to be omitted from JSON: %s", key, raw)
+		}
+	}
+
+	for _, tc := range []Routing{
+		{StreamFirstByteTimeoutSec: -1},
+		{StreamFirstByteTimeoutSec: 3601},
+		{StreamIdleTimeoutSec: -1},
+		{StreamIdleTimeoutSec: 3601},
+		{NonStreamTimeoutSec: -1},
+		{NonStreamTimeoutSec: 3601},
+	} {
+		if _, err := encodeRouting(tc); !errors.Is(err, ErrInvalidRequestProfile) {
+			t.Fatalf("expected ErrInvalidRequestProfile for %+v, got %v", tc, err)
+		}
+	}
+}
