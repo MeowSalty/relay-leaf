@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { ArrowUpRight, ChevronDown, ChevronRight, ChevronUp, Eye, EyeOff, Plus, RotateCcw, Save, Search, Trash2 } from "lucide-react";
+import { ArrowUpRight, ChevronDown, ChevronRight, ChevronUp, Plus, RotateCcw, Save, Search, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   APIError, api, clearCooldowns, cooldownTriggerLabel, detailQuery, formatDurationMs, formatSuccessRate,
@@ -14,8 +14,12 @@ import {
   type Credential, type Item, type Protocol, type Upstream,
 } from "./configuration";
 import {
+  FloatingSaveBar, ProblemModal, SecretRevealDialog, classifyBlockingProblem, notifyError, notifyMutation, toast,
+  useProblemModal,
+} from "./feedback";
+import {
   Badge, Button, Confirm, CreationActions, CredentialLayout, Empty, ErrorNotice, IdPill, Loading, MutationNotice,
-  PageHeader, Panel, RefreshButton, ResourceReference, SecretValue, UnsavedChangesGuard, applicationLabels, revealInvalid,
+  PageHeader, Panel, RefreshButton, ResourceReference, UnsavedChangesGuard, applicationLabels, revealInvalid,
 } from "./ui";
 import { modelResource, NewModelsPage, policyResource } from "./models-policy";
 
@@ -58,7 +62,11 @@ export function useOperation<T>() {
   const [data, setData] = useState<T>();
   const [cannotRead, setCannotRead] = useState(false);
   const running = useRef(false);
-  async function run(action: () => Promise<T>, onSuccess?: (value: T) => Promise<void> | void) {
+  async function run(
+    action: () => Promise<T>,
+    onSuccess?: (value: T) => Promise<void> | void,
+    onError?: (error: Error, meta?: { cannotRead: boolean }) => void,
+  ) {
     if (running.current) return;
     running.current = true;
     setBusy(true);
@@ -71,12 +79,16 @@ export function useOperation<T>() {
       try {
         await onSuccess?.(result);
       } catch (refreshError) {
-        setError(new Error("操作已获确认，当前状态重新读取失败。", { cause: refreshError }));
+        const readErr = new Error("操作已获确认，当前状态重新读取失败。", { cause: refreshError });
+        setError(readErr);
         setCannotRead(true);
+        onError?.(readErr, { cannotRead: true });
       }
     } catch (error) {
-      setError(error instanceof Error ? error : new Error(String(error)));
-      if (error instanceof APIError && error.status === 401) {
+      const err = error instanceof Error ? error : new Error(String(error));
+      setError(err);
+      onError?.(err, { cannotRead: false });
+      if (err instanceof APIError && err.status === 401) {
         await queryClient.invalidateQueries({ queryKey: ["session"] });
       }
     } finally {
@@ -85,7 +97,7 @@ export function useOperation<T>() {
     }
   }
   const blocked = cannotRead || error instanceof APIError && ["commit_unknown", "edit_baseline"].includes(error.problem.code);
-  return { busy, error, data, run, blocked, clearError: () => { setError(undefined); setCannotRead(false); }, clearData: () => setData(undefined) };
+  return { busy, error, data, run, blocked, cannotRead, clearError: () => { setError(undefined); setCannotRead(false); }, clearData: () => setData(undefined) };
 }
 
 export async function refreshResources(client: ReturnType<typeof useQueryClient>) {
@@ -197,8 +209,17 @@ function UpstreamRuntimePanel({ id }: { id: string }) {
         operation: item.operation,
         wire_model: item.wire_model,
       }),
-      async () => {
+      async (res) => {
+        toast.success(
+          res.cleared > 0
+            ? `已解除 ${item.wire_model || item.operation} 的被动冷却`
+            : "该目标已不在冷却中",
+          { dedupeKey: "cooldown-clear" },
+        );
         await queryClient.invalidateQueries({ queryKey: ["runtime-health"] });
+      },
+      (err) => {
+        notifyError(err, { title: "解除冷却失败", dedupeKey: "cooldown-clear-err" });
       },
     );
   }
@@ -206,8 +227,17 @@ function UpstreamRuntimePanel({ id }: { id: string }) {
   function handleClearAll() {
     void clearOp.run(
       () => clearCooldowns({ upstream_id: id }),
-      async () => {
+      async (res) => {
+        toast.success(
+          res.cleared > 0
+            ? `已解除上游 #${id} 下全部 ${res.cleared} 项被动冷却`
+            : "当前没有需要解除的被动冷却",
+          { dedupeKey: "cooldown-clear" },
+        );
         await queryClient.invalidateQueries({ queryKey: ["runtime-health"] });
+      },
+      (err) => {
+        notifyError(err, { title: "解除冷却失败", dedupeKey: "cooldown-clear-err" });
       },
     );
   }
@@ -239,7 +269,6 @@ function UpstreamRuntimePanel({ id }: { id: string }) {
       <div className="grid gap-3.5 p-4">
         {query.isLoading && <Loading />}
         {query.error && <ErrorNotice error={query.error} reload={() => void query.refetch()} />}
-        {clearOp.error && <ErrorNotice error={clearOp.error} />}
         {query.data && (
           <>
             <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-5">
@@ -661,13 +690,11 @@ function ResourceForm<T extends Item>({ resource, original, marks, references, r
   const [draft, setDraft] = useState(original);
   const [inputVersion, setInputVersion] = useState(0);
   const [deleted, setDeleted] = useState(false);
-  const [secret, setSecret] = useState<string>();
   const [section, setSection] = useState<"settings" | "credentials">("settings");
   const [observed, setObserved] = useState<Detail<T>>();
   const [reading, setReading] = useState(false);
-  const [readError, setReadError] = useState<Error>();
   const operation = useOperation<MutationResult>();
-  const secretRequest = useOperation<{ material: string }>();
+  const errorNoticeRef = useRef<HTMLDivElement>(null);
   const category = resource.category;
   const credential = category === "credentials";
   const splitUpstream = category === "upstreams" && !!original.id;
@@ -681,10 +708,28 @@ function ResourceForm<T extends Item>({ resource, original, marks, references, r
   const maySubmit = !operation.busy && !operation.blocked && !deleted;
   const needReload = operation.error && operation.blocked;
   const dirty = JSON.stringify(draft) !== JSON.stringify(baseline.item);
+  const problem = operation.error instanceof APIError ? operation.error.problem : undefined;
+  const problemModal = useProblemModal(operation.error);
+  const isFieldError = !!(problem?.field || problem?.line || problem?.code === "invalid_input");
+  const showInlineError = !!operation.error && (isFieldError || (!!problemModal.kind && !problemModal.open));
   useEffect(() => { onDraftChange?.(draft, dirty); }, [onDraftChange, draft, dirty]);
   useEffect(() => {
     setBaseline((previous) => (previous.references === references ? previous : { ...previous, references }));
   }, [references]);
+  useEffect(() => {
+    if (!operation.error || !isFieldError) return;
+    const el = errorNoticeRef.current;
+    if (!el) return;
+    const container = el.closest(".section-stack");
+    const active = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const childFocusedField = !!active && active !== el && !!container?.contains(active) && (
+      active.hasAttribute("data-field") || !!active.closest("[data-interface]")
+    );
+    if (!childFocusedField) {
+      el.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      el.focus({ preventScroll: true });
+    }
+  }, [operation.error, isFieldError]);
 
   function installCurrent(current: Detail<T>) {
     setBaseline({ item: current.item, marks: current.marks, references: current.references });
@@ -698,38 +743,82 @@ function ResourceForm<T extends Item>({ resource, original, marks, references, r
     setBaseline({ item: original, marks, references });
     setDraft(original);
     setObserved(undefined);
-    setSecret(undefined);
     setInputVersion((version) => version + 1);
     operation.clearData();
     operation.clearError();
   }
 
-  async function refreshConfiguration() {
+  async function refreshConfiguration(discardDraft = false) {
     if (!reload) return;
     setReading(true);
-    setReadError(undefined);
     try {
       const current = await reload();
       if (!current) return;
-      if (dirty) setObserved(current);
-      else installCurrent(current);
+      if (discardDraft || !dirty || JSON.stringify(draft) === JSON.stringify(current.item)) {
+        installCurrent(current);
+      } else {
+        setObserved(current);
+      }
     } catch (error) {
-      setReadError(error as Error);
+      const err = error instanceof Error ? error : new Error(String(error));
+      notifyError(err, {
+        title: "读取最新配置失败",
+        dedupeKey: `read-config-${category}-${id}`,
+        action: { label: "重试", onClick: () => void refreshConfiguration(discardDraft) },
+      });
     } finally {
       setReading(false);
     }
   }
 
-  function save() {
-    void operation.run(async () => {
-      if (!id) return api<MutationResult>(path, { method: "POST", body: resource.create(draft) });
-      const body = resource.patch(baseline.item, draft, baseline.marks ?? {});
-      if (!Object.keys(body).length) throw new Error("没有要保存的修改。");
-      return api<MutationResult>(path, { method: "PATCH", body });
-    }, async () => {
-      if (id) await updateBaseline(false);
-      await refreshResources(client);
+  function handleOperationError(err: Error, meta?: { cannotRead: boolean }, title?: string) {
+    if (classifyBlockingProblem(err)) return;
+    if (err instanceof APIError && (err.problem.field || err.problem.line || err.problem.code === "invalid_input")) return;
+    notifyError(err, {
+      title: meta?.cannotRead ? "状态重新读取失败" : title,
+      dedupeKey: `op-err-${category}-${id || "new"}`,
+      action: meta?.cannotRead && reload
+        ? { label: "重新读取最新状态", onClick: () => void refreshConfiguration(false) }
+        : undefined,
     });
+  }
+
+  function save() {
+    if (id && !dirty) return;
+    let patchBody: object | undefined;
+    if (id) {
+      try {
+        patchBody = resource.patch(baseline.item, draft, baseline.marks ?? {});
+      } catch (err) {
+        void operation.run(
+          () => Promise.reject(err),
+          undefined,
+          (opErr, meta) => handleOperationError(opErr, meta, "保存失败"),
+        );
+        return;
+      }
+      if (!Object.keys(patchBody).length) {
+        toast.info("当前内容与已保存配置一致，无需保存", { dedupeKey: "save-no-changes" });
+        return;
+      }
+    }
+    void operation.run(
+      async () => {
+        if (!id) return api<MutationResult>(path, { method: "POST", body: resource.create(draft) });
+        return api<MutationResult>(path, { method: "PATCH", body: patchBody });
+      },
+      async (result) => {
+        if (id) {
+          notifyMutation(result, {
+            title: credential ? "已保存凭据" : "已保存" + names.noun,
+            dedupeKey: `save-${category}-${id}`,
+          });
+          await updateBaseline(false);
+        }
+        await refreshResources(client);
+      },
+      (err, meta) => handleOperationError(err, meta, id ? "保存失败" : "创建" + names.noun + "失败"),
+    );
   }
 
   async function updateBaseline(keepDraft: boolean) {
@@ -772,23 +861,30 @@ function ResourceForm<T extends Item>({ resource, original, marks, references, r
   }
 
   function setEnabled(value: boolean, abort = false) {
-    void operation.run(() => api<MutationResult>(path + "/state", { method: "POST", body: { enabled: value, abort, baseline: baseline.marks?.enabled } }), async () => {
-      await updateBaseline(true);
-      await refreshResources(client);
-    });
+    void operation.run(
+      () => api<MutationResult>(path + "/state", { method: "POST", body: { enabled: value, abort, baseline: baseline.marks?.enabled } }),
+      async (result) => {
+        notifyMutation(result, {
+          title: value ? "已启用" + names.noun : abort ? "已停用并强中止" + names.noun : "已停用" + names.noun,
+          dedupeKey: `state-${category}-${id}`,
+        });
+        await updateBaseline(true);
+        await refreshResources(client);
+      },
+      (err, meta) => handleOperationError(err, meta, value ? "启用失败" : "停用失败"),
+    );
   }
 
   const reloadAction = reload ? <RefreshButton busy={operation.busy || reading}
     onClick={() => void refreshConfiguration()} /> : undefined;
-  const formID = credential ? "save-credential-" + (id || "new") : undefined;
-  const problem = operation.error instanceof APIError ? operation.error.problem : undefined;
+  const formID = credential ? "save-credential-" + (id || "new") : "save-resource-" + category + "-" + (id || "new");
   const saveResult = operation.data?.result;
   const saveStatus = operation.busy ? "正在提交…"
     : problem?.code === "commit_unknown" ? "提交结果未知，请核实当前状态"
     : saveResult && operation.error ? "已保存 · " + applicationLabels[saveResult.application] + " · 当前配置读取失败"
     : saveResult ? "已保存 · " + applicationLabels[saveResult.application] + (dirty ? " · 有后续未保存修改" : "")
     : problem?.code === "edit_baseline" ? "编辑基线已失效"
-    : operation.error ? "操作未完成，请查看下方错误"
+    : operation.error ? (showInlineError ? "操作未完成，请查看下方错误" : "操作未完成，请查看提示")
     : dirty ? "有未保存的修改" : id ? "已与保存版本同步" : "填写认证及模型配置";
 
   const headerTitle = id
@@ -837,7 +933,22 @@ function ResourceForm<T extends Item>({ resource, original, marks, references, r
           <Save size={14} />{id ? "保存当前凭据" : "创建凭据"}
         </Button>
       </div>}
-      {readError && <ErrorNotice error={readError} reload={() => void refreshConfiguration()} />}
+      <ProblemModal
+        error={operation.error}
+        open={problemModal.open}
+        onDismiss={problemModal.dismiss}
+        onReload={
+          problemModal.kind === "commit_unknown"
+            ? (id && reload ? () => void refreshConfiguration(false) : undefined)
+            : problemModal.kind === "edit_baseline"
+              ? (!dirty && reload ? () => void refreshConfiguration(true) : undefined)
+              : undefined
+        }
+        onReloadKeepDraft={problemModal.kind === "edit_baseline" && dirty && reload ? () => void refreshConfiguration(false) : undefined}
+        onReloadDiscardDraft={problemModal.kind === "edit_baseline" && dirty && reload ? () => void refreshConfiguration(true) : undefined}
+        verifyHref={problemModal.kind === "commit_unknown" && !id ? { category } : undefined}
+        verifyLabel={problemModal.kind === "commit_unknown" && !id ? "查看当前" + names.title + "列表核实" : undefined}
+      />
       {observed && <div className="notice notice-warn">
         <div>
           <strong>已读取服务端最新配置，当前页面仍保留您的未保存草稿</strong>
@@ -848,16 +959,28 @@ function ResourceForm<T extends Item>({ resource, original, marks, references, r
           </div>
         </div>
       </div>}
-      <MutationNotice data={operation.data} />
+      {((!id && !!createdId) || deleted) && <MutationNotice data={operation.data} />}
       {deleted && <div className="form-actions">
         {owningUpstream
           ? <Link className="button button-outline" to="/$category/$id" params={{ category: "upstreams", id: owningUpstream }}><RotateCcw size={14} />返回所属上游 #{owningUpstream}</Link>
           : <Link className="button button-outline" to="/$category" params={{ category }}><RotateCcw size={14} />返回{names.title}列表</Link>}
       </div>}
-      {operation.error && <div tabIndex={credential ? -1 : undefined} data-credential-error={credential || undefined}>
-        <ErrorNotice error={operation.error} reload={needReload && reload ? () => void refreshConfiguration() : undefined} />
-      </div>}
-      {!id && operation.blocked && <div><Link className="button button-outline" to="/$category" params={{ category }}>查看当前{names.title}列表核实</Link></div>}
+      {showInlineError && operation.error && (
+        <div ref={errorNoticeRef} tabIndex={-1} data-credential-error={credential || undefined} className="grid gap-2">
+          <ErrorNotice
+            error={operation.error}
+            reload={needReload && reload ? () => void refreshConfiguration(false) : undefined}
+            onDismiss={problemModal.kind === "conflict_refs" ? () => operation.clearError() : undefined}
+          />
+          {!id && problemModal.kind === "commit_unknown" && (
+            <div>
+              <Link className="button button-outline" to="/$category" params={{ category }}>
+                查看当前{names.title}列表核实
+              </Link>
+            </div>
+          )}
+        </div>
+      )}
       {id && !deleted && resource.BeforeForm && <resource.BeforeForm id={id} />}
       {createdId ? (
         owningUpstream ? <div className="form-actions">
@@ -884,35 +1007,31 @@ function ResourceForm<T extends Item>({ resource, original, marks, references, r
             event.preventDefault();
             if (document.activeElement instanceof HTMLElement && document.activeElement.dataset.tagInput === "true") return;
             if (validateHidden && revealInvalid(event.currentTarget)) return;
-            if (maySubmit && !reading && (!credential || !id || dirty)) save();
+            if (maySubmit && !reading && (!id || dirty)) save();
           }}>
           <fieldset disabled={operation.busy || reading} className="resource-fields">
             <resource.Editor key={inputVersion} value={draft} saved={baseline.item} onChange={setDraft}
               error={operation.error} fixedUpstream={fixedUpstream} problem={problem} />
           </fieldset>
-          {!credential && <div className="form-actions">
-            <Button type="submit" disabled={!maySubmit || reading}><Save size={14} />{id ? "保存修改" : "创建" + names.noun}</Button>
-            {id && dirty && <Confirm label="还原未保存修改" title="还原未保存修改"
-              description="将放弃当前表单中的未保存改动，恢复到上次读取的已保存内容。"
-              dangerous={false} disabled={operation.busy || reading}
-              onConfirm={() => { setDraft(baseline.item); setInputVersion((v) => v + 1); operation.clearError(); }} />}
+          {!id && !credential && <div className="form-actions">
+            <Button type="submit" disabled={!maySubmit || reading}><Save size={14} />创建{names.noun}</Button>
           </div>}
         </form>;
         return credential ? form : <Panel title={id ? "配置详情" : "基本设置"}>{form}</Panel>;
       })()}
       {id && !deleted && resource.Additional && baseline.marks && <resource.Additional item={baseline.item} marks={baseline.marks} references={baseline.references} reload={() => updateBaseline(true)} />}
-      {id && !deleted && resource.secret && <Panel title="密钥材料查看" description="默认不回显完整原文；点击后单独请求并在当前页面临时显示。">
-        <div className="form">
-          {secretRequest.error && <ErrorNotice error={secretRequest.error} />}
-          <div className="form-actions">
-            {secret === undefined
-              ? <Confirm label={<><Eye size={15} />查看密钥原文</>} title="查看密钥材料" description="完整密钥材料将显示在当前页面中，请确认周围环境可安全查看。" dangerous={false}
-                disabled={secretRequest.busy} onConfirm={() => void secretRequest.run(() => api(path + "/secret"), (result) => { setSecret(result.material); secretRequest.clearData(); })} />
-              : <Button variant="outline" onClick={() => setSecret(undefined)}><EyeOff size={15} />隐藏密钥原文</Button>}
+      {id && !deleted && resource.secret && (
+        <Panel title="密钥材料查看" description="默认不回显完整原文；确认安全环境后将在临时弹窗中展示，关闭弹窗即清除。">
+          <div className="form">
+            <div className="form-actions">
+              <SecretRevealDialog
+                fetchSecret={() => api<{ material: string }>(path + "/secret")}
+                disabled={operation.busy || reading}
+              />
+            </div>
           </div>
-          {secret !== undefined && <SecretValue value={secret} />}
-        </div>
-      </Panel>}
+        </Panel>
+      )}
       {id && !deleted && (resource.getEnabled || resource.canDelete !== false) && <Panel title={resource.getEnabled ? "日常启停与危险操作" : "危险操作"}>
         <div className="lifecycle-bar">
           {resource.getEnabled ? <div className="lifecycle-group">
@@ -944,16 +1063,29 @@ function ResourceForm<T extends Item>({ resource, original, marks, references, r
               title={"永久删除" + names.noun}
               description="删除将从数据库永久移除此对象，并按关联规则清理或校验引用关系。"
               disabled={!maySubmit}
-              onConfirm={() => void operation.run(() => api(path, { method: "DELETE" }), async () => {
-                setSecret(undefined);
-                setDeleted(true);
-                onDeleted?.();
-                await refreshResources(client);
-              })}
+              onConfirm={() => void operation.run(
+                () => api(path, { method: "DELETE" }),
+                async () => {
+                  setDeleted(true);
+                  onDeleted?.();
+                  toast.success("已删除" + names.noun, { dedupeKey: `delete-${category}-${id}` });
+                  await refreshResources(client);
+                },
+                (err, meta) => handleOperationError(err, meta, "删除" + names.noun + "失败"),
+              )}
             />}
           </div>
         </div>
       </Panel>}
+      <FloatingSaveBar
+        visible={!!id && !credential && !deleted && !createdId && (!splitUpstream || section === "settings") && (dirty || operation.busy)}
+        busy={operation.busy}
+        blocked={operation.blocked}
+        disabled={!maySubmit || reading || !dirty}
+        formId={formID}
+        resetDisabled={reading}
+        onReset={() => { setDraft(baseline.item); setInputVersion((v) => v + 1); operation.clearError(); }}
+      />
     </div>
   </>;
 }
