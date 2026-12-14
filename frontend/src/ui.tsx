@@ -2,10 +2,11 @@ import * as AlertDialog from "@radix-ui/react-alert-dialog";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useBlocker } from "@tanstack/react-router";
 import {
-  AlertCircle, ArrowLeft, ArrowUpRight, Check, ChevronRight, CircleAlert, Clock3, Copy, Plus, RefreshCw, RotateCcw,
+  AlertCircle, ArrowLeft, ArrowUpRight, Check, ChevronRight, CircleAlert, Clock3, Copy, Plus, RefreshCw, RotateCcw, X,
 } from "lucide-react";
-import { useEffect, useState, type ComponentPropsWithRef, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ComponentPropsWithRef, type ReactNode } from "react";
 import { APIError, listQuery, type Application, type MutationResult, type Problem } from "./api";
+import { toast } from "./toast";
 
 export function Button({ variant = "default", className = "", type = "button", ...props }: ComponentPropsWithRef<"button"> & {
   variant?: "default" | "outline" | "quiet" | "danger";
@@ -121,13 +122,13 @@ export function IdPill({ id }: { id: string }) {
 type RefCategory = "upstreams" | "credentials" | "request-profiles" | "gateway-keys" | "models" | "policies";
 type NamedRecord = { id: string; display_name?: string | null; request_name?: string };
 
-export function ResourceReference({ category, id, prefix, fallbackName, chip = false }: {
-  category: RefCategory; id: string; prefix?: string; fallbackName?: string; chip?: boolean;
+export function ResourceReference({ category, id, prefix, fallbackName, chip = false, onClick }: {
+  category: RefCategory; id: string; prefix?: string; fallbackName?: string; chip?: boolean; onClick?: () => void;
 }) {
   const query = useQuery(listQuery<NamedRecord>("/" + category));
   const match = query.data?.find((entry) => entry.id === id);
   const name = match?.display_name?.trim() || match?.request_name?.trim() || fallbackName?.trim();
-  return <Link className={chip ? "ref-chip" : "ref-link"} to="/$category/$id" params={{ category, id }}>
+  return <Link className={chip ? "ref-chip" : "ref-link"} to="/$category/$id" params={{ category, id }} onClick={onClick}>
     {prefix && <span className="text-muted-foreground">{prefix}</span>}
     {name && <span>{name}</span>}
     <IdPill id={id} />
@@ -147,7 +148,7 @@ export function ApplicationBadge({ application }: { application: Application }) 
   return <Badge tone={tone}>{applicationLabels[application] ?? application}</Badge>;
 }
 
-export function MutationNotice({ data }: { data?: MutationResult }) {
+export function MutationNotice({ data, onDismiss }: { data?: MutationResult; onDismiss?: () => void }) {
   if (!data) return null;
   const job = data.result;
   return <div role="status" className="notice notice-ok">
@@ -183,6 +184,7 @@ export function MutationNotice({ data }: { data?: MutationResult }) {
         <SecretValue value={data.material} />
       </div>}
     </div>
+    {onDismiss && <button type="button" className="notice-close" aria-label="关闭提示" onClick={onDismiss}><X size={14} /></button>}
   </div>;
 }
 
@@ -209,21 +211,31 @@ export function CreationActions({ openCategory, openId, openLabel, onCreateAnoth
 }
 
 export function SecretValue({ value }: { value: string }) {
-  const [copyStatus, setCopyStatus] = useState("复制");
+  const [copyStatus, setCopyStatus] = useState<"idle" | "copied" | "failed">("idle");
+  const timerRef = useRef<number | undefined>(undefined);
+  useEffect(() => () => { if (timerRef.current !== undefined) window.clearTimeout(timerRef.current); }, []);
   return <div className="secret-value">
     <input aria-label="秘密材料" type="text" readOnly value={value} autoComplete="off" spellCheck={false} />
     {navigator.clipboard && <Button variant="outline" onClick={async () => {
+      if (timerRef.current !== undefined) window.clearTimeout(timerRef.current);
       try {
         await navigator.clipboard.writeText(value);
-        setCopyStatus("已复制");
+        setCopyStatus("copied");
+        toast.success("密钥材料已复制到剪贴板", { dedupeKey: "clipboard-copy" });
+        timerRef.current = window.setTimeout(() => setCopyStatus("idle"), 2000);
       } catch {
-        setCopyStatus("请手动复制");
+        setCopyStatus("failed");
+        toast.warn("浏览器禁止自动复制，请手动选中复制", { duration: 4000, dedupeKey: "clipboard-copy" });
+        timerRef.current = window.setTimeout(() => setCopyStatus("idle"), 3000);
       }
-    }}><Copy size={13} />{copyStatus}</Button>}
+    }}>
+      {copyStatus === "copied" ? <Check size={13} /> : <Copy size={13} />}
+      {copyStatus === "copied" ? "已复制" : copyStatus === "failed" ? "请手动复制" : "复制"}
+    </Button>}
   </div>;
 }
 
-type ConflictDetails = {
+export type ConflictDetails = {
   gateway_key_ids?: string[];
   upstream_ids?: string[];
   credential_ids?: string[];
@@ -233,9 +245,18 @@ type ConflictDetails = {
   upstream_status?: number;
 };
 
-function parseDetails(details: unknown): ConflictDetails | undefined {
+export function parseConflictDetails(details: unknown): ConflictDetails | undefined {
   if (!details || typeof details !== "object" || Array.isArray(details)) return undefined;
   return details as ConflictDetails;
+}
+
+export function hasConflictRefs(details?: ConflictDetails): boolean {
+  return !!(
+    details?.gateway_key_ids?.length ||
+    details?.upstream_ids?.length ||
+    details?.credential_ids?.length ||
+    details?.request_profile_ids?.length
+  );
 }
 
 const inputReasonLabels: Record<string, string> = {
@@ -304,7 +325,7 @@ export function translateErrorMessage(message?: string): string {
   return exactMessageTranslations[message] ?? message;
 }
 
-function translateProblem(error: Error, problem?: Problem, overrideMessage?: string): { title: string; hint?: string } {
+export function translateProblem(error: Error, problem?: Problem, overrideMessage?: string): { title: string; hint?: string } {
   if (overrideMessage) return { title: overrideMessage };
   if (!problem) return { title: exactMessageTranslations[error.message] ?? error.message };
 
@@ -327,19 +348,14 @@ function translateProblem(error: Error, problem?: Problem, overrideMessage?: str
     };
   }
 
-  const parsed = parseDetails(problem.details);
+  const parsed = parseConflictDetails(problem.details);
   if (problem.code === "catalog_fetch_failed" && parsed?.kind && catalogFailureLabels[parsed.kind]) {
     return { title: catalogFailureLabels[parsed.kind](parsed.upstream_status) };
   }
   if (problem.code === "invalid_input" && parsed?.reason && inputReasonLabels[parsed.reason]) {
     return { title: inputReasonLabels[parsed.reason] };
   }
-  const hasRefs = !!(
-    parsed?.gateway_key_ids?.length ||
-    parsed?.upstream_ids?.length ||
-    parsed?.credential_ids?.length ||
-    parsed?.request_profile_ids?.length
-  );
+  const hasRefs = hasConflictRefs(parsed);
   if (problem.code === "conflict" && hasRefs) {
     return {
       title: "无法删除：当前对象仍被其他配置挂接引用",
@@ -373,7 +389,7 @@ function translateProblem(error: Error, problem?: Problem, overrideMessage?: str
   return { title: problem.message || error.message };
 }
 
-function ConflictReferenceLinks({ details }: { details: ConflictDetails }) {
+export function ConflictReferenceLinks({ details, onNavigate }: { details: ConflictDetails; onNavigate?: () => void }) {
   const groups: { category: RefCategory; label: string; ids?: string[] }[] = [
     { category: "gateway-keys", label: "网关 Key：", ids: details.gateway_key_ids },
     { category: "request-profiles", label: "请求配置：", ids: details.request_profile_ids },
@@ -384,23 +400,18 @@ function ConflictReferenceLinks({ details }: { details: ConflictDetails }) {
   if (!active.length) return null;
   return <div className="mt-2.5 flex flex-wrap gap-2">
     {active.flatMap((group) => (group.ids ?? []).map((id) =>
-      <ResourceReference key={group.category + "-" + id} category={group.category} id={id} prefix={group.label} chip />
+      <ResourceReference key={group.category + "-" + id} category={group.category} id={id} prefix={group.label} chip onClick={onNavigate} />
     ))}
   </div>;
 }
 
-export function ErrorNotice({ error, reload, message, showDetails = true }: {
-  error: Error; reload?: () => void; message?: string; showDetails?: boolean;
+export function ErrorNotice({ error, reload, message, showDetails = true, onDismiss }: {
+  error: Error; reload?: () => void; message?: string; showDetails?: boolean; onDismiss?: () => void;
 }) {
   const problem = error instanceof APIError ? error.problem : undefined;
   const unknown = problem?.code === "commit_unknown";
-  const parsed = parseDetails(problem?.details);
-  const hasStructuredRefs = !!(
-    parsed?.gateway_key_ids?.length ||
-    parsed?.upstream_ids?.length ||
-    parsed?.credential_ids?.length ||
-    parsed?.request_profile_ids?.length
-  );
+  const parsed = parseConflictDetails(problem?.details);
+  const hasStructuredRefs = hasConflictRefs(parsed);
   const hasKnownReason = !!(
     (parsed?.reason && inputReasonLabels[parsed.reason]) ||
     (parsed?.kind && catalogFailureLabels[parsed.kind])
@@ -422,6 +433,7 @@ export function ErrorNotice({ error, reload, message, showDetails = true }: {
         <RefreshCw size={13} />{unknown ? "核实当前状态" : "重新读取最新状态"}
       </Button>}
     </div>
+    {onDismiss && <button type="button" className="notice-close" aria-label="关闭提示" onClick={onDismiss}><X size={14} /></button>}
   </div>;
 }
 

@@ -8,8 +8,9 @@ import {
 } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { createRoot } from "react-dom/client";
-import { api, clearPrivateQueries, clearSession, sessionQuery, statusQuery, type Session } from "./api";
+import { api, APIError, clearPrivateQueries, clearSession, sessionQuery, statusQuery, type Session } from "./api";
 import { AccountsPage, PasswordPage } from "./accounts";
+import { notifyError, ToastViewport } from "./feedback";
 import { LabelRenamePage, ReplaceCredentialPage, UpstreamAccessPage } from "./operations";
 import { PublicationPage } from "./publication";
 import { ObservationsPage } from "./observations";
@@ -141,7 +142,7 @@ function Root() {
 
 function Workspace({ session }: { session: Session }) {
   const client = useQueryClient();
-  const logout = useOperation<void>();
+  const [loggingOut, setLoggingOut] = useState(false);
   const menu = useRef<HTMLDetailsElement>(null);
   const location = useRouterState({ select: (state) => state.location.pathname });
   const category = location.replace(/^\/admin(?=\/|$)/, "").split("/").filter(Boolean)[0];
@@ -149,6 +150,28 @@ function Workspace({ session }: { session: Session }) {
   const credentialPage = category === "credentials" || category === "replace-credential";
   const title = credentialPage ? resourceNames.credentials.title
     : groups.flatMap((group) => group.links).find((link) => link.path === category)?.title ?? "运行与发布";
+
+  async function handleLogout() {
+    if (loggingOut) return;
+    setLoggingOut(true);
+    try {
+      await api("/session", { method: "DELETE" });
+      await clearSession(client);
+    } catch (error) {
+      const err = error instanceof Error ? error : new Error(String(error));
+      if (err instanceof APIError && err.status === 401) {
+        await client.invalidateQueries({ queryKey: ["session"] });
+      }
+      notifyError(err, {
+        title: "退出登录失败",
+        dedupeKey: "logout-error",
+        action: { label: "刷新会话状态", onClick: () => void client.invalidateQueries({ queryKey: ["session"] }) },
+      });
+    } finally {
+      setLoggingOut(false);
+    }
+  }
+
   return <>
     <a href="#main" className="skip-link">跳到管理内容</a>
     <div className="app">
@@ -175,14 +198,13 @@ function Workspace({ session }: { session: Session }) {
               <CircleUserRound size={14} aria-hidden /><span>{session.account.username}</span>
             </div>
             <ThemeButton showLabel />
-            <Button variant="outline" disabled={logout.busy} title="直接注销当前登录会话"
-              onClick={() => void logout.run(() => api("/session", { method: "DELETE" }), () => clearSession(client))}>
+            <Button variant="outline" disabled={loggingOut} title="直接注销当前登录会话"
+              onClick={() => void handleLogout()}>
               <LogOut size={14} />退出
             </Button>
           </div>
         </header>
         <main id="main" tabIndex={-1} className="content">
-          {logout.error && <div className="mb-4"><ErrorNotice error={logout.error} reload={() => void client.invalidateQueries({ queryKey: ["session"] })} /></div>}
           <Outlet />
         </main>
       </div>
@@ -249,4 +271,4 @@ const client = new QueryClient({
 });
 const container = document.getElementById("root");
 if (!container) throw new Error("Missing root element");
-createRoot(container).render(<QueryClientProvider client={client}><RouterProvider router={router} /></QueryClientProvider>);
+createRoot(container).render(<QueryClientProvider client={client}><RouterProvider router={router} /><ToastViewport /></QueryClientProvider>);
