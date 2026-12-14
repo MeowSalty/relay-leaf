@@ -15,9 +15,9 @@
 
 | 资源 | 字段与操作 |
 | --- | --- |
-| `/upstreams` | `id`, `display_name`, `labels`, `default_base_url`, `connections`。连接以接口族为键，内容为 `{base_url,endpoints}`，`endpoints` 以 `版本/operation` 为键并使用路径值。POST 创建，GET 列表或详情，PATCH 逐字段，DELETE 删除。 |
-| `/credentials` | `id`, `upstream_id`, `display_name`, `labels`, `authentication`, `model_access`, `enabled`。`authentication` 以接口族为键，值为 `{mode:"bearer"}` 或 `{mode:"header",header_name,prefix}`。POST 及替换材料可提交 `material`。GET 列表或详情返回 `material_set`。`GET /credentials/{id}/secret` 返回 `{material}`。POST、PATCH、DELETE、GET 沿资源操作。 |
-| `/request-profiles` | `id`, `display_name`, `target_selection`, `allow_native_passthrough`。POST、GET、PATCH、DELETE 沿资源操作。目标声明及成员编辑见下文。 |
+| `/upstreams` | `id`, `display_name`, `labels`, `default_base_url`, `connections`, `runtime_settings`, `policy_bindings`。连接以接口族为键，内容为 `{base_url,endpoints}`，`endpoints` 以 `版本/operation` 为键并使用路径值。POST 创建，GET 列表或详情，PATCH 逐字段，DELETE 删除。 |
+| `/credentials` | `id`, `upstream_id`, `display_name`, `labels`, `authentication`, `model_access`, `policy_bindings`, `enabled`。`authentication` 以接口族为键，值为 `{mode:"bearer"}` 或 `{mode:"header",header_name,prefix}`。POST 及替换材料可提交 `material`。GET 列表或详情返回 `material_set`。`GET /credentials/{id}/secret` 返回 `{material}`。POST、PATCH、DELETE、GET 沿资源操作。 |
+| `/request-profiles` | `id`, `display_name`, `target_selection`, `allow_native_passthrough`, `routing`, `policy_bindings`。POST、GET、PATCH、DELETE 沿资源操作。目标声明及成员编辑见下文。 |
 | `/gateway-keys` | `id`, `display_name`, `request_profile_id`, `enabled`。POST 生成材料，在成功响应另附 `material`。GET 列表或详情省略材料。`GET /gateway-keys/{id}/secret` 返回 `{material}`。支持绑定和显示名编辑及删除。 |
 | `/minimal-access` | POST `{upstream,credential,request_profile_display_name?,gateway_key_display_name?,allow_native_passthrough}`。凭据按新建凭据输入，归属由组合操作赋予。提交后返回 `{upstream_id,credential_id,request_profile_id,gateway_key_id,material,result}`。 |
 | `/upstream-access` | POST `{upstream,credentials:[...]}` 在同一事务创建上游与零至多份凭据。归属由组合操作赋予。提交后返回 `{upstream_id,credential_ids,result,qualifications}`，凭据编号按输入顺序返回。 |
@@ -30,7 +30,7 @@
 
 `PATCH` 的连接变更以接口为键，`base_url` 与各端点各自提交标记及新值。端点空路径表示未配置。将 `base_url.value` 设为空字符串恢复继承，设为 `null` 移除连接并须同时清除其剩余端点。将 `default_base_url.value` 设为 `null` 清空默认地址，同次保存须为仍配置的继承接口补齐覆盖或移除连接。默认地址与运行设置各有独立标记。
 
-`/upstream-access` 创建后按整组实际相关的请求配置报告采用结果。无相关请求配置时为 `not_applicable`。任一对象失败时整组不写入，组合校验错误的 `error.field` 为 `upstream` 或零起始的 `credentials.N`。
+`/upstream-access` 创建后按整组实际相关的请求配置报告采用结果。无相关请求配置时为 `not_applicable`。任一对象失败时整组不写入，组合校验错误的 `error.field` 为 `upstream`、零起始的 `credentials.N`，或带子路径的字段（如 `upstream.policy_bindings.0.policy_id`、`credentials.1.policy_bindings`）。`/minimal-access` 与 `POST /credentials/{id}/replace` 的挂接校验错误分别使用 `upstream.` / `credential.` 前缀。
 
 组合创建的 `qualifications` 以凭据编号为键，无凭据时为空对象。每项资格与单份资格查询同形，`state` 为 `known` 或 `unknown`，`request_profiles` 为已核实的两维条件匹配项 `[{id,display_name}]`，`gaps` 为已核实缺项 `[{native_interface,kind}]`，`kind` 为 `endpoint` 或 `authentication`。资格未知时，创建仍交付已核实的保存和采用结果。
 
@@ -38,15 +38,15 @@
 
 条件为 `{id?,object_mode,object_ids:[],labels}`。`object_mode` 取 `none`、`ids` 或仅适用于凭据的 `by_upstream`。`labels` 为 `null` 或 `{mode,values:[]}`，`mode` 取 `all` 或 `any`。
 
-请求配置 PATCH 可提交 `display_name`、`upstream_allow_mode`、`credential_allow_mode`、`allow_native_passthrough`，以及 `add_conditions:[{dimension,effect,input}]`、`edit_conditions:{[id]:{objects?,labels?}}`、`delete_conditions:[id]`。`objects` 的值形如 `{mode,ids}`。
+请求配置 PATCH 可提交 `display_name`、`upstream_allow_mode`、`credential_allow_mode`、`allow_native_passthrough`、`routing`、`policy_bindings`，以及 `add_conditions:[{dimension,effect,input}]`、`edit_conditions:{[id]:{objects?,labels?}}`、`delete_conditions:[id]`。`objects` 的值形如 `{mode,ids}`。
 
 `marks` 的字段如下，`m` 表示实际不透明字符串。接口返回尚未配置的连接或认证字段标记。
 
 | 资源 | 标记结构 |
 | --- | --- |
-| 上游 | `{enabled:m,display_name:m,labels:m,default_base_url:m,connections:{responses:{base_url:m,endpoints:{"v1/generate":m,"v1/compact":m}},...}}` |
-| 凭据 | `{enabled:m,display_name:m,labels:m,material:m,concurrency_limit:m,weight:m,priority:m,recovery_memory:m,policy_id:m,authentication:{responses:m,...},model_access:m}`。认证 PATCH 按接口提交各自标记。`model_access` 作为整体编辑字段。 |
-| 请求配置 | `{display_name:m,upstream_allow_mode:m,credential_allow_mode:m,allow_native_passthrough:m,conditions:{[id]:{objects:m,labels:m}}}` |
+| 上游 | `{enabled:m,display_name:m,labels:m,default_base_url:m,runtime_settings:m,policy_bindings:m,connections:{responses:{base_url:m,endpoints:{"v1/generate":m,"v1/compact":m}},...}}` |
+| 凭据 | `{enabled:m,display_name:m,labels:m,material:m,concurrency_limit:m,weight:m,priority:m,policy_bindings:m,authentication:{responses:m,...},model_access:m}`。认证 PATCH 按接口提交各自标记。`model_access` 与 `policy_bindings` 各自作为整体编辑字段。 |
+| 请求配置 | `{display_name:m,upstream_allow_mode:m,credential_allow_mode:m,allow_native_passthrough:m,routing:m,policy_bindings:m,conditions:{[id]:{objects:m,labels:m}}}` |
 | 网关 Key | `{enabled:m,display_name:m,request_profile_id:m}` |
 
 `allow_native_passthrough` 显式开启未登记模型直通，缺省为 `false`。即使凭据的模型名单为空或未配置，直通仍按请求配置、接口及其他资格核验。已登记公开名按公开映射查找匹配候选。
@@ -68,10 +68,12 @@
 | `POST /session/password` | `{current_password,new_password}`，成功后当前及其他旧会话全部失效。 |
 | `GET /publication` | 返回 `{items:[{request_profile_id,application,active,message?}]}`。`application` 取通用结果的应用状态，`active` 表示已有可用的活动输入。 |
 | `/models` | 列表及详情返回 `{id,request_name,display_name,catalog_id,follow_catalog,rules}`，每条规则为 `{id,mode,pattern,ignore_case,enabled}`。POST 创建时可同时提供无编号的 `rules`。PATCH 改名及维护显示名走各自字段标记。`DELETE /models/{id}` 在同一事务删除指定公开模型及其所属规则并触发重发布。`POST /models/{id}/rules` 新规则，`PATCH /models/{id}/rules/{rule_id}` 编辑 `match:{baseline,value:{mode,pattern,ignore_case}}` 和/或 `enabled`，`DELETE` 删除指定规则。详情的 `marks.rules[rule_id]` 返回两个字段标记。 |
-| `/policies` | 列表返回 `{id,display_name,line_count,upstream_count,credential_count,request_profile_count}`，详情返回 `{item:{id,display_name,source},marks:{display_name,source}}`。POST 接受 `{display_name,source}`，PATCH 用两个字段自己的 `{baseline,value}`。源码校验错误使用统一位置格式。配置对象的 `policy_id` 使用稳定 ID 与字段标记，`null` 解除引用。 |
+| `/policies` | 列表返回 `{id,display_name,line_count,upstream_count,credential_count,request_profile_count}`（引用数计入停用项）。详情返回 `{item:{id,display_name,source},marks:{display_name,source},references:[{owner_kind,owner_id,display_name?,position,enabled,recovery_memory,runtime_active}]}`。POST 接受 `{display_name,source}`，PATCH 用两个字段自己的 `{baseline,value}`。源码校验错误使用统一位置格式。 |
 | `/observations` | `GET` 返回 `{items,next_cursor?,coverage}`，可按 `since`、`until`（RFC3339 request 开始时间）、`caller_id` 与不透明分页游标 `cursor` 筛选，`limit` 为 1–200。查询及清理详见下文。 |
 
-`DELETE /policies/{id}` 删除未引用的源码。仍有引用时返回 `conflict`，`details` 包含 `upstream_ids`、`credential_ids`、`request_profile_ids`。
+`DELETE /policies/{id}` 删除未引用的源码。仍有引用（含停用项）时返回 `conflict`，`details` 包含 `upstream_ids`、`credential_ids`、`request_profile_ids`。
+
+请求配置、上游与凭据统一使用有序数组 `policy_bindings` 维护策略挂接（最多 8 项，无挂接时回读为空数组 `[]`），每项为 `{policy_id,enabled,recovery_memory}`。创建省略取空，PATCH 省略不修改，提交空数组 `[]` 清空，提交 `null` 返回 `400 invalid_input`。列表作为单一字段按完整顺序与各项字段计算 `marks.policy_bindings` 基线。校验失败返回 `400 invalid_input` 并附 `error.field`：超限为 `policy_bindings`，单项 `policy_id` 格式错误、不存在、不可编译（附 `line`/`column`）或同列表重复（含停用项）为 `policy_bindings.<i>.policy_id`。`GET /policies/{id}` 的 `references` 列出全部已保存引用（按 `owner_kind`、`owner_id`、`position` 排序，`owner_kind` 取 `request_profile`、`upstream` 或 `credential`，`position` 从 1 起计，`runtime_active` 表示该引用当前是否已进入运行采用）。
 
 请求配置的 `routing` 建立和编辑使用 `{soft_affinity?,selection?,upstream_weights?,upstream_priorities?,credential_weights?,credential_priorities?,track_responses?,session_header?,allow_model_independent?,allow_retries?,max_attempts?,allow_possible_duplicate?,failover_statuses?,failover_transport_failure?,failover_transport_errors?,failover_duplicate_transport_errors?,same_target_retry?,retry_order?,same_target_max_attempts?,same_target_retry_delay_ms?,sse_keepalive_interval_sec?,sse_keepalive_precommit?,sse_keepalive_precommit_delay_sec?,stream_first_byte_timeout_sec?,stream_idle_timeout_sec?,non_stream_timeout_sec?}`。
 
@@ -79,7 +81,7 @@
 
 `selection` 取 `weighted` 或 `priority`，省略时缺少内置多目标选择声明。`upstream_weights`、`upstream_priorities`、`credential_weights` 与 `credential_priorities` 的键为编号字符串，语义为**请求配置按需覆盖**：仅当对象 ID 显式出现在映射中时覆写该对象的默认权重或优先级（包含显式覆写优先级为 `0`），未出现的对象自动继承其自身默认值；权重取值 `1–1,000,000`，优先级为非负整数（高值优先）。PATCH 的 `routing` 带独立字段标记。
 
-上游 `runtime_settings` 为 `{concurrency_limit?,weight?,priority?,cooldown_ms?,cooldown_statuses?,cooldown_transport_failure?,recovery_memory?}`，凭据有独立的 `concurrency_limit`、`weight` 与 `priority`。其中 `concurrency_limit` 与 `cooldown_ms` 为 0 或省略代表关闭相应限制；`weight` 合法范围为 `0`（省略/未设，运行时按 `1` 处理）或 `1–1,000,000`；`priority` 为非负整数（默认 `0`，高值优先）。非法值返回 `400 invalid_input`。上游随 `runtime_settings` 标记编辑，凭据 `concurrency_limit`、`weight`、`priority` 各自以同名标记编辑。
+上游 `runtime_settings` 为 `{concurrency_limit?,weight?,priority?,cooldown_ms?,cooldown_statuses?,cooldown_transport_failure?}`，凭据有独立的 `concurrency_limit`、`weight` 与 `priority`。其中 `concurrency_limit` 与 `cooldown_ms` 为 0 或省略代表关闭相应限制；`weight` 合法范围为 `0`（省略/未设，运行时按 `1` 处理）或 `1–1,000,000`；`priority` 为非负整数（默认 `0`，高值优先）。非法值返回 `400 invalid_input`。上游随 `runtime_settings` 标记编辑，凭据 `concurrency_limit`、`weight`、`priority` 各自以同名标记编辑。
 
 请求配置的 `routing.max_attempts` 是单次请求总尝试数，含首次调用，可设为 1 到 32，缺省为 3。后续尝试需开启 `allow_retries`。内置故障转移/重试与脚本显式继续动作默认允许原样重放当前未修改的业务正文；单次请求累计纯退避等待硬上限为 60 秒（不含上游通信与响应耗时）。
 
@@ -158,7 +160,7 @@
 
 `GET /credentials/{id}/catalog-status?native_interface=...` 返回当前运行期 `{state:"unknown"|"current"|"refresh_failed",last_attempt_at?,last_success_at?}`。刷新失败保留已有完整名单及最近成功证据；重启后无证据返回 unknown，不把未知当作成功或清空模型范围。
 
-策略挂接各自保存 `recovery_memory`。请求配置在 `routing` 中设置，上游在 `runtime_settings` 中设置，凭据在同名字段设置。`routing.save_policy_error_text` 显式开启当前请求配置下的可取得策略错误文本持久化。
+策略挂接的 `recovery_memory` 保存在 `policy_bindings` 各项内。`routing.save_policy_error_text` 显式开启当前请求配置下的可取得策略错误文本持久化。
 
 `routing.session_sources` 保存有序来源，每项为 `{id,kind,name,group?}`。`kind` 取 `header`、`query` 或 `json`，JSON 路径使用点分对象成员。第一项有值但不可用时结束查找，只在缺失时检查下一项。同一个显式 `group` 共用会话命名空间。简写 `session_header` 在有序来源为空时使用。
 
@@ -188,7 +190,7 @@
 - `GET /observations` 的 request 行为 `{id,started_at,finished_at?,caller_id?,request_profile_id?,operation?,model?,stage,delivery?,attempts:[...]}`，支持可选游标参数 `cursor`；存在下一页时响应附带不透明 `next_cursor`，非法 `cursor` 返回 `400 invalid_input`。`attempt` 另含响应形态 `response_mode`（`sse`、`non_stream` 或 `none`）、客观耗时 `ttfb_ms?`（出站开始到收到上游 HTTP 响应头）、`ttft_ms?`（仅 SSE 流式且非 gzip 延迟解压时，出站开始到首个合法 SSE 事件到达）及 `canceled?`（客户端取消标记）。输出速率仅由前端/查询层基于可靠 `output_tokens` 与有效生成耗时派生，不写入原始报告。`POST /observations/clear` 接受 `{scope,until}`，`scope` 为 `main` 或 `text`，返回 `{logical_complete,physical_complete,result}`。
 - `GET /observations/attempts` 按 attempt 开始时间筛选，接受 `since`、`until`、`caller_id`、`limit`、`cursor`、`upstream_id`、`credential_id` 和精确 `wire_model`。返回 `{items:[{request_id,ordinal,...attempt}],next_cursor?,coverage}`；存在下一页时附带不透明 `next_cursor`，非法 `cursor` 返回 `400 invalid_input`。
 - `GET /observations/attempts/stats` 按相同条件统计实际匹配的 attempt，另支持可选 `group_by`（`upstream`、`credential`、`wire_model` 或 `caller`，非法值返回 `400 invalid_input`）。`limit` 与 `cursor` 只作用于列表。`GET /observations/stats?view=delivery|all` 按 request 开始时间取相应视图。两个入口返回 `{stats:{count,groups,unclassified,unknown_start?,outcomes?,latency?},breakdown?,coverage}`。其中 `outcomes` 为 `{total,success_2xx,rate_limited_429,client_4xx,server_or_transport,canceled}`，`latency` 为 `{ttfb_p50_ms?,ttfb_p95_ms?,ttfb_samples,ttft_p50_ms?,ttft_p95_ms?,ttft_samples,duration_p50_ms?,duration_p95_ms?,duration_samples}`；传入 `group_by` 时返回 `breakdown:{group_by,items:[{key,count,outcomes,latency,groups,unclassified}]}`，按 `count` 降序、`key` 升序排列。
-- `GET /observations/{id}/diagnostics` 返回结构化 `items`。显式传入 `text=true` 获取仍有资格的诊断文本。
+- `GET /observations/{id}/diagnostics` 返回结构化 `items`。每项包含 `attempt?`、`window?`、`category`、`at`、`text_state?`、`text?`、`truncated?`；单挂接失败时另含 `owner_kind`（`request_profile`、`upstream` 或 `credential`）、`owner_id`、`position`（从 1 起计的本位置启用列表顺序，跳过缺失钩子不重排）、`policy_id` 与 `revision`；多策略冲突或执行单元累计预算耗尽时改填 `scope`（`request_profile`、`target` 或 `response`），不归因到最后一项。显式传入 `text=true` 获取仍有资格的诊断文本。
 
 观测列表及统计的 `coverage` 无可核实缺口时仍为 `"unverified"`。有证据时返回 `{state:"unverified",scope:"global",known_gaps:[{since,until,reason}]}`，按当前保留范围和查询时钟裁切。全局缺口不归因于某个调用方或目标；已保存样本统计不补造缺失记录，也不声称完整。
 
