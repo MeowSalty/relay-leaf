@@ -4,7 +4,8 @@ import { useEffect, useId, useMemo, useRef, useState, type ClipboardEvent } from
 import { Check, Plus, RefreshCw, Search, SlidersHorizontal, X } from "lucide-react";
 import { api, APIError, type MutationResult } from "./api";
 import { modelAccessPayload, type Authentication, type CatalogFilter, type ModelAccess, type Protocol } from "./configuration";
-import { Badge, Button, DateTime, Empty, ErrorNotice, Field, MutationNotice } from "./ui";
+import { ProblemModal, notifyMutation, useProblemModal } from "./feedback";
+import { Badge, Button, DateTime, Empty, ErrorNotice, Field } from "./ui";
 
 const empty: string[] = [];
 const pageSize = 25;
@@ -158,7 +159,6 @@ export function CredentialCatalogFields({ id, family, access, savedAccess, onCha
 }) {
   const client = useQueryClient();
   const uid = useId();
-  const [updated, setUpdated] = useState<MutationResult>();
   const [updateError, setUpdateError] = useState<Error>();
   const [updating, setUpdating] = useState(false);
   const updatingRef = useRef(false);
@@ -218,6 +218,7 @@ export function CredentialCatalogFields({ id, family, access, savedAccess, onCha
 
   const canUpdate = !!id && !!savedAccess?.catalog_filter;
   const updateUnknown = updateError instanceof APIError && updateError.problem.code === "commit_unknown";
+  const problemModal = useProblemModal(updateUnknown ? updateError : undefined);
   const ready = !usesDraft || (!!baseURL && !!material && !!authentication &&
     (authentication.mode === "bearer" || !!authentication.header_name));
   const field = "model_access." + family;
@@ -293,17 +294,16 @@ export function CredentialCatalogFields({ id, family, access, savedAccess, onCha
     updatingRef.current = true;
     setUpdating(true);
     setUpdateError(undefined);
-    setUpdated(undefined);
     setSnapshotChecked(false);
     try {
       const result = await api<MutationResult>(path + "/refresh-models", {
         method: "POST", body: { native_interface: family, adopt_catalog: true },
       });
-      setUpdated(result);
+      notifyMutation(result, { title: "已刷新上游模型目录", dedupeKey: `catalog-refresh-${id}-${family}` });
       stored.clear();
       await client.invalidateQueries({ queryKey: ["publication"] });
     } catch (error) {
-      setUpdateError(error as Error);
+      setUpdateError(error instanceof Error ? error : new Error(String(error)));
       if (error instanceof APIError && error.status === 401) void client.invalidateQueries({ queryKey: ["session"] });
     } finally {
       await snapshot.refetch();
@@ -461,9 +461,30 @@ export function CredentialCatalogFields({ id, family, access, savedAccess, onCha
       </p>
     )}
 
-    {updated && <div className="grid gap-1.5" aria-label="目录刷新结果"><MutationNotice data={updated} /></div>}
+    <ProblemModal
+      error={updateUnknown ? updateError : undefined}
+      open={problemModal.open}
+      onDismiss={problemModal.dismiss}
+      titleOverride="目录刷新提交结果未知"
+      descriptionOverride={snapshotChecked
+        ? "已重新读取当前目录快照，原次刷新结果仍保持未知。"
+        : "请先核实当前已存目录快照及运行发布状态。"}
+      onReload={() => void verify()}
+      verifyLabel="核实当前目录"
+      extraAction={
+        <Link
+          to="/$category"
+          params={{ category: "publication" }}
+          className="button button-outline"
+          target="_blank"
+          rel="noopener"
+        >
+          查看发布状态（新标签页）
+        </Link>
+      }
+    />
 
-    {updateError && (updateUnknown ? <div role="alert" className="notice notice-warn">
+    {updateError && (updateUnknown ? (!problemModal.open && <div role="alert" className="notice notice-warn">
       <div className="grid min-w-0 gap-2">
         <strong>目录刷新提交结果未知</strong>
         <p>{snapshotChecked ? "已重新读取当前目录快照，原次刷新结果仍保持未知。" : "请先核实当前已存目录快照及运行发布状态。"}</p>
@@ -473,7 +494,7 @@ export function CredentialCatalogFields({ id, family, access, savedAccess, onCha
             target="_blank" rel="noopener">查看发布状态（新标签页）</Link>
         </div>
       </div>
-    </div> : <ErrorNotice error={updateError} message={catalogError(updateError, "未能刷新完整目录。")}
+    </div>) : <ErrorNotice error={updateError} message={catalogError(updateError, "未能刷新完整目录。")}
       showDetails={showCatalogErrorDetails(updateError)} />)}
 
     {snapshot.error && <ErrorNotice error={snapshot.error} message={catalogError(snapshot.error, "暂时无法核实已存目录。")}

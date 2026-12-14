@@ -2,14 +2,17 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { KeyRound, Plus, ShieldCheck, X } from "lucide-react";
 import { useState } from "react";
 import { APIError, api, clearSession, listQuery, sessionQuery, type Account, type MutationResult } from "./api";
+import { classifyBlockingProblem, notifyError, notifyMutation, ProblemModal, toast, useProblemModal } from "./feedback";
 import { useOperation } from "./resources";
-import { Badge, Button, Confirm, DateTime, Empty, ErrorNotice, Field, Loading, MutationNotice, PageHeader, Panel, RefreshButton, UnsavedChangesGuard } from "./ui";
+import { Badge, Button, Confirm, DateTime, Empty, ErrorNotice, Field, Loading, PageHeader, Panel, RefreshButton, UnsavedChangesGuard } from "./ui";
 
 export function AccountsPage() {
   const client = useQueryClient();
   const query = useQuery(listQuery<Account>("/accounts"));
   const session = useQuery(sessionQuery);
   const operation = useOperation<MutationResult>();
+  const problemModal = useProblemModal(operation.error);
+  const [errorSource, setErrorSource] = useState<"create" | "toggle">();
   const [creating, setCreating] = useState(false);
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
@@ -19,9 +22,23 @@ export function AccountsPage() {
   const draftDirty = creating && (username.trim().length > 0 || password.length > 0 || confirmPassword.length > 0);
   const enabledCount = query.data?.filter((acc) => acc.enabled).length ?? 0;
 
+  const showBlockingFallback =
+    !!operation.error &&
+    ((!!problemModal.kind && !problemModal.open) || (operation.blocked && !problemModal.kind));
+  const showCreateInlineError =
+    creating &&
+    errorSource === "create" &&
+    !!operation.error &&
+    !problemModal.kind &&
+    operation.error instanceof APIError &&
+    (operation.error.problem.code === "invalid_input" || operation.error.problem.code === "conflict");
+
   async function refresh() {
     const result = await query.refetch();
-    if (result.isSuccess) operation.clearError();
+    if (result.isSuccess) {
+      operation.clearError();
+      setErrorSource(undefined);
+    }
   }
 
   return <>
@@ -30,26 +47,49 @@ export function AccountsPage() {
       <RefreshButton busy={query.isFetching} onClick={() => void refresh()} />
       <Button variant={creating ? "outline" : "default"} onClick={() => {
         setCreating((previous) => !previous);
-        operation.clearError();
+        if (!operation.blocked) {
+          operation.clearError();
+          setErrorSource(undefined);
+        }
       }}>
         {creating ? <><X size={14} />收起创建表单</> : <><Plus size={15} />创建管理账号</>}
       </Button>
     </>} />
+    <ProblemModal
+      error={operation.error}
+      open={problemModal.open}
+      onDismiss={problemModal.dismiss}
+      onReload={() => void refresh()}
+    />
     <div className="section-stack">
-      <MutationNotice data={operation.data} />
-      {operation.error && <ErrorNotice error={operation.error} reload={operation.blocked ? () => void refresh() : undefined} />}
+      {showBlockingFallback && operation.error && <ErrorNotice error={operation.error} reload={() => void refresh()} />}
       {creating && <Panel title="创建新管理账号" description="请设置初始密码并通过受控渠道交付给对应管理员；密码保存后不可回读。">
         <form className="form" onSubmit={(event) => {
           event.preventDefault();
-          if (operation.busy || operation.blocked || !username.trim() || !password || mismatch) return;
-          void operation.run(() => api("/accounts", { method: "POST", body: { username: username.trim(), password } }), async () => {
-            setUsername("");
-            setPassword("");
-            setConfirmPassword("");
-            setCreating(false);
-            await query.refetch();
-          });
+          const trimmed = username.trim();
+          if (operation.busy || operation.blocked || !trimmed || !password || mismatch) return;
+          setErrorSource("create");
+          void operation.run(
+            () => api<MutationResult>("/accounts", { method: "POST", body: { username: trimmed, password } }),
+            async (result) => {
+              setUsername("");
+              setPassword("");
+              setConfirmPassword("");
+              setCreating(false);
+              setErrorSource(undefined);
+              notifyMutation(result, { title: "已创建管理账号 " + trimmed });
+              await query.refetch();
+            },
+            (err) => {
+              const blocking = classifyBlockingProblem(err);
+              const isFormError = err instanceof APIError && (err.problem.code === "invalid_input" || err.problem.code === "conflict");
+              if (!blocking && !isFormError) {
+                notifyError(err, { title: "创建管理账号失败" });
+              }
+            },
+          );
         }}>
+          {showCreateInlineError && operation.error && <ErrorNotice error={operation.error} />}
           <Field label="管理用户名" hint="1–128 字节 UTF-8 字符，不含首尾空白或控制字符。">
             <input required autoComplete="off" placeholder="例如 ops-admin"
               value={username} onChange={(event) => setUsername(event.target.value)} />
@@ -74,6 +114,10 @@ export function AccountsPage() {
               setPassword("");
               setConfirmPassword("");
               setCreating(false);
+              if (errorSource === "create" && !operation.blocked) {
+                operation.clearError();
+                setErrorSource(undefined);
+              }
             }}>取消</Button>
           </div>
         </form>
@@ -117,12 +161,28 @@ export function AccountsPage() {
                     : "启用后该账号可重新凭有效密码登录建立管理会话。"}
                   dangerous={account.enabled && isSelf}
                   disabled={operation.busy || operation.blocked || isLastEnabled}
-                  onConfirm={() => void operation.run(() => api("/accounts/" + encodeURIComponent(account.id) + "/state", {
-                    method: "POST", body: { enabled: !account.enabled },
-                  }), async () => {
-                    if (account.enabled && isSelf) await clearSession(client);
-                    else await query.refetch();
-                  })}
+                  onConfirm={() => {
+                    const disabling = account.enabled;
+                    setErrorSource("toggle");
+                    void operation.run(
+                      () => api<MutationResult>("/accounts/" + encodeURIComponent(account.id) + "/state", {
+                        method: "POST", body: { enabled: !disabling },
+                      }),
+                      async (result) => {
+                        setErrorSource(undefined);
+                        notifyMutation(result, {
+                          title: (disabling ? "已停用管理账号 " : "已启用管理账号 ") + account.username,
+                        });
+                        if (disabling && isSelf) await clearSession(client);
+                        else await query.refetch();
+                      },
+                      (err) => {
+                        if (!classifyBlockingProblem(err)) {
+                          notifyError(err, { title: (disabling ? "停用" : "启用") + "管理账号失败" });
+                        }
+                      },
+                    );
+                  }}
                 />
               </td>
             </tr>;
@@ -137,6 +197,7 @@ export function PasswordPage() {
   const client = useQueryClient();
   const session = useQuery(sessionQuery);
   const operation = useOperation<void>();
+  const problemModal = useProblemModal(operation.error);
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [confirmation, setConfirmation] = useState("");
@@ -148,10 +209,21 @@ export function PasswordPage() {
 
   const isAuthMismatch = operation.error instanceof APIError && operation.error.status === 401;
 
+  async function reloadSession() {
+    const result = await session.refetch();
+    if (result.isSuccess) operation.clearError();
+  }
+
   return <>
     <PageHeader
       title="修改密码"
       description={session.data && <>当前登录账号为 <strong>{session.data.account.username}</strong>，本次会话将于 <DateTime value={session.data.expires_at} /> 到期。</>}
+    />
+    <ProblemModal
+      error={operation.error}
+      open={problemModal.open}
+      onDismiss={problemModal.dismiss}
+      onReload={() => void reloadSession()}
     />
     <Panel title="更新当前账号登录密码" description="修改成功后，该账号在当前浏览器及其他设备上的全部旧会话将立即失效，需使用新密码重新登录。">
       <form className="form max-w-lg" onSubmit={(event) => {
@@ -163,13 +235,14 @@ export function PasswordPage() {
           setCurrentPassword("");
           setNewPassword("");
           setConfirmation("");
+          toast.success("密码已更新，请使用新密码重新登录", { duration: 5000 });
           await clearSession(client);
         });
       }}>
-        {operation.error && <ErrorNotice
+        {operation.error && !problemModal.open && <ErrorNotice
           error={operation.error}
           message={isAuthMismatch ? "当前密码验证未通过，请核对当前密码后重试（新密码输入已为您保留）。" : undefined}
-          reload={operation.blocked ? () => void session.refetch() : undefined}
+          reload={operation.blocked ? () => void reloadSession() : undefined}
         />}
         <Field label="当前密码">
           <input

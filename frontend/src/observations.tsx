@@ -5,16 +5,17 @@ import {
 } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import {
-  api, formatDurationMs, formatSuccessRate, listQuery, runtimeInFlightQuery,
+  APIError, api, formatDurationMs, formatSuccessRate, listQuery, runtimeInFlightQuery,
   type AttemptBreakdown, type InFlightAttempt, type InFlightRequest, type LatencySummary, type MutationResult, type OutcomeCounts,
 } from "./api";
 import {
   nameOf, protocols, type Credential, type GatewayKey, type Item, type Protocol, type Upstream,
 } from "./configuration";
+import { classifyBlockingProblem, notifyError, ProblemModal, toast, useProblemModal } from "./feedback";
 import { useOperation } from "./resources";
 import {
   Badge, Button, Confirm, DateTime, Empty, ErrorNotice, Field, IdPill, Loading,
-  MutationNotice, PageHeader, Panel, RefreshButton, ResourceReference,
+  PageHeader, Panel, RefreshButton, ResourceReference,
 } from "./ui";
 
 type Counter = {
@@ -819,6 +820,7 @@ export function ObservationsPage() {
   const [clearUntil, setClearUntil] = useState("");
   const [clearScope, setClearScope] = useState<"main" | "text">("text");
   const clear = useOperation<ClearResult>();
+  const clearProblemModal = useProblemModal(clear.error);
 
   const drawerHeadingRef = useRef<HTMLHeadingElement>(null);
   const pendingFocusDrawer = useRef(false);
@@ -1004,12 +1006,21 @@ export function ObservationsPage() {
 
   function copyRequestId(id: string) {
     if (typeof navigator !== "undefined" && navigator.clipboard) {
-      void navigator.clipboard.writeText(id);
+      void navigator.clipboard.writeText(id).then(
+        () => {
+          toast.success("已复制请求 ID #" + id, { dedupeKey: "clipboard-copy" });
+          setCopiedId(id);
+          window.setTimeout(() => {
+            setCopiedId((prev) => (prev === id ? undefined : prev));
+          }, 1500);
+        },
+        () => {
+          toast.warn("浏览器禁止自动复制，请手动复制", { duration: 4000, dedupeKey: "clipboard-copy" });
+        },
+      );
+    } else {
+      toast.warn("浏览器禁止自动复制，请手动复制", { duration: 4000, dedupeKey: "clipboard-copy" });
     }
-    setCopiedId(id);
-    window.setTimeout(() => {
-      setCopiedId((prev) => (prev === id ? undefined : prev));
-    }, 1500);
   }
 
   function applyTimePreset(preset: { key: TimePresetKey; durationMs: number }) {
@@ -1434,6 +1445,13 @@ export function ObservationsPage() {
         </form>
       </Panel>
 
+      <ProblemModal
+        error={clear.error}
+        open={clearProblemModal.open}
+        onDismiss={clearProblemModal.dismiss}
+        onReload={() => void refresh()}
+      />
+
       {showClearPanel && (
         <Panel
           title="清理历史记录"
@@ -1441,15 +1459,12 @@ export function ObservationsPage() {
           actions={<Button variant="quiet" onClick={() => setShowClearPanel(false)}>收起 <X size={14} /></Button>}
         >
           <div className="form">
-            <MutationNotice data={clear.data} />
-            {clear.data && (
-              <p role="status" className="text-xs text-muted-foreground">
-                逻辑清理 {clear.data.logical_complete ? "完成" : "待核实"} · 物理空间回收 {clear.data.physical_complete ? "完成" : "待核实"}
-              </p>
-            )}
-            {clear.error && (
-              <ErrorNotice error={clear.error} reload={clear.blocked ? () => void refresh() : undefined} />
-            )}
+            {!!clear.error &&
+              ((!!clearProblemModal.kind && !clearProblemModal.open) ||
+                (clear.blocked && !clearProblemModal.kind) ||
+                (clear.error instanceof APIError && clear.error.problem.code === "invalid_input")) && (
+                <ErrorNotice error={clear.error} reload={clear.blocked ? () => void refresh() : undefined} />
+              )}
             <div className="form-grid">
               <Field label="清理范围">
                 <select value={clearScope} onChange={(event) => setClearScope(event.target.value as "main" | "text")}>
@@ -1491,8 +1506,21 @@ export function ObservationsPage() {
                         method: "POST",
                         body: { scope: clearScope, until: new Date(clearUntil).toISOString() },
                       }),
-                    async () => {
+                    async (result) => {
+                      const description = `逻辑清理 ${result.logical_complete ? "完成" : "待核实"} · 物理空间回收 ${result.physical_complete ? "完成" : "待核实"}`;
+                      if (result.logical_complete && result.physical_complete) {
+                        toast.success("历史观测清理已提交", { description });
+                      } else {
+                        toast.warn("历史观测清理已提交（部分回收待核实）", { description });
+                      }
                       await refresh();
+                    },
+                    (err) => {
+                      const blocking = classifyBlockingProblem(err);
+                      const isValidation = err instanceof APIError && err.problem.code === "invalid_input";
+                      if (!blocking && !isValidation) {
+                        notifyError(err, { title: "清理历史记录失败" });
+                      }
                     },
                   )}
               />

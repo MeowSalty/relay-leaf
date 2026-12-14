@@ -8,6 +8,7 @@ import {
   endpointPaths, nameOf, profileConditions, protocols, upstreamPayload,
   type Credential, type Dimension, type Item, type Profile, type Protocol, type Upstream,
 } from "./configuration";
+import { ProblemModal, classifyBlockingProblem, notifyError, notifyMutation, useProblemModal } from "./feedback";
 import { refreshResources, useOperation } from "./resources";
 import {
   Badge, Button, Checkbox, Confirm, CreationActions, CredentialLayout, Empty, ErrorNotice, Field, IdPill,
@@ -131,6 +132,14 @@ export function UpstreamAccessPage() {
   const form = useRef<HTMLFormElement>(null);
 
   const setupDirty = !result && (JSON.stringify(upstream) !== JSON.stringify(newUpstream) || credentials.length > 0);
+  const problemModal = useProblemModal(operation.error);
+  const isInvalidInput = operation.error instanceof APIError && (
+    operation.error.problem.code === "invalid_input" || !!operation.error.problem.field || !!operation.error.problem.line
+  );
+  const handledBySetupProblem = !!(problem?.message && isInvalidInput);
+  const showInlineError = !!operation.error && !handledBySetupProblem && (
+    isInvalidInput || (!!problemModal.kind && !problemModal.open)
+  );
 
   function reveal(next: SetupProblem) {
     const credential = next.credential === undefined ? undefined : credentials[next.credential];
@@ -186,10 +195,21 @@ export function UpstreamAccessPage() {
     <PageHeader title="新建上游接入" description="在同一事务中配置出站协议接口连接，并按需创建零至多份所属凭据。"
       parent={<Link to="/$category" params={{ category: "upstreams" }}>上游接入</Link>} />
     <div className="section-stack">
+      <ProblemModal
+        error={operation.error}
+        open={problemModal.open}
+        onDismiss={problemModal.dismiss}
+        verifyHref={{ category: "upstreams" }}
+        verifyLabel="核实当前上游列表"
+      />
       <MutationNotice data={operation.data} />
-      {operation.error && !(problem?.message && operation.error instanceof APIError && operation.error.problem.code === "invalid_input") &&
-        <ErrorNotice error={operation.error} />}
-      {operation.blocked && !operation.data && <div className="form-actions">
+      {showInlineError && operation.error && (
+        <ErrorNotice
+          error={operation.error}
+          onDismiss={problemModal.kind === "conflict_refs" ? () => operation.clearError() : undefined}
+        />
+      )}
+      {showInlineError && operation.blocked && !operation.data && <div className="form-actions">
         <Link className="button button-outline" to="/$category" params={{ category: "upstreams" }}>核实当前上游列表</Link>
       </div>}
       {result && <CreationActions
@@ -214,12 +234,20 @@ export function UpstreamAccessPage() {
       const invalid = validateSetup(upstream, draft);
       if (invalid) { reveal(invalid); return; }
       setProblem(undefined);
-      void operation.run(() => api("/upstream-access", { method: "POST", body: {
-        upstream: upstreamPayload(upstream), credentials: draft.map((credential) => credentialPayload(credential, false)),
-      } }), async () => {
-        setCredentials([]);
-        await refreshResources(client);
-      });
+      void operation.run(
+        () => api("/upstream-access", { method: "POST", body: {
+          upstream: upstreamPayload(upstream), credentials: draft.map((credential) => credentialPayload(credential, false)),
+        } }),
+        async () => {
+          setCredentials([]);
+          await refreshResources(client);
+        },
+        (err) => {
+          if (classifyBlockingProblem(err)) return;
+          if (err instanceof APIError && (err.problem.code === "invalid_input" || !!err.problem.field || !!err.problem.line)) return;
+          notifyError(err);
+        },
+      );
     }}>
       <fieldset className="section-stack min-w-0" disabled={operation.busy}>
         <div className="credential-savebar">
@@ -321,6 +349,12 @@ export function LabelRenamePage() {
   const rename = useOperation<MutationResult>();
   const hasMatches = !!preview?.locations?.length;
   const sameLabel = input.from.trim() !== "" && input.from.trim() === input.to.trim();
+  const problemModal = useProblemModal(rename.error);
+  const isInlineRenameError = rename.error instanceof APIError && (
+    rename.error.problem.code === "invalid_input" ||
+    (rename.error.problem.code === "conflict" && !problemModal.kind)
+  );
+  const showInlineRenameError = !!rename.error && (isInlineRenameError || (!!problemModal.kind && !problemModal.open));
 
   function update(next: RenameInput) {
     setInput(next);
@@ -337,8 +371,19 @@ export function LabelRenamePage() {
   return <>
     <PageHeader title="标签改名" description="先预览所选维度内的对象标签与请求配置筛选条件命中范围，核对无误后在同一事务内原子替换。" />
     <div className="section-stack">
-      <MutationNotice data={rename.data} />
-      {rename.error && <ErrorNotice error={rename.error} reload={rename.blocked ? loadPreview : undefined} />}
+      <ProblemModal
+        error={rename.error}
+        open={problemModal.open}
+        onDismiss={problemModal.dismiss}
+        onReload={loadPreview}
+      />
+      {showInlineRenameError && rename.error && (
+        <ErrorNotice
+          error={rename.error}
+          reload={rename.blocked ? loadPreview : undefined}
+          onDismiss={problemModal.kind === "conflict_refs" ? () => rename.clearError() : undefined}
+        />
+      )}
       <Panel title="设定改名范围与标签">
         <form className="form" onSubmit={(event) => { event.preventDefault(); loadPreview(); }}>
           {previewOperation.error && <ErrorNotice error={previewOperation.error} />}
@@ -405,12 +450,21 @@ export function LabelRenamePage() {
               title="确认提交标签改名"
               description={`将在以上 ${preview.locations.length} 处命中位置将标签「${preview.from}」原子替换为「${preview.to}」。若预览后引用范围已发生变化，提交将被安全拒绝。`}
               disabled={rename.busy || rename.blocked || preview.dimension !== input.dimension || preview.from !== input.from || preview.to !== input.to}
-              onConfirm={() => void rename.run(() => api("/labels/rename", { method: "POST", body: {
-                ...input, scope_baseline: preview.scope_baseline,
-              } }), async () => {
-                setPreview(undefined);
-                await refreshResources(client);
-              })}
+              onConfirm={() => void rename.run(
+                () => api("/labels/rename", { method: "POST", body: {
+                  ...input, scope_baseline: preview.scope_baseline,
+                } }),
+                async (result) => {
+                  notifyMutation(result, { title: "已完成标签改名", dedupeKey: "label-rename" });
+                  setPreview(undefined);
+                  await refreshResources(client);
+                },
+                (err) => {
+                  if (classifyBlockingProblem(err)) return;
+                  if (err instanceof APIError && (err.problem.code === "invalid_input" || err.problem.code === "conflict")) return;
+                  notifyError(err, { title: "标签改名失败", dedupeKey: "label-rename-err" });
+                },
+              )}
             />
           </div></div>
         </> : <Empty>在所选维度内未找到使用标签 <code>{preview.from}</code> 的对象或筛选条件。</Empty>}
@@ -436,6 +490,11 @@ export function ReplaceCredentialPage({ id }: { id: string }) {
   const [selected, setSelected] = useState<string[]>([]);
 
   const replaceDirty = !operation.data && (JSON.stringify(credential) !== JSON.stringify(newCredential) || selected.length > 0);
+  const problemModal = useProblemModal(operation.error);
+  const isFieldError = operation.error instanceof APIError && (
+    !!operation.error.problem.field || !!operation.error.problem.line || operation.error.problem.code === "invalid_input"
+  );
+  const showInlineError = !!operation.error && (isFieldError || (!!problemModal.kind && !problemModal.open));
   const credentialProblem = useMemo(() => {
     if (!(operation.error instanceof APIError) || !operation.error.problem.field) return undefined;
     return {
@@ -472,13 +531,23 @@ export function ReplaceCredentialPage({ id }: { id: string }) {
           return { request_profile_id: profile.id, condition_id: condition, objects_baseline: objectMark(current.marks, condition) };
         }),
       } });
-    }, async () => { await refreshResources(client); });
+    }, async () => { await refreshResources(client); }, (err) => {
+      if (classifyBlockingProblem(err)) return;
+      if (err instanceof APIError && (err.problem.field || err.problem.line || err.problem.code === "invalid_input")) return;
+      notifyError(err);
+    });
   }
   return <>
     <UnsavedChangesGuard dirty={replaceDirty} />
     <PageHeader title="新建凭据并替换引用" description="新凭据继承同一所属上游；新建凭据与所选请求配置显式引用的切换将在同一事务内完成。"
       parent={<Link to="/$category/$id" params={{ category: "credentials", id }}>原凭据 #{id}</Link>} />
     <div className="section-stack">
+      <ProblemModal
+        error={operation.error}
+        open={problemModal.open}
+        onDismiss={problemModal.dismiss}
+        onReload={() => void refresh()}
+      />
       <MutationNotice data={operation.data} />
       {operation.data?.id && <div className="form-actions">
         <Link className="button button-default" to="/$category/$id" params={{ category: "credentials", id: operation.data.id }}>
@@ -488,7 +557,13 @@ export function ReplaceCredentialPage({ id }: { id: string }) {
           <RotateCcw size={14} />返回原凭据 #{id}
         </Link>
       </div>}
-      {operation.error && <ErrorNotice error={operation.error} reload={operation.blocked ? () => void refresh() : undefined} />}
+      {showInlineError && operation.error && (
+        <ErrorNotice
+          error={operation.error}
+          reload={operation.blocked ? () => void refresh() : undefined}
+          onDismiss={problemModal.kind === "conflict_refs" ? () => operation.clearError() : undefined}
+        />
+      )}
       {(old.isLoading || profiles.isLoading) && <Loading />}
       {(old.error || profiles.error) && <ErrorNotice error={(old.error || profiles.error)!} reload={() => { void old.refetch(); void refresh(); }} />}
       {!operation.data && old.data && references && <form className="section-stack" onSubmit={(event) => {

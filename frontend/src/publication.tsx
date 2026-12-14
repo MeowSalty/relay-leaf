@@ -6,6 +6,7 @@ import {
   type ActiveCooldown, type Application,
 } from "./api";
 import { nameOf, protocols, type Credential, type GatewayKey, type Profile, type Protocol, type Upstream } from "./configuration";
+import { notifyError, toast } from "./feedback";
 import { useOperation } from "./resources";
 import {
   ApplicationBadge, Badge, Confirm, Empty, ErrorNotice, IdPill, Loading, PageHeader, Panel, RefreshButton,
@@ -109,8 +110,12 @@ export function PublicationPage() {
         operation: item.operation,
         wire_model: item.wire_model,
       }),
-      async () => {
+      async (res) => {
+        toast.success(res.cleared > 0 ? "已解除被动冷却" : "当前目标冷却已结束", { dedupeKey: "cooldown-clear" });
         await queryClient.invalidateQueries({ queryKey: ["runtime-health"] });
+      },
+      (err) => {
+        notifyError(err, { title: "解除冷却失败", dedupeKey: "cooldown-clear-err" });
       },
     );
   }
@@ -253,11 +258,6 @@ export function PublicationPage() {
         {runtimeHealth.error && (
           <div className="p-4">
             <ErrorNotice error={runtimeHealth.error} reload={() => void runtimeHealth.refetch()} />
-          </div>
-        )}
-        {clearOp.error && (
-          <div className="px-4 pt-3">
-            <ErrorNotice error={clearOp.error} />
           </div>
         )}
         {runtimeHealth.data && cooldowns.length === 0 && (

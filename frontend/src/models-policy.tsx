@@ -5,6 +5,7 @@ import { lazy, Suspense, useEffect, useId, useLayoutEffect, useRef, useState } f
 import { createPortal } from "react-dom";
 import { api, APIError, change, type Marks, type MutationResult, type PolicyReference } from "./api";
 import { Identity, protocols, type Item, type Protocol } from "./configuration";
+import { classifyBlockingProblem, notifyError, notifyMutation, ProblemModal, useProblemModal } from "./feedback";
 import { refreshResources, type Resource, useOperation } from "./resources";
 import {
   Badge, Button, Checkbox, Confirm, CreationActions, DateTime, Empty, ErrorNotice, Field, IdPill, Loading,
@@ -74,11 +75,22 @@ function useDebouncedValue(value: string, delay = 180) {
 function CatalogRefreshHint() {
   const client = useQueryClient();
   const operation = useOperation<MutationResult>();
+  const problemModal = useProblemModal(operation.error);
   const statusQuery = useQuery({
     queryKey: ["catalog-status"],
     queryFn: ({ signal }) => api<{ fetched_at?: string }>("/catalog?limit=1", { signal }),
   });
   const fetchedAt = statusQuery.data?.fetched_at;
+
+  function reloadStatus() {
+    void statusQuery.refetch().then((evidence) => {
+      if (evidence.isSuccess) operation.clearError();
+    });
+  }
+
+  const showBlockingFallback =
+    !!operation.error &&
+    ((!!problemModal.kind && !problemModal.open) || (operation.blocked && !problemModal.kind));
 
   return (
     <div className="grid gap-2">
@@ -105,25 +117,28 @@ function CatalogRefreshHint() {
           disabled={operation.busy || operation.blocked}
           onConfirm={() =>
             void operation.run(
-              () => api("/catalog/refresh", { method: "POST", body: {} }),
-              () => invalidateCatalogQueries(client),
+              () => api<MutationResult>("/catalog/refresh", { method: "POST", body: {} }),
+              async (result) => {
+                notifyMutation(result, { title: "Models.dev 基准目录已更新", dedupeKey: "catalog-refresh" });
+                await invalidateCatalogQueries(client);
+              },
+              (err) => {
+                if (!classifyBlockingProblem(err)) {
+                  notifyError(err, { title: "Models.dev 目录更新失败", dedupeKey: "catalog-refresh-err" });
+                }
+              },
             )
           }
         />
       </div>
-      <MutationNotice data={operation.data} />
-      {operation.error && (
-        <ErrorNotice
-          error={operation.error}
-          reload={
-            operation.blocked
-              ? () =>
-                  void statusQuery.refetch().then((evidence) => {
-                    if (evidence.isSuccess) operation.clearError();
-                  })
-              : undefined
-          }
-        />
+      <ProblemModal
+        error={operation.error}
+        open={problemModal.open}
+        onDismiss={problemModal.dismiss}
+        onReload={reloadStatus}
+      />
+      {showBlockingFallback && operation.error && (
+        <ErrorNotice error={operation.error} reload={reloadStatus} />
       )}
     </div>
   );
@@ -565,6 +580,7 @@ export function NewModelsPage() {
   const [batchSummary, setBatchSummary] = useState<{ created: number; failed: number; unknown: number }>();
 
   const isMulti = rows.length > 1;
+  const singleProblemModal = useProblemModal(!isMulti ? singleError : undefined);
   const singleCreatedId = !isMulti && rows[0]?.status.kind === "created" ? rows[0].status.id : undefined;
   const hasPendingDirty = rows.some((row) => row.status.kind !== "created" && isRowTouched(row));
   const selectedCatalogIDs = new Set(rows.map((row) => row.catalog_id.trim()).filter(Boolean));
@@ -745,10 +761,18 @@ export function NewModelsPage() {
         parent={<Link to="/$category" params={{ category: "models" }}>公开模型</Link>}
       />
 
+      <ProblemModal
+        error={!isMulti ? singleError : undefined}
+        open={singleProblemModal.open}
+        onDismiss={singleProblemModal.dismiss}
+        verifyHref={{ category: "models" }}
+        verifyLabel="查看当前公开模型列表核实"
+      />
+
       <div className="section-stack">
         {!isMulti && <MutationNotice data={singleResult} />}
-        {!isMulti && singleError && <ErrorNotice error={singleError} />}
-        {singleBlocked && (
+        {!isMulti && singleError && !singleProblemModal.open && <ErrorNotice error={singleError} />}
+        {singleBlocked && !singleProblemModal.open && (
           <div>
             <Link className="button button-outline" to="/$category" params={{ category: "models" }}>
               查看当前公开模型列表核实
@@ -805,7 +829,7 @@ export function NewModelsPage() {
                   className={
                     batchSummary.failed > 0 || batchSummary.unknown > 0
                       ? "notice notice-warn"
-                      : "notice notice-good"
+                      : "notice notice-ok"
                   }
                 >
                   <div>
@@ -1061,11 +1085,22 @@ async function invalidateCatalogQueries(client: ReturnType<typeof useQueryClient
 function CatalogStatusStrip() {
   const client = useQueryClient();
   const operation = useOperation<MutationResult>();
+  const problemModal = useProblemModal(operation.error);
   const query = useQuery({
     queryKey: ["catalog-status"],
     queryFn: ({ signal }) => api<{ fetched_at?: string }>("/catalog?limit=1", { signal }),
   });
   const fetchedAt = query.data?.fetched_at;
+
+  function reloadStatus() {
+    void query.refetch().then((evidence) => {
+      if (evidence.isSuccess) operation.clearError();
+    });
+  }
+
+  const showBlockingFallback =
+    !!operation.error &&
+    ((!!problemModal.kind && !problemModal.open) || (operation.blocked && !problemModal.kind));
 
   return (
     <div className="mb-4 grid gap-3">
@@ -1097,29 +1132,32 @@ function CatalogStatusStrip() {
             disabled={operation.busy || operation.blocked}
             onConfirm={() =>
               void operation.run(
-                () => api("/catalog/refresh", { method: "POST", body: {} }),
-                () => invalidateCatalogQueries(client),
+                () => api<MutationResult>("/catalog/refresh", { method: "POST", body: {} }),
+                async (result) => {
+                  notifyMutation(result, { title: "Models.dev 基准目录已更新", dedupeKey: "catalog-refresh" });
+                  await invalidateCatalogQueries(client);
+                },
+                (err) => {
+                  if (!classifyBlockingProblem(err)) {
+                    notifyError(err, { title: "Models.dev 目录更新失败", dedupeKey: "catalog-refresh-err" });
+                  }
+                },
               )
             }
           />
         </div>
       </section>
+      <ProblemModal
+        error={operation.error}
+        open={problemModal.open}
+        onDismiss={problemModal.dismiss}
+        onReload={reloadStatus}
+      />
       {query.error && (
         <ErrorNotice error={query.error} message="暂时无法读取本地目录快照状态。" reload={() => void query.refetch()} />
       )}
-      <MutationNotice data={operation.data} />
-      {operation.error && (
-        <ErrorNotice
-          error={operation.error}
-          reload={
-            operation.blocked
-              ? () =>
-                  void query.refetch().then((evidence) => {
-                    if (evidence.isSuccess) operation.clearError();
-                  })
-              : undefined
-          }
-        />
+      {showBlockingFallback && operation.error && (
+        <ErrorNotice error={operation.error} reload={reloadStatus} />
       )}
     </div>
   );
@@ -1168,11 +1206,29 @@ function RuleFields({ value, onChange }: { value: Rule; onChange: (value: Rule) 
 function ModelRules({ item, marks, reload }: { item: Model; marks: Marks; reload: () => Promise<void> }) {
   const client = useQueryClient();
   const operation = useOperation<MutationResult>();
+  const problemModal = useProblemModal(operation.error);
+  const [errorSource, setErrorSource] = useState<"form" | "action">();
   const [draft, setDraft] = useState<Rule>();
   const [editBase, setEditBase] = useState<{ value: Rule; marks: Marks }>();
   const path = "/models/" + item.id + "/rules";
   const rules = item.rules ?? [];
   const enabledCount = rules.filter((rule) => rule.enabled).length;
+
+  const ruleUnchanged =
+    !!editBase &&
+    !!draft &&
+    JSON.stringify({
+      mode: editBase.value.mode,
+      pattern: editBase.value.pattern,
+      ignore_case: editBase.value.ignore_case,
+      enabled: editBase.value.enabled,
+    }) ===
+      JSON.stringify({
+        mode: draft.mode,
+        pattern: draft.pattern,
+        ignore_case: draft.ignore_case,
+        enabled: draft.enabled,
+      });
 
   function ruleMarkRecord(ruleId?: string): Marks {
     if (!ruleId || typeof marks.rules !== "object" || marks.rules === null) return {};
@@ -1180,7 +1236,15 @@ function ModelRules({ item, marks, reload }: { item: Model; marks: Marks; reload
     return typeof entry === "object" && entry !== null ? entry : {};
   }
 
+  function clearFormErrorIfIdle() {
+    if (!operation.blocked && errorSource === "form") {
+      operation.clearError();
+      setErrorSource(undefined);
+    }
+  }
+
   function select(rule?: Rule) {
+    clearFormErrorIfIdle();
     if (!rule) {
       setDraft(initialRule);
       setEditBase(undefined);
@@ -1191,52 +1255,104 @@ function ModelRules({ item, marks, reload }: { item: Model; marks: Marks; reload
   }
 
   async function refresh() {
-    await reload();
-    setDraft(undefined);
-    setEditBase(undefined);
-    operation.clearError();
+    try {
+      await reload();
+      setDraft(undefined);
+      setEditBase(undefined);
+      setErrorSource(undefined);
+      operation.clearError();
+    } catch (err) {
+      notifyError(err instanceof Error ? err : new Error(String(err)), { title: "重新读取规则失败" });
+    }
   }
 
   async function afterSave() {
     setDraft(undefined);
     setEditBase(undefined);
+    setErrorSource(undefined);
     await reload();
     await refreshResources(client);
   }
 
+  function handleOperationError(err: Error, failTitle: string, allowInlineFormError: boolean) {
+    if (classifyBlockingProblem(err)) return;
+    if (
+      allowInlineFormError &&
+      err instanceof APIError &&
+      (err.problem.code === "invalid_input" || err.problem.code === "conflict")
+    ) {
+      return;
+    }
+    notifyError(err, err.message.startsWith("操作已获确认") ? undefined : { title: failTitle });
+  }
+
   function submit() {
-    if (!draft || operation.blocked || operation.busy) return;
-    void operation.run(async () => {
-      if (!editBase) return api(path, { method: "POST", body: draft });
-      const match = ({ mode, pattern, ignore_case }: Rule): Match => ({ mode, pattern, ignore_case });
-      const body = {
-        match: change(match(editBase.value), match(draft), editBase.marks.match),
-        enabled: change(editBase.value.enabled, draft.enabled, editBase.marks.enabled),
-      };
-      if (!body.match && !body.enabled) throw new Error("没有要保存的修改。");
-      return api(path + "/" + draft.id, { method: "PATCH", body });
-    }, afterSave);
+    if (!draft || operation.blocked || operation.busy || ruleUnchanged) return;
+    const isEdit = !!editBase;
+    setErrorSource("form");
+    void operation.run(
+      async () => {
+        if (!editBase) return api<MutationResult>(path, { method: "POST", body: draft });
+        const match = ({ mode, pattern, ignore_case }: Rule): Match => ({ mode, pattern, ignore_case });
+        const body = {
+          match: change(match(editBase.value), match(draft), editBase.marks.match),
+          enabled: change(editBase.value.enabled, draft.enabled, editBase.marks.enabled),
+        };
+        return api<MutationResult>(path + "/" + draft.id, { method: "PATCH", body });
+      },
+      async (result) => {
+        notifyMutation(result, { title: isEdit ? "已保存匹配规则" : "已添加匹配规则" });
+        await afterSave();
+      },
+      (err) => handleOperationError(err, isEdit ? "保存匹配规则失败" : "添加匹配规则失败", true),
+    );
   }
 
   function toggleEnabled(rule: Rule) {
     if (!rule.id || operation.blocked || operation.busy) return;
     const ruleMarks = ruleMarkRecord(rule.id);
-    void operation.run(async () => {
-      const enabled = change(rule.enabled, !rule.enabled, ruleMarks.enabled);
-      return api(path + "/" + rule.id, { method: "PATCH", body: { enabled } });
-    }, afterSave);
+    setErrorSource("action");
+    void operation.run(
+      async () => {
+        const enabled = change(rule.enabled, !rule.enabled, ruleMarks.enabled);
+        return api<MutationResult>(path + "/" + rule.id, { method: "PATCH", body: { enabled } });
+      },
+      async (result) => {
+        notifyMutation(result, { title: "已切换规则状态" });
+        await afterSave();
+      },
+      (err) => handleOperationError(err, "切换规则状态失败", false),
+    );
   }
 
   function toggleFollowCatalog() {
     if (!item.catalog_id || operation.blocked || operation.busy) return;
-    void operation.run(async () => {
-      const follow_catalog = change(item.follow_catalog, !item.follow_catalog, marks.follow_catalog);
-      return api("/models/" + item.id, { method: "PATCH", body: { follow_catalog } });
-    }, afterSave);
+    setErrorSource("action");
+    void operation.run(
+      async () => {
+        const follow_catalog = change(item.follow_catalog, !item.follow_catalog, marks.follow_catalog);
+        return api<MutationResult>("/models/" + item.id, { method: "PATCH", body: { follow_catalog } });
+      },
+      async (result) => {
+        notifyMutation(result, { title: "已更新自动跟随设置" });
+        await afterSave();
+      },
+      (err) => handleOperationError(err, "更新自动跟随设置失败", false),
+    );
   }
 
   const exactPatterns = new Set(rules.filter((rule) => rule.mode === "exact").map((rule) => rule.pattern));
-  const showRulesBody = !!(operation.data || operation.error || item.catalog_id || draft);
+  const showBlockingFallback =
+    !!operation.error &&
+    ((!!problemModal.kind && !problemModal.open) || (operation.blocked && !problemModal.kind));
+  const showFormInlineError =
+    !!draft &&
+    errorSource === "form" &&
+    !!operation.error &&
+    !problemModal.kind &&
+    operation.error instanceof APIError &&
+    (operation.error.problem.code === "invalid_input" || operation.error.problem.code === "conflict");
+  const showRulesBody = !!(showBlockingFallback || item.catalog_id || draft);
 
   return (
     <Panel
@@ -1258,11 +1374,16 @@ function ModelRules({ item, marks, reload }: { item: Model; marks: Marks; reload
         </div>
       }
     >
+      <ProblemModal
+        error={operation.error}
+        open={problemModal.open}
+        onDismiss={problemModal.dismiss}
+        onReload={() => void refresh()}
+      />
       {showRulesBody && (
         <div className="form">
-          <MutationNotice data={operation.data} />
-          {operation.error && (
-            <ErrorNotice error={operation.error} reload={operation.blocked ? () => void refresh() : undefined} />
+          {showBlockingFallback && operation.error && (
+            <ErrorNotice error={operation.error} reload={() => void refresh()} />
           )}
 
           <CatalogCandidates
@@ -1272,6 +1393,7 @@ function ModelRules({ item, marks, reload }: { item: Model; marks: Marks; reload
             onToggleFollow={toggleFollowCatalog}
             existingExactPatterns={exactPatterns}
             onPick={(wireID) => {
+              clearFormErrorIfIdle();
               setDraft({ ...initialRule, pattern: wireID });
               setEditBase(undefined);
             }}
@@ -1291,9 +1413,10 @@ function ModelRules({ item, marks, reload }: { item: Model; marks: Marks; reload
                   {editBase && draft.id && <IdPill id={draft.id} />}
                 </h3>
               </div>
+              {showFormInlineError && operation.error && <ErrorNotice error={operation.error} />}
               <RuleFields value={draft} onChange={setDraft} />
               <div className="form-actions">
-                <Button type="submit" disabled={operation.busy || operation.blocked}>
+                <Button type="submit" disabled={operation.busy || operation.blocked || ruleUnchanged}>
                   <Save size={14} />{editBase ? "保存规则" : "创建规则"}
                 </Button>
                 <Button
@@ -1301,6 +1424,7 @@ function ModelRules({ item, marks, reload }: { item: Model; marks: Marks; reload
                   onClick={() => {
                     setDraft(undefined);
                     setEditBase(undefined);
+                    clearFormErrorIfIdle();
                   }}
                 >
                   取消
@@ -1372,9 +1496,17 @@ function ModelRules({ item, marks, reload }: { item: Model; marks: Marks; reload
                           title="删除匹配规则"
                           description="删除将永久移除此匹配规则；实际路由目标仍按剩余启用规则及调用方请求配置准入条件判定。"
                           disabled={operation.busy || operation.blocked}
-                          onConfirm={() =>
-                            void operation.run(() => api(path + "/" + rule.id, { method: "DELETE" }), afterSave)
-                          }
+                          onConfirm={() => {
+                            setErrorSource("action");
+                            void operation.run(
+                              () => api<MutationResult>(path + "/" + rule.id, { method: "DELETE" }),
+                              async (result) => {
+                                notifyMutation(result, { title: "已删除匹配规则" });
+                                await afterSave();
+                              },
+                              (err) => handleOperationError(err, "删除匹配规则失败", false),
+                            );
+                          }}
                         />
                       </div>
                     </td>
@@ -1644,6 +1776,7 @@ function CatalogCandidates({
 }) {
   const client = useQueryClient();
   const refreshOperation = useOperation<MutationResult>();
+  const refreshProblemModal = useProblemModal(refreshOperation.error);
   const [onlyMatched, setOnlyMatched] = useState(false);
   const query = useQuery({
     queryKey: ["catalog-candidates", baseID],
@@ -1709,20 +1842,28 @@ function CatalogCandidates({
         )}
       </div>
 
-      <MutationNotice data={refreshOperation.data} />
-      {refreshOperation.error && (
-        <ErrorNotice
-          error={refreshOperation.error}
-          reload={
-            refreshOperation.blocked
-              ? () =>
-                  void query.refetch().then((evidence) => {
-                    if (evidence.isSuccess) refreshOperation.clearError();
-                  })
-              : undefined
-          }
-        />
-      )}
+      <ProblemModal
+        error={refreshOperation.error}
+        open={refreshProblemModal.open}
+        onDismiss={refreshProblemModal.dismiss}
+        onReload={() =>
+          void query.refetch().then((evidence) => {
+            if (evidence.isSuccess) refreshOperation.clearError();
+          })
+        }
+      />
+      {!!refreshOperation.error &&
+        ((!!refreshProblemModal.kind && !refreshProblemModal.open) ||
+          (refreshOperation.blocked && !refreshProblemModal.kind)) && (
+          <ErrorNotice
+            error={refreshOperation.error}
+            reload={() =>
+              void query.refetch().then((evidence) => {
+                if (evidence.isSuccess) refreshOperation.clearError();
+              })
+            }
+          />
+        )}
       {query.isLoading && <Loading />}
       {query.error && <ErrorNotice error={query.error} reload={() => void query.refetch()} />}
       {query.data && !query.data.base_found && (
@@ -1740,8 +1881,16 @@ function CatalogCandidates({
               disabled={refreshOperation.busy || refreshOperation.blocked}
               onConfirm={() =>
                 void refreshOperation.run(
-                  () => api("/catalog/refresh", { method: "POST", body: {} }),
-                  () => invalidateCatalogQueries(client),
+                  () => api<MutationResult>("/catalog/refresh", { method: "POST", body: {} }),
+                  async (result) => {
+                    notifyMutation(result, { title: "Models.dev 基准目录已更新", dedupeKey: "catalog-refresh" });
+                    await invalidateCatalogQueries(client);
+                  },
+                  (err) => {
+                    if (!classifyBlockingProblem(err)) {
+                      notifyError(err, { title: "Models.dev 目录更新失败", dedupeKey: "catalog-refresh-err" });
+                    }
+                  },
                 )
               }
             />
