@@ -5,7 +5,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   APIError, api, clearCooldowns, cooldownTriggerLabel, detailQuery, formatDurationMs, formatSuccessRate,
   listQuery, runtimeHealthQuery, type ActiveCooldown, type Detail, type Marks, type MutationResult,
-  type OutcomeCounts, type RuntimeBucket,
+  type OutcomeCounts, type PolicyReference, type Problem, type RuntimeBucket,
 } from "./api";
 import {
   CredentialFields, GatewayKeyFields, ProfileFields, UpstreamFields, credentialAuthenticationCount, credentialPayload,
@@ -34,7 +34,7 @@ export const resourceNames: Record<ResourceCategory, { title: string; noun: stri
   policies: { title: "策略源码", noun: "策略", description: "维护可挂接到请求配置、上游与凭据的 Starlark 请求/响应策略脚本。" },
 };
 
-type Editor<T> = (props: { value: T; saved?: T; onChange: (value: T) => void; error?: Error; fixedUpstream?: string; problem?: { field?: string } }) => ReactNode;
+type Editor<T> = (props: { value: T; saved?: T; onChange: (value: T) => void; error?: Error; fixedUpstream?: string; problem?: Problem }) => ReactNode;
 export interface Resource<T extends Item> {
   category: ResourceCategory;
   initial: T;
@@ -46,7 +46,7 @@ export interface Resource<T extends Item> {
   secret?: boolean;
   canDelete?: boolean;
   BeforeForm?: (props: { id: string }) => ReactNode;
-  Additional?: (props: { item: T; marks: Marks; reload: () => Promise<void> }) => ReactNode;
+  Additional?: (props: { item: T; marks: Marks; references?: PolicyReference[]; reload: () => Promise<void> }) => ReactNode;
   BeforeList?: () => ReactNode;
   label?: (item: T) => string;
 }
@@ -459,14 +459,14 @@ export function NewUpstreamCredentialPage({ upstreamId }: { upstreamId: string }
     original={{ ...newCredential, upstream_id: upstreamId }} fixedUpstream={upstreamId} />;
 }
 
-function UpstreamEditor({ value, onChange }: { value: Upstream; onChange: (value: Upstream) => void }) {
+function UpstreamEditor({ value, onChange, problem }: { value: Upstream; onChange: (value: Upstream) => void; problem?: Problem }) {
   const query = useQuery({
     ...listQuery<Credential>("/upstreams/" + encodeURIComponent(value.id) + "/credentials"),
     enabled: !!value.id,
   });
   return <>
     {query.error && <ErrorNotice error={query.error} message="暂时无法核实所属凭据。" reload={() => void query.refetch()} />}
-    <UpstreamFields value={value} onChange={onChange} interfaceCredentials={value.id && !query.error ? (family) =>
+    <UpstreamFields value={value} onChange={onChange} problem={problem} interfaceCredentials={value.id && !query.error ? (family) =>
       <InterfaceCredentials family={family} items={query.data} /> : undefined} />
   </>;
 }
@@ -640,15 +640,16 @@ function ResourceDetail<T extends Item>({ resource, id, embeddedCredential = fal
   return <>
     {!deleted && query.error && <div className="mb-4"><ErrorNotice error={query.error} reload={() => void query.refetch()} /></div>}
     <ResourceForm resource={resource} original={query.data.item} marks={query.data.marks}
-      reload={reload} embeddedCredential={embeddedCredential} onDraftChange={onDraftChange}
+      references={query.data.references} reload={reload} embeddedCredential={embeddedCredential} onDraftChange={onDraftChange}
       onDeleted={() => setDeleted(true)} />
   </>;
 }
 
-function ResourceForm<T extends Item>({ resource, original, marks, reload, fixedUpstream, embeddedCredential = false, onDraftChange, onDeleted }: {
+function ResourceForm<T extends Item>({ resource, original, marks, references, reload, fixedUpstream, embeddedCredential = false, onDraftChange, onDeleted }: {
   resource: Resource<T>;
   original: T;
   marks?: Marks;
+  references?: PolicyReference[];
   reload?: () => Promise<Detail<T> | undefined>;
   fixedUpstream?: string;
   embeddedCredential?: boolean;
@@ -656,7 +657,7 @@ function ResourceForm<T extends Item>({ resource, original, marks, reload, fixed
   onDeleted?: () => void;
 }) {
   const client = useQueryClient();
-  const [baseline, setBaseline] = useState({ item: original, marks });
+  const [baseline, setBaseline] = useState({ item: original, marks, references });
   const [draft, setDraft] = useState(original);
   const [inputVersion, setInputVersion] = useState(0);
   const [deleted, setDeleted] = useState(false);
@@ -681,9 +682,12 @@ function ResourceForm<T extends Item>({ resource, original, marks, reload, fixed
   const needReload = operation.error && operation.blocked;
   const dirty = JSON.stringify(draft) !== JSON.stringify(baseline.item);
   useEffect(() => { onDraftChange?.(draft, dirty); }, [onDraftChange, draft, dirty]);
+  useEffect(() => {
+    setBaseline((previous) => (previous.references === references ? previous : { ...previous, references }));
+  }, [references]);
 
   function installCurrent(current: Detail<T>) {
-    setBaseline({ item: current.item, marks: current.marks });
+    setBaseline({ item: current.item, marks: current.marks, references: current.references });
     setDraft(current.item);
     setObserved(undefined);
     setInputVersion((version) => version + 1);
@@ -691,7 +695,7 @@ function ResourceForm<T extends Item>({ resource, original, marks, reload, fixed
   }
 
   function resetForNextCreate() {
-    setBaseline({ item: original, marks });
+    setBaseline({ item: original, marks, references });
     setDraft(original);
     setObserved(undefined);
     setSecret(undefined);
@@ -734,7 +738,7 @@ function ResourceForm<T extends Item>({ resource, original, marks, reload, fixed
       const enabledMark = current.marks.enabled;
       const currentEnabled = resource.getEnabled?.(current.item);
       if (enabledMark !== undefined) {
-        setBaseline((previous) => ({ item: { ...previous.item, enabled: currentEnabled }, marks: { ...previous.marks, enabled: enabledMark } }));
+        setBaseline((previous) => ({ item: { ...previous.item, enabled: currentEnabled }, marks: { ...previous.marks, enabled: enabledMark }, references: current.references }));
         setDraft((previous) => ({ ...previous, enabled: currentEnabled }));
         return;
       }
@@ -749,6 +753,7 @@ function ResourceForm<T extends Item>({ resource, original, marks, reload, fixed
         setBaseline((previous) => ({
           item: { ...previous.item, follow_catalog: nextFollow, ...(nextRules !== undefined ? { rules: nextRules } : {}) },
           marks: { ...previous.marks, follow_catalog: nextFollowMark, ...(nextRulesMark !== undefined ? { rules: nextRulesMark } : {}) },
+          references: current.references,
         }));
         setDraft((previous) => ({
           ...previous,
@@ -758,7 +763,7 @@ function ResourceForm<T extends Item>({ resource, original, marks, reload, fixed
         return;
       }
     }
-    setBaseline({ item: current.item, marks: current.marks });
+    setBaseline({ item: current.item, marks: current.marks, references: current.references });
     if (!keepDraft || !dirty) {
       setDraft(current.item);
       setInputVersion((version) => version + 1);
@@ -895,7 +900,7 @@ function ResourceForm<T extends Item>({ resource, original, marks, reload, fixed
         </form>;
         return credential ? form : <Panel title={id ? "配置详情" : "基本设置"}>{form}</Panel>;
       })()}
-      {id && !deleted && resource.Additional && baseline.marks && <resource.Additional item={baseline.item} marks={baseline.marks} reload={() => updateBaseline(true)} />}
+      {id && !deleted && resource.Additional && baseline.marks && <resource.Additional item={baseline.item} marks={baseline.marks} references={baseline.references} reload={() => updateBaseline(true)} />}
       {id && !deleted && resource.secret && <Panel title="密钥材料查看" description="默认不回显完整原文；点击后单独请求并在当前页面临时显示。">
         <div className="form">
           {secretRequest.error && <ErrorNotice error={secretRequest.error} />}

@@ -53,9 +53,19 @@ export interface Status {
   publication?: "ready" | "pending" | "unavailable" | "not_configured";
 }
 export type Marks = { [key: string]: string | Marks };
+export interface PolicyReference {
+  owner_kind: "request_profile" | "upstream" | "credential";
+  owner_id: string;
+  display_name?: string;
+  position: number;
+  enabled: boolean;
+  recovery_memory: boolean;
+  runtime_active: boolean;
+}
 export interface Detail<T> {
   item: T;
   marks: Marks;
+  references?: PolicyReference[];
 }
 
 export async function api<T>(path: string, init: {

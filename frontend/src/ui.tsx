@@ -121,12 +121,12 @@ export function IdPill({ id }: { id: string }) {
 type RefCategory = "upstreams" | "credentials" | "request-profiles" | "gateway-keys" | "models" | "policies";
 type NamedRecord = { id: string; display_name?: string | null; request_name?: string };
 
-export function ResourceReference({ category, id, prefix, chip = false }: {
-  category: RefCategory; id: string; prefix?: string; chip?: boolean;
+export function ResourceReference({ category, id, prefix, fallbackName, chip = false }: {
+  category: RefCategory; id: string; prefix?: string; fallbackName?: string; chip?: boolean;
 }) {
   const query = useQuery(listQuery<NamedRecord>("/" + category));
   const match = query.data?.find((entry) => entry.id === id);
-  const name = match?.display_name?.trim() || match?.request_name?.trim();
+  const name = match?.display_name?.trim() || match?.request_name?.trim() || fallbackName?.trim();
   return <Link className={chip ? "ref-chip" : "ref-link"} to="/$category/$id" params={{ category, id }}>
     {prefix && <span className="text-muted-foreground">{prefix}</span>}
     {name && <span>{name}</span>}
@@ -282,6 +282,11 @@ const exactMessageTranslations: Record<string, string> = {
   "invalid target label rename": "标签名称无效：标签不能为空且不能包含控制字符。",
   "invalid security restriction": "启停限制参数无效或缺少状态基线标记，请刷新后重试。",
   "invalid policy configuration": "策略配置无效，请检查显示名称或 Starlark 源码。",
+  "invalid policy configuration: at most 8 policy bindings are allowed": "最多挂接 8 项策略。",
+  "invalid policy configuration: invalid policy_id": "策略编号格式无效。",
+  "invalid policy configuration: duplicate policy_id": "同一列表不能重复挂接相同策略。",
+  "invalid policy configuration: referenced policy does not exist": "引用的策略不存在或已被删除。",
+  "invalid policy configuration: policy_bindings cannot be null": "策略挂接列表不能为空值。",
   "upstream does not exist": "所请求的上游接入不存在或已被删除。",
   "upstream credential does not exist": "所请求的上游凭据不存在或已被删除。",
   "request profile does not exist": "所请求的请求配置不存在或已被删除。",
@@ -293,6 +298,11 @@ const exactMessageTranslations: Record<string, string> = {
   "public model request name is already registered": "该公开请求名已被其他公开模型占用，请更换名称。",
   "session capacity exceeded": "当前活动管理会话数已达上限，请稍后再试。",
 };
+
+export function translateErrorMessage(message?: string): string {
+  if (!message) return "";
+  return exactMessageTranslations[message] ?? message;
+}
 
 function translateProblem(error: Error, problem?: Problem, overrideMessage?: string): { title: string; hint?: string } {
   if (overrideMessage) return { title: overrideMessage };

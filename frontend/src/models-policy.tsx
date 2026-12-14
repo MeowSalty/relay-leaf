@@ -3,7 +3,7 @@ import { Link } from "@tanstack/react-router";
 import { ArrowUpRight, Check, ListPlus, Plus, RefreshCw, Save, Search, Trash2, X } from "lucide-react";
 import { lazy, Suspense, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { api, APIError, change, type Marks, type MutationResult } from "./api";
+import { api, APIError, change, type Marks, type MutationResult, type PolicyReference } from "./api";
 import { Identity, protocols, type Item, type Protocol } from "./configuration";
 import { refreshResources, type Resource, useOperation } from "./resources";
 import {
@@ -1487,11 +1487,104 @@ function PolicyFields({ value, onChange, error }: {
   );
 }
 
+const referenceOwnerLabels: Record<PolicyReference["owner_kind"], { label: string; category: "request-profiles" | "upstreams" | "credentials" }> = {
+  request_profile: { label: "请求配置", category: "request-profiles" },
+  upstream: { label: "上游", category: "upstreams" },
+  credential: { label: "凭据", category: "credentials" },
+};
+
+function PolicyReferencesPanel({ references }: { references?: PolicyReference[] }) {
+  const items = references ?? [];
+  const activeCount = items.filter((ref) => ref.runtime_active).length;
+
+  return (
+    <Panel
+      title="挂接引用"
+      description="已保存引用包含停用项；运行采用反映当前生效状态。"
+      actions={
+        items.length > 0 ? (
+          <>
+            <Badge tone="neutral" dot={false} className="mono-num">
+              已保存 {items.length} 处
+            </Badge>
+            <Badge tone={activeCount > 0 ? "good" : "neutral"} dot={false} className="mono-num">
+              运行采用 {activeCount} 处
+            </Badge>
+          </>
+        ) : undefined
+      }
+    >
+      {items.length === 0 ? (
+        <Empty>暂无已保存引用</Empty>
+      ) : (
+        <div className="table-scroll">
+          <table className="data-table">
+            <thead>
+              <tr>
+                <th scope="col">对象类型</th>
+                <th scope="col">所属对象</th>
+                <th scope="col">顺序</th>
+                <th scope="col">挂接状态</th>
+                <th scope="col">恢复记忆</th>
+                <th scope="col">运行采用</th>
+              </tr>
+            </thead>
+            <tbody>
+              {items.map((ref) => {
+                const owner = referenceOwnerLabels[ref.owner_kind];
+                return (
+                  <tr key={`${ref.owner_kind}-${ref.owner_id}-${ref.position}`}>
+                    <td>
+                      <Badge tone="neutral" dot={false}>
+                        {owner?.label ?? ref.owner_kind}
+                      </Badge>
+                    </td>
+                    <td>
+                      {owner ? (
+                        <ResourceReference
+                          category={owner.category}
+                          id={ref.owner_id}
+                          fallbackName={ref.display_name}
+                        />
+                      ) : (
+                        <IdPill id={ref.owner_id} />
+                      )}
+                    </td>
+                    <td className="mono-num whitespace-nowrap text-xs">第 {ref.position} 项</td>
+                    <td>
+                      <Badge tone={ref.enabled ? "good" : "neutral"} dot={ref.enabled}>
+                        {ref.enabled ? "已启用" : "已停用"}
+                      </Badge>
+                    </td>
+                    <td className="whitespace-nowrap">
+                      {ref.recovery_memory ? (
+                        <Badge tone="good" dot={false}>开启</Badge>
+                      ) : (
+                        <span className="text-xs text-muted-foreground">关闭</span>
+                      )}
+                    </td>
+                    <td>
+                      <Badge tone={ref.runtime_active ? "good" : "neutral"} dot={ref.runtime_active}>
+                        {ref.runtime_active ? "已采用" : "未采用"}
+                      </Badge>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </Panel>
+  );
+}
+
 const initialPolicy: Policy = { id: "", display_name: "", source: "" };
 export const policyResource: Resource<Policy> = {
   category: "policies",
   initial: initialPolicy,
   Editor: PolicyFields,
+  Additional: PolicyReferencesPanel,
   create: ({ display_name, source }) => ({ display_name, source }),
   patch: (before, after, marks) =>
     Object.fromEntries(

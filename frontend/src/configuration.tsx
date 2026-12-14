@@ -1,9 +1,9 @@
 import { useQuery } from "@tanstack/react-query";
 import { useLocation } from "@tanstack/react-router";
-import { ArrowDown, ArrowUp, Minus, Plus, X } from "lucide-react";
+import { ArrowDown, ArrowUp, Minus, Plus, Search, X } from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { change, detailQuery, listQuery, type Marks } from "./api";
-import { Badge, Button, Checkbox, Confirm, Field, IdPill, StringRows } from "./ui";
+import { Badge, Button, Checkbox, Confirm, Field, IdPill, StringRows, translateErrorMessage } from "./ui";
 import { CredentialCatalogFields } from "./credential-catalog";
 
 export const protocols = {
@@ -36,11 +36,16 @@ export interface Item {
   id: string;
   display_name?: string | null;
 }
-type PolicyLink = { policy_id?: string | null };
-type ConfigItem = Item & PolicyLink & { labels?: string[]; enabled?: boolean };
+export type PolicyBinding = {
+  policy_id: string;
+  enabled: boolean;
+  recovery_memory: boolean;
+};
+type PolicyBound = { policy_bindings?: PolicyBinding[] };
+type ConfigItem = Item & { labels?: string[]; enabled?: boolean };
 export type Connection = { base_url: string | null; endpoints: Record<string, string> | null };
-type UpstreamRuntime = { concurrency_limit?: number; weight?: number; priority?: number; cooldown_ms?: number; cooldown_statuses?: number[]; cooldown_transport_failure?: boolean; recovery_memory?: boolean };
-export type Upstream = ConfigItem & {
+type UpstreamRuntime = { concurrency_limit?: number; weight?: number; priority?: number; cooldown_ms?: number; cooldown_statuses?: number[]; cooldown_transport_failure?: boolean };
+export type Upstream = ConfigItem & PolicyBound & {
   default_base_url?: string | null;
   connections: PerProtocol<Connection>;
   effective_connections?: PerProtocol<{ base_url: string; urls: Record<string, string> }>;
@@ -60,7 +65,7 @@ export type ModelAccess = {
   auto_update?: boolean;
   response_scope?: string;
 };
-export type Credential = ConfigItem & {
+export type Credential = ConfigItem & PolicyBound & {
   upstream_id: string;
   authentication: PerProtocol<Authentication>;
   model_access: PerProtocol<ModelAccess>;
@@ -69,7 +74,6 @@ export type Credential = ConfigItem & {
   concurrency_limit?: number;
   weight?: number;
   priority?: number;
-  recovery_memory?: boolean;
 };
 
 const authenticationLabels = { missing: "认证未配置", incomplete: "认证待补全", configured: "认证已配置" } as const;
@@ -125,7 +129,6 @@ type Routing = {
   soft_affinity?: boolean;
   session_header?: string;
   session_sources?: SessionSource[];
-  recovery_memory?: boolean;
   save_policy_error_text?: boolean;
   allow_model_independent?: boolean;
   allow_retries?: boolean;
@@ -147,7 +150,7 @@ type Routing = {
   non_stream_timeout_sec?: number;
 };
 type SessionSource = { id: string; kind: "header" | "query" | "json"; name: string; group?: string };
-export type Profile = Item & PolicyLink & {
+export type Profile = Item & PolicyBound & {
   target_selection: Record<Dimension, Selection>;
   allow_native_passthrough: boolean;
   routing?: Routing;
@@ -163,11 +166,12 @@ export function nameOf(item: Item) {
   return item.display_name?.trim() || "#" + item.id;
 }
 
-export const newUpstream: Upstream = { id: "", display_name: "", labels: [], connections: {} };
-export const newCredential: Credential = { id: "", upstream_id: "", display_name: "", labels: [], authentication: {}, model_access: {} };
+export const newUpstream: Upstream = { id: "", display_name: "", labels: [], policy_bindings: [], connections: {} };
+export const newCredential: Credential = { id: "", upstream_id: "", display_name: "", labels: [], policy_bindings: [], authentication: {}, model_access: {} };
 export const newProfile: Profile = {
   id: "",
   display_name: "",
+  policy_bindings: [],
   target_selection: {
     upstream: { allow_mode: "matching", allow: [], exclude: [] },
     credential: { allow_mode: "matching", allow: [], exclude: [] },
@@ -196,11 +200,19 @@ function entries<T>(object: Record<string, T | undefined>) {
   return Object.fromEntries(Object.entries(object).filter(([, value]) => value !== undefined));
 }
 
+function normalizePolicyBindings(bindings?: PolicyBinding[]): PolicyBinding[] {
+  return (bindings ?? []).map((item) => ({
+    policy_id: item.policy_id,
+    enabled: !!item.enabled,
+    recovery_memory: !!item.recovery_memory,
+  }));
+}
+
 export function upstreamPayload(value: Upstream) {
   return {
     display_name: value.display_name,
     labels: value.labels ?? [],
-    policy_id: value.policy_id ?? undefined,
+    policy_bindings: normalizePolicyBindings(value.policy_bindings),
     default_base_url: value.default_base_url || undefined,
     runtime_settings: value.runtime_settings,
     connections: entries(Object.fromEntries(families.map((family) => {
@@ -215,6 +227,11 @@ export function upstreamPayload(value: Upstream) {
 
 export function patchUpstream(original: Upstream, edited: Upstream, marks: Marks) {
   const defaultAddress = change(original.default_base_url || null, edited.default_base_url || null, marks.default_base_url);
+  const policyBindings = change(
+    normalizePolicyBindings(original.policy_bindings),
+    normalizePolicyBindings(edited.policy_bindings),
+    marks.policy_bindings,
+  );
   const connectionChanges = Object.fromEntries(families.flatMap((family) => {
     const earlier = original.connections?.[family];
     const later = edited.connections?.[family];
@@ -229,7 +246,8 @@ export function patchUpstream(original: Upstream, edited: Upstream, marks: Marks
     return base_url || Object.keys(endpoints).length ? [[family, { base_url, endpoints }]] : [];
   }));
   return {
-    ...compare(original, edited, ["display_name", "labels", "policy_id", "runtime_settings"], marks),
+    ...compare(original, edited, ["display_name", "labels", "runtime_settings"], marks),
+    ...(policyBindings ? { policy_bindings: policyBindings } : {}),
     ...(defaultAddress ? { default_base_url: defaultAddress } : {}),
     ...(Object.keys(connectionChanges).length ? { connections: connectionChanges } : {}),
   };
@@ -240,11 +258,10 @@ export function credentialPayload(value: Credential, includeUpstream = true) {
     ...(includeUpstream ? { upstream_id: value.upstream_id } : {}),
     display_name: value.display_name,
     labels: value.labels ?? [],
-    policy_id: value.policy_id ?? undefined,
+    policy_bindings: normalizePolicyBindings(value.policy_bindings),
     concurrency_limit: value.concurrency_limit,
     weight: value.weight,
     priority: value.priority,
-    recovery_memory: value.recovery_memory,
     authentication: entries(value.authentication),
     model_access: accessPayload(value.model_access),
     ...(value.material ? { material: value.material } : {}),
@@ -257,8 +274,14 @@ export function patchCredential(original: Credential, edited: Credential, marks:
     change(original.authentication?.[family] ?? null, edited.authentication?.[family] ?? null, nested(marks, "authentication")[family]),
   ])));
   const modelAccess = change(accessPayload(original.model_access), accessPayload(edited.model_access), marks.model_access);
+  const policyBindings = change(
+    normalizePolicyBindings(original.policy_bindings),
+    normalizePolicyBindings(edited.policy_bindings),
+    marks.policy_bindings,
+  );
   return {
-    ...compare(original, edited, ["display_name", "labels", "policy_id", "concurrency_limit", "weight", "priority", "recovery_memory"], marks),
+    ...compare(original, edited, ["display_name", "labels", "concurrency_limit", "weight", "priority"], marks),
+    ...(policyBindings ? { policy_bindings: policyBindings } : {}),
     ...(Object.keys(authentication).length ? { authentication } : {}),
     ...(modelAccess ? { model_access: modelAccess } : {}),
     ...(edited.material ? { material: change(null, edited.material, marks.material) } : {}),
@@ -311,7 +334,7 @@ export function profilePayload(value: Profile) {
     display_name: value.display_name,
     target_selection: value.target_selection,
     allow_native_passthrough: value.allow_native_passthrough,
-    policy_id: value.policy_id ?? undefined,
+    policy_bindings: normalizePolicyBindings(value.policy_bindings),
     routing: routingPayload(value.routing),
   };
 }
@@ -336,8 +359,14 @@ export function patchProfile(original: Profile, edited: Profile, marks: Marks) {
     return objects || labels ? [[input.id, { objects, labels }]] : [];
   }));
   const routingChange = change(routingPayload(original.routing), routingPayload(edited.routing), marks.routing);
+  const policyBindings = change(
+    normalizePolicyBindings(original.policy_bindings),
+    normalizePolicyBindings(edited.policy_bindings),
+    marks.policy_bindings,
+  );
   return {
-    ...compare(original, edited, ["display_name", "allow_native_passthrough", "policy_id"], marks),
+    ...compare(original, edited, ["display_name", "allow_native_passthrough"], marks),
+    ...(policyBindings ? { policy_bindings: policyBindings } : {}),
     ...(routingChange ? { routing: routingChange } : {}),
     ...Object.fromEntries(dimensionKeys.flatMap((dimension) => {
       const field = dimension + "_allow_mode";
@@ -555,8 +584,13 @@ export function effectiveBaseURL(value: Upstream, family: Protocol) {
   return connection.base_url || value.default_base_url || "";
 }
 
-export function UpstreamFields({ value, onChange, hidePolicy = false, interfaceCredentials, section }: EditorProps<Upstream> & {
-  hidePolicy?: boolean; interfaceCredentials?: (family: Protocol) => ReactNode; section?: "basics" | "connections";
+export type FieldProblem = { field?: string; message?: string; line?: number; column?: number };
+
+export function UpstreamFields({ value, onChange, interfaceCredentials, section, fieldPrefix = "", problem }: EditorProps<Upstream> & {
+  interfaceCredentials?: (family: Protocol) => ReactNode;
+  section?: "basics" | "connections";
+  fieldPrefix?: string;
+  problem?: FieldProblem;
 }) {
   const [original] = useState(value);
   const [adding, setAdding] = useState(false);
@@ -571,14 +605,19 @@ export function UpstreamFields({ value, onChange, hidePolicy = false, interfaceC
   return <>
     {section !== "connections" && <>
     <Identity value={value} onChange={(next) => onChange({ ...value, ...next })} showLabels />
-    {!hidePolicy && <PolicyPicker value={value.policy_id} onChange={(policy_id) => onChange({ ...value, policy_id })} />}
+    <PolicyBindingsEditor
+      value={value.policy_bindings ?? []}
+      onChange={(policy_bindings) => onChange({ ...value, policy_bindings })}
+      fieldPrefix={fieldPrefix}
+      problem={problem}
+    />
     <Field label="公共默认 Base URL" hint={inheriting.length
       ? "修改此地址会影响 " + inheriting.map((family) => protocols[family]).join("、") + "。"
       : "启用接口后，可选择继承此地址或填写接口自己的地址。"}>
       <input data-field="upstream.default_base_url" type="url" placeholder="https://api.example.com" value={value.default_base_url ?? ""} onChange={(event) =>
         onChange({ ...value, default_base_url: event.target.value })} />
     </Field>
-    <UpstreamRuntimeFields value={value.runtime_settings ?? {}} policy={!!value.policy_id}
+    <UpstreamRuntimeFields value={value.runtime_settings ?? {}}
       onChange={(runtime_settings) => onChange({ ...value, runtime_settings })} />
     </>}
     {section !== "basics" &&
@@ -682,7 +721,7 @@ function LimitInput({ label, value, onChange, max = 100000, hint = "留空或填
   </Field>;
 }
 
-function UpstreamRuntimeFields({ value, onChange, policy }: EditorProps<UpstreamRuntime> & { policy: boolean }) {
+function UpstreamRuntimeFields({ value, onChange }: EditorProps<UpstreamRuntime>) {
   return <fieldset className="form-fieldset"><legend>调度权重、并发限制与故障冷却</legend>
     <div className="form-grid">
       <LimitInput label="默认权重" max={1_000_000} placeholder="1" hint="全局默认分流权重（1–1,000,000）；留空或填 0 按 1 处理，可在请求配置中按需覆盖。"
@@ -702,8 +741,6 @@ function UpstreamRuntimeFields({ value, onChange, policy }: EditorProps<Upstream
     />
     <Checkbox label="网络传输失败时也触发冷却" checked={!!value.cooldown_transport_failure}
       onChange={(cooldown_transport_failure) => onChange({ ...value, cooldown_transport_failure })} />
-    {policy && <Checkbox label="启用此上游挂接策略的恢复记忆" checked={!!value.recovery_memory}
-      onChange={(recovery_memory) => onChange({ ...value, recovery_memory })} />}
   </fieldset>;
 }
 
@@ -718,20 +755,295 @@ export function ResourcePicker({ path, label, value, onChange }: EditorProps<str
   </Field>;
 }
 
-function PolicyPicker({ value, onChange }: EditorProps<string | null | undefined>) {
+const MAX_POLICY_BINDINGS = 8;
+
+function parsePolicyBindingError(field?: string, prefix = ""): { listError: boolean; itemIndex?: number } {
+  if (!field) return { listError: false };
+  let rel = field;
+  if (prefix) {
+    if (!rel.startsWith(prefix)) return { listError: false };
+    rel = rel.slice(prefix.length);
+  } else {
+    rel = rel.replace(/^(upstream|credential)\./, "");
+  }
+  if (rel === "policy_bindings") return { listError: true };
+  const match = /^policy_bindings\.(\d+)(?:\.(.+))?$/.exec(rel);
+  if (match) return { listError: false, itemIndex: Number(match[1]) };
+  return { listError: false };
+}
+
+export function PolicyBindingsEditor({
+  value,
+  onChange,
+  fieldPrefix = "",
+  problem,
+}: EditorProps<PolicyBinding[]> & {
+  fieldPrefix?: string;
+  problem?: FieldProblem;
+}) {
+  const headingId = useId();
   const policies = useQuery(listQuery<Item>("/policies"));
-  if (policies.isPending || (policies.isError && !value)) return null;
-  return <Field label="挂接 Starlark 策略" hint={policies.error?.message}>
-    <select value={value ?? ""} onChange={(event) => onChange(event.target.value || null)} disabled={policies.isError}>
-      <option value="">不挂接策略</option>
-      {value && !policies.data?.some((item) => item.id === value) && <option value={value}>#{value}</option>}
-      {policies.data?.map((item) => <option key={item.id} value={item.id}>{nameOf(item)} · #{item.id}</option>)}
-    </select>
-  </Field>;
+  const [keyword, setKeyword] = useState("");
+  const [selectedId, setSelectedId] = useState("");
+  const [dismissedProblem, setDismissedProblem] = useState<FieldProblem>();
+  const containerRef = useRef<HTMLElement>(null);
+
+  const list = policies.data ?? [];
+  const policyById = useMemo(() => new Map(list.map((item) => [item.id, item])), [list]);
+  const boundIds = useMemo(() => new Set(value.map((item) => item.policy_id)), [value]);
+  const needle = keyword.trim().toLowerCase();
+  const matchesPolicy = (item: Item) =>
+    item.id.toLowerCase().includes(needle) ||
+    ("#" + item.id).toLowerCase().includes(needle) ||
+    nameOf(item).toLowerCase().includes(needle);
+  const candidates = useMemo(() => list.filter((item) => {
+    if (boundIds.has(item.id)) return false;
+    if (!needle) return true;
+    return matchesPolicy(item);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }), [list, boundIds, needle]);
+  const hasMatchedBound = !!needle && list.some((item) => boundIds.has(item.id) && matchesPolicy(item));
+
+  const atLimit = value.length >= MAX_POLICY_BINDINGS;
+  const activeCandidateId = candidates.some((item) => item.id === selectedId) ? selectedId : (candidates[0]?.id ?? "");
+  const activeProblem = problem && problem !== dismissedProblem ? problem : undefined;
+  const { listError, itemIndex } = parsePolicyBindingError(activeProblem?.field, fieldPrefix);
+  const listFieldName = fieldPrefix + "policy_bindings";
+
+  useEffect(() => {
+    const scope = containerRef.current;
+    if (!scope || scope.closest("[hidden]") || (!listError && itemIndex === undefined)) return;
+    for (let detail = scope.closest("details"); detail; detail = detail.parentElement?.closest("details") ?? null) {
+      detail.open = true;
+    }
+    const targetField = itemIndex !== undefined ? `${listFieldName}.${itemIndex}.policy_id` : listFieldName;
+    const target =
+      scope.querySelector<HTMLElement>(`[data-field="${targetField}"]`) ??
+      scope.querySelector<HTMLElement>(`[data-field="${listFieldName}"]`);
+    target?.focus();
+  }, [listError, itemIndex, listFieldName, activeProblem]);
+
+  function updateBindings(next: PolicyBinding[]) {
+    if (problem) setDismissedProblem(problem);
+    onChange(next);
+  }
+
+  function addPolicy(policyId: string) {
+    if (!policyId || atLimit || boundIds.has(policyId)) return;
+    updateBindings([...value, { policy_id: policyId, enabled: true, recovery_memory: false }]);
+    setKeyword("");
+    setSelectedId("");
+  }
+
+  function updateAt(index: number, patch: Partial<PolicyBinding>) {
+    updateBindings(value.map((item, idx) => (idx === index ? { ...item, ...patch } : item)));
+  }
+
+  function move(from: number, to: number) {
+    if (to < 0 || to >= value.length || from === to) return;
+    const ordered = [...value];
+    [ordered[from], ordered[to]] = [ordered[to], ordered[from]];
+    updateBindings(ordered);
+  }
+
+  function removeAt(index: number) {
+    updateBindings(value.filter((_, idx) => idx !== index));
+  }
+
+  const translated = translateErrorMessage(activeProblem?.message);
+  const errorDetail = activeProblem?.line
+    ? `${translated || "策略校验失败"}（第 ${activeProblem.line} 行，第 ${activeProblem.column ?? 1} 列）`
+    : (translated || "策略挂接配置无效");
+
+  return (
+    <section ref={containerRef} aria-labelledby={headingId} className="form-fieldset">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 id={headingId} className="text-[13.5px] font-semibold">策略挂接</h3>
+        <div className="flex flex-wrap items-center gap-1.5">
+          <Badge tone={atLimit ? "warn" : "neutral"} dot={false} className="mono-num">
+            {value.length} / {MAX_POLICY_BINDINGS}
+          </Badge>
+          {atLimit && <Badge tone="warn" dot={false}>已达上限</Badge>}
+        </div>
+      </div>
+
+      <div
+        data-field={listFieldName}
+        tabIndex={-1}
+        aria-invalid={listError || undefined}
+        className={
+          "grid gap-2.5 rounded-[8px] border p-3 " +
+          (listError ? "border-[var(--danger-fg)] bg-[var(--danger-bg)]" : "border-border bg-muted/20")
+        }
+      >
+        {value.length === 0 ? (
+          <p className="text-xs text-muted-foreground">未挂接策略</p>
+        ) : (
+          <ol className="grid gap-2" aria-label="已挂接策略顺序列表">
+            {value.map((binding, index) => {
+              const info = policyById.get(binding.policy_id);
+              const title = info?.display_name?.trim();
+              const hasItemError = itemIndex === index;
+              const itemFieldName = `${listFieldName}.${index}.policy_id`;
+              return (
+                <li
+                  key={binding.policy_id}
+                  data-field={itemFieldName}
+                  tabIndex={-1}
+                  aria-invalid={hasItemError || undefined}
+                  className={
+                    "grid gap-2 rounded-[7px] border px-3 py-2.5 text-xs transition-colors " +
+                    (hasItemError
+                      ? "border-[var(--danger-fg)] bg-[var(--danger-bg)]"
+                      : binding.enabled
+                        ? "border-border bg-card"
+                        : "border-dashed border-border bg-muted/55")
+                  }
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                      <span className="mono-num font-medium text-muted-foreground">第 {index + 1} 项</span>
+                      {title ? (
+                        <span className={"min-w-0 max-w-full font-medium break-words " + (binding.enabled ? "text-foreground" : "text-muted-foreground")}>
+                          {title}
+                        </span>
+                      ) : (
+                        <span className="text-muted-foreground">策略</span>
+                      )}
+                      <IdPill id={binding.policy_id} />
+                      <Badge tone={binding.enabled ? "good" : "neutral"} dot={binding.enabled}>
+                        {binding.enabled ? "已启用" : "已停用"}
+                      </Badge>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1">
+                      <Button
+                        variant="quiet"
+                        className="!min-h-7 !px-2 !py-0.5 !text-xs"
+                        disabled={index === 0}
+                        aria-label={`上移第 ${index + 1} 项`}
+                        onClick={() => move(index, index - 1)}
+                      >
+                        <ArrowUp size={13} />上移
+                      </Button>
+                      <Button
+                        variant="quiet"
+                        className="!min-h-7 !px-2 !py-0.5 !text-xs"
+                        disabled={index + 1 === value.length}
+                        aria-label={`下移第 ${index + 1} 项`}
+                        onClick={() => move(index, index + 1)}
+                      >
+                        <ArrowDown size={13} />下移
+                      </Button>
+                      <Button
+                        variant="quiet"
+                        className="!min-h-7 !px-2 !py-0.5 !text-xs"
+                        aria-label={`移除第 ${index + 1} 项`}
+                        onClick={() => removeAt(index)}
+                      >
+                        <X size={13} />移除
+                      </Button>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
+                    <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs text-foreground">
+                      <input
+                        type="checkbox"
+                        checked={binding.enabled}
+                        aria-label={`启用第 ${index + 1} 项策略`}
+                        onChange={(event) => updateAt(index, { enabled: event.target.checked })}
+                      />
+                      <span>启用</span>
+                    </label>
+                    <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs text-foreground">
+                      <input
+                        type="checkbox"
+                        checked={binding.recovery_memory}
+                        aria-label={`第 ${index + 1} 项启用恢复记忆`}
+                        onChange={(event) => updateAt(index, { recovery_memory: event.target.checked })}
+                      />
+                      <span>恢复记忆</span>
+                    </label>
+                  </div>
+
+                  {hasItemError && (
+                    <p role="alert" className="field-error">
+                      第 {index + 1} 项：{errorDetail}
+                    </p>
+                  )}
+                </li>
+              );
+            })}
+          </ol>
+        )}
+
+        <div className="flex flex-wrap items-center gap-2 pt-0.5">
+          <label className="relative flex min-w-0 max-w-full flex-[1_1_9rem] items-center">
+            <Search size={14} className="pointer-events-none absolute left-2.5 text-muted-foreground" aria-hidden />
+            <input
+              type="search"
+              data-tag-input="true"
+              aria-label="筛选策略名称或编号"
+              disabled={atLimit || policies.isPending || policies.isError}
+              className="!pl-8 text-xs"
+              placeholder={atLimit ? "已满 8 项" : "按名称或编号筛选…"}
+              value={keyword}
+              onChange={(event) => setKeyword(event.target.value)}
+              onKeyDownCapture={(event) => {
+                if (event.key === "Enter" && !event.nativeEvent.isComposing) {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  if (activeCandidateId) addPolicy(activeCandidateId);
+                }
+              }}
+            />
+          </label>
+
+          <select
+            aria-label="选择要添加的策略"
+            className="min-w-0 max-w-full flex-[1_1_11rem] text-xs"
+            disabled={atLimit || policies.isPending || policies.isError || candidates.length === 0}
+            value={activeCandidateId}
+            onChange={(event) => setSelectedId(event.target.value)}
+          >
+            {policies.isPending && <option value="">读取策略中…</option>}
+            {policies.isError && <option value="">策略读取失败</option>}
+            {!policies.isPending && !policies.isError && candidates.length === 0 && (
+              <option value="">
+                {atLimit
+                  ? "已达 8 项上限"
+                  : list.length === 0
+                    ? "暂无可用策略"
+                    : needle
+                      ? (hasMatchedBound ? "匹配策略已挂接" : "无匹配策略")
+                      : "全部策略已挂接"}
+              </option>
+            )}
+            {candidates.map((item) => (
+              <option key={item.id} value={item.id}>
+                {item.display_name?.trim() ? `${item.display_name.trim()} · #${item.id}` : `策略 #${item.id}`}
+              </option>
+            ))}
+          </select>
+
+          <Button
+            variant="outline"
+            disabled={atLimit || policies.isPending || policies.isError || !activeCandidateId}
+            onClick={() => addPolicy(activeCandidateId)}
+          >
+            <Plus size={14} />添加
+          </Button>
+        </div>
+
+        {policies.error && <p role="alert" className="field-error">{policies.error.message}</p>}
+        {listError && <p role="alert" className="field-error">{errorDetail}</p>}
+      </div>
+    </section>
+  );
 }
 
 export function CredentialFields({ value, saved, onChange, hideUpstream = false, upstream, fixedUpstream, problem }: EditorProps<Credential> & {
-  hideUpstream?: boolean; upstream?: Upstream; fixedUpstream?: string; saved?: Credential; problem?: { field?: string };
+  hideUpstream?: boolean; upstream?: Upstream; fixedUpstream?: string; saved?: Credential; problem?: FieldProblem;
 }) {
   const hash = useLocation({ select: (location) => location.hash });
   const upstreamQuery = useQuery({
@@ -760,6 +1072,11 @@ export function CredentialFields({ value, saved, onChange, hideUpstream = false,
     const control = requestedField ? Array.from(scope.querySelectorAll<HTMLElement>("[data-field]")).filter((element) =>
       !element.closest("[hidden]") && (requestedField === element.dataset.field || requestedField.startsWith(element.dataset.field + ".")),
     ).sort((left, right) => (right.dataset.field?.length ?? 0) - (left.dataset.field?.length ?? 0))[0] : undefined;
+    if (control) {
+      for (let detail = control.closest("details"); detail; detail = detail.parentElement?.closest("details") ?? null) {
+        detail.open = true;
+      }
+    }
     const interfaceHeading = requested ? scope.querySelector<HTMLElement>("[data-interface]:not([hidden]) h3") : undefined;
     const error = scope.closest("[data-credential-container]")?.querySelector<HTMLElement>("[data-credential-error]");
     (control ?? interfaceHeading ?? error)?.focus();
@@ -805,7 +1122,7 @@ export function CredentialFields({ value, saved, onChange, hideUpstream = false,
       </Field>
     </div>
     <details className="credential-advanced">
-      <summary>凭据标签、调度权重、并发与策略高级设置</summary>
+      <summary>标签、权重、并发与策略</summary>
       <div className="credential-fields">
         <div className="form-grid">
           <LimitInput label="默认权重" max={1_000_000} placeholder="1" hint="全局默认分流权重（1–1,000,000）；留空或填 0 按 1 处理，可在请求配置中按需覆盖。"
@@ -816,11 +1133,13 @@ export function CredentialFields({ value, saved, onChange, hideUpstream = false,
         <Field label="标签" hint="每行输入一个标签，标签可以包含空格。">
           <StringRows value={value.labels ?? []} onChange={(labels) => onChange({ ...value, labels })} />
         </Field>
-        {!hideUpstream && <PolicyPicker value={value.policy_id} onChange={(policy_id) => onChange({ ...value, policy_id })} />}
+        <PolicyBindingsEditor
+          value={value.policy_bindings ?? []}
+          onChange={(policy_bindings) => onChange({ ...value, policy_bindings })}
+          problem={problem}
+        />
         <LimitInput label="单凭据并发在途上限" value={value.concurrency_limit} onChange={(concurrency_limit) =>
           onChange({ ...value, concurrency_limit: concurrency_limit ?? 0 })} />
-        {value.policy_id && <Checkbox label="启用此凭据挂接策略的恢复记忆" checked={!!value.recovery_memory}
-          onChange={(recovery_memory) => onChange({ ...value, recovery_memory })} />}
       </div>
     </details>
     <section className="credential-interfaces" aria-labelledby={groupID + "-heading"}>
@@ -1364,7 +1683,7 @@ function ObjectNumberMapEditor({ target, label, kindLabel, min, max = 1_000_000,
   </div>;
 }
 
-export function ProfileFields({ value, onChange }: EditorProps<Profile>) {
+export function ProfileFields({ value, onChange, problem }: EditorProps<Profile> & { problem?: FieldProblem }) {
   const routing = value.routing ?? {};
   function updateSelection(dimension: Dimension, selection: Selection) {
     onChange({ ...value, target_selection: property(value.target_selection, dimension, selection) });
@@ -1374,14 +1693,17 @@ export function ProfileFields({ value, onChange }: EditorProps<Profile>) {
   }
 
   return <div className="grid gap-4">
-    {/* Base Identity & Entry Permissions */}
-    <div className="form-grid">
-      <Field label="请求配置名称">
-        <input data-field="display_name" placeholder="例如 默认生产配置" value={value.display_name ?? ""}
-          onChange={(event) => onChange({ ...value, display_name: event.target.value })} />
-      </Field>
-      <PolicyPicker value={value.policy_id} onChange={(policy_id) => onChange({ ...value, policy_id })} />
-    </div>
+    {/* Base Identity & Policy Bindings */}
+    <Field label="请求配置名称">
+      <input data-field="display_name" placeholder="例如 默认生产配置" value={value.display_name ?? ""}
+        onChange={(event) => onChange({ ...value, display_name: event.target.value })} />
+    </Field>
+
+    <PolicyBindingsEditor
+      value={value.policy_bindings ?? []}
+      onChange={(policy_bindings) => onChange({ ...value, policy_bindings })}
+      problem={problem}
+    />
 
     <div className="form-grid">
       <div className="profile-toggle-row">
@@ -1476,11 +1798,11 @@ export function ProfileFields({ value, onChange }: EditorProps<Profile>) {
       </div>
     </section>
 
-    <RoutingFields value={routing} policy={!!value.policy_id} onChange={updateRouting} />
+    <RoutingFields value={routing} onChange={updateRouting} />
   </div>;
 }
 
-function RoutingFields({ value, onChange, policy }: EditorProps<Routing> & { policy: boolean }) {
+function RoutingFields({ value, onChange }: EditorProps<Routing>) {
   return <>
     {/* Card 2: Multi-Candidate Scheduling & Visual Weights/Priorities */}
     <section className="profile-section-card">
@@ -1697,8 +2019,8 @@ function RoutingFields({ value, onChange, policy }: EditorProps<Routing> & { pol
     <section className="profile-section-card">
       <div className="profile-section-head">
         <div>
-          <h3>4. 会话粘性、Responses 续接与策略记忆诊断</h3>
-          <p>管理多轮对话缓存亲和性、OpenAI Responses 状态引用耐久绑定以及排障期策略诊断采集。</p>
+          <h3>4. 会话粘性、Responses 续接与策略诊断</h3>
+          <p>管理多轮对话缓存亲和性、OpenAI Responses 续接绑定以及策略诊断采集。</p>
         </div>
       </div>
 
@@ -1718,16 +2040,6 @@ function RoutingFields({ value, onChange, policy }: EditorProps<Routing> & { pol
           </div>
           <input type="checkbox" checked={!!value.track_responses} onChange={(e) => onChange({ ...value, track_responses: e.target.checked })} />
         </label>
-
-        {policy && (
-          <label className="profile-toggle-row cursor-pointer">
-            <div>
-              <strong className="text-[13px]">启用入口策略跨请求恢复记忆</strong>
-              <p className="text-xs text-muted-foreground">允许此请求配置挂接的 Starlark 策略在内存预算内保存显式跨请求修复状态。</p>
-            </div>
-            <input type="checkbox" checked={!!value.recovery_memory} onChange={(e) => onChange({ ...value, recovery_memory: e.target.checked })} />
-          </label>
-        )}
 
         <label className="profile-toggle-row cursor-pointer">
           <div>

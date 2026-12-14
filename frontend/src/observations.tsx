@@ -89,6 +89,10 @@ type Diagnostic = {
   revision?: string;
   window?: string;
   category: string;
+  owner_kind?: "request_profile" | "upstream" | "credential";
+  owner_id?: string;
+  position?: number;
+  scope?: string;
   at?: string;
   text?: string;
   text_state?: string;
@@ -2715,6 +2719,19 @@ function PaginationBar({
   );
 }
 
+const diagnosticOwnerLabels: Record<string, { label: string; category: "request-profiles" | "upstreams" | "credentials" }> = {
+  request_profile: { label: "请求配置", category: "request-profiles" },
+  upstream: { label: "上游", category: "upstreams" },
+  credential: { label: "凭据", category: "credentials" },
+};
+
+const diagnosticScopeLabels: Record<string, string> = {
+  request_profile: "请求配置",
+  target: "目标准备",
+  response: "响应阶段",
+  request: "请求",
+};
+
 function Diagnostics({ id }: { id: string }) {
   const [text, setText] = useState(false);
   const [requested, setRequested] = useState(false);
@@ -2768,39 +2785,72 @@ function Diagnostics({ id }: { id: string }) {
 
     {!!query.data?.items.length && (
       <div className="grid gap-2.5">
-        {query.data.items.map((item, index) => (
-          <article key={index} className="grid gap-1.5 rounded-[8px] border border-border bg-muted/35 p-3.5 text-xs">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex flex-wrap items-center gap-1.5">
-                <strong className="text-[13px] text-foreground">{item.category}</strong>
-                {item.window && <Badge dot={false}>{item.window}</Badge>}
-                {item.attempt != null && item.attempt > 0 && <span className="id-pill">尝试 #{item.attempt}</span>}
+        {query.data.items.map((item, index) => {
+          const isScoped = !!item.scope || !item.policy_id;
+          const owner = item.owner_kind ? diagnosticOwnerLabels[item.owner_kind] : undefined;
+          return (
+            <article key={index} className="grid gap-1.5 rounded-[8px] border border-border bg-muted/35 p-3.5 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <strong className="break-words text-[13px] text-foreground">{item.category}</strong>
+                  {item.window && <Badge dot={false}>{item.window}</Badge>}
+                  {item.attempt != null && item.attempt > 0 && <span className="id-pill">尝试 #{item.attempt}</span>}
+                </div>
+                {item.at && <DateTime value={item.at} />}
               </div>
-              {item.at && <DateTime value={item.at} />}
-            </div>
 
-            {item.policy_id && (
-              <div className="flex flex-wrap items-center gap-1.5">
-                <span className="text-muted-foreground">策略：</span>
-                <ResourceReference category="policies" id={item.policy_id} />
-                {item.revision && (
-                  <>
-                    <span className="text-muted-foreground">· 版本</span>
-                    <code>{item.revision}</code>
-                  </>
-                )}
-              </div>
-            )}
+              {isScoped ? (
+                item.scope && (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-muted-foreground">范围：</span>
+                    <Badge tone="warn" dot={false}>
+                      {diagnosticScopeLabels[item.scope] ?? item.scope}
+                    </Badge>
+                  </div>
+                )
+              ) : (
+                <>
+                  {(item.owner_kind || item.owner_id || (item.position != null && item.position > 0)) && (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-muted-foreground">挂接位置：</span>
+                      {item.owner_kind && <span>{owner?.label ?? item.owner_kind}</span>}
+                      {item.owner_id && (owner ? (
+                        <ResourceReference category={owner.category} id={item.owner_id} />
+                      ) : (
+                        <IdPill id={item.owner_id} />
+                      ))}
+                      {item.position != null && item.position > 0 && (
+                        <span className="mono-num text-muted-foreground">
+                          {(item.owner_kind || item.owner_id) ? "· " : ""}第 {item.position} 项
+                        </span>
+                      )}
+                    </div>
+                  )}
+                  {item.policy_id && (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-muted-foreground">策略：</span>
+                      <ResourceReference category="policies" id={item.policy_id} />
+                      {item.revision && (
+                        <>
+                          <span className="text-muted-foreground">· 版本</span>
+                          <code className="break-all">{item.revision}</code>
+                        </>
+                      )}
+                    </div>
+                  )}
+                </>
+              )}
 
-            {item.text && <pre className="json-view mt-1">{item.text}</pre>}
-            {text && item.text_state === "policy_excluded" && (
-              <p className="text-muted-foreground">诊断文本已按保留规则退出或过期清理。</p>
-            )}
-            {text && item.truncated && (
-              <p className="text-muted-foreground">诊断文本超出单条预算，已截断保存。</p>
-            )}
-          </article>
-        ))}
+              {item.text && <pre className="json-view mt-1">{item.text}</pre>}
+              {text && item.text_state === "policy_excluded" && (
+                <p className="text-muted-foreground">诊断文本已按保留规则退出或过期清理。</p>
+              )}
+              {text && item.truncated && (
+                <p className="text-muted-foreground">诊断文本超出单条预算，已截断保存。</p>
+              )}
+            </article>
+          );
+        })}
       </div>
     )}
   </section>;

@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { ArrowRight, ArrowUpRight, Plus, RotateCcw, Save, Search } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { api, APIError, detailQuery, listQuery, type Marks, type MutationResult } from "./api";
 import {
   CredentialFields, UpstreamFields, credentialAuthenticationCount, credentialPayload, dimensions, newCredential, newUpstream,
@@ -11,7 +11,7 @@ import {
 import { refreshResources, useOperation } from "./resources";
 import {
   Badge, Button, Checkbox, Confirm, CreationActions, CredentialLayout, Empty, ErrorNotice, Field, IdPill,
-  Loading, MutationNotice, PageHeader, Panel, ResourceReference, UnsavedChangesGuard,
+  Loading, MutationNotice, PageHeader, Panel, ResourceReference, UnsavedChangesGuard, translateErrorMessage,
 } from "./ui";
 
 type Qualification = {
@@ -78,7 +78,7 @@ function AccessQualification({ upstreamId, credentialId, initial }: {
 
 const setupTabs = { basics: "基本信息", connections: "接口连接", credentials: "凭据与模型" };
 type SetupTab = keyof typeof setupTabs;
-type SetupProblem = { tab: SetupTab; field?: string; credential?: number; message?: string };
+type SetupProblem = { tab: SetupTab; field?: string; credential?: number; message?: string; line?: number; column?: number };
 
 function validateSetup(upstream: Upstream, credentials: Credential[]): SetupProblem | undefined {
   function validBase(raw: string) {
@@ -141,9 +141,11 @@ export function UpstreamAccessPage() {
   useEffect(() => {
     if (!(operation.error instanceof APIError)) return;
     const field = operation.error.problem.field ?? "";
+    const { line, column } = operation.error.problem;
+    const message = translateErrorMessage(operation.error.problem.message) || operation.error.message;
     const credential = /^credentials\.(\d+)(?:\.(.+))?$/.exec(field);
-    if (credential) reveal({ tab: "credentials", credential: Number(credential[1]), field: credential[2], message: operation.error.message });
-    else if (field.startsWith("upstream")) reveal({ tab: field.includes(".connections") ? "connections" : "basics", field, message: operation.error.message });
+    if (credential) reveal({ tab: "credentials", credential: Number(credential[1]), field: credential[2], message, line, column });
+    else if (field.startsWith("upstream")) reveal({ tab: field.includes(".connections") ? "connections" : "basics", field, message, line, column });
   // Follow the result of a single submission, including the credential order it used.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [operation.error]);
@@ -152,8 +154,11 @@ export function UpstreamAccessPage() {
     const panel = form.current?.querySelector<HTMLElement>("#upstream-setup-" + problem.tab);
     const editorScope = problem.credential === undefined ? panel : panel?.querySelector<HTMLElement>("[data-credential-editor]:not([hidden])");
     if (problem.credential !== undefined && editorScope) return;
-    const field = [...(editorScope?.querySelectorAll<HTMLElement>("[data-field]") ?? [])]
-      .find((element) => element.dataset.field === problem.field);
+    const field = problem.field
+      ? [...(editorScope?.querySelectorAll<HTMLElement>("[data-field]") ?? [])]
+          .filter((element) => problem.field === element.dataset.field || problem.field?.startsWith(element.dataset.field + "."))
+          .sort((left, right) => (right.dataset.field?.length ?? 0) - (left.dataset.field?.length ?? 0))[0]
+      : undefined;
     let detail = field?.closest("details");
     while (detail) { detail.open = true; detail = detail.parentElement?.closest("details") ?? null; }
     (field ?? form.current?.querySelector<HTMLElement>("[data-setup-error]") ?? panel)?.focus();
@@ -161,7 +166,7 @@ export function UpstreamAccessPage() {
 
   function addCredential() {
     const key = nextKey.current++;
-    setCredentials((items) => [...items, { key, value: { ...newCredential } }]);
+    setCredentials((items) => [...items, { key, value: { ...newCredential, policy_bindings: [] } }]);
     setEditor(key);
   }
 
@@ -241,9 +246,19 @@ export function UpstreamAccessPage() {
             }}>{label}{key === "credentials" && credentials.length > 0 ? ` (${credentials.length})` : ""}</button>)}
         </div>
         {problem?.message && problem.credential === undefined &&
-          <p role="alert" tabIndex={-1} data-setup-error className="notice notice-error">{problem.message}</p>}
+          <p role="alert" tabIndex={-1} data-setup-error className="notice notice-error">
+            {problem.message}{problem.line ? `（第 ${problem.line} 行，第 ${problem.column ?? 1} 列）` : ""}
+          </p>}
         <div role="tabpanel" hidden={tab !== "basics"} id="upstream-setup-basics" aria-labelledby="upstream-setup-tab-basics">
-          <Panel><div className="form"><UpstreamFields section="basics" value={upstream} onChange={setUpstream} /></div></Panel>
+          <Panel><div className="form">
+            <UpstreamFields
+              section="basics"
+              value={upstream}
+              onChange={setUpstream}
+              fieldPrefix="upstream."
+              problem={problem?.credential === undefined ? problem : undefined}
+            />
+          </div></Panel>
         </div>
         <div role="tabpanel" hidden={tab !== "connections"} id="upstream-setup-connections" aria-labelledby="upstream-setup-tab-connections">
           <Panel><div className="form"><UpstreamFields section="connections" value={upstream} onChange={setUpstream} /></div></Panel>
@@ -271,7 +286,7 @@ export function UpstreamAccessPage() {
                     }}>移除此凭据</Button>
                   </div>
                   {editor === key && problem?.message && <p role="alert" tabIndex={-1} data-credential-error className="notice notice-error">
-                    {problem.message}
+                    {problem.message}{problem.line ? `（第 ${problem.line} 行，第 ${problem.column ?? 1} 列）` : ""}
                   </p>}
                   <CredentialFields value={value} onChange={(updated) => setCredentials((items) =>
                     items.map((item) => item.key === key ? { ...item, value: updated } : item))}
@@ -417,10 +432,17 @@ export function ReplaceCredentialPage({ id }: { id: string }) {
   const old = useQuery(detailQuery<Credential>("/credentials/" + encodeURIComponent(id)));
   const profiles = useQuery(listQuery<Profile>("/request-profiles"));
   const operation = useOperation<MutationResult>();
-  const [credential, setCredential] = useState(newCredential);
+  const [credential, setCredential] = useState<Credential>(() => ({ ...newCredential, policy_bindings: [] }));
   const [selected, setSelected] = useState<string[]>([]);
 
   const replaceDirty = !operation.data && (JSON.stringify(credential) !== JSON.stringify(newCredential) || selected.length > 0);
+  const credentialProblem = useMemo(() => {
+    if (!(operation.error instanceof APIError) || !operation.error.problem.field) return undefined;
+    return {
+      ...operation.error.problem,
+      field: operation.error.problem.field.replace(/^credential\./, ""),
+    };
+  }, [operation.error]);
   const references = profiles.data?.flatMap((profile) => profileConditions(profile).flatMap(({ dimension, effect, input }) => {
     if (dimension !== "credential" || input.object_mode !== "ids" || !input.id || !input.object_ids?.includes(id)) return [];
     return [{ key: profile.id + "/" + input.id, profile, condition: input.id, effect }];
@@ -469,10 +491,14 @@ export function ReplaceCredentialPage({ id }: { id: string }) {
       {operation.error && <ErrorNotice error={operation.error} reload={operation.blocked ? () => void refresh() : undefined} />}
       {(old.isLoading || profiles.isLoading) && <Loading />}
       {(old.error || profiles.error) && <ErrorNotice error={(old.error || profiles.error)!} reload={() => { void old.refetch(); void refresh(); }} />}
-      {!operation.data && old.data && references && <form className="section-stack" onSubmit={(event) => { event.preventDefault(); submit(); }}>
+      {!operation.data && old.data && references && <form className="section-stack" onSubmit={(event) => {
+        event.preventDefault();
+        if (document.activeElement instanceof HTMLElement && document.activeElement.dataset.tagInput === "true") return;
+        submit();
+      }}>
         <Panel title="新凭据配置" description={<span className="inline-flex items-center gap-1.5">所属上游：<ResourceReference category="upstreams" id={old.data.item.upstream_id} /></span>}>
           <div className="form">
-            <CredentialFields value={{ ...credential, upstream_id: old.data.item.upstream_id }} onChange={setCredential} hideUpstream />
+            <CredentialFields value={{ ...credential, upstream_id: old.data.item.upstream_id }} onChange={setCredential} hideUpstream problem={credentialProblem} />
           </div>
         </Panel>
         <Panel title="选择要一并替换的显式引用">
