@@ -81,7 +81,10 @@ func readMemoryProposal(value starlark.Value, budget *byteBudget) (*MemoryPropos
 			proposal.RequireDelivery = bool(require)
 		case "data":
 			var data bytes.Buffer
-			limited := byteBudget{remaining: min(budget.remaining, maxMemoryBytes)}
+			limited := byteBudget{
+				remaining:  min(budget.remaining, maxMemoryBytes),
+				unitCapped: budget.unitCapped && budget.remaining <= maxMemoryBytes,
+			}
 			if err := encodeJSON(&data, entry[1], &limited, 0); err != nil {
 				return nil, err
 			}

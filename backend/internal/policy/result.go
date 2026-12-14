@@ -14,26 +14,26 @@ import (
 	"go.starlark.net/starlark"
 )
 
-func readResult(window Window, input Input, limits Limits, value starlark.Value) (Result, error) {
+func readResult(window Window, input Input, limits Limits, maxBufferBytes int, cappedOutput bool, value starlark.Value) (Result, int, error) {
 	if value == starlark.None {
-		return Result{}, nil
+		return Result{}, 0, nil
 	}
 	dict, ok := value.(*starlark.Dict)
 	if !ok {
-		return Result{}, resultError("hook must return a dict or None")
+		return Result{}, 0, resultError("hook must return a dict or None")
 	}
-	budget := byteBudget{remaining: limits.OutputBytes}
+	budget := byteBudget{remaining: limits.OutputBytes, unitCapped: cappedOutput}
 	if dict.Len() > 10 {
-		return Result{}, resultError("too many result fields")
+		return Result{}, 0, resultError("too many result fields")
 	}
 	var result Result
 	for _, entry := range dict.Items() {
 		key, ok := starlark.AsString(entry[0])
 		if !ok || len(key) > 24 {
-			return Result{}, resultError("invalid result field")
+			return Result{}, limits.OutputBytes - budget.remaining, resultError("invalid result field")
 		}
 		if err := budget.spend(len(key)); err != nil {
-			return Result{}, err
+			return Result{}, limits.OutputBytes - budget.remaining, err
 		}
 		value := entry[1]
 		var err error
@@ -56,7 +56,7 @@ func readResult(window Window, input Input, limits Limits, value starlark.Value)
 		case key == "repair" && window != PrepareRequest:
 			result.Repair, err = readBodyEdit(value, false, &budget)
 		case key == "buffer" && window == ResponseHeaders:
-			result.Buffer, err = readBuffer(value, limits.InputBytes)
+			result.Buffer, err = readBuffer(value, maxBufferBytes)
 		case key == "memory" && input.MemoryEnabled:
 			result.Memory, err = readMemoryProposal(value, &budget)
 		case key == "confirm_memory" && input.MemoryEnabled && window != PrepareRequest && input.PendingMemory != nil:
@@ -78,13 +78,13 @@ func readResult(window Window, input Input, limits Limits, value starlark.Value)
 			err = resultError("result field is unavailable in this window")
 		}
 		if err != nil {
-			return Result{}, err
+			return Result{}, limits.OutputBytes - budget.remaining, err
 		}
 	}
 	if result.Model != nil && result.Body != nil {
-		return Result{}, resultError("use a model edit or explicit body replacement within one hook")
+		return Result{}, limits.OutputBytes - budget.remaining, resultError("use a model edit or explicit body replacement within one hook")
 	}
-	return result, nil
+	return result, limits.OutputBytes - budget.remaining, nil
 }
 
 func resultError(message string) error { return fmt.Errorf("%w: %s", ErrOutput, message) }
@@ -103,7 +103,7 @@ func fieldEdits(value starlark.Value, protected func(string) bool, header bool, 
 		return nil, resultError("headers and query edits must be dictionaries")
 	}
 	if dict.Len() > b.remaining {
-		return nil, ErrBudget
+		return nil, b.exceedErr()
 	}
 	result := make(map[string][]string, dict.Len())
 	for _, entry := range dict.Items() {
@@ -132,7 +132,7 @@ func fieldEdits(value starlark.Value, protected func(string) bool, header bool, 
 			return nil, resultError("field edit must be a nonempty list or None")
 		}
 		if values.Len() > b.remaining {
-			return nil, ErrBudget
+			return nil, b.exceedErr()
 		}
 		items := make([]string, 0, values.Len())
 		for i := range values.Len() {
@@ -224,7 +224,7 @@ func encodeJSON(output *bytes.Buffer, value starlark.Value, b *byteBudget, depth
 			return resultError("invalid UTF-8 in JSON")
 		}
 		if len(value) > b.remaining {
-			return ErrBudget
+			return b.exceedErr()
 		}
 		quoted, err := json.Marshal(value)
 		if err != nil {
@@ -244,7 +244,7 @@ func encodeJSON(output *bytes.Buffer, value starlark.Value, b *byteBudget, depth
 		return write("false")
 	case starlark.Int:
 		if value.BigInt().BitLen()/4 > b.remaining {
-			return ErrBudget
+			return b.exceedErr()
 		}
 		return write(value.String())
 	case starlark.Float:
@@ -264,7 +264,7 @@ func encodeJSON(output *bytes.Buffer, value starlark.Value, b *byteBudget, depth
 		return write(strings.TrimRight(number.FloatString(places), "0"))
 	case *starlark.Dict:
 		if value.Len() > b.remaining {
-			return ErrBudget
+			return b.exceedErr()
 		}
 		if err := write("{"); err != nil {
 			return err

@@ -20,12 +20,22 @@ import (
 const maxDepth = 48
 
 type byteBudget struct {
-	remaining int
+	remaining   int
+	singleLimit int
+	unitCapped  bool
+}
+
+func (b *byteBudget) exceedErr() error {
+	if b.unitCapped {
+		b.remaining = 0
+		return ErrUnitBudget
+	}
+	return ErrBudget
 }
 
 func (b *byteBudget) spend(size int) error {
 	if size > b.remaining {
-		return ErrBudget
+		return b.exceedErr()
 	}
 	b.remaining -= size
 	return nil
@@ -112,7 +122,7 @@ func goValue(value any, b *byteBudget, depth int) (starlark.Value, error) {
 
 func goList[T any](values []T, b *byteBudget, depth int) (starlark.Value, error) {
 	if len(values) > b.remaining {
-		return nil, ErrBudget
+		return nil, b.exceedErr()
 	}
 	list := make([]starlark.Value, 0, len(values))
 	for _, value := range values {
@@ -127,7 +137,7 @@ func goList[T any](values []T, b *byteBudget, depth int) (starlark.Value, error)
 
 func goDict[T any](values map[string]T, b *byteBudget, depth int) (starlark.Value, error) {
 	if len(values) > b.remaining {
-		return nil, ErrBudget
+		return nil, b.exceedErr()
 	}
 	keys := make([]string, 0, len(values))
 	for key := range values {
@@ -171,7 +181,11 @@ func bodyViews(ctx context.Context, load func(context.Context) ([]byte, error), 
 				case !utf8.Valid(raw):
 					loadError = ErrViewUnknown
 				case len(raw) > b.remaining:
-					loadError = ErrViewUnknown
+					if b.unitCapped && len(raw) <= b.singleLimit {
+						loadError = b.exceedErr()
+					} else {
+						loadError = ErrViewUnknown
+					}
 				default:
 					_ = b.spend(len(raw))
 					data = bytes.Clone(raw)
@@ -196,6 +210,9 @@ func bodyViews(ctx context.Context, load func(context.Context) ([]byte, error), 
 			}
 			if ctx.Err() != nil {
 				return nil, ctx.Err()
+			}
+			if errors.Is(err, ErrUnitBudget) {
+				return nil, err
 			}
 			return starlark.Tuple{starlark.None, starlark.String(shortError(err.Error()))}, nil
 		})

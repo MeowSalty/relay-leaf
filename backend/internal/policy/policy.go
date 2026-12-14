@@ -33,12 +33,29 @@ var windows = [...]Window{PrepareRequest, ResponseHeaders, ResponseBody, Respons
 
 const maxSourceBytes = 128 << 10
 
+type UnitBudget struct {
+	Steps       uint64
+	InputBytes  int
+	OutputBytes int
+	WallTime    time.Duration
+}
+
+func DefaultUnitBudget() *UnitBudget {
+	return &UnitBudget{
+		Steps:       400_000,
+		InputBytes:  1 << 20,
+		OutputBytes: 1 << 20,
+		WallTime:    500 * time.Millisecond,
+	}
+}
+
 type Limits struct {
 	Steps            uint64
 	InputBytes       int
 	OutputBytes      int
 	WallTime         time.Duration
 	MaxContinueDelay time.Duration
+	Unit             *UnitBudget
 }
 
 func (l Limits) defaults() Limits {
@@ -134,6 +151,7 @@ type Result struct {
 
 var (
 	ErrBudget      = errors.New("policy execution budget exhausted")
+	ErrUnitBudget  = fmt.Errorf("%w: execution unit budget exhausted", ErrBudget)
 	ErrInput       = errors.New("invalid policy input")
 	ErrOutput      = errors.New("invalid policy result")
 	ErrViewUnknown = errors.New("policy body view unavailable")
@@ -195,7 +213,7 @@ func Compile(filename, source string) (*Program, error) {
 	defer stop()
 	globals, err := code.Init(thread, nil)
 	if err != nil {
-		return nil, compileError(filename, executionCause(ctx, thread, err))
+		return nil, compileError(filename, executionCause(context.Background(), ctx, thread, err, false, false))
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, compileError(filename, err)
@@ -241,33 +259,109 @@ func (p *Program) Run(ctx context.Context, window Window, input Input, limits Li
 	if limits.InputBytes < 1 || limits.OutputBytes < 1 || limits.WallTime < 0 || limits.MaxContinueDelay < 0 {
 		return Result{}, fmt.Errorf("%w: invalid limits", ErrBudget)
 	}
-	ctx, cancel := context.WithTimeout(ctx, limits.WallTime)
+	eff := limits
+	unit := limits.Unit
+	var cappedSteps, cappedInput, cappedOutput, cappedWall bool
+	if unit != nil {
+		if unit.Steps == 0 || unit.InputBytes <= 0 || unit.OutputBytes <= 0 || unit.WallTime <= 0 {
+			return Result{}, positionedError("budget", p.hooks[window], ErrUnitBudget.Error(), ErrUnitBudget)
+		}
+		if unit.Steps < eff.Steps {
+			eff.Steps = unit.Steps
+			cappedSteps = true
+		}
+		if unit.InputBytes < eff.InputBytes {
+			eff.InputBytes = unit.InputBytes
+			cappedInput = true
+		}
+		if unit.OutputBytes < eff.OutputBytes {
+			eff.OutputBytes = unit.OutputBytes
+			cappedOutput = true
+		}
+		if unit.WallTime < eff.WallTime {
+			eff.WallTime = unit.WallTime
+			cappedWall = true
+		}
+	}
+	started := time.Now()
+	runCtx, cancel := context.WithTimeout(ctx, eff.WallTime)
 	defer cancel()
-	thread := executionThread(string(window), limits)
-	stop := context.AfterFunc(ctx, func() { thread.Cancel("context ended") })
+	thread := executionThread(string(window), eff)
+	stop := context.AfterFunc(runCtx, func() { thread.Cancel("context ended") })
 	defer stop()
 
-	windowInput, err := makeContext(ctx, window, input, limits.InputBytes)
+	inputBudget := byteBudget{remaining: eff.InputBytes, singleLimit: limits.InputBytes, unitCapped: cappedInput}
+	if unit != nil {
+		defer func() {
+			usedSteps := thread.ExecutionSteps()
+			if usedSteps >= unit.Steps {
+				unit.Steps = 0
+			} else {
+				unit.Steps -= usedSteps
+			}
+			usedInput := eff.InputBytes - inputBudget.remaining
+			if usedInput >= unit.InputBytes {
+				unit.InputBytes = 0
+			} else if usedInput > 0 {
+				unit.InputBytes -= usedInput
+			}
+			elapsed := time.Since(started)
+			if elapsed >= unit.WallTime {
+				unit.WallTime = 0
+			} else if elapsed > 0 {
+				unit.WallTime -= elapsed
+			}
+		}()
+	}
+
+	windowInput, err := makeContext(runCtx, window, input, &inputBudget)
 	if err != nil {
+		if errors.Is(err, ErrUnitBudget) && unit != nil {
+			unit.InputBytes = 0
+		}
 		return Result{}, positionedError("input", p.hooks[window], err.Error(), err)
 	}
 	globals, err := p.code.Init(thread, nil)
 	if err != nil {
-		return Result{}, runtimeError(p.hooks[window], ctx, thread, err)
+		return Result{}, runtimeError(p.hooks[window], ctx, runCtx, thread, err, cappedSteps, cappedWall)
 	}
 	value, err := starlark.Call(thread, globals[string(window)], starlark.Tuple{windowInput}, nil)
 	if err != nil {
-		return Result{}, runtimeError(p.hooks[window], ctx, thread, err)
+		return Result{}, runtimeError(p.hooks[window], ctx, runCtx, thread, err, cappedSteps, cappedWall)
 	}
 	if err := ctx.Err(); err != nil {
 		return Result{}, err
 	}
-	result, err := readResult(window, input, limits, value)
+	if runCtx.Err() != nil {
+		cause := ErrBudget
+		if cappedWall {
+			cause = ErrUnitBudget
+		}
+		return Result{}, positionedError("execute", p.hooks[window], cause.Error(), cause)
+	}
+	result, outputSpent, err := readResult(window, input, eff, limits.InputBytes, cappedOutput, value)
+	if unit != nil {
+		if outputSpent >= unit.OutputBytes {
+			unit.OutputBytes = 0
+		} else if outputSpent > 0 {
+			unit.OutputBytes -= outputSpent
+		}
+	}
 	if err != nil {
+		if errors.Is(err, ErrUnitBudget) && unit != nil {
+			unit.OutputBytes = 0
+		}
 		return Result{}, positionedError("result", p.hooks[window], err.Error(), err)
 	}
 	if err := ctx.Err(); err != nil {
 		return Result{}, err
+	}
+	if runCtx.Err() != nil {
+		cause := ErrBudget
+		if cappedWall {
+			cause = ErrUnitBudget
+		}
+		return Result{}, positionedError("execute", p.hooks[window], cause.Error(), cause)
 	}
 	return result, nil
 }
@@ -301,18 +395,33 @@ func compileError(filename string, err error) *Error {
 	}
 }
 
-func executionCause(ctx context.Context, thread *starlark.Thread, err error) error {
-	if ctx.Err() != nil {
-		return ctx.Err()
+func executionCause(parentCtx, runCtx context.Context, thread *starlark.Thread, err error, cappedSteps, cappedWall bool) error {
+	if parentCtx.Err() != nil {
+		return parentCtx.Err()
+	}
+	if runCtx.Err() != nil {
+		if cappedWall {
+			return ErrUnitBudget
+		}
+		return ErrBudget
 	}
 	if thread.ExecutionSteps() >= thread.Local("max_steps").(uint64) {
+		if cappedSteps {
+			return ErrUnitBudget
+		}
+		return ErrBudget
+	}
+	if errors.Is(err, ErrUnitBudget) {
+		return ErrUnitBudget
+	}
+	if errors.Is(err, ErrBudget) {
 		return ErrBudget
 	}
 	return err
 }
 
-func runtimeError(position syntax.Position, ctx context.Context, thread *starlark.Thread, err error) *Error {
-	cause := executionCause(ctx, thread, err)
+func runtimeError(position syntax.Position, parentCtx, runCtx context.Context, thread *starlark.Thread, err error, cappedSteps, cappedWall bool) *Error {
+	cause := executionCause(parentCtx, runCtx, thread, err, cappedSteps, cappedWall)
 	message := "script evaluation failed"
 	if cause != err {
 		message = cause.Error()
@@ -352,31 +461,30 @@ func shortError(text string) string {
 	return text[:end] + "…"
 }
 
-func makeContext(ctx context.Context, window Window, input Input, limit int) (starlark.Value, error) {
-	budget := byteBudget{remaining: limit}
-	facts, err := goValue(input.Facts, &budget, 0)
+func makeContext(ctx context.Context, window Window, input Input, budget *byteBudget) (starlark.Value, error) {
+	facts, err := goValue(input.Facts, budget, 0)
 	if err != nil {
 		return nil, err
 	}
 	values := starlark.StringDict{"facts": facts, "window": starlark.String(window)}
-	previousFailure, err := goValue(nil, &budget, 0)
+	previousFailure, err := goValue(nil, budget, 0)
 	if input.PreviousFailure != nil {
-		previousFailure, err = goValue(input.PreviousFailure, &budget, 0)
+		previousFailure, err = goValue(input.PreviousFailure, budget, 0)
 	}
 	if err != nil {
 		return nil, err
 	}
 	values["previous_failure"] = previousFailure
-	values["previous_text"], values["previous_json"] = bodyViews(ctx, input.PreviousBody, &budget, false)
+	values["previous_text"], values["previous_json"] = bodyViews(ctx, input.PreviousBody, budget, false)
 	if window == PrepareRequest || window == ResponseHeaders {
-		headers, err := goValue(visibleFields(input.Headers, input.ProtectedHeader, true), &budget, 0)
+		headers, err := goValue(visibleFields(input.Headers, input.ProtectedHeader, true), budget, 0)
 		if err != nil {
 			return nil, err
 		}
 		values["headers"] = headers
 	}
 	if window == PrepareRequest {
-		query, err := goValue(visibleFields(input.Query, input.ProtectedQuery, false), &budget, 0)
+		query, err := goValue(visibleFields(input.Query, input.ProtectedQuery, false), budget, 0)
 		if err != nil {
 			return nil, err
 		}
@@ -384,18 +492,18 @@ func makeContext(ctx context.Context, window Window, input Input, limit int) (st
 	}
 	switch window {
 	case PrepareRequest, ResponseBody, ResponseFrame:
-		values["text"], values["json"] = bodyViews(ctx, input.Body, &budget, window == ResponseFrame)
+		values["text"], values["json"] = bodyViews(ctx, input.Body, budget, window == ResponseFrame)
 	case AttemptResult:
-		values["text"], values["json"] = bodyViews(ctx, input.Body, &budget, false)
+		values["text"], values["json"] = bodyViews(ctx, input.Body, budget, false)
 	}
 	if window != PrepareRequest {
-		values["replay_text"], values["replay_json"] = bodyViews(ctx, input.ReplayBody, &budget, false)
-		values["final_text"], values["final_json"] = bodyViews(ctx, input.FinalBody, &budget, false)
+		values["replay_text"], values["replay_json"] = bodyViews(ctx, input.ReplayBody, budget, false)
+		values["final_text"], values["final_json"] = bodyViews(ctx, input.FinalBody, budget, false)
 		values["continue_plan"] = starlark.None
 		if input.Continue != nil {
 			plan, err := goValue(map[string]any{
 				"action": string(input.Continue.Action), "delay_ms": int64(input.Continue.Delay / time.Millisecond),
-			}, &budget, 0)
+			}, budget, 0)
 			if err != nil {
 				return nil, err
 			}
@@ -403,7 +511,7 @@ func makeContext(ctx context.Context, window Window, input Input, limit int) (st
 		}
 	}
 	if input.MemoryEnabled {
-		if err := memoryContext(values, input, &budget); err != nil {
+		if err := memoryContext(values, input, budget); err != nil {
 			return nil, err
 		}
 	}
