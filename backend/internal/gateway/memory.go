@@ -14,26 +14,34 @@ import (
 )
 
 type policyAttachment struct {
-	enabled bool
-	owner   recovery.Attachment
-	content string
-	stage   recovery.Stage
+	enabled  bool
+	owner    recovery.Attachment
+	content  string
+	stage    recovery.Stage
+	position int
 }
 
-func attachment(kind string, owner int64, policyID, content string, enabled bool) policyAttachment {
+func attachment(kind string, owner int64, policyID, content string, enabled bool, position int) policyAttachment {
 	id, _ := strconv.ParseInt(policyID, 10, 64)
-	return policyAttachment{owner: recovery.Attachment{OwnerKind: kind, OwnerID: owner, PolicyID: id}, content: content, enabled: enabled}
+	return policyAttachment{
+		owner:    recovery.Attachment{OwnerKind: kind, OwnerID: owner, PolicyID: id},
+		content:  content,
+		enabled:  enabled,
+		position: position,
+	}
 }
 
 func collectMemoryAttachments(profiles map[int64]*plan) map[recovery.Attachment]string {
 	active := make(map[recovery.Attachment]string)
 	for _, profile := range profiles {
-		if profile.entryMemory.enabled && profile.entryMemory.content != "" {
-			active[profile.entryMemory.owner] = profile.entryMemory.content
+		for _, memory := range profile.entryMemory {
+			if memory.enabled && memory.content != "" {
+				active[memory.owner] = memory.content
+			}
 		}
 		for _, target := range profile.targets {
 			for _, memory := range target.policyMemory {
-				if memory.enabled {
+				if memory.enabled && memory.content != "" {
 					active[memory.owner] = memory.content
 				}
 			}
@@ -43,8 +51,10 @@ func collectMemoryAttachments(profiles map[int64]*plan) map[recovery.Attachment]
 }
 
 func (p *plan) needsMemorySession() bool {
-	if p.entryMemory.enabled {
-		return true
+	for _, attachment := range p.entryMemory {
+		if attachment.enabled {
+			return true
+		}
 	}
 	for _, target := range p.targets {
 		for _, attachment := range target.policyMemory {
@@ -164,13 +174,13 @@ func (m *policyMemory) responseInput(index int, input *policy.Input) *memorySlot
 	return slot
 }
 
-func (m *policyMemory) verifyFinal(final recovery.Scope) bool {
+func (m *policyMemory) verifyFinal(final recovery.Scope) (int, bool) {
 	if m == nil {
-		return true
+		return -1, true
 	}
-	for _, slot := range m.slots {
+	for index, slot := range m.slots {
 		if slot.usedTarget && !slot.targeted.Compatible(final) {
-			return false
+			return index, false
 		}
 	}
 	for index := range m.slots {
@@ -196,5 +206,5 @@ func (m *policyMemory) verifyFinal(final recovery.Scope) bool {
 		}
 	}
 	m.scope = final
-	return true
+	return -1, true
 }

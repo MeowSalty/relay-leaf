@@ -182,23 +182,35 @@ type diagnosticPolicy struct {
 }
 
 func (d diagnosticPolicy) add(record *observation.Request, attempt int, window policy.Window, err error, index int) {
+	d.appendEntry(record, attempt, window, err, index, "")
+}
+
+func (d diagnosticPolicy) addScoped(record *observation.Request, attempt int, window policy.Window, err error, scope string) {
+	d.appendEntry(record, attempt, window, err, -1, scope)
+}
+
+func (d diagnosticPolicy) appendEntry(record *observation.Request, attempt int, window policy.Window, err error, index int, scope string) {
 	if record == nil || len(record.Diagnostics) >= 8 {
 		return
 	}
-	category := "policy_error"
-	if errors.Is(err, policy.ErrBudget) {
-		category = "budget"
+	entry := observation.Diagnostic{
+		Attempt:   attempt,
+		Scope:     scope,
+		Window:    string(window),
+		Category:  policyFailureCategory(err),
+		At:        time.Now().UTC(),
+		TextState: "disabled",
 	}
-	if errors.Is(err, policy.ErrOutput) {
-		category = "invalid_output"
-	}
-	if errors.Is(err, policy.ErrInput) {
-		category = "invalid_input"
-	}
-	entry := observation.Diagnostic{Attempt: attempt, Window: string(window), Category: category, At: time.Now().UTC(), TextState: "disabled"}
-	if index < len(d.attachments) {
+	if scope == "" && index >= 0 && index < len(d.attachments) {
 		active := d.attachments[index]
-		entry.PolicyID = strconv.FormatInt(active.owner.PolicyID, 10)
+		entry.OwnerKind = active.owner.OwnerKind
+		if active.owner.OwnerID > 0 {
+			entry.OwnerID = strconv.FormatInt(active.owner.OwnerID, 10)
+		}
+		entry.Position = active.position
+		if active.owner.PolicyID > 0 {
+			entry.PolicyID = strconv.FormatInt(active.owner.PolicyID, 10)
+		}
 		entry.Revision = active.content
 	}
 	if d.text {

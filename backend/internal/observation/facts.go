@@ -172,6 +172,10 @@ type Delivery struct {
 
 type Diagnostic struct {
 	Attempt   int       `json:"attempt,omitempty"`
+	OwnerKind string    `json:"owner_kind,omitempty"`
+	OwnerID   string    `json:"owner_id,omitempty"`
+	Position  int       `json:"position,omitempty"`
+	Scope     string    `json:"scope,omitempty"`
 	PolicyID  string    `json:"policy_id,omitempty"`
 	Revision  string    `json:"revision,omitempty"`
 	Window    string    `json:"window,omitempty"`

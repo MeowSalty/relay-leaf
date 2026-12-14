@@ -172,7 +172,7 @@ func TestStrictResponsesRechecksPolicyContextAndReference(t *testing.T) {
 		key := database.ExecutionKey{GatewayKey: database.GatewayKey{ID: 3}}
 		fixedReference := inspectResponsesRequest(req, []byte(request.body)).reference
 		candidates := []candidateModel{selected}
-		runtime.prepareSend(result, req, key, &plan{routing: database.Routing{TrackResponses: true}}, []byte(request.body), nil, nil, op, availableModel("wire"), "wire", selected, false, affinityGuard{}, nil, nil, nil, nil, nil, candidates, candidates, fixedReference)
+		runtime.prepareSend(result, req, key, "", &plan{routing: database.Routing{TrackResponses: true}}, []byte(request.body), nil, nil, op, availableModel("wire"), "wire", selected, false, affinityGuard{}, nil, nil, nil, nil, nil, candidates, candidates, fixedReference)
 		if result.Code != request.status || !strings.Contains(result.Body.String(), request.message) {
 			t.Fatalf("%d %s", result.Code, result.Body)
 		}
@@ -225,7 +225,7 @@ def response_frame(ctx):
 	}
 	policyName := strconv.FormatInt(policyID, 10)
 	ids, secret, err := store.CreateMinimalAccess(ctx, database.NewMinimalAccess{
-		Upstream: database.UpstreamConfig{PolicyID: &policyName, Connections: map[database.NativeInterface]database.UpstreamConnection{
+		Upstream: database.UpstreamConfig{PolicyBindings: []database.PolicyBinding{{PolicyID: policyName, Enabled: true}}, Connections: map[database.NativeInterface]database.UpstreamConnection{
 			database.NativeMessages: {BaseURL: upstream.URL, Endpoints: map[database.NativeEndpoint]string{{Version: "v1", Operation: database.OperationGenerate}: "/messages"}},
 		}},
 		Credential: database.NewMinimalAccessCredential{Material: "test-token", Authentication: map[database.NativeInterface]database.UpstreamAuth{

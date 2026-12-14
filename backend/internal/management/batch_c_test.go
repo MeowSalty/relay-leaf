@@ -155,11 +155,11 @@ func testBatchCPoliciesAndModelDelete(t *testing.T, config database.Config) {
 	// Create minimal access with allow_native_passthrough=false so data plane requires public model mapping
 	accessCreated := adminCall(admin, http.MethodPost, "/minimal-access", `{
 		"upstream":{
-			"policy_id":"`+hookPolicyID+`",
+			"policy_bindings":[{"policy_id":"`+hookPolicyID+`","enabled":true,"recovery_memory":false}],
 			"connections":{"messages":{"base_url":"`+upstream.URL+`/vendor","endpoints":{"v1/generate":"/messages"}}}
 		},
 		"credential":{
-			"policy_id":"`+hookPolicyID+`",
+			"policy_bindings":[{"policy_id":"`+hookPolicyID+`","enabled":true,"recovery_memory":false}],
 			"authentication":{"messages":{"mode":"bearer"}},
 			"material":"upstream-secret",
 			"model_access":{"messages":{"mode":"discovery","models":["wire-v1","wire-v2"]}}
@@ -183,7 +183,7 @@ func testBatchCPoliciesAndModelDelete(t *testing.T, config database.Config) {
 	// Add a second credential bound to hookPolicyID and bind request profile to hookPolicyID
 	extraCredRes := adminCall(admin, http.MethodPost, "/credentials", `{
 		"upstream_id":"`+accessIDs.UpstreamID+`",
-		"policy_id":"`+hookPolicyID+`",
+		"policy_bindings":[{"policy_id":"`+hookPolicyID+`","enabled":true,"recovery_memory":false}],
 		"material":"upstream-secret-2",
 		"authentication":{"messages":{"mode":"bearer"}}
 	}`, cookie)
@@ -205,18 +205,18 @@ func testBatchCPoliciesAndModelDelete(t *testing.T, config database.Config) {
 		}
 		var doc struct {
 			Marks struct {
-				PolicyID string `json:"policy_id"`
+				PolicyBindings string `json:"policy_bindings"`
 			} `json:"marks"`
 		}
-		if err := json.Unmarshal(res.Body.Bytes(), &doc); err != nil || doc.Marks.PolicyID == "" {
-			t.Fatalf("decode policy_id mark for %s: %v %s", resourcePath, err, res.Body)
+		if err := json.Unmarshal(res.Body.Bytes(), &doc); err != nil || doc.Marks.PolicyBindings == "" {
+			t.Fatalf("decode policy_bindings mark for %s: %v %s", resourcePath, err, res.Body)
 		}
-		return doc.Marks.PolicyID
+		return doc.Marks.PolicyBindings
 	}
 
 	profileMark := readPolicyMark("/request-profiles/" + accessIDs.RequestProfileID)
 	attachProfile := adminCall(admin, http.MethodPatch, "/request-profiles/"+accessIDs.RequestProfileID,
-		`{"policy_id":{"baseline":"`+profileMark+`","value":"`+hookPolicyID+`"}}`, cookie)
+		`{"policy_bindings":{"baseline":"`+profileMark+`","value":[{"policy_id":"`+hookPolicyID+`","enabled":true,"recovery_memory":false}]}}`, cookie)
 	if attachProfile.Code != http.StatusOK {
 		t.Fatalf("attach policy to profile returned %d: %s", attachProfile.Code, attachProfile.Body)
 	}
@@ -232,14 +232,14 @@ func testBatchCPoliciesAndModelDelete(t *testing.T, config database.Config) {
 	// Unbind upstream, extra credential, and request profile; verify counts decrement accurately
 	upstreamMark := readPolicyMark("/upstreams/" + accessIDs.UpstreamID)
 	detachUpstream := adminCall(admin, http.MethodPatch, "/upstreams/"+accessIDs.UpstreamID,
-		`{"policy_id":{"baseline":"`+upstreamMark+`","value":null}}`, cookie)
+		`{"policy_bindings":{"baseline":"`+upstreamMark+`","value":[]}}`, cookie)
 	if detachUpstream.Code != http.StatusOK {
 		t.Fatalf("detach policy from upstream returned %d: %s", detachUpstream.Code, detachUpstream.Body)
 	}
 
 	extraCredMark := readPolicyMark("/credentials/" + extraCred.ID)
 	detachExtraCred := adminCall(admin, http.MethodPatch, "/credentials/"+extraCred.ID,
-		`{"policy_id":{"baseline":"`+extraCredMark+`","value":null}}`, cookie)
+		`{"policy_bindings":{"baseline":"`+extraCredMark+`","value":[]}}`, cookie)
 	if detachExtraCred.Code != http.StatusOK {
 		t.Fatalf("detach policy from second credential returned %d: %s", detachExtraCred.Code, detachExtraCred.Body)
 	}
@@ -251,14 +251,14 @@ func testBatchCPoliciesAndModelDelete(t *testing.T, config database.Config) {
 
 	credMark := readPolicyMark("/credentials/" + accessIDs.CredentialID)
 	detachCred := adminCall(admin, http.MethodPatch, "/credentials/"+accessIDs.CredentialID,
-		`{"policy_id":{"baseline":"`+credMark+`","value":null}}`, cookie)
+		`{"policy_bindings":{"baseline":"`+credMark+`","value":[]}}`, cookie)
 	if detachCred.Code != http.StatusOK {
 		t.Fatalf("detach policy from primary credential returned %d: %s", detachCred.Code, detachCred.Body)
 	}
 
 	profileMark2 := readPolicyMark("/request-profiles/" + accessIDs.RequestProfileID)
 	detachProfile := adminCall(admin, http.MethodPatch, "/request-profiles/"+accessIDs.RequestProfileID,
-		`{"policy_id":{"baseline":"`+profileMark2+`","value":null}}`, cookie)
+		`{"policy_bindings":{"baseline":"`+profileMark2+`","value":[]}}`, cookie)
 	if detachProfile.Code != http.StatusOK {
 		t.Fatalf("detach policy from profile returned %d: %s", detachProfile.Code, detachProfile.Body)
 	}

@@ -302,7 +302,7 @@ func TestRuntimeRefreshThrottlingRecoveryAndBrokenPolicyLogging(t *testing.T) {
 	}
 	policyRef := strconv.FormatInt(policyID, 10)
 	profileID, err := store.CreateRequestProfile(ctx, database.NewRequestProfile{
-		PolicyID:               &policyRef,
+		PolicyBindings:         []database.PolicyBinding{{PolicyID: policyRef, Enabled: true}},
 		AllowNativePassthrough: true,
 		TargetSelection: &database.NewTargetSelection{
 			Upstream:   database.NewTargetRange{AllowMode: database.TargetAllowAll},
@@ -627,7 +627,7 @@ def response_frame(ctx):
 	upstreamID := created.UpstreamID
 
 	profileID, err := store.CreateRequestProfile(ctx, database.NewRequestProfile{
-		PolicyID:               &policyRef,
+		PolicyBindings:         []database.PolicyBinding{{PolicyID: policyRef, Enabled: true, RecoveryMemory: true}},
 		AllowNativePassthrough: true,
 		TargetSelection: &database.NewTargetSelection{
 			Upstream:   database.NewTargetRange{AllowMode: database.TargetAllowAll},
@@ -636,7 +636,6 @@ def response_frame(ctx):
 		Routing: database.Routing{
 			SoftAffinity:        true,
 			SessionHeader:       "X-Session-Key",
-			RecoveryMemory:      true,
 			SavePolicyErrorText: true,
 		},
 	})

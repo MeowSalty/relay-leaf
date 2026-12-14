@@ -408,6 +408,10 @@ func (r *Runtime) strictStreamResponse(w http.ResponseWriter, req *http.Request,
 				original := frame
 				result, policyErr := policies.run(req.Context(), policy.ResponseFrame, response, frame)
 				if policyErr != nil || result.Continue != nil {
+					if policyErr == nil {
+						logPolicyFailure(policies.logger, nil, -1, policy.ResponseFrame, policy.ErrOutput, policies.effectiveAttempt())
+						policies.diagnostics.addScoped(policies.record, policies.effectiveAttempt(), policy.ResponseFrame, policy.ErrOutput, "response")
+					}
 					err = policy.ErrOutput
 				}
 				if err == nil && result.Body != nil {
@@ -418,6 +422,8 @@ func (r *Runtime) strictStreamResponse(w http.ResponseWriter, req *http.Request,
 					before, beforeErr := frameResponseID(original)
 					after, afterErr := frameResponseID(frame)
 					if beforeErr != nil || afterErr != nil || before != after {
+						logPolicyFailure(policies.logger, nil, -1, policy.ResponseFrame, policy.ErrOutput, policies.effectiveAttempt())
+						policies.diagnostics.addScoped(policies.record, policies.effectiveAttempt(), policy.ResponseFrame, policy.ErrOutput, "response")
 						err = policy.ErrOutput
 						conflicted = before != "" && after != "" && before != after
 					}

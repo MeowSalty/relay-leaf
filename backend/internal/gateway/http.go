@@ -198,19 +198,26 @@ func (r *Runtime) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	if isResponse {
 		originalResponse = inspectResponsesRequest(req, body)
 	}
-	if profile.routing.SessionHeader != "" || len(profile.routing.SessionSources) > 0 || profile.entryMemory.enabled || len(profile.targets) > 0 {
+	if profile.routing.SessionHeader != "" || len(profile.routing.SessionSources) > 0 || profile.needsMemorySession() || len(profile.targets) > 0 {
 		entryMemory = &policyMemory{logger: reqLogger, store: r.memory, scope: requestMemoryScope(originalSession, key.ID, op)}
-		if profile.entryPolicy != nil {
-			entryMemory.attachments = []policyAttachment{profile.entryMemory}
-			entryMemory.slots = make([]memorySlot, 1)
+		if len(profile.entryPolicies) > 0 {
+			entryMemory.attachments = slices.Clone(profile.entryMemory)
+			entryMemory.slots = make([]memorySlot, len(profile.entryMemory))
 		}
 	}
-	if profile.entryPolicy != nil {
+	entryBudget := newPolicyUnitBudget()
+	for index, program := range profile.entryPolicies {
 		var requested *string
-		req, body, requested, err = preparePolicy(req, op, body, inspection, query, profile.entryPolicy, originalModel, model, "entry", entryMemory, 0, nil)
+		req, body, requested, err = preparePolicy(req, op, body, inspection, query, program, originalModel, model, "entry", entryMemory, index, nil, entryBudget)
 		if err != nil {
-			logPolicyFailure(reqLogger, []policyAttachment{profile.entryMemory}, 0, policy.PrepareRequest, err, 0)
-			diagnosticPolicy{text: profile.routing.SavePolicyErrorText, secret: []string{material}, attachments: []policyAttachment{profile.entryMemory}}.add(&record, 0, policy.PrepareRequest, err, 0)
+			diag := diagnosticPolicy{text: profile.routing.SavePolicyErrorText, secret: []string{material}, attachments: profile.entryMemory}
+			if errors.Is(err, policy.ErrUnitBudget) {
+				logPolicyFailure(reqLogger, nil, -1, policy.PrepareRequest, err, 0)
+				diag.addScoped(&record, 0, policy.PrepareRequest, err, "request_profile")
+			} else {
+				logPolicyFailure(reqLogger, profile.entryMemory, index, policy.PrepareRequest, err, 0)
+				diag.add(&record, 0, policy.PrepareRequest, err, index)
+			}
 			gatewayError(w, http.StatusBadRequest, "policy_failure", "entry policy failed to prepare request")
 			return
 		}
@@ -325,7 +332,7 @@ func (r *Runtime) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 			}
 			return false
 		}
-		completed, next := r.prepareSend(w, replayRequest, key, profile, body, inspection, query, op, originalModel, model, selected, strict, affinity, &record, entryMemory, accept, previous, attempted, candidates, responseCandidates, reference)
+		completed, next := r.prepareSend(w, replayRequest, key, material, profile, body, inspection, query, op, originalModel, model, selected, strict, affinity, &record, entryMemory, accept, previous, attempted, candidates, responseCandidates, reference)
 		if completed || next == nil {
 			return
 		}
@@ -427,7 +434,7 @@ func (r *Runtime) canReplaceResponseReference(ctx context.Context, callerID int6
 	return err == nil && len(bindings) == 0
 }
 
-func (r *Runtime) prepareSend(w http.ResponseWriter, req *http.Request, key database.ExecutionKey, profile *plan, body []byte,
+func (r *Runtime) prepareSend(w http.ResponseWriter, req *http.Request, key database.ExecutionKey, clientMaterial string, profile *plan, body []byte,
 	inspection *requestInspection, query url.Values, op operation, originalModel modelFact, model string, selected candidateModel, strict bool, affinity affinityGuard, record *observation.Request, entryMemory *policyMemory, accept func(*continuation) bool, previous *failureFacts, attempted map[cooldownKey]int, candidates, responseCandidates []candidateModel, fixedReference string,
 ) (bool, *continuation) {
 	var err error
@@ -472,16 +479,28 @@ func (r *Runtime) prepareSend(w http.ResponseWriter, req *http.Request, key data
 			Native: string(op.native), Version: op.endpoint.Version, Model: selected.wire, ModelState: modelState,
 			Context: responseBinding(req, selected.target).Source}
 	}
+	memoryOffset := 0
+	if entryMemory != nil {
+		memoryOffset = len(entryMemory.attachments)
+	}
+	targetBudget := newPolicyUnitBudget()
 	for index, program := range selected.policies {
 		var requested *string
-		memoryIndex := index
-		if profile.entryPolicy != nil {
-			memoryIndex++
-		}
-		req, body, requested, err = preparePolicy(req, op, body, inspection, query, program, originalModel, wireModel, "target", memory, memoryIndex, previous)
+		memoryIndex := index + memoryOffset
+		req, body, requested, err = preparePolicy(req, op, body, inspection, query, program, originalModel, wireModel, "target", memory, memoryIndex, previous, targetBudget)
 		if err != nil {
-			logPolicyFailure(reqLogger, selected.policyMemory, index, policy.PrepareRequest, err, attemptNum)
-			diagnosticPolicy{text: profile.routing.SavePolicyErrorText, secret: []string{selected.credential.Material}, attachments: selected.policyMemory}.add(record, 0, policy.PrepareRequest, err, index)
+			diag := diagnosticPolicy{
+				text:        profile.routing.SavePolicyErrorText,
+				secret:      []string{clientMaterial, selected.credential.Material},
+				attachments: selected.policyMemory,
+			}
+			if errors.Is(err, policy.ErrUnitBudget) {
+				logPolicyFailure(reqLogger, nil, -1, policy.PrepareRequest, err, attemptNum)
+				diag.addScoped(record, attemptNum, policy.PrepareRequest, err, "target")
+			} else {
+				logPolicyFailure(reqLogger, selected.policyMemory, index, policy.PrepareRequest, err, attemptNum)
+				diag.add(record, attemptNum, policy.PrepareRequest, err, index)
+			}
 			gatewayError(w, http.StatusBadRequest, "policy_failure", "target policy failed to produce an eligible request")
 			return true, nil
 		}
@@ -564,16 +583,20 @@ func (r *Runtime) prepareSend(w http.ResponseWriter, req *http.Request, key data
 		}
 		finalTarget.Context = responseBinding(req, selected.target).Source
 		final.Target = &finalTarget
-		if !memory.verifyFinal(final) {
+		if failIndex, ok := memory.verifyFinal(final); !ok {
+			logPolicyFailure(reqLogger, memory.attachments, failIndex, policy.PrepareRequest, policy.ErrOutput, attemptNum)
+			diagnosticPolicy{
+				text:        profile.routing.SavePolicyErrorText,
+				secret:      []string{clientMaterial, selected.credential.Material},
+				attachments: memory.attachments,
+			}.add(record, attemptNum, policy.PrepareRequest, policy.ErrOutput, failIndex)
 			gatewayError(w, 400, "policy_failure", "request no longer belongs to the selected recovery memory scope")
 			return true, nil
 		}
 		memory.finalBody, _ = policyBody(req.Header, body)
 	}
 	var attachments []policyAttachment
-	if profile.entryPolicy != nil {
-		attachments = append(attachments, profile.entryMemory)
-	}
+	attachments = append(attachments, profile.entryMemory...)
 	attachments = append(attachments, selected.policyMemory...)
 	if originalBody == nil && inspection != nil {
 		originalBody = inspection.data
@@ -585,7 +608,7 @@ func (r *Runtime) prepareSend(w http.ResponseWriter, req *http.Request, key data
 		selectedModel: selectedModel, originalModel: originalModel, replay: replay, memory: memory, record: record,
 		responseCandidates: responseCandidates,
 		previous:           previous,
-		diagnostics:        diagnosticPolicy{text: profile.routing.SavePolicyErrorText, secret: []string{selected.credential.Material}, attachments: attachments}}
+		diagnostics:        diagnosticPolicy{text: profile.routing.SavePolicyErrorText, secret: []string{clientMaterial, selected.credential.Material}, attachments: attachments}}
 	selKey := securityKey(selected.target, op, selectedModel)
 	wireKey := securityKey(selected.target, op, wireModel)
 	contCtx := continuationContext{
@@ -956,9 +979,13 @@ func (r *Runtime) send(w http.ResponseWriter, request *http.Request, key databas
 			}
 			decision.Continue = &policy.ContinuePlan{Action: policy.Stop}
 		} else {
-			result, err := policies.run(parentCtx, policy.ResponseBody, response, decoded, decision.Continue)
+			result, err := policies.run(parentCtx, policy.ResponseBody, response, decoded, &decision)
 			if err == nil {
-				err = mergeDecision(&decision, result)
+				if mergeErr := mergeDecision(&decision, result); mergeErr != nil {
+					err = mergeErr
+					logPolicyFailure(reqLogger, nil, -1, policy.ResponseBody, err, attemptNum)
+					policies.diagnostics.addScoped(record, attemptNum, policy.ResponseBody, err, "response")
+				}
 			}
 			if err != nil {
 				gatewayError(w, http.StatusBadGateway, "policy_failure", "response body policy failed")
@@ -970,6 +997,8 @@ func (r *Runtime) send(w http.ResponseWriter, request *http.Request, key databas
 					original, originalErr := responseJSONID(decoded)
 					replacement, replacementErr := responseJSONID(result.Body.Bytes)
 					if originalErr != nil || replacementErr != nil || (replacement != "" && original != replacement) {
+						logPolicyFailure(reqLogger, nil, -1, policy.ResponseBody, policy.ErrOutput, attemptNum)
+						policies.diagnostics.addScoped(record, attemptNum, policy.ResponseBody, policy.ErrOutput, "response")
 						gatewayError(w, http.StatusBadGateway, "policy_failure", "policy changed a strict Responses identifier")
 						return nil
 					}

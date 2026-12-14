@@ -18,11 +18,11 @@ import (
 	"strings"
 )
 
+var newPolicyUnitBudget = policy.DefaultUnitBudget
+
 func responsePolicyPrograms(profile *plan, selected target) []*policy.Program {
-	result := make([]*policy.Program, 0, 3)
-	if profile.entryPolicy != nil {
-		result = append(result, profile.entryPolicy)
-	}
+	result := make([]*policy.Program, 0, len(profile.entryPolicies)+len(selected.policies))
+	result = append(result, profile.entryPolicies...)
 	return append(result, selected.policies...)
 }
 
@@ -48,8 +48,23 @@ type responsePolicy struct {
 	diagnostics        diagnosticPolicy
 }
 
-func (p responsePolicy) run(ctx context.Context, window policy.Window, response *http.Response, body []byte, prior ...*policy.ContinuePlan) (policy.Result, error) {
+func (p responsePolicy) effectiveAttempt() int {
+	if p.attempt > 0 {
+		return p.attempt
+	}
+	return len(p.recordAttempts()) + 1
+}
+
+func (p responsePolicy) run(ctx context.Context, window policy.Window, response *http.Response, body []byte, prior ...*policy.Result) (policy.Result, error) {
 	var combined policy.Result
+	var activeContinue *policy.ContinuePlan
+	var activeRepair *policy.BodyEdit
+	if len(prior) != 0 && prior[0] != nil {
+		activeContinue = prior[0].Continue
+		activeRepair = prior[0].Repair
+	}
+	unitBudget := newPolicyUnitBudget()
+	attemptNum := p.effectiveAttempt()
 	for index, program := range p.programs {
 		if !program.Has(window) {
 			continue
@@ -80,21 +95,17 @@ func (p responsePolicy) run(ctx context.Context, window policy.Window, response 
 			input.ReplayBody = func(context.Context) ([]byte, error) { return p.replay, nil }
 		}
 		p.previous.into(&input)
-		if len(prior) != 0 {
-			input.Continue = prior[0]
-		}
-		if combined.Continue != nil {
-			input.Continue = combined.Continue
-		}
+		input.Continue = activeContinue
 		slot := p.memory.responseInput(index, &input)
-		attemptNum := p.attempt
-		if attemptNum <= 0 {
-			attemptNum = len(p.recordAttempts()) + 1
-		}
-		result, err := program.Run(ctx, window, input, policy.Limits{})
+		result, err := program.Run(ctx, window, input, policy.Limits{Unit: unitBudget})
 		if err != nil {
-			logPolicyFailure(p.logger, p.diagnostics.attachments, index, window, err, attemptNum)
-			p.diagnostics.add(p.record, len(p.recordAttempts())+1, window, err, index)
+			if errors.Is(err, policy.ErrUnitBudget) {
+				logPolicyFailure(p.logger, nil, -1, window, err, attemptNum)
+				p.diagnostics.addScoped(p.record, attemptNum, window, err, "response")
+			} else {
+				logPolicyFailure(p.logger, p.diagnostics.attachments, index, window, err, attemptNum)
+				p.diagnostics.add(p.record, attemptNum, window, err, index)
+			}
 			return policy.Result{}, err
 		}
 		if slot != nil && result.ConfirmMemory != nil {
@@ -111,6 +122,7 @@ func (p responsePolicy) run(ctx context.Context, window policy.Window, response 
 				body, err = policy.ApplyFrameEdit(body, result.Body, 1<<20)
 				if err != nil {
 					logPolicyFailure(p.logger, p.diagnostics.attachments, index, window, err, attemptNum)
+					p.diagnostics.add(p.record, attemptNum, window, err, index)
 					return policy.Result{}, err
 				}
 				combined.Body = &policy.BodyEdit{Bytes: body, Drop: result.Body.Drop}
@@ -120,17 +132,21 @@ func (p responsePolicy) run(ctx context.Context, window policy.Window, response 
 			}
 		}
 		if result.Continue != nil {
-			combined.Continue, err = policy.MergeContinue(combined.Continue, result.Continue)
+			activeContinue, err = policy.MergeContinue(activeContinue, result.Continue)
 			if err != nil {
-				logPolicyFailure(p.logger, p.diagnostics.attachments, index, window, err, attemptNum)
+				logPolicyFailure(p.logger, nil, -1, window, err, attemptNum)
+				p.diagnostics.addScoped(p.record, attemptNum, window, err, "response")
 				return policy.Result{}, err
 			}
+			combined.Continue = activeContinue
 		}
 		if result.Repair != nil {
-			if combined.Repair != nil && !bytes.Equal(combined.Repair.Bytes, result.Repair.Bytes) {
-				logPolicyFailure(p.logger, p.diagnostics.attachments, index, window, policy.ErrOutput, attemptNum)
+			if activeRepair != nil && !bytes.Equal(activeRepair.Bytes, result.Repair.Bytes) {
+				logPolicyFailure(p.logger, nil, -1, window, policy.ErrOutput, attemptNum)
+				p.diagnostics.addScoped(p.record, attemptNum, window, policy.ErrOutput, "response")
 				return policy.Result{}, policy.ErrOutput
 			}
+			activeRepair = result.Repair
 			combined.Repair = result.Repair
 		}
 		if result.Buffer != nil {
@@ -149,11 +165,16 @@ func (p responsePolicy) run(ctx context.Context, window policy.Window, response 
 }
 
 func (p responsePolicy) attemptResult(ctx context.Context, response *http.Response, body []byte, decision *policy.Result) error {
-	result, err := p.run(ctx, policy.AttemptResult, response, body, decision.Continue)
+	result, err := p.run(ctx, policy.AttemptResult, response, body, decision)
 	if err != nil {
 		return err
 	}
-	return mergeDecision(decision, result)
+	if err := mergeDecision(decision, result); err != nil {
+		logPolicyFailure(p.logger, nil, -1, policy.AttemptResult, err, p.effectiveAttempt())
+		p.diagnostics.addScoped(p.record, p.effectiveAttempt(), policy.AttemptResult, err, "response")
+		return err
+	}
+	return nil
 }
 
 func (p responsePolicy) recordAttempts() []observation.Attempt {
@@ -198,6 +219,10 @@ func (p responsePolicy) transformFrames(ctx context.Context, w http.ResponseWrit
 		}
 		result, err := p.run(ctx, policy.ResponseFrame, response, frame)
 		if err != nil || result.Continue != nil {
+			if err == nil {
+				logPolicyFailure(p.logger, nil, -1, policy.ResponseFrame, policy.ErrOutput, p.effectiveAttempt())
+				p.diagnostics.addScoped(p.record, p.effectiveAttempt(), policy.ResponseFrame, policy.ErrOutput, "response")
+			}
 			logDeliveryAborted(p.logger, p.attempt, p.upstreamID, "response_aborted", "frame_policy")
 			panic(http.ErrAbortHandler)
 		}
@@ -213,7 +238,7 @@ func (p responsePolicy) transformFrames(ctx context.Context, w http.ResponseWrit
 	}
 }
 
-func preparePolicy(req *http.Request, op operation, body []byte, inspection *requestInspection, query url.Values, program *policy.Program, original modelFact, model, scope string, memory *policyMemory, index int, previous *failureFacts) (*http.Request, []byte, *string, error) {
+func preparePolicy(req *http.Request, op operation, body []byte, inspection *requestInspection, query url.Values, program *policy.Program, original modelFact, model, scope string, memory *policyMemory, index int, previous *failureFacts, unit *policy.UnitBudget) (*http.Request, []byte, *string, error) {
 	if !program.Has(policy.PrepareRequest) {
 		return req, body, nil, nil
 	}
@@ -247,7 +272,7 @@ func preparePolicy(req *http.Request, op operation, body []byte, inspection *req
 	}
 	previous.into(&input)
 	slot := memory.input(index, &input)
-	result, err := program.Run(req.Context(), policy.PrepareRequest, input, policy.Limits{})
+	result, err := program.Run(req.Context(), policy.PrepareRequest, input, policy.Limits{Unit: unit})
 	if err != nil {
 		return nil, nil, nil, err
 	}

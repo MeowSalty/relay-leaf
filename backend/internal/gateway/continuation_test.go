@@ -171,7 +171,7 @@ func TestExplicitContinuation(t *testing.T) {
 	}
 	policyName := strconv.FormatInt(policyID, 10)
 	ids, material, err := store.CreateMinimalAccess(ctx, database.NewMinimalAccess{
-		Upstream: database.UpstreamConfig{PolicyID: &policyName, RuntimeSettings: database.UpstreamRuntime{
+		Upstream: database.UpstreamConfig{PolicyBindings: []database.PolicyBinding{{PolicyID: policyName, Enabled: true}}, RuntimeSettings: database.UpstreamRuntime{
 			ConcurrencyLimit: 1, CooldownMilliseconds: 10, CooldownStatuses: []int{503},
 		}, Connections: map[database.NativeInterface]database.UpstreamConnection{
 			database.NativeMessages: {BaseURL: upstream.URL, Endpoints: map[database.NativeEndpoint]string{{Version: "v1", Operation: database.OperationGenerate}: "/messages"}},

@@ -42,7 +42,7 @@ def response_headers(ctx):
 	}
 	policyName := strconv.FormatInt(policyID, 10)
 	ids, secret, err := store.CreateMinimalAccess(ctx, database.NewMinimalAccess{
-		Upstream: database.UpstreamConfig{PolicyID: &policyName, RuntimeSettings: database.UpstreamRuntime{RecoveryMemory: true}, Connections: map[database.NativeInterface]database.UpstreamConnection{
+		Upstream: database.UpstreamConfig{PolicyBindings: []database.PolicyBinding{{PolicyID: policyName, Enabled: true, RecoveryMemory: true}}, Connections: map[database.NativeInterface]database.UpstreamConnection{
 			database.NativeMessages: {BaseURL: upstream.URL, Endpoints: map[database.NativeEndpoint]string{{Version: "v1", Operation: database.OperationGenerate}: "/messages"}},
 		}},
 		Credential: database.NewMinimalAccessCredential{Material: "test token",
@@ -79,7 +79,7 @@ def response_headers(ctx):
 
 func TestResponseMemoryReadPreservesProposalBaseline(t *testing.T) {
 	storage := recovery.New()
-	active := attachment("upstream", 1, "2", "version", true)
+	active := attachment("upstream", 1, "2", "version", true, 1)
 	active.stage = storage.Activate(map[recovery.Attachment]string{active.owner: active.content})[active.owner]
 	scope := recovery.Scope{CallerID: 1, Source: "source", Session: "session", Operation: "responses/generate"}
 	memory := &policyMemory{store: storage, scope: scope, attachments: []policyAttachment{active}, slots: make([]memorySlot, 1)}

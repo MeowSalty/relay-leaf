@@ -485,8 +485,9 @@ func respond(w http.ResponseWriter, req *http.Request, result response) (int, st
 		details = map[string]any{"upstream_ids": stringsOfIDs(policyInUse.Upstreams), "credential_ids": stringsOfIDs(policyInUse.Credentials),
 			"request_profile_ids": stringsOfIDs(policyInUse.RequestProfiles)}
 	case errors.As(err, &policyFailure):
+		field = inputErrorField(result.err)
 		writeJSON(w, http.StatusBadRequest, problemBody{Error: problem{Code: "invalid_input", Message: policyFailure.Message,
-			Line: policyFailure.Line, Column: policyFailure.Column}})
+			Field: field, Line: policyFailure.Line, Column: policyFailure.Column}})
 		return http.StatusBadRequest, "invalid_input"
 	case errors.Is(err, database.ErrAdminUsernameTaken), errors.Is(err, database.ErrLastAdminAccount), errors.Is(err, database.ErrCommitRejected), errors.Is(err, database.ErrModelNameTaken), errors.Is(err, database.ErrLabelRenameTargetInUse):
 		status, code, message = 409, "conflict", err.Error()
@@ -504,12 +505,23 @@ func respond(w http.ResponseWriter, req *http.Request, result response) (int, st
 			"err", logging.SanitizeError(err),
 		)
 	}
-	var accessInput *database.UpstreamAccessInputError
-	if status == http.StatusBadRequest && errors.As(result.err, &accessInput) {
-		field = accessInput.Field
+	if status == http.StatusBadRequest && field == "" {
+		field = inputErrorField(result.err)
 	}
 	writeJSON(w, status, problemBody{Error: problem{Code: code, Message: message, Details: details, Field: field}})
 	return status, code
+}
+
+func inputErrorField(err error) string {
+	var accessInput *database.UpstreamAccessInputError
+	if errors.As(err, &accessInput) {
+		return accessInput.Field
+	}
+	var fieldInput *database.FieldInputError
+	if errors.As(err, &fieldInput) {
+		return fieldInput.Field
+	}
+	return ""
 }
 
 func writeJSON(w http.ResponseWriter, status int, value any) {

@@ -187,11 +187,13 @@ func (p *responsePolicy) prepareStream(ctx context.Context, cancel context.Cance
 		if err != nil {
 			return nil, err
 		}
-		result, err := p.run(ctx, policy.ResponseFrame, response, frame, decision.Continue)
+		result, err := p.run(ctx, policy.ResponseFrame, response, frame, decision)
 		if err != nil {
 			return nil, err
 		}
 		if err := mergeDecision(decision, result); err != nil {
+			logPolicyFailure(p.logger, nil, -1, policy.ResponseFrame, err, p.effectiveAttempt())
+			p.diagnostics.addScoped(p.record, p.effectiveAttempt(), policy.ResponseFrame, err, "response")
 			return nil, err
 		}
 		if result.Body != nil && !result.Body.Drop {
@@ -199,6 +201,8 @@ func (p *responsePolicy) prepareStream(ctx context.Context, cancel context.Cance
 				before, beforeErr := frameResponseID(frame)
 				after, afterErr := frameResponseID(result.Body.Bytes)
 				if beforeErr != nil || afterErr != nil || before != after {
+					logPolicyFailure(p.logger, nil, -1, policy.ResponseFrame, policy.ErrOutput, p.effectiveAttempt())
+					p.diagnostics.addScoped(p.record, p.effectiveAttempt(), policy.ResponseFrame, policy.ErrOutput, "response")
 					return nil, policy.ErrOutput
 				}
 			}

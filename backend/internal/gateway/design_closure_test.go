@@ -71,10 +71,10 @@ func TestTargetPolicyUsesCurrentAndOriginalModel(t *testing.T) {
 	defer upstream.Close()
 	ep := database.NativeEndpoint{Version: "v1", Operation: database.OperationGenerate}
 	runtime, active, selected := closureRuntime(database.NativeMessages, ep, upstream.URL, "/messages", database.Routing{})
-	active.entryPolicy = closurePolicy(t, `def prepare_request(ctx):
+	active.entryPolicies = []*policy.Program{closurePolicy(t, `def prepare_request(ctx):
     if ctx.facts["original_model_state"] == "missing":
         return {"model":"initial"}
-`)
+`)}
 	selected.policies = []*policy.Program{
 		closurePolicy(t, `def prepare_request(ctx):
     if ctx.facts["original_model_state"] == "missing" and ctx.facts["model"] == "initial":
@@ -145,7 +145,7 @@ def attempt_result(ctx):
 	taken := map[cooldownKey]int{securityKey(selected, op, "mine"): 1}
 	response = httptest.NewRecorder()
 	key := database.ExecutionKey{GatewayKey: database.GatewayKey{ID: 40}}
-	runtime.prepareSend(response, req, key, active, []byte(`{"model":"initial"}`), nil, nil, op,
+	runtime.prepareSend(response, req, key, closureKey, active, []byte(`{"model":"initial"}`), nil, nil, op,
 		availableModel("initial"), "initial", wire, false, affinityGuard{}, nil, nil, nil,
 		&failureFacts{action: policy.Reselect}, taken, eligible, eligible, "")
 	if response.Code != 503 || calls.Load() != 2 {
@@ -207,9 +207,9 @@ func TestGeminiWithoutInspectionStreamsLargeBody(t *testing.T) {
 	defer upstream.Close()
 	ep := database.NativeEndpoint{Version: "v1", Operation: database.OperationGenerate}
 	runtime, active, _ := closureRuntime(database.NativeGemini, ep, upstream.URL, "/models/{model}:generateContent", database.Routing{})
-	active.entryPolicy = closurePolicy(t, `def prepare_request(ctx):
+	active.entryPolicies = []*policy.Program{closurePolicy(t, `def prepare_request(ctx):
     return {"headers":{"X-Policy":["applied"]}}
-`)
+`)}
 	for _, sessionSource := range []bool{false, true} {
 		active.routing.SoftAffinity = sessionSource
 		active.routing.SessionSources = []sessionkey.Source{{ID: "session", Kind: sessionkey.JSON, Name: "session"}}
@@ -241,11 +241,11 @@ func TestGeminiLazyGzipPolicyKeepsEntity(t *testing.T) {
 	defer upstream.Close()
 	ep := database.NativeEndpoint{Version: "v1", Operation: database.OperationGenerate}
 	runtime, active, _ := closureRuntime(database.NativeGemini, ep, upstream.URL, "/models/{model}:generateContent", database.Routing{})
-	active.entryPolicy = closurePolicy(t, `def prepare_request(ctx):
+	active.entryPolicies = []*policy.Program{closurePolicy(t, `def prepare_request(ctx):
     data, err = ctx.json()
     if err != None or data["value"] != "unchanged":
         return fail("JSON unavailable")
-`)
+`)}
 	req := closureRequest("/v1/models/initial:generateContent", bytes.NewReader(compressed.Bytes()))
 	req.Header.Set("Content-Encoding", "gzip")
 	response := httptest.NewRecorder()

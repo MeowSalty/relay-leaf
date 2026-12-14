@@ -79,15 +79,15 @@ type permission struct {
 }
 
 type plan struct {
-	dependencies map[string]string
-	entryMemory  policyAttachment
-	id           int64
-	routing      database.Routing
-	entryPolicy  *policy.Program
-	revision     string
-	passthrough  bool
-	targets      []target
-	models       map[string][]func(string) bool
+	dependencies  map[string]string
+	entryMemory   []policyAttachment
+	id            int64
+	routing       database.Routing
+	entryPolicies []*policy.Program
+	revision      string
+	passthrough   bool
+	targets       []target
+	models        map[string][]func(string) bool
 }
 
 type target struct {
@@ -383,29 +383,50 @@ func (r *Runtime) refresh(ctx context.Context) error {
 	effectiveUpstreams := make(map[int64]database.Upstream, len(config.Upstreams))
 	limits := make(map[database.Restriction]int)
 	currentTargets := make(map[int64]target, len(config.Credentials))
+	enabledPolicyIDs := make(map[string]struct{})
+	recordEnabledPolicies := func(bindings []database.PolicyBinding) {
+		for _, binding := range bindings {
+			if binding.Enabled {
+				enabledPolicyIDs[binding.PolicyID] = struct{}{}
+			}
+		}
+	}
 	for _, upstream := range config.Upstreams {
 		upstreams[upstream.ID] = upstream
 		effectiveUpstreams[upstream.ID] = upstream.ExecutionView()
+		recordEnabledPolicies(upstream.PolicyBindings)
 		dependencyVersions[dependencyName("upstream_default", upstream.ID)] = r.version(upstream.DefaultBaseURL)
-		upstream.DefaultBaseURL = nil
-		dependencyVersions[dependencyName("upstream", upstream.ID)] = r.version(upstream)
+		upstreamForVersion := upstream
+		upstreamForVersion.DefaultBaseURL = nil
+		upstreamForVersion.PolicyBindings = enabledPolicyBindings(upstream.PolicyBindings)
+		dependencyVersions[dependencyName("upstream", upstream.ID)] = r.version(upstreamForVersion)
 		limits[database.Restriction{Kind: database.RestrictUpstream, ID: upstream.ID}] = upstream.RuntimeSettings.ConcurrencyLimit
 	}
 	for _, credential := range config.Credentials {
-		dependencyVersions[dependencyName("credential", credential.ID)] = r.version(credential.UpstreamCredential, credential.Material)
+		recordEnabledPolicies(credential.PolicyBindings)
+		credForVersion := credential.UpstreamCredential
+		credForVersion.PolicyBindings = enabledPolicyBindings(credential.PolicyBindings)
+		dependencyVersions[dependencyName("credential", credential.ID)] = r.version(credForVersion, credential.Material)
 		limits[database.Restriction{Kind: database.RestrictCredential, ID: credential.ID}] = credential.ConcurrencyLimit
 		if upstream, ok := effectiveUpstreams[credential.UpstreamID]; ok {
 			currentTargets[credential.ID] = target{upstream: upstream, credential: credential}
 		}
+	}
+	for _, profile := range config.Profiles {
+		recordEnabledPolicies(profile.PolicyBindings)
 	}
 	for _, key := range config.Keys {
 		keys[key.Digest] = key
 		permissions[database.Restriction{Kind: database.RestrictKey, ID: key.ID}] = permission{key.Enabled, key.Generation}
 	}
 	failed := make(map[int64]bool, len(config.ProfileErrors))
-	programs := make(map[string]*policy.Program, len(config.Policies))
-	policyDigests := make(map[string]string, len(config.Policies))
+	programs := make(map[string]*policy.Program, len(enabledPolicyIDs))
+	policyDigests := make(map[string]string, len(enabledPolicyIDs))
 	for _, source := range config.Policies {
+		policyID := strconv.FormatInt(source.ID, 10)
+		if _, used := enabledPolicyIDs[policyID]; !used {
+			continue
+		}
 		dependencyVersions[dependencyName("policy", source.ID)] = r.version(source.Source)
 		program, err := policy.Compile(fmt.Sprintf("policy-%d.star", source.ID), source.Source)
 		if err != nil {
@@ -426,9 +447,9 @@ func (r *Runtime) refresh(ctx context.Context) error {
 			)
 			continue
 		}
-		programs[strconv.FormatInt(source.ID, 10)] = program
+		programs[policyID] = program
 		digest := sha256.Sum256([]byte(source.Source))
-		policyDigests[strconv.FormatInt(source.ID, 10)] = hex.EncodeToString(digest[:])
+		policyDigests[policyID] = hex.EncodeToString(digest[:])
 	}
 	models := make(map[string][]func(string) bool, len(config.Models))
 	publicModels := dependencyName("models", 0)
@@ -486,15 +507,22 @@ func (r *Runtime) refresh(ctx context.Context) error {
 			candidate.dependencies[dep] = dependencyVersions[dep]
 		}
 		policyUnavailable := false
-		if profile.PolicyID != nil {
-			candidate.entryPolicy = programs[*profile.PolicyID]
-			dep := "policy:" + *profile.PolicyID
+		entryPos := 0
+		for _, binding := range profile.PolicyBindings {
+			if !binding.Enabled {
+				continue
+			}
+			entryPos++
+			program := programs[binding.PolicyID]
+			dep := "policy:" + binding.PolicyID
 			candidate.dependencies[dep] = dependencyVersions[dep]
-			candidate.entryMemory = attachment("profile", profile.ID, *profile.PolicyID, policyDigests[*profile.PolicyID], profile.Routing.RecoveryMemory)
-			if candidate.entryPolicy == nil {
+			if program == nil {
 				failed[profile.ID] = true
 				policyUnavailable = true
+				continue
 			}
+			candidate.entryPolicies = append(candidate.entryPolicies, program)
+			candidate.entryMemory = append(candidate.entryMemory, attachment("request_profile", profile.ID, binding.PolicyID, policyDigests[binding.PolicyID], binding.RecoveryMemory, entryPos))
 		}
 		for _, credential := range config.Credentials {
 			upstream, exists := upstreams[credential.UpstreamID]
@@ -511,29 +539,28 @@ func (r *Runtime) refresh(ctx context.Context) error {
 					}
 				}
 				selected := currentTargets[credential.ID]
-				for _, item := range []struct {
-					id    *string
-					kind  string
-					owner int64
-				}{{upstream.PolicyID, "upstream", upstream.ID}, {credential.PolicyID, "credential", credential.ID}} {
-					id := item.id
-					if id == nil {
-						continue
+				for _, owner := range []struct {
+					bindings []database.PolicyBinding
+					kind     string
+					id       int64
+				}{{upstream.PolicyBindings, "upstream", upstream.ID}, {credential.PolicyBindings, "credential", credential.ID}} {
+					pos := 0
+					for _, binding := range owner.bindings {
+						if !binding.Enabled {
+							continue
+						}
+						pos++
+						program := programs[binding.PolicyID]
+						dep := "policy:" + binding.PolicyID
+						candidate.dependencies[dep] = dependencyVersions[dep]
+						if program == nil {
+							failed[profile.ID] = true
+							policyUnavailable = true
+							continue
+						}
+						selected.policies = append(selected.policies, program)
+						selected.policyMemory = append(selected.policyMemory, attachment(owner.kind, owner.id, binding.PolicyID, policyDigests[binding.PolicyID], binding.RecoveryMemory, pos))
 					}
-					program := programs[*id]
-					dep := "policy:" + *id
-					candidate.dependencies[dep] = dependencyVersions[dep]
-					if program == nil {
-						failed[profile.ID] = true
-						policyUnavailable = true
-						break
-					}
-					selected.policies = append(selected.policies, program)
-					enabled := upstream.RuntimeSettings.RecoveryMemory
-					if item.kind == "credential" {
-						enabled = credential.RecoveryMemory
-					}
-					selected.policyMemory = append(selected.policyMemory, attachment(item.kind, item.owner, *id, policyDigests[*id], enabled))
 				}
 				candidate.targets = append(candidate.targets, selected)
 			}
@@ -549,7 +576,9 @@ func (r *Runtime) refresh(ctx context.Context) error {
 			candidate.dependencies[publicModels] = dependencyVersions[publicModels]
 		}
 		if !failed[profile.ID] {
-			candidate.revision = r.version(profile, candidate.dependencies)
+			profileForVersion := profile
+			profileForVersion.PolicyBindings = enabledPolicyBindings(profile.PolicyBindings)
+			candidate.revision = r.version(profileForVersion, candidate.dependencies)
 			profiles[profile.ID] = candidate
 		}
 	}
@@ -584,12 +613,22 @@ func (r *Runtime) refresh(ctx context.Context) error {
 			delete(profiles, id)
 		}
 	}
-	newStages := r.memory.Activate(collectMemoryAttachments(profiles))
-	for id, profile := range profiles {
+	for id, candidate := range profiles {
 		if failed[id] {
 			continue
 		}
-		profile.entryMemory.stage = newStages[profile.entryMemory.owner]
+		if old := oldProfiles[id]; old != nil && samePlan(old, candidate) {
+			profiles[id] = old
+		}
+	}
+	newStages := r.memory.Activate(collectMemoryAttachments(profiles))
+	for id, profile := range profiles {
+		if failed[id] || profile == oldProfiles[id] {
+			continue
+		}
+		for i := range profile.entryMemory {
+			profile.entryMemory[i].stage = newStages[profile.entryMemory[i].owner]
+		}
 		for _, target := range profile.targets {
 			for i := range target.policyMemory {
 				target.policyMemory[i].stage = newStages[target.policyMemory[i].owner]
@@ -693,6 +732,49 @@ func (r *Runtime) refresh(ctx context.Context) error {
 		logger.Debug("runtime.refresh.unchanged", "refresh_gen", gen)
 	}
 	return nil
+}
+
+func enabledPolicyBindings(bindings []database.PolicyBinding) []database.PolicyBinding {
+	var result []database.PolicyBinding
+	for _, b := range bindings {
+		if b.Enabled {
+			result = append(result, b)
+		}
+	}
+	return result
+}
+
+func samePolicyAttachments(a, b []policyAttachment) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i].owner != b[i].owner || a[i].enabled != b[i].enabled || a[i].content != b[i].content || a[i].position != b[i].position {
+			return false
+		}
+	}
+	return true
+}
+
+func samePlan(a, b *plan) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	if a.id != b.id || a.revision != b.revision || a.passthrough != b.passthrough ||
+		!maps.Equal(a.dependencies, b.dependencies) ||
+		!samePolicyAttachments(a.entryMemory, b.entryMemory) ||
+		len(a.targets) != len(b.targets) {
+		return false
+	}
+	for i := range a.targets {
+		if a.targets[i].upstream.ID != b.targets[i].upstream.ID ||
+			a.targets[i].credential.ID != b.targets[i].credential.ID ||
+			a.targets[i].credential.Material != b.targets[i].credential.Material ||
+			!samePolicyAttachments(a.targets[i].policyMemory, b.targets[i].policyMemory) {
+			return false
+		}
+	}
+	return true
 }
 
 func sameProfileRevisions(a, b map[int64]*plan) bool {
@@ -994,4 +1076,35 @@ func (r *Runtime) protectRestriction(target database.Restriction) (func(), func(
 			defer r.mu.Unlock()
 			delete(r.temporary, target)
 		}
+}
+
+type PolicyRuntimeRef struct {
+	OwnerKind string
+	OwnerID   int64
+}
+
+// ActivePolicyReferences returns the set of (owner_kind, owner_id) currently
+// adopted in active runtime plans for policyID.
+func (r *Runtime) ActivePolicyReferences(policyID int64) map[PolicyRuntimeRef]bool {
+	active := make(map[PolicyRuntimeRef]bool)
+	if r == nil || policyID <= 0 {
+		return active
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, p := range r.profiles {
+		for _, att := range p.entryMemory {
+			if att.owner.PolicyID == policyID {
+				active[PolicyRuntimeRef{OwnerKind: "request_profile", OwnerID: p.id}] = true
+			}
+		}
+		for _, t := range p.targets {
+			for _, att := range t.policyMemory {
+				if att.owner.PolicyID == policyID {
+					active[PolicyRuntimeRef{OwnerKind: att.owner.OwnerKind, OwnerID: att.owner.OwnerID}] = true
+				}
+			}
+		}
+	}
+	return active
 }
