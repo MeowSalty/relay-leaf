@@ -738,9 +738,28 @@ function ResourceForm<T extends Item>({ resource, original, marks, reload, fixed
         setDraft((previous) => ({ ...previous, enabled: currentEnabled }));
         return;
       }
+      const nextFollow = "follow_catalog" in current.item ? current.item.follow_catalog : undefined;
+      const nextFollowMark = current.marks.follow_catalog;
+      const nextRules = "rules" in current.item ? current.item.rules : undefined;
+      const nextRulesMark = current.marks.rules;
+      if (nextFollow !== undefined && nextFollowMark !== undefined) {
+        const baselineFollow = "follow_catalog" in baseline.item ? baseline.item.follow_catalog : undefined;
+        const draftFollow = "follow_catalog" in draft ? draft.follow_catalog : undefined;
+        const syncFollow = baselineFollow === draftFollow;
+        setBaseline((previous) => ({
+          item: { ...previous.item, follow_catalog: nextFollow, ...(nextRules !== undefined ? { rules: nextRules } : {}) },
+          marks: { ...previous.marks, follow_catalog: nextFollowMark, ...(nextRulesMark !== undefined ? { rules: nextRulesMark } : {}) },
+        }));
+        setDraft((previous) => ({
+          ...previous,
+          ...(syncFollow ? { follow_catalog: nextFollow } : {}),
+          ...(nextRules !== undefined ? { rules: nextRules } : {}),
+        }));
+        return;
+      }
     }
     setBaseline({ item: current.item, marks: current.marks });
-    if (!keepDraft) {
+    if (!keepDraft || !dirty) {
       setDraft(current.item);
       setInputVersion((version) => version + 1);
       setObserved(undefined);

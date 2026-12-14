@@ -100,7 +100,7 @@ function CatalogRefreshHint() {
         <Confirm
           label={<><RefreshCw size={12} className={operation.busy ? "animate-spin" : ""} />更新目录</>}
           title="更新 Models.dev 基准目录"
-          description="从 Models.dev 下载最新完整目录快照并写入本地数据库。保存后，开启「跟随更新」的公开模型将按新目录重新核查候选范围。"
+          description="从 Models.dev 下载最新完整目录快照并写入本地数据库。保存后，开启「自动跟随基准候选」的公开模型将按新目录重新核查候选范围。"
           dangerous={false}
           disabled={operation.busy || operation.blocked}
           onConfirm={() =>
@@ -369,7 +369,7 @@ function ModelFields({ value, onChange }: { value: Model; onChange: (value: Mode
           <label className="text-[13px] font-medium text-foreground">Models.dev 目录 ID</label>
           {value.catalog_id ? (
             <Badge tone={followEffective ? "good" : "neutral"}>
-              {followEffective ? "跟随更新" : "仅关联基准"}
+              {followEffective ? "自动跟随" : "仅关联基准"}
             </Badge>
           ) : (
             <Badge tone="neutral" dot={false}>未关联</Badge>
@@ -415,12 +415,12 @@ function ModelFields({ value, onChange }: { value: Model; onChange: (value: Mode
           value.catalog_id && (
             <div className="profile-toggle-row">
               <div>
-                <div className="text-[13px] font-medium">跟随该目录 ID 更新</div>
+                <div className="text-[13px] font-medium">自动跟随基准候选</div>
                 <div className="text-xs text-muted-foreground">自动启用该基准下的全部 wire model 候选并随目录刷新同步，不影响额外手工规则。</div>
               </div>
               <input
                 type="checkbox"
-                aria-label="跟随该目录 ID"
+                aria-label="自动跟随基准候选"
                 checked={followEffective}
                 onChange={(event) => onChange({ ...value, follow_catalog: event.target.checked, next_follow: undefined })}
               />
@@ -830,7 +830,7 @@ export function NewModelsPage() {
                       <label className="text-[13px] font-medium text-foreground">Models.dev 目录 ID</label>
                       {singleRow.catalog_id.trim() ? (
                         <Badge tone={singleRow.follow_catalog ? "good" : "neutral"}>
-                          {singleRow.follow_catalog ? "跟随更新" : "仅关联基准"}
+                          {singleRow.follow_catalog ? "自动跟随" : "仅关联基准"}
                         </Badge>
                       ) : (
                         <Badge tone="neutral" dot={false}>未关联</Badge>
@@ -860,14 +860,14 @@ export function NewModelsPage() {
                     {singleRow.catalog_id.trim() && (
                       <div className="profile-toggle-row">
                         <div>
-                          <div className="text-[13px] font-medium">跟随该目录 ID 更新</div>
+                          <div className="text-[13px] font-medium">自动跟随基准候选</div>
                           <div className="text-xs text-muted-foreground">
                             自动启用该基准下的全部 wire model 候选并随目录刷新同步，不影响额外手工规则。
                           </div>
                         </div>
                         <input
                           type="checkbox"
-                          aria-label="跟随该目录 ID"
+                          aria-label="自动跟随基准候选"
                           checked={singleRow.follow_catalog}
                           onChange={(event) => updateRow(singleRow.uid, { follow_catalog: event.target.checked })}
                         />
@@ -941,7 +941,7 @@ export function NewModelsPage() {
                                 checked={hasCatalog && row.follow_catalog}
                                 onChange={(event) => updateRow(row.uid, { follow_catalog: event.target.checked })}
                               />
-                              跟随更新
+                              自动跟随
                             </label>
                             {row.status.kind !== "created" && row.status.kind !== "unknown" && (
                               <Button
@@ -1092,7 +1092,7 @@ function CatalogStatusStrip() {
           <Confirm
             label={<><RefreshCw size={14} className={operation.busy ? "animate-spin" : ""} />更新目录</>}
             title="更新 Models.dev 基准目录"
-            description="从 Models.dev 下载最新完整目录快照并写入本地数据库。保存后，开启「跟随更新」的公开模型将按新目录重新核查候选范围。"
+            description="从 Models.dev 下载最新完整目录快照并写入本地数据库。保存后，开启「自动跟随基准候选」的公开模型将按新目录重新核查候选范围。"
             dangerous={false}
             disabled={operation.busy || operation.blocked}
             onConfirm={() =>
@@ -1227,6 +1227,14 @@ function ModelRules({ item, marks, reload }: { item: Model; marks: Marks; reload
     }, afterSave);
   }
 
+  function toggleFollowCatalog() {
+    if (!item.catalog_id || operation.blocked || operation.busy) return;
+    void operation.run(async () => {
+      const follow_catalog = change(item.follow_catalog, !item.follow_catalog, marks.follow_catalog);
+      return api("/models/" + item.id, { method: "PATCH", body: { follow_catalog } });
+    }, afterSave);
+  }
+
   const exactPatterns = new Set(rules.filter((rule) => rule.mode === "exact").map((rule) => rule.pattern));
   const showRulesBody = !!(operation.data || operation.error || item.catalog_id || draft);
 
@@ -1260,6 +1268,8 @@ function ModelRules({ item, marks, reload }: { item: Model; marks: Marks; reload
           <CatalogCandidates
             baseID={item.catalog_id}
             followCatalog={item.follow_catalog}
+            toggleDisabled={operation.busy || operation.blocked}
+            onToggleFollow={toggleFollowCatalog}
             existingExactPatterns={exactPatterns}
             onPick={(wireID) => {
               setDraft({ ...initialRule, pattern: wireID });
@@ -1421,7 +1431,7 @@ export const modelResource: Resource<Model> = {
       title: "基准跟随",
       display: (item) => (
         <Badge tone={item.follow_catalog ? "good" : "neutral"}>
-          {item.follow_catalog ? "跟随更新" : "未跟随"}
+          {item.follow_catalog ? "自动跟随" : "未跟随"}
         </Badge>
       ),
     },
@@ -1524,14 +1534,24 @@ export const policyResource: Resource<Policy> = {
   ],
 };
 
-function CatalogCandidates({ baseID, followCatalog, existingExactPatterns, onPick }: {
+function CatalogCandidates({
+  baseID,
+  followCatalog,
+  toggleDisabled,
+  onToggleFollow,
+  existingExactPatterns,
+  onPick,
+}: {
   baseID: string | null;
   followCatalog: boolean;
+  toggleDisabled?: boolean;
+  onToggleFollow?: () => void;
   existingExactPatterns?: ReadonlySet<string>;
   onPick: (id: string) => void;
 }) {
   const client = useQueryClient();
   const refreshOperation = useOperation<MutationResult>();
+  const [onlyMatched, setOnlyMatched] = useState(false);
   const query = useQuery({
     queryKey: ["catalog-candidates", baseID],
     enabled: !!baseID,
@@ -1546,12 +1566,28 @@ function CatalogCandidates({ baseID, followCatalog, existingExactPatterns, onPic
       }>("/catalog?" + new URLSearchParams({ base_id: baseID ?? "" }), { signal }),
   });
 
+  useEffect(() => {
+    setOnlyMatched(false);
+  }, [baseID]);
+
   if (!baseID) return null;
+
+  const rawCandidates = query.data?.candidates ?? [];
+  const matchedCount = rawCandidates.filter((candidate) => candidate.matches.length > 0).length;
+  const sortedCandidates = [...rawCandidates].sort((a, b) => {
+    const aMatched = a.matches.length > 0 ? 1 : 0;
+    const bMatched = b.matches.length > 0 ? 1 : 0;
+    if (aMatched !== bMatched) return bMatched - aMatched;
+    return 0;
+  });
+  const visibleCandidates = onlyMatched
+    ? sortedCandidates.filter((candidate) => candidate.matches.length > 0)
+    : sortedCandidates;
 
   return (
     <section aria-label="目录实际调用 ID" className="profile-section-card">
       <div className="profile-section-head">
-        <div className="grid gap-1">
+        <div className="min-w-0 grid gap-1">
           <h3 className="inline-flex flex-wrap items-center gap-2">
             <span>Models.dev 基准候选对照</span>
             <code className="rounded bg-card px-1.5 py-0.5 text-xs font-normal">{baseID}</code>
@@ -1563,10 +1599,21 @@ function CatalogCandidates({ baseID, followCatalog, existingExactPatterns, onPic
           </h3>
           <p className="text-xs text-muted-foreground">
             {followCatalog
-              ? "以下基准候选 ID 已自动参与上游凭据名单匹配；仅在需要单独固化为静态手工规则（不受后续目录刷新影响）时才需手动采纳。"
-              : "当前未开启基准跟随，以下候选不会自动参与匹配；可开启上方「跟随更新」或按需采纳为手工精确规则。"}
+              ? "已开启整组「自动跟随基准候选」，以下全部候选均会自动参与上游凭据名单匹配（不支持按单条关闭）；如需不受目录刷新影响可单独固化，或点击右侧关闭整组跟随并按需采纳。"
+              : "当前未开启「自动跟随基准候选」，以下候选不会自动参与匹配；可点击右侧直接开启整组跟随，或逐条采纳为可独立启停的手工精确规则。"}
           </p>
         </div>
+        {onToggleFollow && (
+          <div className="shrink-0">
+            <Button
+              variant={followCatalog ? "outline" : "default"}
+              disabled={toggleDisabled}
+              onClick={onToggleFollow}
+            >
+              {followCatalog ? "关闭自动跟随" : "开启自动跟随"}
+            </Button>
+          </div>
+        )}
       </div>
 
       <MutationNotice data={refreshOperation.data} />
@@ -1608,66 +1655,84 @@ function CatalogCandidates({ baseID, followCatalog, existingExactPatterns, onPic
           </div>
         </div>
       )}
-      {query.data?.base_found && query.data.candidates.length === 0 && (
+      {query.data?.base_found && rawCandidates.length === 0 && (
         <Empty>该基准下暂无候选调用 ID</Empty>
       )}
-      {!!query.data?.candidates.length && (
-        <div className="table-scroll rounded-[7px] border border-border bg-card">
-          <table className="data-table">
-            <thead>
-              <tr>
-                <th scope="col">候选实际调用 ID</th>
-                <th scope="col">凭据名单精确命中</th>
-                <th scope="col" className="text-right">操作</th>
-              </tr>
-            </thead>
-            <tbody>
-              {query.data.candidates.map((candidate) => {
-                const alreadyAdded = existingExactPatterns?.has(candidate.wire_id) ?? false;
-                return (
-                  <tr key={candidate.wire_id}>
-                    <td>
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <code className="text-xs font-medium">{candidate.wire_id}</code>
-                        {followCatalog && <Badge tone="good" dot={false}>跟随生效</Badge>}
-                        {alreadyAdded && <Badge tone="neutral" dot={false}>已固化为手工规则</Badge>}
-                      </div>
-                    </td>
-                    <td>
-                      {candidate.matches.length ? (
-                        <div className="grid gap-1.5">
-                          {candidate.matches.map((match) => {
-                            const protocolLabel =
-                              protocols[match.native_interface as Protocol] ?? match.native_interface;
-                            return (
-                              <div
-                                key={match.credential_id + "-" + match.native_interface}
-                                className="flex flex-wrap items-center gap-1.5 text-xs"
-                              >
-                                <span className="text-muted-foreground">上游</span>
-                                <ResourceReference category="upstreams" id={match.upstream_id} />
-                                <span className="text-muted-foreground">· 凭据</span>
-                                <ResourceReference category="credentials" id={match.credential_id} />
-                                <span className="text-muted-foreground">·</span>
-                                <Badge tone="neutral" dot={false}>{protocolLabel}</Badge>
-                              </div>
-                            );
-                          })}
-                        </div>
-                      ) : (
-                        <span className="text-xs text-muted-foreground">当前无凭据名单命中</span>
-                      )}
-                    </td>
-                    <td className="text-right">
-                      <Button variant={followCatalog ? "quiet" : "outline"} onClick={() => onPick(candidate.wire_id)}>
-                        {followCatalog ? "固化为手工规则" : "采纳为精确规则"}
-                      </Button>
-                    </td>
+      {!!rawCandidates.length && (
+        <div className="grid gap-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+            <span className="mono-num">
+              共 {rawCandidates.length} 条基准候选，其中 {matchedCount} 条已命中当前凭据名单（已置顶）
+            </span>
+            <label className="inline-flex cursor-pointer items-center gap-1.5 text-foreground">
+              <input
+                type="checkbox"
+                checked={onlyMatched}
+                onChange={(event) => setOnlyMatched(event.target.checked)}
+              />
+              仅看命中凭据（{matchedCount}）
+            </label>
+          </div>
+          {visibleCandidates.length === 0 ? (
+            <Empty>当前无基准候选命中上游凭据名单，可取消勾选「仅看命中凭据」查看全部候选。</Empty>
+          ) : (
+            <div className="table-scroll rounded-[7px] border border-border bg-card">
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th scope="col">候选实际调用 ID</th>
+                    <th scope="col">凭据名单精确命中</th>
+                    <th scope="col" className="text-right">操作</th>
                   </tr>
-                );
-              })}
-            </tbody>
-          </table>
+                </thead>
+                <tbody>
+                  {visibleCandidates.map((candidate) => {
+                    const alreadyAdded = existingExactPatterns?.has(candidate.wire_id) ?? false;
+                    return (
+                      <tr key={candidate.wire_id}>
+                        <td>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <code className="text-xs font-medium">{candidate.wire_id}</code>
+                            {alreadyAdded && <Badge tone="neutral" dot={false}>已固化为手工规则</Badge>}
+                          </div>
+                        </td>
+                        <td>
+                          {candidate.matches.length ? (
+                            <div className="grid gap-1.5">
+                              {candidate.matches.map((match) => {
+                                const protocolLabel =
+                                  protocols[match.native_interface as Protocol] ?? match.native_interface;
+                                return (
+                                  <div
+                                    key={match.credential_id + "-" + match.native_interface}
+                                    className="flex flex-wrap items-center gap-1.5 text-xs"
+                                  >
+                                    <span className="text-muted-foreground">上游</span>
+                                    <ResourceReference category="upstreams" id={match.upstream_id} />
+                                    <span className="text-muted-foreground">· 凭据</span>
+                                    <ResourceReference category="credentials" id={match.credential_id} />
+                                    <span className="text-muted-foreground">·</span>
+                                    <Badge tone="neutral" dot={false}>{protocolLabel}</Badge>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          ) : (
+                            <span className="text-xs text-muted-foreground">当前无凭据名单命中</span>
+                          )}
+                        </td>
+                        <td className="text-right">
+                          <Button variant={followCatalog ? "quiet" : "outline"} onClick={() => onPick(candidate.wire_id)}>
+                            {followCatalog ? "固化为手工规则" : "采纳为精确规则"}
+                          </Button>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
         </div>
       )}
     </section>
