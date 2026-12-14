@@ -33,8 +33,6 @@ func (UpstreamCredential) Fields() []ent.Field {
 		field.Bool("enabled").Default(true),
 		field.Int64("restriction_generation").Default(0),
 		field.JSON("model_access", map[string]json.RawMessage{}).Optional(),
-		field.Int64("policy_id").Optional().Nillable(),
-		field.Bool("recovery_memory").Default(false),
 		field.Int("concurrency_limit").Default(0),
 		field.Int("weight").Default(0),
 		field.Int("priority").Default(0),
@@ -46,7 +44,6 @@ func (UpstreamCredential) Edges() []ent.Edge {
 	return []ent.Edge{
 		edge.To("upstream", Upstream.Type).Field("upstream_id").Unique().Required().Immutable().
 			Annotations(entsql.OnDelete(entsql.NoAction)),
-		edge.To("policy", PolicySource.Type).Field("policy_id").Unique().Annotations(entsql.OnDelete(entsql.NoAction)),
 	}
 }
 

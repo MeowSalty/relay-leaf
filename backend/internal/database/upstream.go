@@ -25,7 +25,7 @@ var (
 // express missing configuration.
 type UpstreamConfig struct {
 	RuntimeSettings UpstreamRuntime                        `json:"runtime_settings"`
-	PolicyID        *string                                `json:"policy_id"`
+	PolicyBindings  []PolicyBinding                        `json:"policy_bindings"`
 	DisplayName     *string                                `json:"display_name"`
 	Labels          []string                               `json:"labels"`
 	DefaultBaseURL  *string                                `json:"default_base_url"`
@@ -106,7 +106,7 @@ func createUpstream(ctx context.Context, tx transaction, input UpstreamConfig) (
 	if err != nil {
 		return 0, fmt.Errorf("%w: invalid labels", ErrInvalidUpstream)
 	}
-	policyID, err := checkedPolicyID(ctx, tx, input.PolicyID)
+	bindings, err := validatePolicyBindings(ctx, tx, input.PolicyBindings)
 	if err != nil {
 		return 0, err
 	}
@@ -114,13 +114,16 @@ func createUpstream(ctx context.Context, tx transaction, input UpstreamConfig) (
 	if err != nil {
 		return 0, err
 	}
-	builder := tx.Upstream.Create().SetNillableDisplayName(input.DisplayName).SetNillablePolicyID(policyID).SetRuntimeSettings(settings)
+	builder := tx.Upstream.Create().SetNillableDisplayName(input.DisplayName).SetRuntimeSettings(settings)
 	if len(labels) > 0 {
 		builder.SetLabels(labels)
 	}
 	root, err := builder.Save(ctx)
 	if err != nil {
 		return 0, dbError("insert upstream", err)
+	}
+	if err := replaceUpstreamPolicyBindings(ctx, tx, root.ID, bindings); err != nil {
+		return 0, err
 	}
 	for native, conn := range input.Connections {
 		row, err := tx.UpstreamConnection.Create().SetUpstreamID(root.ID).
@@ -160,7 +163,6 @@ func readUpstream(ctx context.Context, tx transaction, id int64) (Upstream, erro
 			Labels          []byte  `sql:"labels"`
 			Enabled         bool    `sql:"enabled"`
 			Generation      int64   `sql:"restriction_generation"`
-			PolicyID        *int64  `sql:"policy_id"`
 			RuntimeSettings []byte  `sql:"runtime_settings"`
 			NativeInterface *string `sql:"native_interface"`
 			BaseURL         *string `sql:"base_url"`
@@ -176,7 +178,7 @@ func readUpstream(ctx context.Context, tx transaction, id int64) (Upstream, erro
 			root.LeftJoin(conn).On(conn.C(upstreamconnection.FieldUpstreamID), root.C(entupstream.FieldID)).
 				LeftJoin(endpoint).On(endpoint.C(upstreamendpoint.FieldConnectionID), conn.C(upstreamconnection.FieldID)).
 				Select(root.C(entupstream.FieldDisplayName), root.C(entupstream.FieldLabels), root.C(entupstream.FieldEnabled),
-					root.C(entupstream.FieldRestrictionGeneration), root.C(entupstream.FieldPolicyID), root.C(entupstream.FieldRuntimeSettings), conn.C(upstreamconnection.FieldNativeInterface),
+					root.C(entupstream.FieldRestrictionGeneration), root.C(entupstream.FieldRuntimeSettings), conn.C(upstreamconnection.FieldNativeInterface),
 					conn.C(upstreamconnection.FieldBaseURL), endpoint.C(upstreamendpoint.FieldNativeVersion),
 					endpoint.C(upstreamendpoint.FieldOperation), endpoint.C(upstreamendpoint.FieldPath))
 		}).Scan(ctx, &rows)
@@ -194,10 +196,14 @@ func readUpstream(ctx context.Context, tx transaction, id int64) (Upstream, erro
 		if err != nil {
 			return err
 		}
+		bindings, err := readUpstreamPolicyBindings(ctx, tx, id)
+		if err != nil {
+			return err
+		}
 		result = Upstream{ID: id, Enabled: rows[0].Enabled, Generation: rows[0].Generation, UpstreamConfig: UpstreamConfig{
 			RuntimeSettings: settings.UpstreamRuntime,
 			DefaultBaseURL:  settings.DefaultBaseURL,
-			PolicyID:        stringID(rows[0].PolicyID),
+			PolicyBindings:  bindings,
 			DisplayName:     rows[0].DisplayName,
 			Labels:          labels,
 		}}

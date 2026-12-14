@@ -7,7 +7,6 @@ import (
 )
 
 type UpstreamRuntime struct {
-	RecoveryMemory           bool  `json:"recovery_memory,omitempty"`
 	ConcurrencyLimit         int   `json:"concurrency_limit,omitempty"`
 	Weight                   int   `json:"weight,omitempty"`
 	Priority                 int   `json:"priority,omitempty"`

@@ -70,11 +70,6 @@ func RestrictionGeneration(v int64) predicate.Upstream {
 	return predicate.Upstream(sql.FieldEQ(FieldRestrictionGeneration, v))
 }
 
-// PolicyID applies equality check predicate on the "policy_id" field. It's identical to PolicyIDEQ.
-func PolicyID(v int64) predicate.Upstream {
-	return predicate.Upstream(sql.FieldEQ(FieldPolicyID, v))
-}
-
 // DisplayNameEQ applies the EQ predicate on the "display_name" field.
 func DisplayNameEQ(v string) predicate.Upstream {
 	return predicate.Upstream(sql.FieldEQ(FieldDisplayName, v))
@@ -210,36 +205,6 @@ func RestrictionGenerationLTE(v int64) predicate.Upstream {
 	return predicate.Upstream(sql.FieldLTE(FieldRestrictionGeneration, v))
 }
 
-// PolicyIDEQ applies the EQ predicate on the "policy_id" field.
-func PolicyIDEQ(v int64) predicate.Upstream {
-	return predicate.Upstream(sql.FieldEQ(FieldPolicyID, v))
-}
-
-// PolicyIDNEQ applies the NEQ predicate on the "policy_id" field.
-func PolicyIDNEQ(v int64) predicate.Upstream {
-	return predicate.Upstream(sql.FieldNEQ(FieldPolicyID, v))
-}
-
-// PolicyIDIn applies the In predicate on the "policy_id" field.
-func PolicyIDIn(vs ...int64) predicate.Upstream {
-	return predicate.Upstream(sql.FieldIn(FieldPolicyID, vs...))
-}
-
-// PolicyIDNotIn applies the NotIn predicate on the "policy_id" field.
-func PolicyIDNotIn(vs ...int64) predicate.Upstream {
-	return predicate.Upstream(sql.FieldNotIn(FieldPolicyID, vs...))
-}
-
-// PolicyIDIsNil applies the IsNil predicate on the "policy_id" field.
-func PolicyIDIsNil() predicate.Upstream {
-	return predicate.Upstream(sql.FieldIsNull(FieldPolicyID))
-}
-
-// PolicyIDNotNil applies the NotNil predicate on the "policy_id" field.
-func PolicyIDNotNil() predicate.Upstream {
-	return predicate.Upstream(sql.FieldNotNull(FieldPolicyID))
-}
-
 // RuntimeSettingsIsNil applies the IsNil predicate on the "runtime_settings" field.
 func RuntimeSettingsIsNil() predicate.Upstream {
 	return predicate.Upstream(sql.FieldIsNull(FieldRuntimeSettings))
@@ -271,35 +236,6 @@ func HasConnectionsWith(preds ...predicate.UpstreamConnection) predicate.Upstrea
 		schemaConfig := internal.SchemaConfigFromContext(s.Context())
 		step.To.Schema = schemaConfig.UpstreamConnection
 		step.Edge.Schema = schemaConfig.UpstreamConnection
-		sqlgraph.HasNeighborsWith(s, step, func(s *sql.Selector) {
-			for _, p := range preds {
-				p(s)
-			}
-		})
-	})
-}
-
-// HasPolicy applies the HasEdge predicate on the "policy" edge.
-func HasPolicy() predicate.Upstream {
-	return predicate.Upstream(func(s *sql.Selector) {
-		step := sqlgraph.NewStep(
-			sqlgraph.From(Table, FieldID),
-			sqlgraph.Edge(sqlgraph.M2O, false, PolicyTable, PolicyColumn),
-		)
-		schemaConfig := internal.SchemaConfigFromContext(s.Context())
-		step.To.Schema = schemaConfig.PolicySource
-		step.Edge.Schema = schemaConfig.Upstream
-		sqlgraph.HasNeighbors(s, step)
-	})
-}
-
-// HasPolicyWith applies the HasEdge predicate on the "policy" edge with a given conditions (other predicates).
-func HasPolicyWith(preds ...predicate.PolicySource) predicate.Upstream {
-	return predicate.Upstream(func(s *sql.Selector) {
-		step := newPolicyStep()
-		schemaConfig := internal.SchemaConfigFromContext(s.Context())
-		step.To.Schema = schemaConfig.PolicySource
-		step.Edge.Schema = schemaConfig.Upstream
 		sqlgraph.HasNeighborsWith(s, step, func(s *sql.Selector) {
 			for _, p := range preds {
 				p(s)

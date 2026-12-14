@@ -16,7 +16,7 @@ var (
 
 type NewRequestProfile struct {
 	Routing                Routing
-	PolicyID               *string
+	PolicyBindings         []PolicyBinding
 	DisplayName            *string
 	TargetSelection        *NewTargetSelection
 	AllowNativePassthrough bool
@@ -34,7 +34,7 @@ type NewTargetRange struct {
 
 type RequestProfile struct {
 	Routing                Routing         `json:"routing"`
-	PolicyID               *string         `json:"policy_id"`
+	PolicyBindings         []PolicyBinding `json:"policy_bindings"`
 	ID                     int64           `json:"id,string"`
 	DisplayName            *string         `json:"display_name"`
 	TargetSelection        TargetSelection `json:"target_selection"`

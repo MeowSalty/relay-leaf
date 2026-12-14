@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"relay-leaf/backend/internal/database/ent/policysource"
 	"relay-leaf/backend/internal/database/ent/upstream"
 	"relay-leaf/backend/internal/database/ent/upstreamconnection"
 
@@ -70,20 +69,6 @@ func (_c *UpstreamCreate) SetNillableRestrictionGeneration(v *int64) *UpstreamCr
 	return _c
 }
 
-// SetPolicyID sets the "policy_id" field.
-func (_c *UpstreamCreate) SetPolicyID(v int64) *UpstreamCreate {
-	_c.mutation.SetPolicyID(v)
-	return _c
-}
-
-// SetNillablePolicyID sets the "policy_id" field if the given value is not nil.
-func (_c *UpstreamCreate) SetNillablePolicyID(v *int64) *UpstreamCreate {
-	if v != nil {
-		_c.SetPolicyID(*v)
-	}
-	return _c
-}
-
 // SetRuntimeSettings sets the "runtime_settings" field.
 func (_c *UpstreamCreate) SetRuntimeSettings(v json.RawMessage) *UpstreamCreate {
 	_c.mutation.SetRuntimeSettings(v)
@@ -109,11 +94,6 @@ func (_c *UpstreamCreate) AddConnections(v ...*UpstreamConnection) *UpstreamCrea
 		ids[i] = v[i].ID
 	}
 	return _c.AddConnectionIDs(ids...)
-}
-
-// SetPolicy sets the "policy" edge to the PolicySource entity.
-func (_c *UpstreamCreate) SetPolicy(v *PolicySource) *UpstreamCreate {
-	return _c.SetPolicyID(v.ID)
 }
 
 // Mutation returns the UpstreamMutation object of the builder.
@@ -237,24 +217,6 @@ func (_c *UpstreamCreate) createSpec() (*Upstream, *sqlgraph.CreateSpec) {
 		for _, k := range nodes {
 			edge.Target.Nodes = append(edge.Target.Nodes, k)
 		}
-		_spec.Edges = append(_spec.Edges, edge)
-	}
-	if nodes := _c.mutation.PolicyIDs(); len(nodes) > 0 {
-		edge := &sqlgraph.EdgeSpec{
-			Rel:     sqlgraph.M2O,
-			Inverse: false,
-			Table:   upstream.PolicyTable,
-			Columns: []string{upstream.PolicyColumn},
-			Bidi:    false,
-			Target: &sqlgraph.EdgeTarget{
-				IDSpec: sqlgraph.NewFieldSpec(policysource.FieldID, field.TypeInt64),
-			},
-		}
-		edge.Schema = _c.schemaConfig.Upstream
-		for _, k := range nodes {
-			edge.Target.Nodes = append(edge.Target.Nodes, k)
-		}
-		_node.PolicyID = &nodes[0]
 		_spec.Edges = append(_spec.Edges, edge)
 	}
 	return _node, _spec

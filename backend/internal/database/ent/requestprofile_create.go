@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"relay-leaf/backend/internal/database/ent/policysource"
 	"relay-leaf/backend/internal/database/ent/requestprofile"
 
 	"entgo.io/ent/dialect/sql/sqlgraph"
@@ -67,29 +66,10 @@ func (_c *RequestProfileCreate) SetRouting(v json.RawMessage) *RequestProfileCre
 	return _c
 }
 
-// SetPolicyID sets the "policy_id" field.
-func (_c *RequestProfileCreate) SetPolicyID(v int64) *RequestProfileCreate {
-	_c.mutation.SetPolicyID(v)
-	return _c
-}
-
-// SetNillablePolicyID sets the "policy_id" field if the given value is not nil.
-func (_c *RequestProfileCreate) SetNillablePolicyID(v *int64) *RequestProfileCreate {
-	if v != nil {
-		_c.SetPolicyID(*v)
-	}
-	return _c
-}
-
 // SetID sets the "id" field.
 func (_c *RequestProfileCreate) SetID(v int64) *RequestProfileCreate {
 	_c.mutation.SetID(v)
 	return _c
-}
-
-// SetPolicy sets the "policy" edge to the PolicySource entity.
-func (_c *RequestProfileCreate) SetPolicy(v *PolicySource) *RequestProfileCreate {
-	return _c.SetPolicyID(v.ID)
 }
 
 // Mutation returns the RequestProfileMutation object of the builder.
@@ -206,24 +186,6 @@ func (_c *RequestProfileCreate) createSpec() (*RequestProfile, *sqlgraph.CreateS
 	if value, ok := _c.mutation.Routing(); ok {
 		_spec.SetField(requestprofile.FieldRouting, field.TypeJSON, value)
 		_node.Routing = value
-	}
-	if nodes := _c.mutation.PolicyIDs(); len(nodes) > 0 {
-		edge := &sqlgraph.EdgeSpec{
-			Rel:     sqlgraph.M2O,
-			Inverse: false,
-			Table:   requestprofile.PolicyTable,
-			Columns: []string{requestprofile.PolicyColumn},
-			Bidi:    false,
-			Target: &sqlgraph.EdgeTarget{
-				IDSpec: sqlgraph.NewFieldSpec(policysource.FieldID, field.TypeInt64),
-			},
-		}
-		edge.Schema = _c.schemaConfig.RequestProfile
-		for _, k := range nodes {
-			edge.Target.Nodes = append(edge.Target.Nodes, k)
-		}
-		_node.PolicyID = &nodes[0]
-		_spec.Edges = append(_spec.Edges, edge)
 	}
 	return _node, _spec
 }

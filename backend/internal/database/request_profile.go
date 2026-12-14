@@ -53,7 +53,7 @@ func createRequestProfile(ctx context.Context, tx transaction, input NewRequestP
 	if err != nil {
 		return 0, fmt.Errorf("credential range: %w", err)
 	}
-	policyID, err := checkedPolicyID(ctx, tx, input.PolicyID)
+	bindings, err := validatePolicyBindings(ctx, tx, input.PolicyBindings)
 	if err != nil {
 		return 0, err
 	}
@@ -61,13 +61,16 @@ func createRequestProfile(ctx context.Context, tx transaction, input NewRequestP
 	if err != nil {
 		return 0, err
 	}
-	root, err := tx.RequestProfile.Create().SetNillableDisplayName(input.DisplayName).SetNillablePolicyID(policyID).
+	root, err := tx.RequestProfile.Create().SetNillableDisplayName(input.DisplayName).
 		SetRouting(routing).
 		SetAllowNativePassthrough(input.AllowNativePassthrough).
 		SetUpstreamAllowMode(requestprofile.UpstreamAllowMode(upstream.AllowMode)).
 		SetCredentialAllowMode(requestprofile.CredentialAllowMode(credential.AllowMode)).Save(ctx)
 	if err != nil {
 		return 0, dbError("insert request profile", err)
+	}
+	if err := replaceRequestProfilePolicyBindings(ctx, tx, root.ID, bindings); err != nil {
+		return 0, err
 	}
 	for _, group := range []struct {
 		dimension  requestprofilecondition.Dimension
@@ -157,7 +160,6 @@ func (s *Store) GetRequestProfile(ctx context.Context, id int64) (RequestProfile
 
 type requestProfileRow struct {
 	Routing                []byte  `sql:"routing"`
-	PolicyID               *int64  `sql:"policy_id"`
 	DisplayName            *string `sql:"display_name"`
 	AllowNativePassthrough bool    `sql:"allow_native_passthrough"`
 	UpstreamAllowMode      string  `sql:"upstream_allow_mode"`
@@ -189,7 +191,7 @@ func readRequestProfile(ctx context.Context, tx transaction, id int64) (RequestP
 			LeftJoin(upstreamTarget).On(upstreamTarget.C(upstream.FieldID), object.C(requestprofileconditionobject.FieldUpstreamID)).
 			LeftJoin(credentialTarget).On(credentialTarget.C(upstreamcredential.FieldID), object.C(requestprofileconditionobject.FieldCredentialID)).
 			LeftJoin(credentialOwner).On(credentialOwner.C(upstream.FieldID), credentialTarget.C(upstreamcredential.FieldUpstreamID)).
-			Select(root.C(requestprofile.FieldDisplayName), root.C(requestprofile.FieldRouting), root.C(requestprofile.FieldPolicyID), root.C(requestprofile.FieldAllowNativePassthrough), root.C(requestprofile.FieldUpstreamAllowMode),
+			Select(root.C(requestprofile.FieldDisplayName), root.C(requestprofile.FieldRouting), root.C(requestprofile.FieldAllowNativePassthrough), root.C(requestprofile.FieldUpstreamAllowMode),
 				root.C(requestprofile.FieldCredentialAllowMode), condition.C(requestprofilecondition.FieldDimension),
 				condition.C(requestprofilecondition.FieldEffect), condition.C(requestprofilecondition.FieldObjectMode),
 				condition.C(requestprofilecondition.FieldLabelMode), condition.C(requestprofilecondition.FieldLabels),
@@ -215,10 +217,14 @@ func readRequestProfile(ctx context.Context, tx transaction, id int64) (RequestP
 	if err != nil {
 		return RequestProfile{}, err
 	}
+	bindings, err := readRequestProfilePolicyBindings(ctx, tx, id)
+	if err != nil {
+		return RequestProfile{}, err
+	}
 	result := RequestProfile{
-		Routing:  routing,
-		PolicyID: stringID(rows[0].PolicyID),
-		ID:       id, DisplayName: rows[0].DisplayName, AllowNativePassthrough: rows[0].AllowNativePassthrough,
+		Routing:        routing,
+		PolicyBindings: bindings,
+		ID:             id, DisplayName: rows[0].DisplayName, AllowNativePassthrough: rows[0].AllowNativePassthrough,
 		TargetSelection: TargetSelection{
 			Upstream: TargetRange{AllowMode: upstreamMode}, Credential: TargetRange{AllowMode: credentialMode},
 		},

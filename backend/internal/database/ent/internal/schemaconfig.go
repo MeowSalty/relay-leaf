@@ -7,25 +7,28 @@ import "context"
 // SchemaConfig represents alternative schema names for all tables
 // that can be passed at runtime.
 type SchemaConfig struct {
-	AdminAccount                  string // AdminAccount table.
-	AdminCredential               string // AdminCredential table.
-	DirectorySnapshot             string // DirectorySnapshot table.
-	GatewayKey                    string // GatewayKey table.
-	Initialization                string // Initialization table.
-	ModelRule                     string // ModelRule table.
-	ObservationRetention          string // ObservationRetention table.
-	PolicySource                  string // PolicySource table.
-	PublicModel                   string // PublicModel table.
-	RequestObservation            string // RequestObservation table.
-	RequestProfile                string // RequestProfile table.
-	RequestProfileCondition       string // RequestProfileCondition table.
-	RequestProfileConditionObject string // RequestProfileConditionObject table.
-	ResponseBinding               string // ResponseBinding table.
-	Upstream                      string // Upstream table.
-	UpstreamConnection            string // UpstreamConnection table.
-	UpstreamCredential            string // UpstreamCredential table.
-	UpstreamCredentialAuth        string // UpstreamCredentialAuth table.
-	UpstreamEndpoint              string // UpstreamEndpoint table.
+	AdminAccount                    string // AdminAccount table.
+	AdminCredential                 string // AdminCredential table.
+	DirectorySnapshot               string // DirectorySnapshot table.
+	GatewayKey                      string // GatewayKey table.
+	Initialization                  string // Initialization table.
+	ModelRule                       string // ModelRule table.
+	ObservationRetention            string // ObservationRetention table.
+	PolicySource                    string // PolicySource table.
+	PublicModel                     string // PublicModel table.
+	RequestObservation              string // RequestObservation table.
+	RequestProfile                  string // RequestProfile table.
+	RequestProfileCondition         string // RequestProfileCondition table.
+	RequestProfileConditionObject   string // RequestProfileConditionObject table.
+	RequestProfilePolicyBinding     string // RequestProfilePolicyBinding table.
+	ResponseBinding                 string // ResponseBinding table.
+	Upstream                        string // Upstream table.
+	UpstreamConnection              string // UpstreamConnection table.
+	UpstreamCredential              string // UpstreamCredential table.
+	UpstreamCredentialAuth          string // UpstreamCredentialAuth table.
+	UpstreamCredentialPolicyBinding string // UpstreamCredentialPolicyBinding table.
+	UpstreamEndpoint                string // UpstreamEndpoint table.
+	UpstreamPolicyBinding           string // UpstreamPolicyBinding table.
 }
 
 type schemaCtxKey struct{}

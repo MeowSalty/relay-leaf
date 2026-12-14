@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"relay-leaf/backend/internal/database/ent/internal"
-	"relay-leaf/backend/internal/database/ent/policysource"
 	"relay-leaf/backend/internal/database/ent/predicate"
 	"relay-leaf/backend/internal/database/ent/upstream"
 	"relay-leaf/backend/internal/database/ent/upstreamconnection"
@@ -106,26 +105,6 @@ func (_u *UpstreamUpdate) AddRestrictionGeneration(v int64) *UpstreamUpdate {
 	return _u
 }
 
-// SetPolicyID sets the "policy_id" field.
-func (_u *UpstreamUpdate) SetPolicyID(v int64) *UpstreamUpdate {
-	_u.mutation.SetPolicyID(v)
-	return _u
-}
-
-// SetNillablePolicyID sets the "policy_id" field if the given value is not nil.
-func (_u *UpstreamUpdate) SetNillablePolicyID(v *int64) *UpstreamUpdate {
-	if v != nil {
-		_u.SetPolicyID(*v)
-	}
-	return _u
-}
-
-// ClearPolicyID clears the value of the "policy_id" field.
-func (_u *UpstreamUpdate) ClearPolicyID() *UpstreamUpdate {
-	_u.mutation.ClearPolicyID()
-	return _u
-}
-
 // SetRuntimeSettings sets the "runtime_settings" field.
 func (_u *UpstreamUpdate) SetRuntimeSettings(v json.RawMessage) *UpstreamUpdate {
 	_u.mutation.SetRuntimeSettings(v)
@@ -159,11 +138,6 @@ func (_u *UpstreamUpdate) AddConnections(v ...*UpstreamConnection) *UpstreamUpda
 	return _u.AddConnectionIDs(ids...)
 }
 
-// SetPolicy sets the "policy" edge to the PolicySource entity.
-func (_u *UpstreamUpdate) SetPolicy(v *PolicySource) *UpstreamUpdate {
-	return _u.SetPolicyID(v.ID)
-}
-
 // Mutation returns the UpstreamMutation object of the builder.
 func (_u *UpstreamUpdate) Mutation() *UpstreamMutation {
 	return _u.mutation
@@ -188,12 +162,6 @@ func (_u *UpstreamUpdate) RemoveConnections(v ...*UpstreamConnection) *UpstreamU
 		ids[i] = v[i].ID
 	}
 	return _u.RemoveConnectionIDs(ids...)
-}
-
-// ClearPolicy clears the "policy" edge to the PolicySource entity.
-func (_u *UpstreamUpdate) ClearPolicy() *UpstreamUpdate {
-	_u.mutation.ClearPolicy()
-	return _u
 }
 
 // Save executes the query and returns the number of nodes affected by the update operation.
@@ -323,37 +291,6 @@ func (_u *UpstreamUpdate) sqlSave(ctx context.Context) (_node int, err error) {
 		}
 		_spec.Edges.Add = append(_spec.Edges.Add, edge)
 	}
-	if _u.mutation.PolicyCleared() {
-		edge := &sqlgraph.EdgeSpec{
-			Rel:     sqlgraph.M2O,
-			Inverse: false,
-			Table:   upstream.PolicyTable,
-			Columns: []string{upstream.PolicyColumn},
-			Bidi:    false,
-			Target: &sqlgraph.EdgeTarget{
-				IDSpec: sqlgraph.NewFieldSpec(policysource.FieldID, field.TypeInt64),
-			},
-		}
-		edge.Schema = _u.schemaConfig.Upstream
-		_spec.Edges.Clear = append(_spec.Edges.Clear, edge)
-	}
-	if nodes := _u.mutation.PolicyIDs(); len(nodes) > 0 {
-		edge := &sqlgraph.EdgeSpec{
-			Rel:     sqlgraph.M2O,
-			Inverse: false,
-			Table:   upstream.PolicyTable,
-			Columns: []string{upstream.PolicyColumn},
-			Bidi:    false,
-			Target: &sqlgraph.EdgeTarget{
-				IDSpec: sqlgraph.NewFieldSpec(policysource.FieldID, field.TypeInt64),
-			},
-		}
-		edge.Schema = _u.schemaConfig.Upstream
-		for _, k := range nodes {
-			edge.Target.Nodes = append(edge.Target.Nodes, k)
-		}
-		_spec.Edges.Add = append(_spec.Edges.Add, edge)
-	}
 	_spec.Node.Schema = _u.schemaConfig.Upstream
 	ctx = internal.NewSchemaConfigContext(ctx, _u.schemaConfig)
 	_spec.AddModifiers(_u.modifiers...)
@@ -451,26 +388,6 @@ func (_u *UpstreamUpdateOne) AddRestrictionGeneration(v int64) *UpstreamUpdateOn
 	return _u
 }
 
-// SetPolicyID sets the "policy_id" field.
-func (_u *UpstreamUpdateOne) SetPolicyID(v int64) *UpstreamUpdateOne {
-	_u.mutation.SetPolicyID(v)
-	return _u
-}
-
-// SetNillablePolicyID sets the "policy_id" field if the given value is not nil.
-func (_u *UpstreamUpdateOne) SetNillablePolicyID(v *int64) *UpstreamUpdateOne {
-	if v != nil {
-		_u.SetPolicyID(*v)
-	}
-	return _u
-}
-
-// ClearPolicyID clears the value of the "policy_id" field.
-func (_u *UpstreamUpdateOne) ClearPolicyID() *UpstreamUpdateOne {
-	_u.mutation.ClearPolicyID()
-	return _u
-}
-
 // SetRuntimeSettings sets the "runtime_settings" field.
 func (_u *UpstreamUpdateOne) SetRuntimeSettings(v json.RawMessage) *UpstreamUpdateOne {
 	_u.mutation.SetRuntimeSettings(v)
@@ -504,11 +421,6 @@ func (_u *UpstreamUpdateOne) AddConnections(v ...*UpstreamConnection) *UpstreamU
 	return _u.AddConnectionIDs(ids...)
 }
 
-// SetPolicy sets the "policy" edge to the PolicySource entity.
-func (_u *UpstreamUpdateOne) SetPolicy(v *PolicySource) *UpstreamUpdateOne {
-	return _u.SetPolicyID(v.ID)
-}
-
 // Mutation returns the UpstreamMutation object of the builder.
 func (_u *UpstreamUpdateOne) Mutation() *UpstreamMutation {
 	return _u.mutation
@@ -533,12 +445,6 @@ func (_u *UpstreamUpdateOne) RemoveConnections(v ...*UpstreamConnection) *Upstre
 		ids[i] = v[i].ID
 	}
 	return _u.RemoveConnectionIDs(ids...)
-}
-
-// ClearPolicy clears the "policy" edge to the PolicySource entity.
-func (_u *UpstreamUpdateOne) ClearPolicy() *UpstreamUpdateOne {
-	_u.mutation.ClearPolicy()
-	return _u
 }
 
 // Where appends a list predicates to the UpstreamUpdate builder.
@@ -693,37 +599,6 @@ func (_u *UpstreamUpdateOne) sqlSave(ctx context.Context) (_node *Upstream, err 
 			},
 		}
 		edge.Schema = _u.schemaConfig.UpstreamConnection
-		for _, k := range nodes {
-			edge.Target.Nodes = append(edge.Target.Nodes, k)
-		}
-		_spec.Edges.Add = append(_spec.Edges.Add, edge)
-	}
-	if _u.mutation.PolicyCleared() {
-		edge := &sqlgraph.EdgeSpec{
-			Rel:     sqlgraph.M2O,
-			Inverse: false,
-			Table:   upstream.PolicyTable,
-			Columns: []string{upstream.PolicyColumn},
-			Bidi:    false,
-			Target: &sqlgraph.EdgeTarget{
-				IDSpec: sqlgraph.NewFieldSpec(policysource.FieldID, field.TypeInt64),
-			},
-		}
-		edge.Schema = _u.schemaConfig.Upstream
-		_spec.Edges.Clear = append(_spec.Edges.Clear, edge)
-	}
-	if nodes := _u.mutation.PolicyIDs(); len(nodes) > 0 {
-		edge := &sqlgraph.EdgeSpec{
-			Rel:     sqlgraph.M2O,
-			Inverse: false,
-			Table:   upstream.PolicyTable,
-			Columns: []string{upstream.PolicyColumn},
-			Bidi:    false,
-			Target: &sqlgraph.EdgeTarget{
-				IDSpec: sqlgraph.NewFieldSpec(policysource.FieldID, field.TypeInt64),
-			},
-		}
-		edge.Schema = _u.schemaConfig.Upstream
 		for _, k := range nodes {
 			edge.Target.Nodes = append(edge.Target.Nodes, k)
 		}

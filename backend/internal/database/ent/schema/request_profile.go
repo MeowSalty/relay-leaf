@@ -28,12 +28,7 @@ func (RequestProfile) Fields() []ent.Field {
 		field.Enum("credential_allow_mode").Values("all", "matching"),
 		field.Bool("allow_native_passthrough").Default(false),
 		field.JSON("routing", json.RawMessage{}).Optional(),
-		field.Int64("policy_id").Optional().Nillable(),
 	}
-}
-
-func (RequestProfile) Edges() []ent.Edge {
-	return []ent.Edge{edge.To("policy", PolicySource.Type).Field("policy_id").Unique().Annotations(entsql.OnDelete(entsql.NoAction))}
 }
 
 type RequestProfileCondition struct{ ent.Schema }

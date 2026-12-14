@@ -19,7 +19,6 @@ type Routing struct {
 	SoftAffinity                     bool                `json:"soft_affinity,omitempty"`
 	SessionSources                   []sessionkey.Source `json:"session_sources,omitempty"`
 	SavePolicyErrorText              bool                `json:"save_policy_error_text,omitempty"`
-	RecoveryMemory                   bool                `json:"recovery_memory,omitempty"`
 	Selection                        string              `json:"selection,omitempty"`
 	UpstreamWeights                  map[int64]int       `json:"upstream_weights,omitempty"`
 	UpstreamPriorities               map[int64]int       `json:"upstream_priorities,omitempty"`

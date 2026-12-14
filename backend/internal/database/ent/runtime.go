@@ -9,9 +9,12 @@ import (
 	"relay-leaf/backend/internal/database/ent/observationretention"
 	"relay-leaf/backend/internal/database/ent/publicmodel"
 	"relay-leaf/backend/internal/database/ent/requestprofile"
+	"relay-leaf/backend/internal/database/ent/requestprofilepolicybinding"
 	"relay-leaf/backend/internal/database/ent/schema"
 	"relay-leaf/backend/internal/database/ent/upstream"
 	"relay-leaf/backend/internal/database/ent/upstreamcredential"
+	"relay-leaf/backend/internal/database/ent/upstreamcredentialpolicybinding"
+	"relay-leaf/backend/internal/database/ent/upstreampolicybinding"
 	"time"
 )
 
@@ -83,6 +86,16 @@ func init() {
 	requestprofileDescAllowNativePassthrough := requestprofileFields[4].Descriptor()
 	// requestprofile.DefaultAllowNativePassthrough holds the default value on creation for the allow_native_passthrough field.
 	requestprofile.DefaultAllowNativePassthrough = requestprofileDescAllowNativePassthrough.Default.(bool)
+	requestprofilepolicybindingFields := schema.RequestProfilePolicyBinding{}.Fields()
+	_ = requestprofilepolicybindingFields
+	// requestprofilepolicybindingDescEnabled is the schema descriptor for enabled field.
+	requestprofilepolicybindingDescEnabled := requestprofilepolicybindingFields[4].Descriptor()
+	// requestprofilepolicybinding.DefaultEnabled holds the default value on creation for the enabled field.
+	requestprofilepolicybinding.DefaultEnabled = requestprofilepolicybindingDescEnabled.Default.(bool)
+	// requestprofilepolicybindingDescRecoveryMemory is the schema descriptor for recovery_memory field.
+	requestprofilepolicybindingDescRecoveryMemory := requestprofilepolicybindingFields[5].Descriptor()
+	// requestprofilepolicybinding.DefaultRecoveryMemory holds the default value on creation for the recovery_memory field.
+	requestprofilepolicybinding.DefaultRecoveryMemory = requestprofilepolicybindingDescRecoveryMemory.Default.(bool)
 	upstreamFields := schema.Upstream{}.Fields()
 	_ = upstreamFields
 	// upstreamDescEnabled is the schema descriptor for enabled field.
@@ -103,20 +116,36 @@ func init() {
 	upstreamcredentialDescRestrictionGeneration := upstreamcredentialFields[6].Descriptor()
 	// upstreamcredential.DefaultRestrictionGeneration holds the default value on creation for the restriction_generation field.
 	upstreamcredential.DefaultRestrictionGeneration = upstreamcredentialDescRestrictionGeneration.Default.(int64)
-	// upstreamcredentialDescRecoveryMemory is the schema descriptor for recovery_memory field.
-	upstreamcredentialDescRecoveryMemory := upstreamcredentialFields[9].Descriptor()
-	// upstreamcredential.DefaultRecoveryMemory holds the default value on creation for the recovery_memory field.
-	upstreamcredential.DefaultRecoveryMemory = upstreamcredentialDescRecoveryMemory.Default.(bool)
 	// upstreamcredentialDescConcurrencyLimit is the schema descriptor for concurrency_limit field.
-	upstreamcredentialDescConcurrencyLimit := upstreamcredentialFields[10].Descriptor()
+	upstreamcredentialDescConcurrencyLimit := upstreamcredentialFields[8].Descriptor()
 	// upstreamcredential.DefaultConcurrencyLimit holds the default value on creation for the concurrency_limit field.
 	upstreamcredential.DefaultConcurrencyLimit = upstreamcredentialDescConcurrencyLimit.Default.(int)
 	// upstreamcredentialDescWeight is the schema descriptor for weight field.
-	upstreamcredentialDescWeight := upstreamcredentialFields[11].Descriptor()
+	upstreamcredentialDescWeight := upstreamcredentialFields[9].Descriptor()
 	// upstreamcredential.DefaultWeight holds the default value on creation for the weight field.
 	upstreamcredential.DefaultWeight = upstreamcredentialDescWeight.Default.(int)
 	// upstreamcredentialDescPriority is the schema descriptor for priority field.
-	upstreamcredentialDescPriority := upstreamcredentialFields[12].Descriptor()
+	upstreamcredentialDescPriority := upstreamcredentialFields[10].Descriptor()
 	// upstreamcredential.DefaultPriority holds the default value on creation for the priority field.
 	upstreamcredential.DefaultPriority = upstreamcredentialDescPriority.Default.(int)
+	upstreamcredentialpolicybindingFields := schema.UpstreamCredentialPolicyBinding{}.Fields()
+	_ = upstreamcredentialpolicybindingFields
+	// upstreamcredentialpolicybindingDescEnabled is the schema descriptor for enabled field.
+	upstreamcredentialpolicybindingDescEnabled := upstreamcredentialpolicybindingFields[4].Descriptor()
+	// upstreamcredentialpolicybinding.DefaultEnabled holds the default value on creation for the enabled field.
+	upstreamcredentialpolicybinding.DefaultEnabled = upstreamcredentialpolicybindingDescEnabled.Default.(bool)
+	// upstreamcredentialpolicybindingDescRecoveryMemory is the schema descriptor for recovery_memory field.
+	upstreamcredentialpolicybindingDescRecoveryMemory := upstreamcredentialpolicybindingFields[5].Descriptor()
+	// upstreamcredentialpolicybinding.DefaultRecoveryMemory holds the default value on creation for the recovery_memory field.
+	upstreamcredentialpolicybinding.DefaultRecoveryMemory = upstreamcredentialpolicybindingDescRecoveryMemory.Default.(bool)
+	upstreampolicybindingFields := schema.UpstreamPolicyBinding{}.Fields()
+	_ = upstreampolicybindingFields
+	// upstreampolicybindingDescEnabled is the schema descriptor for enabled field.
+	upstreampolicybindingDescEnabled := upstreampolicybindingFields[4].Descriptor()
+	// upstreampolicybinding.DefaultEnabled holds the default value on creation for the enabled field.
+	upstreampolicybinding.DefaultEnabled = upstreampolicybindingDescEnabled.Default.(bool)
+	// upstreampolicybindingDescRecoveryMemory is the schema descriptor for recovery_memory field.
+	upstreampolicybindingDescRecoveryMemory := upstreampolicybindingFields[5].Descriptor()
+	// upstreampolicybinding.DefaultRecoveryMemory holds the default value on creation for the recovery_memory field.
+	upstreampolicybinding.DefaultRecoveryMemory = upstreampolicybindingDescRecoveryMemory.Default.(bool)
 }

@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"math"
 	"relay-leaf/backend/internal/database/ent/internal"
-	"relay-leaf/backend/internal/database/ent/policysource"
 	"relay-leaf/backend/internal/database/ent/predicate"
 	"relay-leaf/backend/internal/database/ent/upstream"
 	"relay-leaf/backend/internal/database/ent/upstreamconnection"
@@ -27,7 +26,6 @@ type UpstreamQuery struct {
 	inters          []Interceptor
 	predicates      []predicate.Upstream
 	withConnections *UpstreamConnectionQuery
-	withPolicy      *PolicySourceQuery
 	modifiers       []func(*sql.Selector)
 	// intermediate query (i.e. traversal path).
 	sql  *sql.Selector
@@ -84,31 +82,6 @@ func (_q *UpstreamQuery) QueryConnections() *UpstreamConnectionQuery {
 		schemaConfig := _q.schemaConfig
 		step.To.Schema = schemaConfig.UpstreamConnection
 		step.Edge.Schema = schemaConfig.UpstreamConnection
-		fromU = sqlgraph.SetNeighbors(_q.driver.Dialect(), step)
-		return fromU, nil
-	}
-	return query
-}
-
-// QueryPolicy chains the current query on the "policy" edge.
-func (_q *UpstreamQuery) QueryPolicy() *PolicySourceQuery {
-	query := (&PolicySourceClient{config: _q.config}).Query()
-	query.path = func(ctx context.Context) (fromU *sql.Selector, err error) {
-		if err := _q.prepareQuery(ctx); err != nil {
-			return nil, err
-		}
-		selector := _q.sqlQuery(ctx)
-		if err := selector.Err(); err != nil {
-			return nil, err
-		}
-		step := sqlgraph.NewStep(
-			sqlgraph.From(upstream.Table, upstream.FieldID, selector),
-			sqlgraph.To(policysource.Table, policysource.FieldID),
-			sqlgraph.Edge(sqlgraph.M2O, false, upstream.PolicyTable, upstream.PolicyColumn),
-		)
-		schemaConfig := _q.schemaConfig
-		step.To.Schema = schemaConfig.PolicySource
-		step.Edge.Schema = schemaConfig.Upstream
 		fromU = sqlgraph.SetNeighbors(_q.driver.Dialect(), step)
 		return fromU, nil
 	}
@@ -308,7 +281,6 @@ func (_q *UpstreamQuery) Clone() *UpstreamQuery {
 		inters:          append([]Interceptor{}, _q.inters...),
 		predicates:      append([]predicate.Upstream{}, _q.predicates...),
 		withConnections: _q.withConnections.Clone(),
-		withPolicy:      _q.withPolicy.Clone(),
 		// clone intermediate query.
 		sql:       _q.sql.Clone(),
 		path:      _q.path,
@@ -324,17 +296,6 @@ func (_q *UpstreamQuery) WithConnections(opts ...func(*UpstreamConnectionQuery))
 		opt(query)
 	}
 	_q.withConnections = query
-	return _q
-}
-
-// WithPolicy tells the query-builder to eager-load the nodes that are connected to
-// the "policy" edge. The optional arguments are used to configure the query builder of the edge.
-func (_q *UpstreamQuery) WithPolicy(opts ...func(*PolicySourceQuery)) *UpstreamQuery {
-	query := (&PolicySourceClient{config: _q.config}).Query()
-	for _, opt := range opts {
-		opt(query)
-	}
-	_q.withPolicy = query
 	return _q
 }
 
@@ -416,9 +377,8 @@ func (_q *UpstreamQuery) sqlAll(ctx context.Context, hooks ...queryHook) ([]*Ups
 	var (
 		nodes       = []*Upstream{}
 		_spec       = _q.querySpec()
-		loadedTypes = [2]bool{
+		loadedTypes = [1]bool{
 			_q.withConnections != nil,
-			_q.withPolicy != nil,
 		}
 	)
 	_spec.ScanValues = func(columns []string) ([]any, error) {
@@ -448,12 +408,6 @@ func (_q *UpstreamQuery) sqlAll(ctx context.Context, hooks ...queryHook) ([]*Ups
 		if err := _q.loadConnections(ctx, query, nodes,
 			func(n *Upstream) { n.Edges.Connections = []*UpstreamConnection{} },
 			func(n *Upstream, e *UpstreamConnection) { n.Edges.Connections = append(n.Edges.Connections, e) }); err != nil {
-			return nil, err
-		}
-	}
-	if query := _q.withPolicy; query != nil {
-		if err := _q.loadPolicy(ctx, query, nodes, nil,
-			func(n *Upstream, e *PolicySource) { n.Edges.Policy = e }); err != nil {
 			return nil, err
 		}
 	}
@@ -490,38 +444,6 @@ func (_q *UpstreamQuery) loadConnections(ctx context.Context, query *UpstreamCon
 	}
 	return nil
 }
-func (_q *UpstreamQuery) loadPolicy(ctx context.Context, query *PolicySourceQuery, nodes []*Upstream, init func(*Upstream), assign func(*Upstream, *PolicySource)) error {
-	ids := make([]int64, 0, len(nodes))
-	nodeids := make(map[int64][]*Upstream)
-	for i := range nodes {
-		if nodes[i].PolicyID == nil {
-			continue
-		}
-		fk := *nodes[i].PolicyID
-		if _, ok := nodeids[fk]; !ok {
-			ids = append(ids, fk)
-		}
-		nodeids[fk] = append(nodeids[fk], nodes[i])
-	}
-	if len(ids) == 0 {
-		return nil
-	}
-	query.Where(policysource.IDIn(ids...))
-	neighbors, err := query.All(ctx)
-	if err != nil {
-		return err
-	}
-	for _, n := range neighbors {
-		nodes, ok := nodeids[n.ID]
-		if !ok {
-			return fmt.Errorf(`unexpected foreign-key "policy_id" returned %v`, n.ID)
-		}
-		for i := range nodes {
-			assign(nodes[i], n)
-		}
-	}
-	return nil
-}
 
 func (_q *UpstreamQuery) sqlCount(ctx context.Context) (int, error) {
 	_spec := _q.querySpec()
@@ -552,9 +474,6 @@ func (_q *UpstreamQuery) querySpec() *sqlgraph.QuerySpec {
 			if fields[i] != upstream.FieldID {
 				_spec.Node.Columns = append(_spec.Node.Columns, fields[i])
 			}
-		}
-		if _q.withPolicy != nil {
-			_spec.Node.AddColumnOnce(upstream.FieldPolicyID)
 		}
 	}
 	if ps := _q.predicates; len(ps) > 0 {

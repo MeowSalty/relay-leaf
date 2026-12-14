@@ -45,6 +45,9 @@ type RequestProfileCondition func(*sql.Selector)
 // RequestProfileConditionObject is the predicate function for requestprofileconditionobject builders.
 type RequestProfileConditionObject func(*sql.Selector)
 
+// RequestProfilePolicyBinding is the predicate function for requestprofilepolicybinding builders.
+type RequestProfilePolicyBinding func(*sql.Selector)
+
 // ResponseBinding is the predicate function for responsebinding builders.
 type ResponseBinding func(*sql.Selector)
 
@@ -60,5 +63,11 @@ type UpstreamCredential func(*sql.Selector)
 // UpstreamCredentialAuth is the predicate function for upstreamcredentialauth builders.
 type UpstreamCredentialAuth func(*sql.Selector)
 
+// UpstreamCredentialPolicyBinding is the predicate function for upstreamcredentialpolicybinding builders.
+type UpstreamCredentialPolicyBinding func(*sql.Selector)
+
 // UpstreamEndpoint is the predicate function for upstreamendpoint builders.
 type UpstreamEndpoint func(*sql.Selector)
+
+// UpstreamPolicyBinding is the predicate function for upstreampolicybinding builders.
+type UpstreamPolicyBinding func(*sql.Selector)

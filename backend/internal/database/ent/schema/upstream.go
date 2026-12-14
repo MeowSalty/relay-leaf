@@ -26,7 +26,6 @@ func (Upstream) Fields() []ent.Field {
 		field.Strings("labels").Optional(),
 		field.Bool("enabled").Default(true),
 		field.Int64("restriction_generation").Default(0),
-		field.Int64("policy_id").Optional().Nillable(),
 		field.JSON("runtime_settings", json.RawMessage{}).Optional(),
 	}
 }
@@ -34,7 +33,6 @@ func (Upstream) Fields() []ent.Field {
 func (Upstream) Edges() []ent.Edge {
 	return []ent.Edge{
 		edge.To("connections", UpstreamConnection.Type).Annotations(entsql.OnDelete(entsql.NoAction)),
-		edge.To("policy", PolicySource.Type).Field("policy_id").Unique().Annotations(entsql.OnDelete(entsql.NoAction)),
 	}
 }
 

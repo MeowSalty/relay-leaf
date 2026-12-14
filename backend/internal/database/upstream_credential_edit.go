@@ -6,18 +6,19 @@ import (
 	"fmt"
 	"maps"
 
+	"relay-leaf/backend/internal/database/ent/policysource"
 	"relay-leaf/backend/internal/database/ent/upstream"
 	"relay-leaf/backend/internal/database/ent/upstreamcredential"
 	"relay-leaf/backend/internal/database/ent/upstreamcredentialauth"
+	"relay-leaf/backend/internal/database/ent/upstreamcredentialpolicybinding"
 )
 
 type UpstreamCredentialEditMarks struct {
 	Enabled          EditMark                     `json:"enabled"`
-	RecoveryMemory   EditMark                     `json:"recovery_memory"`
 	ConcurrencyLimit EditMark                     `json:"concurrency_limit"`
 	Weight           EditMark                     `json:"weight"`
 	Priority         EditMark                     `json:"priority"`
-	PolicyID         EditMark                     `json:"policy_id"`
+	PolicyBindings   EditMark                     `json:"policy_bindings"`
 	DisplayName      EditMark                     `json:"display_name"`
 	Labels           EditMark                     `json:"labels"`
 	Material         EditMark                     `json:"material"`
@@ -27,11 +28,10 @@ type UpstreamCredentialEditMarks struct {
 
 // A nil authentication Value removes the configuration for that interface.
 type UpstreamCredentialEdit struct {
-	RecoveryMemory   *FieldEdit[bool]                             `json:"recovery_memory"`
 	ConcurrencyLimit *FieldEdit[int]                              `json:"concurrency_limit"`
 	Weight           *FieldEdit[int]                              `json:"weight"`
 	Priority         *FieldEdit[int]                              `json:"priority"`
-	PolicyID         *FieldEdit[*string]                          `json:"policy_id"`
+	PolicyBindings   *FieldEdit[[]PolicyBinding]                  `json:"policy_bindings"`
 	DisplayName      *FieldEdit[*string]                          `json:"display_name"`
 	Labels           *FieldEdit[[]string]                         `json:"labels"`
 	Material         *FieldEdit[string]                           `json:"-"`
@@ -52,11 +52,10 @@ func (s *Store) GetUpstreamCredentialForEdit(ctx context.Context, id int64) (Ups
 	}
 	marks := UpstreamCredentialEditMarks{
 		Enabled:          editSigningKey.mark("credential", id, "enabled", current.Enabled),
-		RecoveryMemory:   editSigningKey.mark("credential", id, "recovery_memory", current.RecoveryMemory),
 		ConcurrencyLimit: editSigningKey.mark("credential", id, "concurrency_limit", current.ConcurrencyLimit),
 		Weight:           editSigningKey.mark("credential", id, "weight", current.Weight),
 		Priority:         editSigningKey.mark("credential", id, "priority", current.Priority),
-		PolicyID:         editSigningKey.mark("credential", id, "policy_id", current.PolicyID),
+		PolicyBindings:   editSigningKey.mark("credential", id, "policy_bindings", current.PolicyBindings),
 		DisplayName:      editSigningKey.mark("credential", id, "display_name", current.DisplayName),
 		Labels:           editSigningKey.mark("credential", id, "labels", current.Labels),
 		Material:         editSigningKey.mark("credential", id, "material", material),
@@ -71,7 +70,7 @@ func (s *Store) GetUpstreamCredentialForEdit(ctx context.Context, id int64) (Ups
 }
 
 func (s *Store) UpdateUpstreamCredential(ctx context.Context, id int64, edit UpstreamCredentialEdit) error {
-	tables := []string{upstream.Table, upstreamcredential.Table, upstreamcredentialauth.Table}
+	tables := []string{upstream.Table, upstreamcredential.Table, upstreamcredentialauth.Table, upstreamcredentialpolicybinding.Table, policysource.Table}
 	return s.maintainConfig(ctx, "commit upstream credential edit", tables, func(tx transaction) error {
 		var material string
 		current, err := readUpstreamCredential(ctx, tx, id, &material)
@@ -82,7 +81,7 @@ func (s *Store) UpdateUpstreamCredential(ctx context.Context, id int64, edit Ups
 		if err != nil {
 			return err
 		}
-		if err := checkEdit(edit.PolicyID, "credential", id, "policy_id", current.PolicyID); err != nil {
+		if err := checkEdit(edit.PolicyBindings, "credential", id, "policy_bindings", current.PolicyBindings); err != nil {
 			return err
 		}
 		if err := checkEdit(edit.ConcurrencyLimit, "credential", id, "concurrency_limit", current.ConcurrencyLimit); err != nil {
@@ -94,14 +93,20 @@ func (s *Store) UpdateUpstreamCredential(ctx context.Context, id int64, edit Ups
 		if err := checkEdit(edit.Priority, "credential", id, "priority", current.Priority); err != nil {
 			return err
 		}
-		if err := checkEdit(edit.RecoveryMemory, "credential", id, "recovery_memory", current.RecoveryMemory); err != nil {
-			return err
-		}
-		if edit.DisplayName != nil || edit.Labels != nil || edit.Material != nil || edit.ModelAccess != nil || edit.PolicyID != nil || edit.ConcurrencyLimit != nil || edit.Weight != nil || edit.Priority != nil || edit.RecoveryMemory != nil {
-			update := tx.UpstreamCredential.UpdateOneID(id)
-			if edit.RecoveryMemory != nil {
-				update.SetRecoveryMemory(edit.RecoveryMemory.Value)
+		if edit.PolicyBindings != nil {
+			if edit.PolicyBindings.Value == nil {
+				return &FieldInputError{Field: "policy_bindings", Err: fmt.Errorf("%w: policy_bindings cannot be null", ErrInvalidPolicy)}
 			}
+			bindings, err := validatePolicyBindings(ctx, tx, edit.PolicyBindings.Value)
+			if err != nil {
+				return err
+			}
+			if err := replaceCredentialPolicyBindings(ctx, tx, id, bindings); err != nil {
+				return err
+			}
+		}
+		if edit.DisplayName != nil || edit.Labels != nil || edit.Material != nil || edit.ModelAccess != nil || edit.ConcurrencyLimit != nil || edit.Weight != nil || edit.Priority != nil {
+			update := tx.UpstreamCredential.UpdateOneID(id)
 			if edit.ConcurrencyLimit != nil {
 				if !validConcurrencyLimit(edit.ConcurrencyLimit.Value) {
 					return ErrInvalidUpstreamCredential
@@ -119,17 +124,6 @@ func (s *Store) UpdateUpstreamCredential(ctx context.Context, id int64, edit Ups
 					return fmt.Errorf("%w: invalid priority", ErrInvalidUpstreamCredential)
 				}
 				update.SetPriority(edit.Priority.Value)
-			}
-			if edit.PolicyID != nil {
-				policyID, err := checkedPolicyID(ctx, tx, edit.PolicyID.Value)
-				if err != nil {
-					return err
-				}
-				if policyID == nil {
-					update.ClearPolicyID()
-				} else {
-					update.SetPolicyID(*policyID)
-				}
 			}
 			if edit.DisplayName != nil {
 				if after.DisplayName == nil {

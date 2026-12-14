@@ -21,12 +21,15 @@ import (
 	"relay-leaf/backend/internal/database/ent/requestprofile"
 	"relay-leaf/backend/internal/database/ent/requestprofilecondition"
 	"relay-leaf/backend/internal/database/ent/requestprofileconditionobject"
+	"relay-leaf/backend/internal/database/ent/requestprofilepolicybinding"
 	"relay-leaf/backend/internal/database/ent/responsebinding"
 	"relay-leaf/backend/internal/database/ent/upstream"
 	"relay-leaf/backend/internal/database/ent/upstreamconnection"
 	"relay-leaf/backend/internal/database/ent/upstreamcredential"
 	"relay-leaf/backend/internal/database/ent/upstreamcredentialauth"
+	"relay-leaf/backend/internal/database/ent/upstreamcredentialpolicybinding"
 	"relay-leaf/backend/internal/database/ent/upstreamendpoint"
+	"relay-leaf/backend/internal/database/ent/upstreampolicybinding"
 	"sync"
 	"time"
 
@@ -43,25 +46,28 @@ const (
 	OpUpdateOne = ent.OpUpdateOne
 
 	// Node types.
-	TypeAdminAccount                  = "AdminAccount"
-	TypeAdminCredential               = "AdminCredential"
-	TypeDirectorySnapshot             = "DirectorySnapshot"
-	TypeGatewayKey                    = "GatewayKey"
-	TypeInitialization                = "Initialization"
-	TypeModelRule                     = "ModelRule"
-	TypeObservationRetention          = "ObservationRetention"
-	TypePolicySource                  = "PolicySource"
-	TypePublicModel                   = "PublicModel"
-	TypeRequestObservation            = "RequestObservation"
-	TypeRequestProfile                = "RequestProfile"
-	TypeRequestProfileCondition       = "RequestProfileCondition"
-	TypeRequestProfileConditionObject = "RequestProfileConditionObject"
-	TypeResponseBinding               = "ResponseBinding"
-	TypeUpstream                      = "Upstream"
-	TypeUpstreamConnection            = "UpstreamConnection"
-	TypeUpstreamCredential            = "UpstreamCredential"
-	TypeUpstreamCredentialAuth        = "UpstreamCredentialAuth"
-	TypeUpstreamEndpoint              = "UpstreamEndpoint"
+	TypeAdminAccount                    = "AdminAccount"
+	TypeAdminCredential                 = "AdminCredential"
+	TypeDirectorySnapshot               = "DirectorySnapshot"
+	TypeGatewayKey                      = "GatewayKey"
+	TypeInitialization                  = "Initialization"
+	TypeModelRule                       = "ModelRule"
+	TypeObservationRetention            = "ObservationRetention"
+	TypePolicySource                    = "PolicySource"
+	TypePublicModel                     = "PublicModel"
+	TypeRequestObservation              = "RequestObservation"
+	TypeRequestProfile                  = "RequestProfile"
+	TypeRequestProfileCondition         = "RequestProfileCondition"
+	TypeRequestProfileConditionObject   = "RequestProfileConditionObject"
+	TypeRequestProfilePolicyBinding     = "RequestProfilePolicyBinding"
+	TypeResponseBinding                 = "ResponseBinding"
+	TypeUpstream                        = "Upstream"
+	TypeUpstreamConnection              = "UpstreamConnection"
+	TypeUpstreamCredential              = "UpstreamCredential"
+	TypeUpstreamCredentialAuth          = "UpstreamCredentialAuth"
+	TypeUpstreamCredentialPolicyBinding = "UpstreamCredentialPolicyBinding"
+	TypeUpstreamEndpoint                = "UpstreamEndpoint"
+	TypeUpstreamPolicyBinding           = "UpstreamPolicyBinding"
 )
 
 // AdminAccountMutation represents an operation that mutates the AdminAccount nodes in the graph.
@@ -5493,8 +5499,6 @@ type RequestProfileMutation struct {
 	routing                  *json.RawMessage
 	appendrouting            json.RawMessage
 	clearedFields            map[string]struct{}
-	policy                   *int64
-	clearedpolicy            bool
 	done                     bool
 	oldValue                 func(context.Context) (*RequestProfile, error)
 	predicates               []predicate.RequestProfile
@@ -5826,82 +5830,6 @@ func (m *RequestProfileMutation) ResetRouting() {
 	delete(m.clearedFields, requestprofile.FieldRouting)
 }
 
-// SetPolicyID sets the "policy_id" field.
-func (m *RequestProfileMutation) SetPolicyID(i int64) {
-	m.policy = &i
-}
-
-// PolicyID returns the value of the "policy_id" field in the mutation.
-func (m *RequestProfileMutation) PolicyID() (r int64, exists bool) {
-	v := m.policy
-	if v == nil {
-		return
-	}
-	return *v, true
-}
-
-// OldPolicyID returns the old "policy_id" field's value of the RequestProfile entity.
-// If the RequestProfile object wasn't provided to the builder, the object is fetched from the database.
-// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
-func (m *RequestProfileMutation) OldPolicyID(ctx context.Context) (v *int64, err error) {
-	if !m.op.Is(OpUpdateOne) {
-		return v, errors.New("OldPolicyID is only allowed on UpdateOne operations")
-	}
-	if m.id == nil || m.oldValue == nil {
-		return v, errors.New("OldPolicyID requires an ID field in the mutation")
-	}
-	oldValue, err := m.oldValue(ctx)
-	if err != nil {
-		return v, fmt.Errorf("querying old value for OldPolicyID: %w", err)
-	}
-	return oldValue.PolicyID, nil
-}
-
-// ClearPolicyID clears the value of the "policy_id" field.
-func (m *RequestProfileMutation) ClearPolicyID() {
-	m.policy = nil
-	m.clearedFields[requestprofile.FieldPolicyID] = struct{}{}
-}
-
-// PolicyIDCleared returns if the "policy_id" field was cleared in this mutation.
-func (m *RequestProfileMutation) PolicyIDCleared() bool {
-	_, ok := m.clearedFields[requestprofile.FieldPolicyID]
-	return ok
-}
-
-// ResetPolicyID resets all changes to the "policy_id" field.
-func (m *RequestProfileMutation) ResetPolicyID() {
-	m.policy = nil
-	delete(m.clearedFields, requestprofile.FieldPolicyID)
-}
-
-// ClearPolicy clears the "policy" edge to the PolicySource entity.
-func (m *RequestProfileMutation) ClearPolicy() {
-	m.clearedpolicy = true
-	m.clearedFields[requestprofile.FieldPolicyID] = struct{}{}
-}
-
-// PolicyCleared reports if the "policy" edge to the PolicySource entity was cleared.
-func (m *RequestProfileMutation) PolicyCleared() bool {
-	return m.PolicyIDCleared() || m.clearedpolicy
-}
-
-// PolicyIDs returns the "policy" edge IDs in the mutation.
-// Note that IDs always returns len(IDs) <= 1 for unique edges, and you should use
-// PolicyID instead. It exists only for internal usage by the builders.
-func (m *RequestProfileMutation) PolicyIDs() (ids []int64) {
-	if id := m.policy; id != nil {
-		ids = append(ids, *id)
-	}
-	return
-}
-
-// ResetPolicy resets all changes to the "policy" edge.
-func (m *RequestProfileMutation) ResetPolicy() {
-	m.policy = nil
-	m.clearedpolicy = false
-}
-
 // Where appends a list predicates to the RequestProfileMutation builder.
 func (m *RequestProfileMutation) Where(ps ...predicate.RequestProfile) {
 	m.predicates = append(m.predicates, ps...)
@@ -5936,7 +5864,7 @@ func (m *RequestProfileMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *RequestProfileMutation) Fields() []string {
-	fields := make([]string, 0, 6)
+	fields := make([]string, 0, 5)
 	if m.display_name != nil {
 		fields = append(fields, requestprofile.FieldDisplayName)
 	}
@@ -5951,9 +5879,6 @@ func (m *RequestProfileMutation) Fields() []string {
 	}
 	if m.routing != nil {
 		fields = append(fields, requestprofile.FieldRouting)
-	}
-	if m.policy != nil {
-		fields = append(fields, requestprofile.FieldPolicyID)
 	}
 	return fields
 }
@@ -5973,8 +5898,6 @@ func (m *RequestProfileMutation) Field(name string) (ent.Value, bool) {
 		return m.AllowNativePassthrough()
 	case requestprofile.FieldRouting:
 		return m.Routing()
-	case requestprofile.FieldPolicyID:
-		return m.PolicyID()
 	}
 	return nil, false
 }
@@ -5994,8 +5917,6 @@ func (m *RequestProfileMutation) OldField(ctx context.Context, name string) (ent
 		return m.OldAllowNativePassthrough(ctx)
 	case requestprofile.FieldRouting:
 		return m.OldRouting(ctx)
-	case requestprofile.FieldPolicyID:
-		return m.OldPolicyID(ctx)
 	}
 	return nil, fmt.Errorf("unknown RequestProfile field %s", name)
 }
@@ -6040,13 +5961,6 @@ func (m *RequestProfileMutation) SetField(name string, value ent.Value) error {
 		}
 		m.SetRouting(v)
 		return nil
-	case requestprofile.FieldPolicyID:
-		v, ok := value.(int64)
-		if !ok {
-			return fmt.Errorf("unexpected type %T for field %s", value, name)
-		}
-		m.SetPolicyID(v)
-		return nil
 	}
 	return fmt.Errorf("unknown RequestProfile field %s", name)
 }
@@ -6054,16 +5968,13 @@ func (m *RequestProfileMutation) SetField(name string, value ent.Value) error {
 // AddedFields returns all numeric fields that were incremented/decremented during
 // this mutation.
 func (m *RequestProfileMutation) AddedFields() []string {
-	var fields []string
-	return fields
+	return nil
 }
 
 // AddedField returns the numeric value that was incremented/decremented on a field
 // with the given name. The second boolean return value indicates that this field
 // was not set, or was not defined in the schema.
 func (m *RequestProfileMutation) AddedField(name string) (ent.Value, bool) {
-	switch name {
-	}
 	return nil, false
 }
 
@@ -6086,9 +5997,6 @@ func (m *RequestProfileMutation) ClearedFields() []string {
 	if m.FieldCleared(requestprofile.FieldRouting) {
 		fields = append(fields, requestprofile.FieldRouting)
 	}
-	if m.FieldCleared(requestprofile.FieldPolicyID) {
-		fields = append(fields, requestprofile.FieldPolicyID)
-	}
 	return fields
 }
 
@@ -6108,9 +6016,6 @@ func (m *RequestProfileMutation) ClearField(name string) error {
 		return nil
 	case requestprofile.FieldRouting:
 		m.ClearRouting()
-		return nil
-	case requestprofile.FieldPolicyID:
-		m.ClearPolicyID()
 		return nil
 	}
 	return fmt.Errorf("unknown RequestProfile nullable field %s", name)
@@ -6135,37 +6040,25 @@ func (m *RequestProfileMutation) ResetField(name string) error {
 	case requestprofile.FieldRouting:
 		m.ResetRouting()
 		return nil
-	case requestprofile.FieldPolicyID:
-		m.ResetPolicyID()
-		return nil
 	}
 	return fmt.Errorf("unknown RequestProfile field %s", name)
 }
 
 // AddedEdges returns all edge names that were set/added in this mutation.
 func (m *RequestProfileMutation) AddedEdges() []string {
-	edges := make([]string, 0, 1)
-	if m.policy != nil {
-		edges = append(edges, requestprofile.EdgePolicy)
-	}
+	edges := make([]string, 0, 0)
 	return edges
 }
 
 // AddedIDs returns all IDs (to other nodes) that were added for the given edge
 // name in this mutation.
 func (m *RequestProfileMutation) AddedIDs(name string) []ent.Value {
-	switch name {
-	case requestprofile.EdgePolicy:
-		if id := m.policy; id != nil {
-			return []ent.Value{*id}
-		}
-	}
 	return nil
 }
 
 // RemovedEdges returns all edge names that were removed in this mutation.
 func (m *RequestProfileMutation) RemovedEdges() []string {
-	edges := make([]string, 0, 1)
+	edges := make([]string, 0, 0)
 	return edges
 }
 
@@ -6177,42 +6070,25 @@ func (m *RequestProfileMutation) RemovedIDs(name string) []ent.Value {
 
 // ClearedEdges returns all edge names that were cleared in this mutation.
 func (m *RequestProfileMutation) ClearedEdges() []string {
-	edges := make([]string, 0, 1)
-	if m.clearedpolicy {
-		edges = append(edges, requestprofile.EdgePolicy)
-	}
+	edges := make([]string, 0, 0)
 	return edges
 }
 
 // EdgeCleared returns a boolean which indicates if the edge with the given name
 // was cleared in this mutation.
 func (m *RequestProfileMutation) EdgeCleared(name string) bool {
-	switch name {
-	case requestprofile.EdgePolicy:
-		return m.clearedpolicy
-	}
 	return false
 }
 
 // ClearEdge clears the value of the edge with the given name. It returns an error
 // if that edge is not defined in the schema.
 func (m *RequestProfileMutation) ClearEdge(name string) error {
-	switch name {
-	case requestprofile.EdgePolicy:
-		m.ClearPolicy()
-		return nil
-	}
 	return fmt.Errorf("unknown RequestProfile unique edge %s", name)
 }
 
 // ResetEdge resets all changes to the edge with the given name in this mutation.
 // It returns an error if the edge is not defined in the schema.
 func (m *RequestProfileMutation) ResetEdge(name string) error {
-	switch name {
-	case requestprofile.EdgePolicy:
-		m.ResetPolicy()
-		return nil
-	}
 	return fmt.Errorf("unknown RequestProfile edge %s", name)
 }
 
@@ -7521,6 +7397,690 @@ func (m *RequestProfileConditionObjectMutation) ResetEdge(name string) error {
 	return fmt.Errorf("unknown RequestProfileConditionObject edge %s", name)
 }
 
+// RequestProfilePolicyBindingMutation represents an operation that mutates the RequestProfilePolicyBinding nodes in the graph.
+type RequestProfilePolicyBindingMutation struct {
+	config
+	op                     Op
+	typ                    string
+	id                     *int64
+	ordinal                *int
+	addordinal             *int
+	enabled                *bool
+	recovery_memory        *bool
+	clearedFields          map[string]struct{}
+	request_profile        *int64
+	clearedrequest_profile bool
+	policy                 *int64
+	clearedpolicy          bool
+	done                   bool
+	oldValue               func(context.Context) (*RequestProfilePolicyBinding, error)
+	predicates             []predicate.RequestProfilePolicyBinding
+}
+
+var _ ent.Mutation = (*RequestProfilePolicyBindingMutation)(nil)
+
+// requestprofilepolicybindingOption allows management of the mutation configuration using functional options.
+type requestprofilepolicybindingOption func(*RequestProfilePolicyBindingMutation)
+
+// newRequestProfilePolicyBindingMutation creates new mutation for the RequestProfilePolicyBinding entity.
+func newRequestProfilePolicyBindingMutation(c config, op Op, opts ...requestprofilepolicybindingOption) *RequestProfilePolicyBindingMutation {
+	m := &RequestProfilePolicyBindingMutation{
+		config:        c,
+		op:            op,
+		typ:           TypeRequestProfilePolicyBinding,
+		clearedFields: make(map[string]struct{}),
+	}
+	for _, opt := range opts {
+		opt(m)
+	}
+	return m
+}
+
+// withRequestProfilePolicyBindingID sets the ID field of the mutation.
+func withRequestProfilePolicyBindingID(id int64) requestprofilepolicybindingOption {
+	return func(m *RequestProfilePolicyBindingMutation) {
+		var (
+			err   error
+			once  sync.Once
+			value *RequestProfilePolicyBinding
+		)
+		m.oldValue = func(ctx context.Context) (*RequestProfilePolicyBinding, error) {
+			once.Do(func() {
+				if m.done {
+					err = errors.New("querying old values post mutation is not allowed")
+				} else {
+					value, err = m.Client().RequestProfilePolicyBinding.Get(ctx, id)
+				}
+			})
+			return value, err
+		}
+		m.id = &id
+	}
+}
+
+// withRequestProfilePolicyBinding sets the old RequestProfilePolicyBinding of the mutation.
+func withRequestProfilePolicyBinding(node *RequestProfilePolicyBinding) requestprofilepolicybindingOption {
+	return func(m *RequestProfilePolicyBindingMutation) {
+		m.oldValue = func(context.Context) (*RequestProfilePolicyBinding, error) {
+			return node, nil
+		}
+		m.id = &node.ID
+	}
+}
+
+// Client returns a new `ent.Client` from the mutation. If the mutation was
+// executed in a transaction (ent.Tx), a transactional client is returned.
+func (m RequestProfilePolicyBindingMutation) Client() *Client {
+	client := &Client{config: m.config}
+	client.init()
+	return client
+}
+
+// Tx returns an `ent.Tx` for mutations that were executed in transactions;
+// it returns an error otherwise.
+func (m RequestProfilePolicyBindingMutation) Tx() (*Tx, error) {
+	if _, ok := m.driver.(*txDriver); !ok {
+		return nil, errors.New("ent: mutation is not running in a transaction")
+	}
+	tx := &Tx{config: m.config}
+	tx.init()
+	return tx, nil
+}
+
+// SetID sets the value of the id field. Note that this
+// operation is only accepted on creation of RequestProfilePolicyBinding entities.
+func (m *RequestProfilePolicyBindingMutation) SetID(id int64) {
+	m.id = &id
+}
+
+// ID returns the ID value in the mutation. Note that the ID is only available
+// if it was provided to the builder or after it was returned from the database.
+func (m *RequestProfilePolicyBindingMutation) ID() (id int64, exists bool) {
+	if m.id == nil {
+		return
+	}
+	return *m.id, true
+}
+
+// IDs queries the database and returns the entity ids that match the mutation's predicate.
+// That means, if the mutation is applied within a transaction with an isolation level such
+// as sql.LevelSerializable, the returned ids match the ids of the rows that will be updated
+// or updated by the mutation.
+func (m *RequestProfilePolicyBindingMutation) IDs(ctx context.Context) ([]int64, error) {
+	switch {
+	case m.op.Is(OpUpdateOne | OpDeleteOne):
+		id, exists := m.ID()
+		if exists {
+			return []int64{id}, nil
+		}
+		fallthrough
+	case m.op.Is(OpUpdate | OpDelete):
+		return m.Client().RequestProfilePolicyBinding.Query().Where(m.predicates...).IDs(ctx)
+	default:
+		return nil, fmt.Errorf("IDs is not allowed on %s operations", m.op)
+	}
+}
+
+// SetRequestProfileID sets the "request_profile_id" field.
+func (m *RequestProfilePolicyBindingMutation) SetRequestProfileID(i int64) {
+	m.request_profile = &i
+}
+
+// RequestProfileID returns the value of the "request_profile_id" field in the mutation.
+func (m *RequestProfilePolicyBindingMutation) RequestProfileID() (r int64, exists bool) {
+	v := m.request_profile
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldRequestProfileID returns the old "request_profile_id" field's value of the RequestProfilePolicyBinding entity.
+// If the RequestProfilePolicyBinding object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *RequestProfilePolicyBindingMutation) OldRequestProfileID(ctx context.Context) (v int64, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldRequestProfileID is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldRequestProfileID requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldRequestProfileID: %w", err)
+	}
+	return oldValue.RequestProfileID, nil
+}
+
+// ResetRequestProfileID resets all changes to the "request_profile_id" field.
+func (m *RequestProfilePolicyBindingMutation) ResetRequestProfileID() {
+	m.request_profile = nil
+}
+
+// SetOrdinal sets the "ordinal" field.
+func (m *RequestProfilePolicyBindingMutation) SetOrdinal(i int) {
+	m.ordinal = &i
+	m.addordinal = nil
+}
+
+// Ordinal returns the value of the "ordinal" field in the mutation.
+func (m *RequestProfilePolicyBindingMutation) Ordinal() (r int, exists bool) {
+	v := m.ordinal
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldOrdinal returns the old "ordinal" field's value of the RequestProfilePolicyBinding entity.
+// If the RequestProfilePolicyBinding object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *RequestProfilePolicyBindingMutation) OldOrdinal(ctx context.Context) (v int, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldOrdinal is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldOrdinal requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldOrdinal: %w", err)
+	}
+	return oldValue.Ordinal, nil
+}
+
+// AddOrdinal adds i to the "ordinal" field.
+func (m *RequestProfilePolicyBindingMutation) AddOrdinal(i int) {
+	if m.addordinal != nil {
+		*m.addordinal += i
+	} else {
+		m.addordinal = &i
+	}
+}
+
+// AddedOrdinal returns the value that was added to the "ordinal" field in this mutation.
+func (m *RequestProfilePolicyBindingMutation) AddedOrdinal() (r int, exists bool) {
+	v := m.addordinal
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetOrdinal resets all changes to the "ordinal" field.
+func (m *RequestProfilePolicyBindingMutation) ResetOrdinal() {
+	m.ordinal = nil
+	m.addordinal = nil
+}
+
+// SetPolicyID sets the "policy_id" field.
+func (m *RequestProfilePolicyBindingMutation) SetPolicyID(i int64) {
+	m.policy = &i
+}
+
+// PolicyID returns the value of the "policy_id" field in the mutation.
+func (m *RequestProfilePolicyBindingMutation) PolicyID() (r int64, exists bool) {
+	v := m.policy
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldPolicyID returns the old "policy_id" field's value of the RequestProfilePolicyBinding entity.
+// If the RequestProfilePolicyBinding object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *RequestProfilePolicyBindingMutation) OldPolicyID(ctx context.Context) (v int64, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldPolicyID is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldPolicyID requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldPolicyID: %w", err)
+	}
+	return oldValue.PolicyID, nil
+}
+
+// ResetPolicyID resets all changes to the "policy_id" field.
+func (m *RequestProfilePolicyBindingMutation) ResetPolicyID() {
+	m.policy = nil
+}
+
+// SetEnabled sets the "enabled" field.
+func (m *RequestProfilePolicyBindingMutation) SetEnabled(b bool) {
+	m.enabled = &b
+}
+
+// Enabled returns the value of the "enabled" field in the mutation.
+func (m *RequestProfilePolicyBindingMutation) Enabled() (r bool, exists bool) {
+	v := m.enabled
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldEnabled returns the old "enabled" field's value of the RequestProfilePolicyBinding entity.
+// If the RequestProfilePolicyBinding object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *RequestProfilePolicyBindingMutation) OldEnabled(ctx context.Context) (v bool, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldEnabled is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldEnabled requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldEnabled: %w", err)
+	}
+	return oldValue.Enabled, nil
+}
+
+// ResetEnabled resets all changes to the "enabled" field.
+func (m *RequestProfilePolicyBindingMutation) ResetEnabled() {
+	m.enabled = nil
+}
+
+// SetRecoveryMemory sets the "recovery_memory" field.
+func (m *RequestProfilePolicyBindingMutation) SetRecoveryMemory(b bool) {
+	m.recovery_memory = &b
+}
+
+// RecoveryMemory returns the value of the "recovery_memory" field in the mutation.
+func (m *RequestProfilePolicyBindingMutation) RecoveryMemory() (r bool, exists bool) {
+	v := m.recovery_memory
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldRecoveryMemory returns the old "recovery_memory" field's value of the RequestProfilePolicyBinding entity.
+// If the RequestProfilePolicyBinding object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *RequestProfilePolicyBindingMutation) OldRecoveryMemory(ctx context.Context) (v bool, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldRecoveryMemory is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldRecoveryMemory requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldRecoveryMemory: %w", err)
+	}
+	return oldValue.RecoveryMemory, nil
+}
+
+// ResetRecoveryMemory resets all changes to the "recovery_memory" field.
+func (m *RequestProfilePolicyBindingMutation) ResetRecoveryMemory() {
+	m.recovery_memory = nil
+}
+
+// ClearRequestProfile clears the "request_profile" edge to the RequestProfile entity.
+func (m *RequestProfilePolicyBindingMutation) ClearRequestProfile() {
+	m.clearedrequest_profile = true
+	m.clearedFields[requestprofilepolicybinding.FieldRequestProfileID] = struct{}{}
+}
+
+// RequestProfileCleared reports if the "request_profile" edge to the RequestProfile entity was cleared.
+func (m *RequestProfilePolicyBindingMutation) RequestProfileCleared() bool {
+	return m.clearedrequest_profile
+}
+
+// RequestProfileIDs returns the "request_profile" edge IDs in the mutation.
+// Note that IDs always returns len(IDs) <= 1 for unique edges, and you should use
+// RequestProfileID instead. It exists only for internal usage by the builders.
+func (m *RequestProfilePolicyBindingMutation) RequestProfileIDs() (ids []int64) {
+	if id := m.request_profile; id != nil {
+		ids = append(ids, *id)
+	}
+	return
+}
+
+// ResetRequestProfile resets all changes to the "request_profile" edge.
+func (m *RequestProfilePolicyBindingMutation) ResetRequestProfile() {
+	m.request_profile = nil
+	m.clearedrequest_profile = false
+}
+
+// ClearPolicy clears the "policy" edge to the PolicySource entity.
+func (m *RequestProfilePolicyBindingMutation) ClearPolicy() {
+	m.clearedpolicy = true
+	m.clearedFields[requestprofilepolicybinding.FieldPolicyID] = struct{}{}
+}
+
+// PolicyCleared reports if the "policy" edge to the PolicySource entity was cleared.
+func (m *RequestProfilePolicyBindingMutation) PolicyCleared() bool {
+	return m.clearedpolicy
+}
+
+// PolicyIDs returns the "policy" edge IDs in the mutation.
+// Note that IDs always returns len(IDs) <= 1 for unique edges, and you should use
+// PolicyID instead. It exists only for internal usage by the builders.
+func (m *RequestProfilePolicyBindingMutation) PolicyIDs() (ids []int64) {
+	if id := m.policy; id != nil {
+		ids = append(ids, *id)
+	}
+	return
+}
+
+// ResetPolicy resets all changes to the "policy" edge.
+func (m *RequestProfilePolicyBindingMutation) ResetPolicy() {
+	m.policy = nil
+	m.clearedpolicy = false
+}
+
+// Where appends a list predicates to the RequestProfilePolicyBindingMutation builder.
+func (m *RequestProfilePolicyBindingMutation) Where(ps ...predicate.RequestProfilePolicyBinding) {
+	m.predicates = append(m.predicates, ps...)
+}
+
+// WhereP appends storage-level predicates to the RequestProfilePolicyBindingMutation builder. Using this method,
+// users can use type-assertion to append predicates that do not depend on any generated package.
+func (m *RequestProfilePolicyBindingMutation) WhereP(ps ...func(*sql.Selector)) {
+	p := make([]predicate.RequestProfilePolicyBinding, len(ps))
+	for i := range ps {
+		p[i] = ps[i]
+	}
+	m.Where(p...)
+}
+
+// Op returns the operation name.
+func (m *RequestProfilePolicyBindingMutation) Op() Op {
+	return m.op
+}
+
+// SetOp allows setting the mutation operation.
+func (m *RequestProfilePolicyBindingMutation) SetOp(op Op) {
+	m.op = op
+}
+
+// Type returns the node type of this mutation (RequestProfilePolicyBinding).
+func (m *RequestProfilePolicyBindingMutation) Type() string {
+	return m.typ
+}
+
+// Fields returns all fields that were changed during this mutation. Note that in
+// order to get all numeric fields that were incremented/decremented, call
+// AddedFields().
+func (m *RequestProfilePolicyBindingMutation) Fields() []string {
+	fields := make([]string, 0, 5)
+	if m.request_profile != nil {
+		fields = append(fields, requestprofilepolicybinding.FieldRequestProfileID)
+	}
+	if m.ordinal != nil {
+		fields = append(fields, requestprofilepolicybinding.FieldOrdinal)
+	}
+	if m.policy != nil {
+		fields = append(fields, requestprofilepolicybinding.FieldPolicyID)
+	}
+	if m.enabled != nil {
+		fields = append(fields, requestprofilepolicybinding.FieldEnabled)
+	}
+	if m.recovery_memory != nil {
+		fields = append(fields, requestprofilepolicybinding.FieldRecoveryMemory)
+	}
+	return fields
+}
+
+// Field returns the value of a field with the given name. The second boolean
+// return value indicates that this field was not set, or was not defined in the
+// schema.
+func (m *RequestProfilePolicyBindingMutation) Field(name string) (ent.Value, bool) {
+	switch name {
+	case requestprofilepolicybinding.FieldRequestProfileID:
+		return m.RequestProfileID()
+	case requestprofilepolicybinding.FieldOrdinal:
+		return m.Ordinal()
+	case requestprofilepolicybinding.FieldPolicyID:
+		return m.PolicyID()
+	case requestprofilepolicybinding.FieldEnabled:
+		return m.Enabled()
+	case requestprofilepolicybinding.FieldRecoveryMemory:
+		return m.RecoveryMemory()
+	}
+	return nil, false
+}
+
+// OldField returns the old value of the field from the database. An error is
+// returned if the mutation operation is not UpdateOne, or the query to the
+// database failed.
+func (m *RequestProfilePolicyBindingMutation) OldField(ctx context.Context, name string) (ent.Value, error) {
+	switch name {
+	case requestprofilepolicybinding.FieldRequestProfileID:
+		return m.OldRequestProfileID(ctx)
+	case requestprofilepolicybinding.FieldOrdinal:
+		return m.OldOrdinal(ctx)
+	case requestprofilepolicybinding.FieldPolicyID:
+		return m.OldPolicyID(ctx)
+	case requestprofilepolicybinding.FieldEnabled:
+		return m.OldEnabled(ctx)
+	case requestprofilepolicybinding.FieldRecoveryMemory:
+		return m.OldRecoveryMemory(ctx)
+	}
+	return nil, fmt.Errorf("unknown RequestProfilePolicyBinding field %s", name)
+}
+
+// SetField sets the value of a field with the given name. It returns an error if
+// the field is not defined in the schema, or if the type mismatched the field
+// type.
+func (m *RequestProfilePolicyBindingMutation) SetField(name string, value ent.Value) error {
+	switch name {
+	case requestprofilepolicybinding.FieldRequestProfileID:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetRequestProfileID(v)
+		return nil
+	case requestprofilepolicybinding.FieldOrdinal:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetOrdinal(v)
+		return nil
+	case requestprofilepolicybinding.FieldPolicyID:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetPolicyID(v)
+		return nil
+	case requestprofilepolicybinding.FieldEnabled:
+		v, ok := value.(bool)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetEnabled(v)
+		return nil
+	case requestprofilepolicybinding.FieldRecoveryMemory:
+		v, ok := value.(bool)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetRecoveryMemory(v)
+		return nil
+	}
+	return fmt.Errorf("unknown RequestProfilePolicyBinding field %s", name)
+}
+
+// AddedFields returns all numeric fields that were incremented/decremented during
+// this mutation.
+func (m *RequestProfilePolicyBindingMutation) AddedFields() []string {
+	var fields []string
+	if m.addordinal != nil {
+		fields = append(fields, requestprofilepolicybinding.FieldOrdinal)
+	}
+	return fields
+}
+
+// AddedField returns the numeric value that was incremented/decremented on a field
+// with the given name. The second boolean return value indicates that this field
+// was not set, or was not defined in the schema.
+func (m *RequestProfilePolicyBindingMutation) AddedField(name string) (ent.Value, bool) {
+	switch name {
+	case requestprofilepolicybinding.FieldOrdinal:
+		return m.AddedOrdinal()
+	}
+	return nil, false
+}
+
+// AddField adds the value to the field with the given name. It returns an error if
+// the field is not defined in the schema, or if the type mismatched the field
+// type.
+func (m *RequestProfilePolicyBindingMutation) AddField(name string, value ent.Value) error {
+	switch name {
+	case requestprofilepolicybinding.FieldOrdinal:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddOrdinal(v)
+		return nil
+	}
+	return fmt.Errorf("unknown RequestProfilePolicyBinding numeric field %s", name)
+}
+
+// ClearedFields returns all nullable fields that were cleared during this
+// mutation.
+func (m *RequestProfilePolicyBindingMutation) ClearedFields() []string {
+	return nil
+}
+
+// FieldCleared returns a boolean indicating if a field with the given name was
+// cleared in this mutation.
+func (m *RequestProfilePolicyBindingMutation) FieldCleared(name string) bool {
+	_, ok := m.clearedFields[name]
+	return ok
+}
+
+// ClearField clears the value of the field with the given name. It returns an
+// error if the field is not defined in the schema.
+func (m *RequestProfilePolicyBindingMutation) ClearField(name string) error {
+	return fmt.Errorf("unknown RequestProfilePolicyBinding nullable field %s", name)
+}
+
+// ResetField resets all changes in the mutation for the field with the given name.
+// It returns an error if the field is not defined in the schema.
+func (m *RequestProfilePolicyBindingMutation) ResetField(name string) error {
+	switch name {
+	case requestprofilepolicybinding.FieldRequestProfileID:
+		m.ResetRequestProfileID()
+		return nil
+	case requestprofilepolicybinding.FieldOrdinal:
+		m.ResetOrdinal()
+		return nil
+	case requestprofilepolicybinding.FieldPolicyID:
+		m.ResetPolicyID()
+		return nil
+	case requestprofilepolicybinding.FieldEnabled:
+		m.ResetEnabled()
+		return nil
+	case requestprofilepolicybinding.FieldRecoveryMemory:
+		m.ResetRecoveryMemory()
+		return nil
+	}
+	return fmt.Errorf("unknown RequestProfilePolicyBinding field %s", name)
+}
+
+// AddedEdges returns all edge names that were set/added in this mutation.
+func (m *RequestProfilePolicyBindingMutation) AddedEdges() []string {
+	edges := make([]string, 0, 2)
+	if m.request_profile != nil {
+		edges = append(edges, requestprofilepolicybinding.EdgeRequestProfile)
+	}
+	if m.policy != nil {
+		edges = append(edges, requestprofilepolicybinding.EdgePolicy)
+	}
+	return edges
+}
+
+// AddedIDs returns all IDs (to other nodes) that were added for the given edge
+// name in this mutation.
+func (m *RequestProfilePolicyBindingMutation) AddedIDs(name string) []ent.Value {
+	switch name {
+	case requestprofilepolicybinding.EdgeRequestProfile:
+		if id := m.request_profile; id != nil {
+			return []ent.Value{*id}
+		}
+	case requestprofilepolicybinding.EdgePolicy:
+		if id := m.policy; id != nil {
+			return []ent.Value{*id}
+		}
+	}
+	return nil
+}
+
+// RemovedEdges returns all edge names that were removed in this mutation.
+func (m *RequestProfilePolicyBindingMutation) RemovedEdges() []string {
+	edges := make([]string, 0, 2)
+	return edges
+}
+
+// RemovedIDs returns all IDs (to other nodes) that were removed for the edge with
+// the given name in this mutation.
+func (m *RequestProfilePolicyBindingMutation) RemovedIDs(name string) []ent.Value {
+	return nil
+}
+
+// ClearedEdges returns all edge names that were cleared in this mutation.
+func (m *RequestProfilePolicyBindingMutation) ClearedEdges() []string {
+	edges := make([]string, 0, 2)
+	if m.clearedrequest_profile {
+		edges = append(edges, requestprofilepolicybinding.EdgeRequestProfile)
+	}
+	if m.clearedpolicy {
+		edges = append(edges, requestprofilepolicybinding.EdgePolicy)
+	}
+	return edges
+}
+
+// EdgeCleared returns a boolean which indicates if the edge with the given name
+// was cleared in this mutation.
+func (m *RequestProfilePolicyBindingMutation) EdgeCleared(name string) bool {
+	switch name {
+	case requestprofilepolicybinding.EdgeRequestProfile:
+		return m.clearedrequest_profile
+	case requestprofilepolicybinding.EdgePolicy:
+		return m.clearedpolicy
+	}
+	return false
+}
+
+// ClearEdge clears the value of the edge with the given name. It returns an error
+// if that edge is not defined in the schema.
+func (m *RequestProfilePolicyBindingMutation) ClearEdge(name string) error {
+	switch name {
+	case requestprofilepolicybinding.EdgeRequestProfile:
+		m.ClearRequestProfile()
+		return nil
+	case requestprofilepolicybinding.EdgePolicy:
+		m.ClearPolicy()
+		return nil
+	}
+	return fmt.Errorf("unknown RequestProfilePolicyBinding unique edge %s", name)
+}
+
+// ResetEdge resets all changes to the edge with the given name in this mutation.
+// It returns an error if the edge is not defined in the schema.
+func (m *RequestProfilePolicyBindingMutation) ResetEdge(name string) error {
+	switch name {
+	case requestprofilepolicybinding.EdgeRequestProfile:
+		m.ResetRequestProfile()
+		return nil
+	case requestprofilepolicybinding.EdgePolicy:
+		m.ResetPolicy()
+		return nil
+	}
+	return fmt.Errorf("unknown RequestProfilePolicyBinding edge %s", name)
+}
+
 // ResponseBindingMutation represents an operation that mutates the ResponseBinding nodes in the graph.
 type ResponseBindingMutation struct {
 	config
@@ -8243,8 +8803,6 @@ type UpstreamMutation struct {
 	connections               map[int64]struct{}
 	removedconnections        map[int64]struct{}
 	clearedconnections        bool
-	policy                    *int64
-	clearedpolicy             bool
 	done                      bool
 	oldValue                  func(context.Context) (*Upstream, error)
 	predicates                []predicate.Upstream
@@ -8560,55 +9118,6 @@ func (m *UpstreamMutation) ResetRestrictionGeneration() {
 	m.addrestriction_generation = nil
 }
 
-// SetPolicyID sets the "policy_id" field.
-func (m *UpstreamMutation) SetPolicyID(i int64) {
-	m.policy = &i
-}
-
-// PolicyID returns the value of the "policy_id" field in the mutation.
-func (m *UpstreamMutation) PolicyID() (r int64, exists bool) {
-	v := m.policy
-	if v == nil {
-		return
-	}
-	return *v, true
-}
-
-// OldPolicyID returns the old "policy_id" field's value of the Upstream entity.
-// If the Upstream object wasn't provided to the builder, the object is fetched from the database.
-// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
-func (m *UpstreamMutation) OldPolicyID(ctx context.Context) (v *int64, err error) {
-	if !m.op.Is(OpUpdateOne) {
-		return v, errors.New("OldPolicyID is only allowed on UpdateOne operations")
-	}
-	if m.id == nil || m.oldValue == nil {
-		return v, errors.New("OldPolicyID requires an ID field in the mutation")
-	}
-	oldValue, err := m.oldValue(ctx)
-	if err != nil {
-		return v, fmt.Errorf("querying old value for OldPolicyID: %w", err)
-	}
-	return oldValue.PolicyID, nil
-}
-
-// ClearPolicyID clears the value of the "policy_id" field.
-func (m *UpstreamMutation) ClearPolicyID() {
-	m.policy = nil
-	m.clearedFields[upstream.FieldPolicyID] = struct{}{}
-}
-
-// PolicyIDCleared returns if the "policy_id" field was cleared in this mutation.
-func (m *UpstreamMutation) PolicyIDCleared() bool {
-	_, ok := m.clearedFields[upstream.FieldPolicyID]
-	return ok
-}
-
-// ResetPolicyID resets all changes to the "policy_id" field.
-func (m *UpstreamMutation) ResetPolicyID() {
-	m.policy = nil
-	delete(m.clearedFields, upstream.FieldPolicyID)
-}
-
 // SetRuntimeSettings sets the "runtime_settings" field.
 func (m *UpstreamMutation) SetRuntimeSettings(jm json.RawMessage) {
 	m.runtime_settings = &jm
@@ -8728,33 +9237,6 @@ func (m *UpstreamMutation) ResetConnections() {
 	m.removedconnections = nil
 }
 
-// ClearPolicy clears the "policy" edge to the PolicySource entity.
-func (m *UpstreamMutation) ClearPolicy() {
-	m.clearedpolicy = true
-	m.clearedFields[upstream.FieldPolicyID] = struct{}{}
-}
-
-// PolicyCleared reports if the "policy" edge to the PolicySource entity was cleared.
-func (m *UpstreamMutation) PolicyCleared() bool {
-	return m.PolicyIDCleared() || m.clearedpolicy
-}
-
-// PolicyIDs returns the "policy" edge IDs in the mutation.
-// Note that IDs always returns len(IDs) <= 1 for unique edges, and you should use
-// PolicyID instead. It exists only for internal usage by the builders.
-func (m *UpstreamMutation) PolicyIDs() (ids []int64) {
-	if id := m.policy; id != nil {
-		ids = append(ids, *id)
-	}
-	return
-}
-
-// ResetPolicy resets all changes to the "policy" edge.
-func (m *UpstreamMutation) ResetPolicy() {
-	m.policy = nil
-	m.clearedpolicy = false
-}
-
 // Where appends a list predicates to the UpstreamMutation builder.
 func (m *UpstreamMutation) Where(ps ...predicate.Upstream) {
 	m.predicates = append(m.predicates, ps...)
@@ -8789,7 +9271,7 @@ func (m *UpstreamMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *UpstreamMutation) Fields() []string {
-	fields := make([]string, 0, 6)
+	fields := make([]string, 0, 5)
 	if m.display_name != nil {
 		fields = append(fields, upstream.FieldDisplayName)
 	}
@@ -8801,9 +9283,6 @@ func (m *UpstreamMutation) Fields() []string {
 	}
 	if m.restriction_generation != nil {
 		fields = append(fields, upstream.FieldRestrictionGeneration)
-	}
-	if m.policy != nil {
-		fields = append(fields, upstream.FieldPolicyID)
 	}
 	if m.runtime_settings != nil {
 		fields = append(fields, upstream.FieldRuntimeSettings)
@@ -8824,8 +9303,6 @@ func (m *UpstreamMutation) Field(name string) (ent.Value, bool) {
 		return m.Enabled()
 	case upstream.FieldRestrictionGeneration:
 		return m.RestrictionGeneration()
-	case upstream.FieldPolicyID:
-		return m.PolicyID()
 	case upstream.FieldRuntimeSettings:
 		return m.RuntimeSettings()
 	}
@@ -8845,8 +9322,6 @@ func (m *UpstreamMutation) OldField(ctx context.Context, name string) (ent.Value
 		return m.OldEnabled(ctx)
 	case upstream.FieldRestrictionGeneration:
 		return m.OldRestrictionGeneration(ctx)
-	case upstream.FieldPolicyID:
-		return m.OldPolicyID(ctx)
 	case upstream.FieldRuntimeSettings:
 		return m.OldRuntimeSettings(ctx)
 	}
@@ -8885,13 +9360,6 @@ func (m *UpstreamMutation) SetField(name string, value ent.Value) error {
 			return fmt.Errorf("unexpected type %T for field %s", value, name)
 		}
 		m.SetRestrictionGeneration(v)
-		return nil
-	case upstream.FieldPolicyID:
-		v, ok := value.(int64)
-		if !ok {
-			return fmt.Errorf("unexpected type %T for field %s", value, name)
-		}
-		m.SetPolicyID(v)
 		return nil
 	case upstream.FieldRuntimeSettings:
 		v, ok := value.(json.RawMessage)
@@ -8951,9 +9419,6 @@ func (m *UpstreamMutation) ClearedFields() []string {
 	if m.FieldCleared(upstream.FieldLabels) {
 		fields = append(fields, upstream.FieldLabels)
 	}
-	if m.FieldCleared(upstream.FieldPolicyID) {
-		fields = append(fields, upstream.FieldPolicyID)
-	}
 	if m.FieldCleared(upstream.FieldRuntimeSettings) {
 		fields = append(fields, upstream.FieldRuntimeSettings)
 	}
@@ -8976,9 +9441,6 @@ func (m *UpstreamMutation) ClearField(name string) error {
 		return nil
 	case upstream.FieldLabels:
 		m.ClearLabels()
-		return nil
-	case upstream.FieldPolicyID:
-		m.ClearPolicyID()
 		return nil
 	case upstream.FieldRuntimeSettings:
 		m.ClearRuntimeSettings()
@@ -9003,9 +9465,6 @@ func (m *UpstreamMutation) ResetField(name string) error {
 	case upstream.FieldRestrictionGeneration:
 		m.ResetRestrictionGeneration()
 		return nil
-	case upstream.FieldPolicyID:
-		m.ResetPolicyID()
-		return nil
 	case upstream.FieldRuntimeSettings:
 		m.ResetRuntimeSettings()
 		return nil
@@ -9015,12 +9474,9 @@ func (m *UpstreamMutation) ResetField(name string) error {
 
 // AddedEdges returns all edge names that were set/added in this mutation.
 func (m *UpstreamMutation) AddedEdges() []string {
-	edges := make([]string, 0, 2)
+	edges := make([]string, 0, 1)
 	if m.connections != nil {
 		edges = append(edges, upstream.EdgeConnections)
-	}
-	if m.policy != nil {
-		edges = append(edges, upstream.EdgePolicy)
 	}
 	return edges
 }
@@ -9035,17 +9491,13 @@ func (m *UpstreamMutation) AddedIDs(name string) []ent.Value {
 			ids = append(ids, id)
 		}
 		return ids
-	case upstream.EdgePolicy:
-		if id := m.policy; id != nil {
-			return []ent.Value{*id}
-		}
 	}
 	return nil
 }
 
 // RemovedEdges returns all edge names that were removed in this mutation.
 func (m *UpstreamMutation) RemovedEdges() []string {
-	edges := make([]string, 0, 2)
+	edges := make([]string, 0, 1)
 	if m.removedconnections != nil {
 		edges = append(edges, upstream.EdgeConnections)
 	}
@@ -9068,12 +9520,9 @@ func (m *UpstreamMutation) RemovedIDs(name string) []ent.Value {
 
 // ClearedEdges returns all edge names that were cleared in this mutation.
 func (m *UpstreamMutation) ClearedEdges() []string {
-	edges := make([]string, 0, 2)
+	edges := make([]string, 0, 1)
 	if m.clearedconnections {
 		edges = append(edges, upstream.EdgeConnections)
-	}
-	if m.clearedpolicy {
-		edges = append(edges, upstream.EdgePolicy)
 	}
 	return edges
 }
@@ -9084,8 +9533,6 @@ func (m *UpstreamMutation) EdgeCleared(name string) bool {
 	switch name {
 	case upstream.EdgeConnections:
 		return m.clearedconnections
-	case upstream.EdgePolicy:
-		return m.clearedpolicy
 	}
 	return false
 }
@@ -9094,9 +9541,6 @@ func (m *UpstreamMutation) EdgeCleared(name string) bool {
 // if that edge is not defined in the schema.
 func (m *UpstreamMutation) ClearEdge(name string) error {
 	switch name {
-	case upstream.EdgePolicy:
-		m.ClearPolicy()
-		return nil
 	}
 	return fmt.Errorf("unknown Upstream unique edge %s", name)
 }
@@ -9107,9 +9551,6 @@ func (m *UpstreamMutation) ResetEdge(name string) error {
 	switch name {
 	case upstream.EdgeConnections:
 		m.ResetConnections()
-		return nil
-	case upstream.EdgePolicy:
-		m.ResetPolicy()
 		return nil
 	}
 	return fmt.Errorf("unknown Upstream edge %s", name)
@@ -9711,7 +10152,6 @@ type UpstreamCredentialMutation struct {
 	restriction_generation    *int64
 	addrestriction_generation *int64
 	model_access              *map[string]json.RawMessage
-	recovery_memory           *bool
 	concurrency_limit         *int
 	addconcurrency_limit      *int
 	weight                    *int
@@ -9722,8 +10162,6 @@ type UpstreamCredentialMutation struct {
 	clearedFields             map[string]struct{}
 	upstream                  *int64
 	clearedupstream           bool
-	policy                    *int64
-	clearedpolicy             bool
 	done                      bool
 	oldValue                  func(context.Context) (*UpstreamCredential, error)
 	predicates                []predicate.UpstreamCredential
@@ -10160,91 +10598,6 @@ func (m *UpstreamCredentialMutation) ResetModelAccess() {
 	delete(m.clearedFields, upstreamcredential.FieldModelAccess)
 }
 
-// SetPolicyID sets the "policy_id" field.
-func (m *UpstreamCredentialMutation) SetPolicyID(i int64) {
-	m.policy = &i
-}
-
-// PolicyID returns the value of the "policy_id" field in the mutation.
-func (m *UpstreamCredentialMutation) PolicyID() (r int64, exists bool) {
-	v := m.policy
-	if v == nil {
-		return
-	}
-	return *v, true
-}
-
-// OldPolicyID returns the old "policy_id" field's value of the UpstreamCredential entity.
-// If the UpstreamCredential object wasn't provided to the builder, the object is fetched from the database.
-// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
-func (m *UpstreamCredentialMutation) OldPolicyID(ctx context.Context) (v *int64, err error) {
-	if !m.op.Is(OpUpdateOne) {
-		return v, errors.New("OldPolicyID is only allowed on UpdateOne operations")
-	}
-	if m.id == nil || m.oldValue == nil {
-		return v, errors.New("OldPolicyID requires an ID field in the mutation")
-	}
-	oldValue, err := m.oldValue(ctx)
-	if err != nil {
-		return v, fmt.Errorf("querying old value for OldPolicyID: %w", err)
-	}
-	return oldValue.PolicyID, nil
-}
-
-// ClearPolicyID clears the value of the "policy_id" field.
-func (m *UpstreamCredentialMutation) ClearPolicyID() {
-	m.policy = nil
-	m.clearedFields[upstreamcredential.FieldPolicyID] = struct{}{}
-}
-
-// PolicyIDCleared returns if the "policy_id" field was cleared in this mutation.
-func (m *UpstreamCredentialMutation) PolicyIDCleared() bool {
-	_, ok := m.clearedFields[upstreamcredential.FieldPolicyID]
-	return ok
-}
-
-// ResetPolicyID resets all changes to the "policy_id" field.
-func (m *UpstreamCredentialMutation) ResetPolicyID() {
-	m.policy = nil
-	delete(m.clearedFields, upstreamcredential.FieldPolicyID)
-}
-
-// SetRecoveryMemory sets the "recovery_memory" field.
-func (m *UpstreamCredentialMutation) SetRecoveryMemory(b bool) {
-	m.recovery_memory = &b
-}
-
-// RecoveryMemory returns the value of the "recovery_memory" field in the mutation.
-func (m *UpstreamCredentialMutation) RecoveryMemory() (r bool, exists bool) {
-	v := m.recovery_memory
-	if v == nil {
-		return
-	}
-	return *v, true
-}
-
-// OldRecoveryMemory returns the old "recovery_memory" field's value of the UpstreamCredential entity.
-// If the UpstreamCredential object wasn't provided to the builder, the object is fetched from the database.
-// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
-func (m *UpstreamCredentialMutation) OldRecoveryMemory(ctx context.Context) (v bool, err error) {
-	if !m.op.Is(OpUpdateOne) {
-		return v, errors.New("OldRecoveryMemory is only allowed on UpdateOne operations")
-	}
-	if m.id == nil || m.oldValue == nil {
-		return v, errors.New("OldRecoveryMemory requires an ID field in the mutation")
-	}
-	oldValue, err := m.oldValue(ctx)
-	if err != nil {
-		return v, fmt.Errorf("querying old value for OldRecoveryMemory: %w", err)
-	}
-	return oldValue.RecoveryMemory, nil
-}
-
-// ResetRecoveryMemory resets all changes to the "recovery_memory" field.
-func (m *UpstreamCredentialMutation) ResetRecoveryMemory() {
-	m.recovery_memory = nil
-}
-
 // SetConcurrencyLimit sets the "concurrency_limit" field.
 func (m *UpstreamCredentialMutation) SetConcurrencyLimit(i int) {
 	m.concurrency_limit = &i
@@ -10489,33 +10842,6 @@ func (m *UpstreamCredentialMutation) ResetUpstream() {
 	m.clearedupstream = false
 }
 
-// ClearPolicy clears the "policy" edge to the PolicySource entity.
-func (m *UpstreamCredentialMutation) ClearPolicy() {
-	m.clearedpolicy = true
-	m.clearedFields[upstreamcredential.FieldPolicyID] = struct{}{}
-}
-
-// PolicyCleared reports if the "policy" edge to the PolicySource entity was cleared.
-func (m *UpstreamCredentialMutation) PolicyCleared() bool {
-	return m.PolicyIDCleared() || m.clearedpolicy
-}
-
-// PolicyIDs returns the "policy" edge IDs in the mutation.
-// Note that IDs always returns len(IDs) <= 1 for unique edges, and you should use
-// PolicyID instead. It exists only for internal usage by the builders.
-func (m *UpstreamCredentialMutation) PolicyIDs() (ids []int64) {
-	if id := m.policy; id != nil {
-		ids = append(ids, *id)
-	}
-	return
-}
-
-// ResetPolicy resets all changes to the "policy" edge.
-func (m *UpstreamCredentialMutation) ResetPolicy() {
-	m.policy = nil
-	m.clearedpolicy = false
-}
-
 // Where appends a list predicates to the UpstreamCredentialMutation builder.
 func (m *UpstreamCredentialMutation) Where(ps ...predicate.UpstreamCredential) {
 	m.predicates = append(m.predicates, ps...)
@@ -10550,7 +10876,7 @@ func (m *UpstreamCredentialMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *UpstreamCredentialMutation) Fields() []string {
-	fields := make([]string, 0, 13)
+	fields := make([]string, 0, 11)
 	if m.upstream != nil {
 		fields = append(fields, upstreamcredential.FieldUpstreamID)
 	}
@@ -10571,12 +10897,6 @@ func (m *UpstreamCredentialMutation) Fields() []string {
 	}
 	if m.model_access != nil {
 		fields = append(fields, upstreamcredential.FieldModelAccess)
-	}
-	if m.policy != nil {
-		fields = append(fields, upstreamcredential.FieldPolicyID)
-	}
-	if m.recovery_memory != nil {
-		fields = append(fields, upstreamcredential.FieldRecoveryMemory)
 	}
 	if m.concurrency_limit != nil {
 		fields = append(fields, upstreamcredential.FieldConcurrencyLimit)
@@ -10612,10 +10932,6 @@ func (m *UpstreamCredentialMutation) Field(name string) (ent.Value, bool) {
 		return m.RestrictionGeneration()
 	case upstreamcredential.FieldModelAccess:
 		return m.ModelAccess()
-	case upstreamcredential.FieldPolicyID:
-		return m.PolicyID()
-	case upstreamcredential.FieldRecoveryMemory:
-		return m.RecoveryMemory()
 	case upstreamcredential.FieldConcurrencyLimit:
 		return m.ConcurrencyLimit()
 	case upstreamcredential.FieldWeight:
@@ -10647,10 +10963,6 @@ func (m *UpstreamCredentialMutation) OldField(ctx context.Context, name string) 
 		return m.OldRestrictionGeneration(ctx)
 	case upstreamcredential.FieldModelAccess:
 		return m.OldModelAccess(ctx)
-	case upstreamcredential.FieldPolicyID:
-		return m.OldPolicyID(ctx)
-	case upstreamcredential.FieldRecoveryMemory:
-		return m.OldRecoveryMemory(ctx)
 	case upstreamcredential.FieldConcurrencyLimit:
 		return m.OldConcurrencyLimit(ctx)
 	case upstreamcredential.FieldWeight:
@@ -10716,20 +11028,6 @@ func (m *UpstreamCredentialMutation) SetField(name string, value ent.Value) erro
 			return fmt.Errorf("unexpected type %T for field %s", value, name)
 		}
 		m.SetModelAccess(v)
-		return nil
-	case upstreamcredential.FieldPolicyID:
-		v, ok := value.(int64)
-		if !ok {
-			return fmt.Errorf("unexpected type %T for field %s", value, name)
-		}
-		m.SetPolicyID(v)
-		return nil
-	case upstreamcredential.FieldRecoveryMemory:
-		v, ok := value.(bool)
-		if !ok {
-			return fmt.Errorf("unexpected type %T for field %s", value, name)
-		}
-		m.SetRecoveryMemory(v)
 		return nil
 	case upstreamcredential.FieldConcurrencyLimit:
 		v, ok := value.(int)
@@ -10849,9 +11147,6 @@ func (m *UpstreamCredentialMutation) ClearedFields() []string {
 	if m.FieldCleared(upstreamcredential.FieldModelAccess) {
 		fields = append(fields, upstreamcredential.FieldModelAccess)
 	}
-	if m.FieldCleared(upstreamcredential.FieldPolicyID) {
-		fields = append(fields, upstreamcredential.FieldPolicyID)
-	}
 	if m.FieldCleared(upstreamcredential.FieldModelSnapshot) {
 		fields = append(fields, upstreamcredential.FieldModelSnapshot)
 	}
@@ -10877,9 +11172,6 @@ func (m *UpstreamCredentialMutation) ClearField(name string) error {
 		return nil
 	case upstreamcredential.FieldModelAccess:
 		m.ClearModelAccess()
-		return nil
-	case upstreamcredential.FieldPolicyID:
-		m.ClearPolicyID()
 		return nil
 	case upstreamcredential.FieldModelSnapshot:
 		m.ClearModelSnapshot()
@@ -10913,12 +11205,6 @@ func (m *UpstreamCredentialMutation) ResetField(name string) error {
 	case upstreamcredential.FieldModelAccess:
 		m.ResetModelAccess()
 		return nil
-	case upstreamcredential.FieldPolicyID:
-		m.ResetPolicyID()
-		return nil
-	case upstreamcredential.FieldRecoveryMemory:
-		m.ResetRecoveryMemory()
-		return nil
 	case upstreamcredential.FieldConcurrencyLimit:
 		m.ResetConcurrencyLimit()
 		return nil
@@ -10937,12 +11223,9 @@ func (m *UpstreamCredentialMutation) ResetField(name string) error {
 
 // AddedEdges returns all edge names that were set/added in this mutation.
 func (m *UpstreamCredentialMutation) AddedEdges() []string {
-	edges := make([]string, 0, 2)
+	edges := make([]string, 0, 1)
 	if m.upstream != nil {
 		edges = append(edges, upstreamcredential.EdgeUpstream)
-	}
-	if m.policy != nil {
-		edges = append(edges, upstreamcredential.EdgePolicy)
 	}
 	return edges
 }
@@ -10955,17 +11238,13 @@ func (m *UpstreamCredentialMutation) AddedIDs(name string) []ent.Value {
 		if id := m.upstream; id != nil {
 			return []ent.Value{*id}
 		}
-	case upstreamcredential.EdgePolicy:
-		if id := m.policy; id != nil {
-			return []ent.Value{*id}
-		}
 	}
 	return nil
 }
 
 // RemovedEdges returns all edge names that were removed in this mutation.
 func (m *UpstreamCredentialMutation) RemovedEdges() []string {
-	edges := make([]string, 0, 2)
+	edges := make([]string, 0, 1)
 	return edges
 }
 
@@ -10977,12 +11256,9 @@ func (m *UpstreamCredentialMutation) RemovedIDs(name string) []ent.Value {
 
 // ClearedEdges returns all edge names that were cleared in this mutation.
 func (m *UpstreamCredentialMutation) ClearedEdges() []string {
-	edges := make([]string, 0, 2)
+	edges := make([]string, 0, 1)
 	if m.clearedupstream {
 		edges = append(edges, upstreamcredential.EdgeUpstream)
-	}
-	if m.clearedpolicy {
-		edges = append(edges, upstreamcredential.EdgePolicy)
 	}
 	return edges
 }
@@ -10993,8 +11269,6 @@ func (m *UpstreamCredentialMutation) EdgeCleared(name string) bool {
 	switch name {
 	case upstreamcredential.EdgeUpstream:
 		return m.clearedupstream
-	case upstreamcredential.EdgePolicy:
-		return m.clearedpolicy
 	}
 	return false
 }
@@ -11006,9 +11280,6 @@ func (m *UpstreamCredentialMutation) ClearEdge(name string) error {
 	case upstreamcredential.EdgeUpstream:
 		m.ClearUpstream()
 		return nil
-	case upstreamcredential.EdgePolicy:
-		m.ClearPolicy()
-		return nil
 	}
 	return fmt.Errorf("unknown UpstreamCredential unique edge %s", name)
 }
@@ -11019,9 +11290,6 @@ func (m *UpstreamCredentialMutation) ResetEdge(name string) error {
 	switch name {
 	case upstreamcredential.EdgeUpstream:
 		m.ResetUpstream()
-		return nil
-	case upstreamcredential.EdgePolicy:
-		m.ResetPolicy()
 		return nil
 	}
 	return fmt.Errorf("unknown UpstreamCredential edge %s", name)
@@ -11632,6 +11900,690 @@ func (m *UpstreamCredentialAuthMutation) ResetEdge(name string) error {
 	return fmt.Errorf("unknown UpstreamCredentialAuth edge %s", name)
 }
 
+// UpstreamCredentialPolicyBindingMutation represents an operation that mutates the UpstreamCredentialPolicyBinding nodes in the graph.
+type UpstreamCredentialPolicyBindingMutation struct {
+	config
+	op                         Op
+	typ                        string
+	id                         *int64
+	ordinal                    *int
+	addordinal                 *int
+	enabled                    *bool
+	recovery_memory            *bool
+	clearedFields              map[string]struct{}
+	upstream_credential        *int64
+	clearedupstream_credential bool
+	policy                     *int64
+	clearedpolicy              bool
+	done                       bool
+	oldValue                   func(context.Context) (*UpstreamCredentialPolicyBinding, error)
+	predicates                 []predicate.UpstreamCredentialPolicyBinding
+}
+
+var _ ent.Mutation = (*UpstreamCredentialPolicyBindingMutation)(nil)
+
+// upstreamcredentialpolicybindingOption allows management of the mutation configuration using functional options.
+type upstreamcredentialpolicybindingOption func(*UpstreamCredentialPolicyBindingMutation)
+
+// newUpstreamCredentialPolicyBindingMutation creates new mutation for the UpstreamCredentialPolicyBinding entity.
+func newUpstreamCredentialPolicyBindingMutation(c config, op Op, opts ...upstreamcredentialpolicybindingOption) *UpstreamCredentialPolicyBindingMutation {
+	m := &UpstreamCredentialPolicyBindingMutation{
+		config:        c,
+		op:            op,
+		typ:           TypeUpstreamCredentialPolicyBinding,
+		clearedFields: make(map[string]struct{}),
+	}
+	for _, opt := range opts {
+		opt(m)
+	}
+	return m
+}
+
+// withUpstreamCredentialPolicyBindingID sets the ID field of the mutation.
+func withUpstreamCredentialPolicyBindingID(id int64) upstreamcredentialpolicybindingOption {
+	return func(m *UpstreamCredentialPolicyBindingMutation) {
+		var (
+			err   error
+			once  sync.Once
+			value *UpstreamCredentialPolicyBinding
+		)
+		m.oldValue = func(ctx context.Context) (*UpstreamCredentialPolicyBinding, error) {
+			once.Do(func() {
+				if m.done {
+					err = errors.New("querying old values post mutation is not allowed")
+				} else {
+					value, err = m.Client().UpstreamCredentialPolicyBinding.Get(ctx, id)
+				}
+			})
+			return value, err
+		}
+		m.id = &id
+	}
+}
+
+// withUpstreamCredentialPolicyBinding sets the old UpstreamCredentialPolicyBinding of the mutation.
+func withUpstreamCredentialPolicyBinding(node *UpstreamCredentialPolicyBinding) upstreamcredentialpolicybindingOption {
+	return func(m *UpstreamCredentialPolicyBindingMutation) {
+		m.oldValue = func(context.Context) (*UpstreamCredentialPolicyBinding, error) {
+			return node, nil
+		}
+		m.id = &node.ID
+	}
+}
+
+// Client returns a new `ent.Client` from the mutation. If the mutation was
+// executed in a transaction (ent.Tx), a transactional client is returned.
+func (m UpstreamCredentialPolicyBindingMutation) Client() *Client {
+	client := &Client{config: m.config}
+	client.init()
+	return client
+}
+
+// Tx returns an `ent.Tx` for mutations that were executed in transactions;
+// it returns an error otherwise.
+func (m UpstreamCredentialPolicyBindingMutation) Tx() (*Tx, error) {
+	if _, ok := m.driver.(*txDriver); !ok {
+		return nil, errors.New("ent: mutation is not running in a transaction")
+	}
+	tx := &Tx{config: m.config}
+	tx.init()
+	return tx, nil
+}
+
+// SetID sets the value of the id field. Note that this
+// operation is only accepted on creation of UpstreamCredentialPolicyBinding entities.
+func (m *UpstreamCredentialPolicyBindingMutation) SetID(id int64) {
+	m.id = &id
+}
+
+// ID returns the ID value in the mutation. Note that the ID is only available
+// if it was provided to the builder or after it was returned from the database.
+func (m *UpstreamCredentialPolicyBindingMutation) ID() (id int64, exists bool) {
+	if m.id == nil {
+		return
+	}
+	return *m.id, true
+}
+
+// IDs queries the database and returns the entity ids that match the mutation's predicate.
+// That means, if the mutation is applied within a transaction with an isolation level such
+// as sql.LevelSerializable, the returned ids match the ids of the rows that will be updated
+// or updated by the mutation.
+func (m *UpstreamCredentialPolicyBindingMutation) IDs(ctx context.Context) ([]int64, error) {
+	switch {
+	case m.op.Is(OpUpdateOne | OpDeleteOne):
+		id, exists := m.ID()
+		if exists {
+			return []int64{id}, nil
+		}
+		fallthrough
+	case m.op.Is(OpUpdate | OpDelete):
+		return m.Client().UpstreamCredentialPolicyBinding.Query().Where(m.predicates...).IDs(ctx)
+	default:
+		return nil, fmt.Errorf("IDs is not allowed on %s operations", m.op)
+	}
+}
+
+// SetUpstreamCredentialID sets the "upstream_credential_id" field.
+func (m *UpstreamCredentialPolicyBindingMutation) SetUpstreamCredentialID(i int64) {
+	m.upstream_credential = &i
+}
+
+// UpstreamCredentialID returns the value of the "upstream_credential_id" field in the mutation.
+func (m *UpstreamCredentialPolicyBindingMutation) UpstreamCredentialID() (r int64, exists bool) {
+	v := m.upstream_credential
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldUpstreamCredentialID returns the old "upstream_credential_id" field's value of the UpstreamCredentialPolicyBinding entity.
+// If the UpstreamCredentialPolicyBinding object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *UpstreamCredentialPolicyBindingMutation) OldUpstreamCredentialID(ctx context.Context) (v int64, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldUpstreamCredentialID is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldUpstreamCredentialID requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldUpstreamCredentialID: %w", err)
+	}
+	return oldValue.UpstreamCredentialID, nil
+}
+
+// ResetUpstreamCredentialID resets all changes to the "upstream_credential_id" field.
+func (m *UpstreamCredentialPolicyBindingMutation) ResetUpstreamCredentialID() {
+	m.upstream_credential = nil
+}
+
+// SetOrdinal sets the "ordinal" field.
+func (m *UpstreamCredentialPolicyBindingMutation) SetOrdinal(i int) {
+	m.ordinal = &i
+	m.addordinal = nil
+}
+
+// Ordinal returns the value of the "ordinal" field in the mutation.
+func (m *UpstreamCredentialPolicyBindingMutation) Ordinal() (r int, exists bool) {
+	v := m.ordinal
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldOrdinal returns the old "ordinal" field's value of the UpstreamCredentialPolicyBinding entity.
+// If the UpstreamCredentialPolicyBinding object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *UpstreamCredentialPolicyBindingMutation) OldOrdinal(ctx context.Context) (v int, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldOrdinal is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldOrdinal requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldOrdinal: %w", err)
+	}
+	return oldValue.Ordinal, nil
+}
+
+// AddOrdinal adds i to the "ordinal" field.
+func (m *UpstreamCredentialPolicyBindingMutation) AddOrdinal(i int) {
+	if m.addordinal != nil {
+		*m.addordinal += i
+	} else {
+		m.addordinal = &i
+	}
+}
+
+// AddedOrdinal returns the value that was added to the "ordinal" field in this mutation.
+func (m *UpstreamCredentialPolicyBindingMutation) AddedOrdinal() (r int, exists bool) {
+	v := m.addordinal
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetOrdinal resets all changes to the "ordinal" field.
+func (m *UpstreamCredentialPolicyBindingMutation) ResetOrdinal() {
+	m.ordinal = nil
+	m.addordinal = nil
+}
+
+// SetPolicyID sets the "policy_id" field.
+func (m *UpstreamCredentialPolicyBindingMutation) SetPolicyID(i int64) {
+	m.policy = &i
+}
+
+// PolicyID returns the value of the "policy_id" field in the mutation.
+func (m *UpstreamCredentialPolicyBindingMutation) PolicyID() (r int64, exists bool) {
+	v := m.policy
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldPolicyID returns the old "policy_id" field's value of the UpstreamCredentialPolicyBinding entity.
+// If the UpstreamCredentialPolicyBinding object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *UpstreamCredentialPolicyBindingMutation) OldPolicyID(ctx context.Context) (v int64, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldPolicyID is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldPolicyID requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldPolicyID: %w", err)
+	}
+	return oldValue.PolicyID, nil
+}
+
+// ResetPolicyID resets all changes to the "policy_id" field.
+func (m *UpstreamCredentialPolicyBindingMutation) ResetPolicyID() {
+	m.policy = nil
+}
+
+// SetEnabled sets the "enabled" field.
+func (m *UpstreamCredentialPolicyBindingMutation) SetEnabled(b bool) {
+	m.enabled = &b
+}
+
+// Enabled returns the value of the "enabled" field in the mutation.
+func (m *UpstreamCredentialPolicyBindingMutation) Enabled() (r bool, exists bool) {
+	v := m.enabled
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldEnabled returns the old "enabled" field's value of the UpstreamCredentialPolicyBinding entity.
+// If the UpstreamCredentialPolicyBinding object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *UpstreamCredentialPolicyBindingMutation) OldEnabled(ctx context.Context) (v bool, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldEnabled is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldEnabled requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldEnabled: %w", err)
+	}
+	return oldValue.Enabled, nil
+}
+
+// ResetEnabled resets all changes to the "enabled" field.
+func (m *UpstreamCredentialPolicyBindingMutation) ResetEnabled() {
+	m.enabled = nil
+}
+
+// SetRecoveryMemory sets the "recovery_memory" field.
+func (m *UpstreamCredentialPolicyBindingMutation) SetRecoveryMemory(b bool) {
+	m.recovery_memory = &b
+}
+
+// RecoveryMemory returns the value of the "recovery_memory" field in the mutation.
+func (m *UpstreamCredentialPolicyBindingMutation) RecoveryMemory() (r bool, exists bool) {
+	v := m.recovery_memory
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldRecoveryMemory returns the old "recovery_memory" field's value of the UpstreamCredentialPolicyBinding entity.
+// If the UpstreamCredentialPolicyBinding object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *UpstreamCredentialPolicyBindingMutation) OldRecoveryMemory(ctx context.Context) (v bool, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldRecoveryMemory is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldRecoveryMemory requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldRecoveryMemory: %w", err)
+	}
+	return oldValue.RecoveryMemory, nil
+}
+
+// ResetRecoveryMemory resets all changes to the "recovery_memory" field.
+func (m *UpstreamCredentialPolicyBindingMutation) ResetRecoveryMemory() {
+	m.recovery_memory = nil
+}
+
+// ClearUpstreamCredential clears the "upstream_credential" edge to the UpstreamCredential entity.
+func (m *UpstreamCredentialPolicyBindingMutation) ClearUpstreamCredential() {
+	m.clearedupstream_credential = true
+	m.clearedFields[upstreamcredentialpolicybinding.FieldUpstreamCredentialID] = struct{}{}
+}
+
+// UpstreamCredentialCleared reports if the "upstream_credential" edge to the UpstreamCredential entity was cleared.
+func (m *UpstreamCredentialPolicyBindingMutation) UpstreamCredentialCleared() bool {
+	return m.clearedupstream_credential
+}
+
+// UpstreamCredentialIDs returns the "upstream_credential" edge IDs in the mutation.
+// Note that IDs always returns len(IDs) <= 1 for unique edges, and you should use
+// UpstreamCredentialID instead. It exists only for internal usage by the builders.
+func (m *UpstreamCredentialPolicyBindingMutation) UpstreamCredentialIDs() (ids []int64) {
+	if id := m.upstream_credential; id != nil {
+		ids = append(ids, *id)
+	}
+	return
+}
+
+// ResetUpstreamCredential resets all changes to the "upstream_credential" edge.
+func (m *UpstreamCredentialPolicyBindingMutation) ResetUpstreamCredential() {
+	m.upstream_credential = nil
+	m.clearedupstream_credential = false
+}
+
+// ClearPolicy clears the "policy" edge to the PolicySource entity.
+func (m *UpstreamCredentialPolicyBindingMutation) ClearPolicy() {
+	m.clearedpolicy = true
+	m.clearedFields[upstreamcredentialpolicybinding.FieldPolicyID] = struct{}{}
+}
+
+// PolicyCleared reports if the "policy" edge to the PolicySource entity was cleared.
+func (m *UpstreamCredentialPolicyBindingMutation) PolicyCleared() bool {
+	return m.clearedpolicy
+}
+
+// PolicyIDs returns the "policy" edge IDs in the mutation.
+// Note that IDs always returns len(IDs) <= 1 for unique edges, and you should use
+// PolicyID instead. It exists only for internal usage by the builders.
+func (m *UpstreamCredentialPolicyBindingMutation) PolicyIDs() (ids []int64) {
+	if id := m.policy; id != nil {
+		ids = append(ids, *id)
+	}
+	return
+}
+
+// ResetPolicy resets all changes to the "policy" edge.
+func (m *UpstreamCredentialPolicyBindingMutation) ResetPolicy() {
+	m.policy = nil
+	m.clearedpolicy = false
+}
+
+// Where appends a list predicates to the UpstreamCredentialPolicyBindingMutation builder.
+func (m *UpstreamCredentialPolicyBindingMutation) Where(ps ...predicate.UpstreamCredentialPolicyBinding) {
+	m.predicates = append(m.predicates, ps...)
+}
+
+// WhereP appends storage-level predicates to the UpstreamCredentialPolicyBindingMutation builder. Using this method,
+// users can use type-assertion to append predicates that do not depend on any generated package.
+func (m *UpstreamCredentialPolicyBindingMutation) WhereP(ps ...func(*sql.Selector)) {
+	p := make([]predicate.UpstreamCredentialPolicyBinding, len(ps))
+	for i := range ps {
+		p[i] = ps[i]
+	}
+	m.Where(p...)
+}
+
+// Op returns the operation name.
+func (m *UpstreamCredentialPolicyBindingMutation) Op() Op {
+	return m.op
+}
+
+// SetOp allows setting the mutation operation.
+func (m *UpstreamCredentialPolicyBindingMutation) SetOp(op Op) {
+	m.op = op
+}
+
+// Type returns the node type of this mutation (UpstreamCredentialPolicyBinding).
+func (m *UpstreamCredentialPolicyBindingMutation) Type() string {
+	return m.typ
+}
+
+// Fields returns all fields that were changed during this mutation. Note that in
+// order to get all numeric fields that were incremented/decremented, call
+// AddedFields().
+func (m *UpstreamCredentialPolicyBindingMutation) Fields() []string {
+	fields := make([]string, 0, 5)
+	if m.upstream_credential != nil {
+		fields = append(fields, upstreamcredentialpolicybinding.FieldUpstreamCredentialID)
+	}
+	if m.ordinal != nil {
+		fields = append(fields, upstreamcredentialpolicybinding.FieldOrdinal)
+	}
+	if m.policy != nil {
+		fields = append(fields, upstreamcredentialpolicybinding.FieldPolicyID)
+	}
+	if m.enabled != nil {
+		fields = append(fields, upstreamcredentialpolicybinding.FieldEnabled)
+	}
+	if m.recovery_memory != nil {
+		fields = append(fields, upstreamcredentialpolicybinding.FieldRecoveryMemory)
+	}
+	return fields
+}
+
+// Field returns the value of a field with the given name. The second boolean
+// return value indicates that this field was not set, or was not defined in the
+// schema.
+func (m *UpstreamCredentialPolicyBindingMutation) Field(name string) (ent.Value, bool) {
+	switch name {
+	case upstreamcredentialpolicybinding.FieldUpstreamCredentialID:
+		return m.UpstreamCredentialID()
+	case upstreamcredentialpolicybinding.FieldOrdinal:
+		return m.Ordinal()
+	case upstreamcredentialpolicybinding.FieldPolicyID:
+		return m.PolicyID()
+	case upstreamcredentialpolicybinding.FieldEnabled:
+		return m.Enabled()
+	case upstreamcredentialpolicybinding.FieldRecoveryMemory:
+		return m.RecoveryMemory()
+	}
+	return nil, false
+}
+
+// OldField returns the old value of the field from the database. An error is
+// returned if the mutation operation is not UpdateOne, or the query to the
+// database failed.
+func (m *UpstreamCredentialPolicyBindingMutation) OldField(ctx context.Context, name string) (ent.Value, error) {
+	switch name {
+	case upstreamcredentialpolicybinding.FieldUpstreamCredentialID:
+		return m.OldUpstreamCredentialID(ctx)
+	case upstreamcredentialpolicybinding.FieldOrdinal:
+		return m.OldOrdinal(ctx)
+	case upstreamcredentialpolicybinding.FieldPolicyID:
+		return m.OldPolicyID(ctx)
+	case upstreamcredentialpolicybinding.FieldEnabled:
+		return m.OldEnabled(ctx)
+	case upstreamcredentialpolicybinding.FieldRecoveryMemory:
+		return m.OldRecoveryMemory(ctx)
+	}
+	return nil, fmt.Errorf("unknown UpstreamCredentialPolicyBinding field %s", name)
+}
+
+// SetField sets the value of a field with the given name. It returns an error if
+// the field is not defined in the schema, or if the type mismatched the field
+// type.
+func (m *UpstreamCredentialPolicyBindingMutation) SetField(name string, value ent.Value) error {
+	switch name {
+	case upstreamcredentialpolicybinding.FieldUpstreamCredentialID:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetUpstreamCredentialID(v)
+		return nil
+	case upstreamcredentialpolicybinding.FieldOrdinal:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetOrdinal(v)
+		return nil
+	case upstreamcredentialpolicybinding.FieldPolicyID:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetPolicyID(v)
+		return nil
+	case upstreamcredentialpolicybinding.FieldEnabled:
+		v, ok := value.(bool)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetEnabled(v)
+		return nil
+	case upstreamcredentialpolicybinding.FieldRecoveryMemory:
+		v, ok := value.(bool)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetRecoveryMemory(v)
+		return nil
+	}
+	return fmt.Errorf("unknown UpstreamCredentialPolicyBinding field %s", name)
+}
+
+// AddedFields returns all numeric fields that were incremented/decremented during
+// this mutation.
+func (m *UpstreamCredentialPolicyBindingMutation) AddedFields() []string {
+	var fields []string
+	if m.addordinal != nil {
+		fields = append(fields, upstreamcredentialpolicybinding.FieldOrdinal)
+	}
+	return fields
+}
+
+// AddedField returns the numeric value that was incremented/decremented on a field
+// with the given name. The second boolean return value indicates that this field
+// was not set, or was not defined in the schema.
+func (m *UpstreamCredentialPolicyBindingMutation) AddedField(name string) (ent.Value, bool) {
+	switch name {
+	case upstreamcredentialpolicybinding.FieldOrdinal:
+		return m.AddedOrdinal()
+	}
+	return nil, false
+}
+
+// AddField adds the value to the field with the given name. It returns an error if
+// the field is not defined in the schema, or if the type mismatched the field
+// type.
+func (m *UpstreamCredentialPolicyBindingMutation) AddField(name string, value ent.Value) error {
+	switch name {
+	case upstreamcredentialpolicybinding.FieldOrdinal:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddOrdinal(v)
+		return nil
+	}
+	return fmt.Errorf("unknown UpstreamCredentialPolicyBinding numeric field %s", name)
+}
+
+// ClearedFields returns all nullable fields that were cleared during this
+// mutation.
+func (m *UpstreamCredentialPolicyBindingMutation) ClearedFields() []string {
+	return nil
+}
+
+// FieldCleared returns a boolean indicating if a field with the given name was
+// cleared in this mutation.
+func (m *UpstreamCredentialPolicyBindingMutation) FieldCleared(name string) bool {
+	_, ok := m.clearedFields[name]
+	return ok
+}
+
+// ClearField clears the value of the field with the given name. It returns an
+// error if the field is not defined in the schema.
+func (m *UpstreamCredentialPolicyBindingMutation) ClearField(name string) error {
+	return fmt.Errorf("unknown UpstreamCredentialPolicyBinding nullable field %s", name)
+}
+
+// ResetField resets all changes in the mutation for the field with the given name.
+// It returns an error if the field is not defined in the schema.
+func (m *UpstreamCredentialPolicyBindingMutation) ResetField(name string) error {
+	switch name {
+	case upstreamcredentialpolicybinding.FieldUpstreamCredentialID:
+		m.ResetUpstreamCredentialID()
+		return nil
+	case upstreamcredentialpolicybinding.FieldOrdinal:
+		m.ResetOrdinal()
+		return nil
+	case upstreamcredentialpolicybinding.FieldPolicyID:
+		m.ResetPolicyID()
+		return nil
+	case upstreamcredentialpolicybinding.FieldEnabled:
+		m.ResetEnabled()
+		return nil
+	case upstreamcredentialpolicybinding.FieldRecoveryMemory:
+		m.ResetRecoveryMemory()
+		return nil
+	}
+	return fmt.Errorf("unknown UpstreamCredentialPolicyBinding field %s", name)
+}
+
+// AddedEdges returns all edge names that were set/added in this mutation.
+func (m *UpstreamCredentialPolicyBindingMutation) AddedEdges() []string {
+	edges := make([]string, 0, 2)
+	if m.upstream_credential != nil {
+		edges = append(edges, upstreamcredentialpolicybinding.EdgeUpstreamCredential)
+	}
+	if m.policy != nil {
+		edges = append(edges, upstreamcredentialpolicybinding.EdgePolicy)
+	}
+	return edges
+}
+
+// AddedIDs returns all IDs (to other nodes) that were added for the given edge
+// name in this mutation.
+func (m *UpstreamCredentialPolicyBindingMutation) AddedIDs(name string) []ent.Value {
+	switch name {
+	case upstreamcredentialpolicybinding.EdgeUpstreamCredential:
+		if id := m.upstream_credential; id != nil {
+			return []ent.Value{*id}
+		}
+	case upstreamcredentialpolicybinding.EdgePolicy:
+		if id := m.policy; id != nil {
+			return []ent.Value{*id}
+		}
+	}
+	return nil
+}
+
+// RemovedEdges returns all edge names that were removed in this mutation.
+func (m *UpstreamCredentialPolicyBindingMutation) RemovedEdges() []string {
+	edges := make([]string, 0, 2)
+	return edges
+}
+
+// RemovedIDs returns all IDs (to other nodes) that were removed for the edge with
+// the given name in this mutation.
+func (m *UpstreamCredentialPolicyBindingMutation) RemovedIDs(name string) []ent.Value {
+	return nil
+}
+
+// ClearedEdges returns all edge names that were cleared in this mutation.
+func (m *UpstreamCredentialPolicyBindingMutation) ClearedEdges() []string {
+	edges := make([]string, 0, 2)
+	if m.clearedupstream_credential {
+		edges = append(edges, upstreamcredentialpolicybinding.EdgeUpstreamCredential)
+	}
+	if m.clearedpolicy {
+		edges = append(edges, upstreamcredentialpolicybinding.EdgePolicy)
+	}
+	return edges
+}
+
+// EdgeCleared returns a boolean which indicates if the edge with the given name
+// was cleared in this mutation.
+func (m *UpstreamCredentialPolicyBindingMutation) EdgeCleared(name string) bool {
+	switch name {
+	case upstreamcredentialpolicybinding.EdgeUpstreamCredential:
+		return m.clearedupstream_credential
+	case upstreamcredentialpolicybinding.EdgePolicy:
+		return m.clearedpolicy
+	}
+	return false
+}
+
+// ClearEdge clears the value of the edge with the given name. It returns an error
+// if that edge is not defined in the schema.
+func (m *UpstreamCredentialPolicyBindingMutation) ClearEdge(name string) error {
+	switch name {
+	case upstreamcredentialpolicybinding.EdgeUpstreamCredential:
+		m.ClearUpstreamCredential()
+		return nil
+	case upstreamcredentialpolicybinding.EdgePolicy:
+		m.ClearPolicy()
+		return nil
+	}
+	return fmt.Errorf("unknown UpstreamCredentialPolicyBinding unique edge %s", name)
+}
+
+// ResetEdge resets all changes to the edge with the given name in this mutation.
+// It returns an error if the edge is not defined in the schema.
+func (m *UpstreamCredentialPolicyBindingMutation) ResetEdge(name string) error {
+	switch name {
+	case upstreamcredentialpolicybinding.EdgeUpstreamCredential:
+		m.ResetUpstreamCredential()
+		return nil
+	case upstreamcredentialpolicybinding.EdgePolicy:
+		m.ResetPolicy()
+		return nil
+	}
+	return fmt.Errorf("unknown UpstreamCredentialPolicyBinding edge %s", name)
+}
+
 // UpstreamEndpointMutation represents an operation that mutates the UpstreamEndpoint nodes in the graph.
 type UpstreamEndpointMutation struct {
 	config
@@ -12181,4 +13133,688 @@ func (m *UpstreamEndpointMutation) ResetEdge(name string) error {
 		return nil
 	}
 	return fmt.Errorf("unknown UpstreamEndpoint edge %s", name)
+}
+
+// UpstreamPolicyBindingMutation represents an operation that mutates the UpstreamPolicyBinding nodes in the graph.
+type UpstreamPolicyBindingMutation struct {
+	config
+	op              Op
+	typ             string
+	id              *int64
+	ordinal         *int
+	addordinal      *int
+	enabled         *bool
+	recovery_memory *bool
+	clearedFields   map[string]struct{}
+	upstream        *int64
+	clearedupstream bool
+	policy          *int64
+	clearedpolicy   bool
+	done            bool
+	oldValue        func(context.Context) (*UpstreamPolicyBinding, error)
+	predicates      []predicate.UpstreamPolicyBinding
+}
+
+var _ ent.Mutation = (*UpstreamPolicyBindingMutation)(nil)
+
+// upstreampolicybindingOption allows management of the mutation configuration using functional options.
+type upstreampolicybindingOption func(*UpstreamPolicyBindingMutation)
+
+// newUpstreamPolicyBindingMutation creates new mutation for the UpstreamPolicyBinding entity.
+func newUpstreamPolicyBindingMutation(c config, op Op, opts ...upstreampolicybindingOption) *UpstreamPolicyBindingMutation {
+	m := &UpstreamPolicyBindingMutation{
+		config:        c,
+		op:            op,
+		typ:           TypeUpstreamPolicyBinding,
+		clearedFields: make(map[string]struct{}),
+	}
+	for _, opt := range opts {
+		opt(m)
+	}
+	return m
+}
+
+// withUpstreamPolicyBindingID sets the ID field of the mutation.
+func withUpstreamPolicyBindingID(id int64) upstreampolicybindingOption {
+	return func(m *UpstreamPolicyBindingMutation) {
+		var (
+			err   error
+			once  sync.Once
+			value *UpstreamPolicyBinding
+		)
+		m.oldValue = func(ctx context.Context) (*UpstreamPolicyBinding, error) {
+			once.Do(func() {
+				if m.done {
+					err = errors.New("querying old values post mutation is not allowed")
+				} else {
+					value, err = m.Client().UpstreamPolicyBinding.Get(ctx, id)
+				}
+			})
+			return value, err
+		}
+		m.id = &id
+	}
+}
+
+// withUpstreamPolicyBinding sets the old UpstreamPolicyBinding of the mutation.
+func withUpstreamPolicyBinding(node *UpstreamPolicyBinding) upstreampolicybindingOption {
+	return func(m *UpstreamPolicyBindingMutation) {
+		m.oldValue = func(context.Context) (*UpstreamPolicyBinding, error) {
+			return node, nil
+		}
+		m.id = &node.ID
+	}
+}
+
+// Client returns a new `ent.Client` from the mutation. If the mutation was
+// executed in a transaction (ent.Tx), a transactional client is returned.
+func (m UpstreamPolicyBindingMutation) Client() *Client {
+	client := &Client{config: m.config}
+	client.init()
+	return client
+}
+
+// Tx returns an `ent.Tx` for mutations that were executed in transactions;
+// it returns an error otherwise.
+func (m UpstreamPolicyBindingMutation) Tx() (*Tx, error) {
+	if _, ok := m.driver.(*txDriver); !ok {
+		return nil, errors.New("ent: mutation is not running in a transaction")
+	}
+	tx := &Tx{config: m.config}
+	tx.init()
+	return tx, nil
+}
+
+// SetID sets the value of the id field. Note that this
+// operation is only accepted on creation of UpstreamPolicyBinding entities.
+func (m *UpstreamPolicyBindingMutation) SetID(id int64) {
+	m.id = &id
+}
+
+// ID returns the ID value in the mutation. Note that the ID is only available
+// if it was provided to the builder or after it was returned from the database.
+func (m *UpstreamPolicyBindingMutation) ID() (id int64, exists bool) {
+	if m.id == nil {
+		return
+	}
+	return *m.id, true
+}
+
+// IDs queries the database and returns the entity ids that match the mutation's predicate.
+// That means, if the mutation is applied within a transaction with an isolation level such
+// as sql.LevelSerializable, the returned ids match the ids of the rows that will be updated
+// or updated by the mutation.
+func (m *UpstreamPolicyBindingMutation) IDs(ctx context.Context) ([]int64, error) {
+	switch {
+	case m.op.Is(OpUpdateOne | OpDeleteOne):
+		id, exists := m.ID()
+		if exists {
+			return []int64{id}, nil
+		}
+		fallthrough
+	case m.op.Is(OpUpdate | OpDelete):
+		return m.Client().UpstreamPolicyBinding.Query().Where(m.predicates...).IDs(ctx)
+	default:
+		return nil, fmt.Errorf("IDs is not allowed on %s operations", m.op)
+	}
+}
+
+// SetUpstreamID sets the "upstream_id" field.
+func (m *UpstreamPolicyBindingMutation) SetUpstreamID(i int64) {
+	m.upstream = &i
+}
+
+// UpstreamID returns the value of the "upstream_id" field in the mutation.
+func (m *UpstreamPolicyBindingMutation) UpstreamID() (r int64, exists bool) {
+	v := m.upstream
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldUpstreamID returns the old "upstream_id" field's value of the UpstreamPolicyBinding entity.
+// If the UpstreamPolicyBinding object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *UpstreamPolicyBindingMutation) OldUpstreamID(ctx context.Context) (v int64, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldUpstreamID is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldUpstreamID requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldUpstreamID: %w", err)
+	}
+	return oldValue.UpstreamID, nil
+}
+
+// ResetUpstreamID resets all changes to the "upstream_id" field.
+func (m *UpstreamPolicyBindingMutation) ResetUpstreamID() {
+	m.upstream = nil
+}
+
+// SetOrdinal sets the "ordinal" field.
+func (m *UpstreamPolicyBindingMutation) SetOrdinal(i int) {
+	m.ordinal = &i
+	m.addordinal = nil
+}
+
+// Ordinal returns the value of the "ordinal" field in the mutation.
+func (m *UpstreamPolicyBindingMutation) Ordinal() (r int, exists bool) {
+	v := m.ordinal
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldOrdinal returns the old "ordinal" field's value of the UpstreamPolicyBinding entity.
+// If the UpstreamPolicyBinding object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *UpstreamPolicyBindingMutation) OldOrdinal(ctx context.Context) (v int, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldOrdinal is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldOrdinal requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldOrdinal: %w", err)
+	}
+	return oldValue.Ordinal, nil
+}
+
+// AddOrdinal adds i to the "ordinal" field.
+func (m *UpstreamPolicyBindingMutation) AddOrdinal(i int) {
+	if m.addordinal != nil {
+		*m.addordinal += i
+	} else {
+		m.addordinal = &i
+	}
+}
+
+// AddedOrdinal returns the value that was added to the "ordinal" field in this mutation.
+func (m *UpstreamPolicyBindingMutation) AddedOrdinal() (r int, exists bool) {
+	v := m.addordinal
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetOrdinal resets all changes to the "ordinal" field.
+func (m *UpstreamPolicyBindingMutation) ResetOrdinal() {
+	m.ordinal = nil
+	m.addordinal = nil
+}
+
+// SetPolicyID sets the "policy_id" field.
+func (m *UpstreamPolicyBindingMutation) SetPolicyID(i int64) {
+	m.policy = &i
+}
+
+// PolicyID returns the value of the "policy_id" field in the mutation.
+func (m *UpstreamPolicyBindingMutation) PolicyID() (r int64, exists bool) {
+	v := m.policy
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldPolicyID returns the old "policy_id" field's value of the UpstreamPolicyBinding entity.
+// If the UpstreamPolicyBinding object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *UpstreamPolicyBindingMutation) OldPolicyID(ctx context.Context) (v int64, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldPolicyID is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldPolicyID requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldPolicyID: %w", err)
+	}
+	return oldValue.PolicyID, nil
+}
+
+// ResetPolicyID resets all changes to the "policy_id" field.
+func (m *UpstreamPolicyBindingMutation) ResetPolicyID() {
+	m.policy = nil
+}
+
+// SetEnabled sets the "enabled" field.
+func (m *UpstreamPolicyBindingMutation) SetEnabled(b bool) {
+	m.enabled = &b
+}
+
+// Enabled returns the value of the "enabled" field in the mutation.
+func (m *UpstreamPolicyBindingMutation) Enabled() (r bool, exists bool) {
+	v := m.enabled
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldEnabled returns the old "enabled" field's value of the UpstreamPolicyBinding entity.
+// If the UpstreamPolicyBinding object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *UpstreamPolicyBindingMutation) OldEnabled(ctx context.Context) (v bool, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldEnabled is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldEnabled requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldEnabled: %w", err)
+	}
+	return oldValue.Enabled, nil
+}
+
+// ResetEnabled resets all changes to the "enabled" field.
+func (m *UpstreamPolicyBindingMutation) ResetEnabled() {
+	m.enabled = nil
+}
+
+// SetRecoveryMemory sets the "recovery_memory" field.
+func (m *UpstreamPolicyBindingMutation) SetRecoveryMemory(b bool) {
+	m.recovery_memory = &b
+}
+
+// RecoveryMemory returns the value of the "recovery_memory" field in the mutation.
+func (m *UpstreamPolicyBindingMutation) RecoveryMemory() (r bool, exists bool) {
+	v := m.recovery_memory
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldRecoveryMemory returns the old "recovery_memory" field's value of the UpstreamPolicyBinding entity.
+// If the UpstreamPolicyBinding object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *UpstreamPolicyBindingMutation) OldRecoveryMemory(ctx context.Context) (v bool, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldRecoveryMemory is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldRecoveryMemory requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldRecoveryMemory: %w", err)
+	}
+	return oldValue.RecoveryMemory, nil
+}
+
+// ResetRecoveryMemory resets all changes to the "recovery_memory" field.
+func (m *UpstreamPolicyBindingMutation) ResetRecoveryMemory() {
+	m.recovery_memory = nil
+}
+
+// ClearUpstream clears the "upstream" edge to the Upstream entity.
+func (m *UpstreamPolicyBindingMutation) ClearUpstream() {
+	m.clearedupstream = true
+	m.clearedFields[upstreampolicybinding.FieldUpstreamID] = struct{}{}
+}
+
+// UpstreamCleared reports if the "upstream" edge to the Upstream entity was cleared.
+func (m *UpstreamPolicyBindingMutation) UpstreamCleared() bool {
+	return m.clearedupstream
+}
+
+// UpstreamIDs returns the "upstream" edge IDs in the mutation.
+// Note that IDs always returns len(IDs) <= 1 for unique edges, and you should use
+// UpstreamID instead. It exists only for internal usage by the builders.
+func (m *UpstreamPolicyBindingMutation) UpstreamIDs() (ids []int64) {
+	if id := m.upstream; id != nil {
+		ids = append(ids, *id)
+	}
+	return
+}
+
+// ResetUpstream resets all changes to the "upstream" edge.
+func (m *UpstreamPolicyBindingMutation) ResetUpstream() {
+	m.upstream = nil
+	m.clearedupstream = false
+}
+
+// ClearPolicy clears the "policy" edge to the PolicySource entity.
+func (m *UpstreamPolicyBindingMutation) ClearPolicy() {
+	m.clearedpolicy = true
+	m.clearedFields[upstreampolicybinding.FieldPolicyID] = struct{}{}
+}
+
+// PolicyCleared reports if the "policy" edge to the PolicySource entity was cleared.
+func (m *UpstreamPolicyBindingMutation) PolicyCleared() bool {
+	return m.clearedpolicy
+}
+
+// PolicyIDs returns the "policy" edge IDs in the mutation.
+// Note that IDs always returns len(IDs) <= 1 for unique edges, and you should use
+// PolicyID instead. It exists only for internal usage by the builders.
+func (m *UpstreamPolicyBindingMutation) PolicyIDs() (ids []int64) {
+	if id := m.policy; id != nil {
+		ids = append(ids, *id)
+	}
+	return
+}
+
+// ResetPolicy resets all changes to the "policy" edge.
+func (m *UpstreamPolicyBindingMutation) ResetPolicy() {
+	m.policy = nil
+	m.clearedpolicy = false
+}
+
+// Where appends a list predicates to the UpstreamPolicyBindingMutation builder.
+func (m *UpstreamPolicyBindingMutation) Where(ps ...predicate.UpstreamPolicyBinding) {
+	m.predicates = append(m.predicates, ps...)
+}
+
+// WhereP appends storage-level predicates to the UpstreamPolicyBindingMutation builder. Using this method,
+// users can use type-assertion to append predicates that do not depend on any generated package.
+func (m *UpstreamPolicyBindingMutation) WhereP(ps ...func(*sql.Selector)) {
+	p := make([]predicate.UpstreamPolicyBinding, len(ps))
+	for i := range ps {
+		p[i] = ps[i]
+	}
+	m.Where(p...)
+}
+
+// Op returns the operation name.
+func (m *UpstreamPolicyBindingMutation) Op() Op {
+	return m.op
+}
+
+// SetOp allows setting the mutation operation.
+func (m *UpstreamPolicyBindingMutation) SetOp(op Op) {
+	m.op = op
+}
+
+// Type returns the node type of this mutation (UpstreamPolicyBinding).
+func (m *UpstreamPolicyBindingMutation) Type() string {
+	return m.typ
+}
+
+// Fields returns all fields that were changed during this mutation. Note that in
+// order to get all numeric fields that were incremented/decremented, call
+// AddedFields().
+func (m *UpstreamPolicyBindingMutation) Fields() []string {
+	fields := make([]string, 0, 5)
+	if m.upstream != nil {
+		fields = append(fields, upstreampolicybinding.FieldUpstreamID)
+	}
+	if m.ordinal != nil {
+		fields = append(fields, upstreampolicybinding.FieldOrdinal)
+	}
+	if m.policy != nil {
+		fields = append(fields, upstreampolicybinding.FieldPolicyID)
+	}
+	if m.enabled != nil {
+		fields = append(fields, upstreampolicybinding.FieldEnabled)
+	}
+	if m.recovery_memory != nil {
+		fields = append(fields, upstreampolicybinding.FieldRecoveryMemory)
+	}
+	return fields
+}
+
+// Field returns the value of a field with the given name. The second boolean
+// return value indicates that this field was not set, or was not defined in the
+// schema.
+func (m *UpstreamPolicyBindingMutation) Field(name string) (ent.Value, bool) {
+	switch name {
+	case upstreampolicybinding.FieldUpstreamID:
+		return m.UpstreamID()
+	case upstreampolicybinding.FieldOrdinal:
+		return m.Ordinal()
+	case upstreampolicybinding.FieldPolicyID:
+		return m.PolicyID()
+	case upstreampolicybinding.FieldEnabled:
+		return m.Enabled()
+	case upstreampolicybinding.FieldRecoveryMemory:
+		return m.RecoveryMemory()
+	}
+	return nil, false
+}
+
+// OldField returns the old value of the field from the database. An error is
+// returned if the mutation operation is not UpdateOne, or the query to the
+// database failed.
+func (m *UpstreamPolicyBindingMutation) OldField(ctx context.Context, name string) (ent.Value, error) {
+	switch name {
+	case upstreampolicybinding.FieldUpstreamID:
+		return m.OldUpstreamID(ctx)
+	case upstreampolicybinding.FieldOrdinal:
+		return m.OldOrdinal(ctx)
+	case upstreampolicybinding.FieldPolicyID:
+		return m.OldPolicyID(ctx)
+	case upstreampolicybinding.FieldEnabled:
+		return m.OldEnabled(ctx)
+	case upstreampolicybinding.FieldRecoveryMemory:
+		return m.OldRecoveryMemory(ctx)
+	}
+	return nil, fmt.Errorf("unknown UpstreamPolicyBinding field %s", name)
+}
+
+// SetField sets the value of a field with the given name. It returns an error if
+// the field is not defined in the schema, or if the type mismatched the field
+// type.
+func (m *UpstreamPolicyBindingMutation) SetField(name string, value ent.Value) error {
+	switch name {
+	case upstreampolicybinding.FieldUpstreamID:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetUpstreamID(v)
+		return nil
+	case upstreampolicybinding.FieldOrdinal:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetOrdinal(v)
+		return nil
+	case upstreampolicybinding.FieldPolicyID:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetPolicyID(v)
+		return nil
+	case upstreampolicybinding.FieldEnabled:
+		v, ok := value.(bool)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetEnabled(v)
+		return nil
+	case upstreampolicybinding.FieldRecoveryMemory:
+		v, ok := value.(bool)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetRecoveryMemory(v)
+		return nil
+	}
+	return fmt.Errorf("unknown UpstreamPolicyBinding field %s", name)
+}
+
+// AddedFields returns all numeric fields that were incremented/decremented during
+// this mutation.
+func (m *UpstreamPolicyBindingMutation) AddedFields() []string {
+	var fields []string
+	if m.addordinal != nil {
+		fields = append(fields, upstreampolicybinding.FieldOrdinal)
+	}
+	return fields
+}
+
+// AddedField returns the numeric value that was incremented/decremented on a field
+// with the given name. The second boolean return value indicates that this field
+// was not set, or was not defined in the schema.
+func (m *UpstreamPolicyBindingMutation) AddedField(name string) (ent.Value, bool) {
+	switch name {
+	case upstreampolicybinding.FieldOrdinal:
+		return m.AddedOrdinal()
+	}
+	return nil, false
+}
+
+// AddField adds the value to the field with the given name. It returns an error if
+// the field is not defined in the schema, or if the type mismatched the field
+// type.
+func (m *UpstreamPolicyBindingMutation) AddField(name string, value ent.Value) error {
+	switch name {
+	case upstreampolicybinding.FieldOrdinal:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddOrdinal(v)
+		return nil
+	}
+	return fmt.Errorf("unknown UpstreamPolicyBinding numeric field %s", name)
+}
+
+// ClearedFields returns all nullable fields that were cleared during this
+// mutation.
+func (m *UpstreamPolicyBindingMutation) ClearedFields() []string {
+	return nil
+}
+
+// FieldCleared returns a boolean indicating if a field with the given name was
+// cleared in this mutation.
+func (m *UpstreamPolicyBindingMutation) FieldCleared(name string) bool {
+	_, ok := m.clearedFields[name]
+	return ok
+}
+
+// ClearField clears the value of the field with the given name. It returns an
+// error if the field is not defined in the schema.
+func (m *UpstreamPolicyBindingMutation) ClearField(name string) error {
+	return fmt.Errorf("unknown UpstreamPolicyBinding nullable field %s", name)
+}
+
+// ResetField resets all changes in the mutation for the field with the given name.
+// It returns an error if the field is not defined in the schema.
+func (m *UpstreamPolicyBindingMutation) ResetField(name string) error {
+	switch name {
+	case upstreampolicybinding.FieldUpstreamID:
+		m.ResetUpstreamID()
+		return nil
+	case upstreampolicybinding.FieldOrdinal:
+		m.ResetOrdinal()
+		return nil
+	case upstreampolicybinding.FieldPolicyID:
+		m.ResetPolicyID()
+		return nil
+	case upstreampolicybinding.FieldEnabled:
+		m.ResetEnabled()
+		return nil
+	case upstreampolicybinding.FieldRecoveryMemory:
+		m.ResetRecoveryMemory()
+		return nil
+	}
+	return fmt.Errorf("unknown UpstreamPolicyBinding field %s", name)
+}
+
+// AddedEdges returns all edge names that were set/added in this mutation.
+func (m *UpstreamPolicyBindingMutation) AddedEdges() []string {
+	edges := make([]string, 0, 2)
+	if m.upstream != nil {
+		edges = append(edges, upstreampolicybinding.EdgeUpstream)
+	}
+	if m.policy != nil {
+		edges = append(edges, upstreampolicybinding.EdgePolicy)
+	}
+	return edges
+}
+
+// AddedIDs returns all IDs (to other nodes) that were added for the given edge
+// name in this mutation.
+func (m *UpstreamPolicyBindingMutation) AddedIDs(name string) []ent.Value {
+	switch name {
+	case upstreampolicybinding.EdgeUpstream:
+		if id := m.upstream; id != nil {
+			return []ent.Value{*id}
+		}
+	case upstreampolicybinding.EdgePolicy:
+		if id := m.policy; id != nil {
+			return []ent.Value{*id}
+		}
+	}
+	return nil
+}
+
+// RemovedEdges returns all edge names that were removed in this mutation.
+func (m *UpstreamPolicyBindingMutation) RemovedEdges() []string {
+	edges := make([]string, 0, 2)
+	return edges
+}
+
+// RemovedIDs returns all IDs (to other nodes) that were removed for the edge with
+// the given name in this mutation.
+func (m *UpstreamPolicyBindingMutation) RemovedIDs(name string) []ent.Value {
+	return nil
+}
+
+// ClearedEdges returns all edge names that were cleared in this mutation.
+func (m *UpstreamPolicyBindingMutation) ClearedEdges() []string {
+	edges := make([]string, 0, 2)
+	if m.clearedupstream {
+		edges = append(edges, upstreampolicybinding.EdgeUpstream)
+	}
+	if m.clearedpolicy {
+		edges = append(edges, upstreampolicybinding.EdgePolicy)
+	}
+	return edges
+}
+
+// EdgeCleared returns a boolean which indicates if the edge with the given name
+// was cleared in this mutation.
+func (m *UpstreamPolicyBindingMutation) EdgeCleared(name string) bool {
+	switch name {
+	case upstreampolicybinding.EdgeUpstream:
+		return m.clearedupstream
+	case upstreampolicybinding.EdgePolicy:
+		return m.clearedpolicy
+	}
+	return false
+}
+
+// ClearEdge clears the value of the edge with the given name. It returns an error
+// if that edge is not defined in the schema.
+func (m *UpstreamPolicyBindingMutation) ClearEdge(name string) error {
+	switch name {
+	case upstreampolicybinding.EdgeUpstream:
+		m.ClearUpstream()
+		return nil
+	case upstreampolicybinding.EdgePolicy:
+		m.ClearPolicy()
+		return nil
+	}
+	return fmt.Errorf("unknown UpstreamPolicyBinding unique edge %s", name)
+}
+
+// ResetEdge resets all changes to the edge with the given name in this mutation.
+// It returns an error if the edge is not defined in the schema.
+func (m *UpstreamPolicyBindingMutation) ResetEdge(name string) error {
+	switch name {
+	case upstreampolicybinding.EdgeUpstream:
+		m.ResetUpstream()
+		return nil
+	case upstreampolicybinding.EdgePolicy:
+		m.ResetPolicy()
+		return nil
+	}
+	return fmt.Errorf("unknown UpstreamPolicyBinding edge %s", name)
 }

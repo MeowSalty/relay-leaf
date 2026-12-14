@@ -6,7 +6,6 @@ import (
 	"fmt"
 
 	"entgo.io/ent/dialect/sql"
-	"entgo.io/ent/dialect/sql/sqlgraph"
 )
 
 const (
@@ -24,19 +23,8 @@ const (
 	FieldAllowNativePassthrough = "allow_native_passthrough"
 	// FieldRouting holds the string denoting the routing field in the database.
 	FieldRouting = "routing"
-	// FieldPolicyID holds the string denoting the policy_id field in the database.
-	FieldPolicyID = "policy_id"
-	// EdgePolicy holds the string denoting the policy edge name in mutations.
-	EdgePolicy = "policy"
 	// Table holds the table name of the requestprofile in the database.
 	Table = "relay_request_profiles"
-	// PolicyTable is the table that holds the policy relation/edge.
-	PolicyTable = "relay_request_profiles"
-	// PolicyInverseTable is the table name for the PolicySource entity.
-	// It exists in this package in order to avoid circular dependency with the "policysource" package.
-	PolicyInverseTable = "relay_policy_sources"
-	// PolicyColumn is the table column denoting the policy relation/edge.
-	PolicyColumn = "policy_id"
 )
 
 // Columns holds all SQL columns for requestprofile fields.
@@ -47,7 +35,6 @@ var Columns = []string{
 	FieldCredentialAllowMode,
 	FieldAllowNativePassthrough,
 	FieldRouting,
-	FieldPolicyID,
 }
 
 // ValidColumn reports if the column name is valid (part of the table columns).
@@ -137,23 +124,4 @@ func ByCredentialAllowMode(opts ...sql.OrderTermOption) OrderOption {
 // ByAllowNativePassthrough orders the results by the allow_native_passthrough field.
 func ByAllowNativePassthrough(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldAllowNativePassthrough, opts...).ToFunc()
-}
-
-// ByPolicyID orders the results by the policy_id field.
-func ByPolicyID(opts ...sql.OrderTermOption) OrderOption {
-	return sql.OrderByField(FieldPolicyID, opts...).ToFunc()
-}
-
-// ByPolicyField orders the results by policy field.
-func ByPolicyField(field string, opts ...sql.OrderTermOption) OrderOption {
-	return func(s *sql.Selector) {
-		sqlgraph.OrderByNeighborTerms(s, newPolicyStep(), sql.OrderByField(field, opts...))
-	}
-}
-func newPolicyStep() *sqlgraph.Step {
-	return sqlgraph.NewStep(
-		sqlgraph.From(Table, FieldID),
-		sqlgraph.To(PolicyInverseTable, FieldID),
-		sqlgraph.Edge(sqlgraph.M2O, false, PolicyTable, PolicyColumn),
-	)
 }

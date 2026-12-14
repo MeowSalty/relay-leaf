@@ -5,9 +5,11 @@ import (
 	"errors"
 	"fmt"
 
+	"relay-leaf/backend/internal/database/ent/policysource"
 	"relay-leaf/backend/internal/database/ent/requestprofile"
 	"relay-leaf/backend/internal/database/ent/requestprofilecondition"
 	"relay-leaf/backend/internal/database/ent/requestprofileconditionobject"
+	"relay-leaf/backend/internal/database/ent/requestprofilepolicybinding"
 	"relay-leaf/backend/internal/database/ent/upstream"
 	"relay-leaf/backend/internal/database/ent/upstreamcredential"
 )
@@ -30,7 +32,7 @@ const (
 
 type RequestProfileEditMarks struct {
 	Routing                EditMark                       `json:"routing"`
-	PolicyID               EditMark                       `json:"policy_id"`
+	PolicyBindings         EditMark                       `json:"policy_bindings"`
 	DisplayName            EditMark                       `json:"display_name"`
 	UpstreamAllowMode      EditMark                       `json:"upstream_allow_mode"`
 	CredentialAllowMode    EditMark                       `json:"credential_allow_mode"`
@@ -45,7 +47,7 @@ type TargetConditionMarks struct {
 
 type RequestProfileEdit struct {
 	Routing                *FieldEdit[Routing]
-	PolicyID               *FieldEdit[*string]
+	PolicyBindings         *FieldEdit[[]PolicyBinding]
 	DisplayName            *FieldEdit[*string]
 	UpstreamAllowMode      *FieldEdit[TargetAllowMode]
 	CredentialAllowMode    *FieldEdit[TargetAllowMode]
@@ -106,7 +108,7 @@ func (s *Store) GetRequestProfileForEdit(ctx context.Context, id int64) (Request
 	}
 	marks := RequestProfileEditMarks{
 		Routing:                editSigningKey.mark("profile", id, "routing", current.Routing),
-		PolicyID:               editSigningKey.mark("profile", id, "policy_id", current.PolicyID),
+		PolicyBindings:         editSigningKey.mark("profile", id, "policy_bindings", current.PolicyBindings),
 		DisplayName:            editSigningKey.mark("profile", id, "display_name", current.DisplayName),
 		UpstreamAllowMode:      editSigningKey.mark("profile", id, "upstream_allow_mode", current.TargetSelection.Upstream.AllowMode),
 		CredentialAllowMode:    editSigningKey.mark("profile", id, "credential_allow_mode", current.TargetSelection.Credential.AllowMode),
@@ -126,7 +128,7 @@ func (s *Store) GetRequestProfileForEdit(ctx context.Context, id int64) (Request
 // one transaction. It returns new condition IDs in AddConditions order.
 func (s *Store) UpdateRequestProfile(ctx context.Context, id int64, edit RequestProfileEdit) ([]int64, error) {
 	tables := []string{requestprofile.Table, requestprofilecondition.Table, requestprofileconditionobject.Table,
-		upstream.Table, upstreamcredential.Table}
+		requestprofilepolicybinding.Table, policysource.Table, upstream.Table, upstreamcredential.Table}
 	var added []int64
 	err := s.maintainConfig(ctx, "commit request profile edit", tables, func(tx transaction) error {
 		current, err := readRequestProfile(ctx, tx, id)
@@ -197,13 +199,25 @@ func updateProfileFields(ctx context.Context, tx transaction, current RequestPro
 	if err := checkEdit(edit.AllowNativePassthrough, "profile", id, "allow_native_passthrough", current.AllowNativePassthrough); err != nil {
 		return err
 	}
-	if err := checkEdit(edit.PolicyID, "profile", id, "policy_id", current.PolicyID); err != nil {
+	if err := checkEdit(edit.PolicyBindings, "profile", id, "policy_bindings", current.PolicyBindings); err != nil {
 		return err
 	}
 	if err := checkEdit(edit.Routing, "profile", id, "routing", current.Routing); err != nil {
 		return err
 	}
-	if edit.DisplayName == nil && edit.UpstreamAllowMode == nil && edit.CredentialAllowMode == nil && edit.AllowNativePassthrough == nil && edit.PolicyID == nil && edit.Routing == nil {
+	if edit.PolicyBindings != nil {
+		if edit.PolicyBindings.Value == nil {
+			return &FieldInputError{Field: "policy_bindings", Err: fmt.Errorf("%w: policy_bindings cannot be null", ErrInvalidPolicy)}
+		}
+		bindings, err := validatePolicyBindings(ctx, tx, edit.PolicyBindings.Value)
+		if err != nil {
+			return err
+		}
+		if err := replaceRequestProfilePolicyBindings(ctx, tx, id, bindings); err != nil {
+			return err
+		}
+	}
+	if edit.DisplayName == nil && edit.UpstreamAllowMode == nil && edit.CredentialAllowMode == nil && edit.AllowNativePassthrough == nil && edit.Routing == nil {
 		return nil
 	}
 	update := tx.RequestProfile.UpdateOneID(id)
@@ -213,17 +227,6 @@ func updateProfileFields(ctx context.Context, tx transaction, current RequestPro
 			return err
 		}
 		update.SetRouting(routing)
-	}
-	if edit.PolicyID != nil {
-		policyID, err := checkedPolicyID(ctx, tx, edit.PolicyID.Value)
-		if err != nil {
-			return err
-		}
-		if policyID == nil {
-			update.ClearPolicyID()
-		} else {
-			update.SetPolicyID(*policyID)
-		}
 	}
 	if edit.AllowNativePassthrough != nil {
 		update.SetAllowNativePassthrough(edit.AllowNativePassthrough.Value)

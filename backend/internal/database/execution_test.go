@@ -3,6 +3,7 @@ package database
 import (
 	"errors"
 	"fmt"
+	"strconv"
 	"testing"
 	"time"
 )
@@ -81,8 +82,12 @@ func TestExecutionSources(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		policyName := stringID(&policyID)
-		profileID, err := store.CreateRequestProfile(ctx, NewRequestProfile{PolicyID: policyName, TargetSelection: &NewTargetSelection{}, Routing: Routing{TrackResponses: true}})
+		policyName := strconv.FormatInt(policyID, 10)
+		profileID, err := store.CreateRequestProfile(ctx, NewRequestProfile{
+			PolicyBindings:  []PolicyBinding{{PolicyID: policyName, Enabled: true}},
+			TargetSelection: &NewTargetSelection{},
+			Routing:         Routing{TrackResponses: true},
+		})
 		if err != nil {
 			t.Fatal(err)
 		}

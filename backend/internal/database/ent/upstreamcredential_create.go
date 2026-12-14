@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"relay-leaf/backend/internal/database/ent/policysource"
 	"relay-leaf/backend/internal/database/ent/upstream"
 	"relay-leaf/backend/internal/database/ent/upstreamcredential"
 
@@ -88,34 +87,6 @@ func (_c *UpstreamCredentialCreate) SetModelAccess(v map[string]json.RawMessage)
 	return _c
 }
 
-// SetPolicyID sets the "policy_id" field.
-func (_c *UpstreamCredentialCreate) SetPolicyID(v int64) *UpstreamCredentialCreate {
-	_c.mutation.SetPolicyID(v)
-	return _c
-}
-
-// SetNillablePolicyID sets the "policy_id" field if the given value is not nil.
-func (_c *UpstreamCredentialCreate) SetNillablePolicyID(v *int64) *UpstreamCredentialCreate {
-	if v != nil {
-		_c.SetPolicyID(*v)
-	}
-	return _c
-}
-
-// SetRecoveryMemory sets the "recovery_memory" field.
-func (_c *UpstreamCredentialCreate) SetRecoveryMemory(v bool) *UpstreamCredentialCreate {
-	_c.mutation.SetRecoveryMemory(v)
-	return _c
-}
-
-// SetNillableRecoveryMemory sets the "recovery_memory" field if the given value is not nil.
-func (_c *UpstreamCredentialCreate) SetNillableRecoveryMemory(v *bool) *UpstreamCredentialCreate {
-	if v != nil {
-		_c.SetRecoveryMemory(*v)
-	}
-	return _c
-}
-
 // SetConcurrencyLimit sets the "concurrency_limit" field.
 func (_c *UpstreamCredentialCreate) SetConcurrencyLimit(v int) *UpstreamCredentialCreate {
 	_c.mutation.SetConcurrencyLimit(v)
@@ -175,11 +146,6 @@ func (_c *UpstreamCredentialCreate) SetUpstream(v *Upstream) *UpstreamCredential
 	return _c.SetUpstreamID(v.ID)
 }
 
-// SetPolicy sets the "policy" edge to the PolicySource entity.
-func (_c *UpstreamCredentialCreate) SetPolicy(v *PolicySource) *UpstreamCredentialCreate {
-	return _c.SetPolicyID(v.ID)
-}
-
 // Mutation returns the UpstreamCredentialMutation object of the builder.
 func (_c *UpstreamCredentialCreate) Mutation() *UpstreamCredentialMutation {
 	return _c.mutation
@@ -223,10 +189,6 @@ func (_c *UpstreamCredentialCreate) defaults() {
 		v := upstreamcredential.DefaultRestrictionGeneration
 		_c.mutation.SetRestrictionGeneration(v)
 	}
-	if _, ok := _c.mutation.RecoveryMemory(); !ok {
-		v := upstreamcredential.DefaultRecoveryMemory
-		_c.mutation.SetRecoveryMemory(v)
-	}
 	if _, ok := _c.mutation.ConcurrencyLimit(); !ok {
 		v := upstreamcredential.DefaultConcurrencyLimit
 		_c.mutation.SetConcurrencyLimit(v)
@@ -254,9 +216,6 @@ func (_c *UpstreamCredentialCreate) check() error {
 	}
 	if _, ok := _c.mutation.RestrictionGeneration(); !ok {
 		return &ValidationError{Name: "restriction_generation", err: errors.New(`ent: missing required field "UpstreamCredential.restriction_generation"`)}
-	}
-	if _, ok := _c.mutation.RecoveryMemory(); !ok {
-		return &ValidationError{Name: "recovery_memory", err: errors.New(`ent: missing required field "UpstreamCredential.recovery_memory"`)}
 	}
 	if _, ok := _c.mutation.ConcurrencyLimit(); !ok {
 		return &ValidationError{Name: "concurrency_limit", err: errors.New(`ent: missing required field "UpstreamCredential.concurrency_limit"`)}
@@ -327,10 +286,6 @@ func (_c *UpstreamCredentialCreate) createSpec() (*UpstreamCredential, *sqlgraph
 		_spec.SetField(upstreamcredential.FieldModelAccess, field.TypeJSON, value)
 		_node.ModelAccess = value
 	}
-	if value, ok := _c.mutation.RecoveryMemory(); ok {
-		_spec.SetField(upstreamcredential.FieldRecoveryMemory, field.TypeBool, value)
-		_node.RecoveryMemory = value
-	}
 	if value, ok := _c.mutation.ConcurrencyLimit(); ok {
 		_spec.SetField(upstreamcredential.FieldConcurrencyLimit, field.TypeInt, value)
 		_node.ConcurrencyLimit = value
@@ -363,24 +318,6 @@ func (_c *UpstreamCredentialCreate) createSpec() (*UpstreamCredential, *sqlgraph
 			edge.Target.Nodes = append(edge.Target.Nodes, k)
 		}
 		_node.UpstreamID = nodes[0]
-		_spec.Edges = append(_spec.Edges, edge)
-	}
-	if nodes := _c.mutation.PolicyIDs(); len(nodes) > 0 {
-		edge := &sqlgraph.EdgeSpec{
-			Rel:     sqlgraph.M2O,
-			Inverse: false,
-			Table:   upstreamcredential.PolicyTable,
-			Columns: []string{upstreamcredential.PolicyColumn},
-			Bidi:    false,
-			Target: &sqlgraph.EdgeTarget{
-				IDSpec: sqlgraph.NewFieldSpec(policysource.FieldID, field.TypeInt64),
-			},
-		}
-		edge.Schema = _c.schemaConfig.UpstreamCredential
-		for _, k := range nodes {
-			edge.Target.Nodes = append(edge.Target.Nodes, k)
-		}
-		_node.PolicyID = &nodes[0]
 		_spec.Edges = append(_spec.Edges, edge)
 	}
 	return _node, _spec

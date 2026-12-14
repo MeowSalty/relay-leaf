@@ -10,11 +10,14 @@ import (
 	"relay-leaf/backend/internal/database/ent/requestprofile"
 	"relay-leaf/backend/internal/database/ent/requestprofilecondition"
 	"relay-leaf/backend/internal/database/ent/requestprofileconditionobject"
+	"relay-leaf/backend/internal/database/ent/requestprofilepolicybinding"
 	"relay-leaf/backend/internal/database/ent/upstream"
 	"relay-leaf/backend/internal/database/ent/upstreamconnection"
 	"relay-leaf/backend/internal/database/ent/upstreamcredential"
 	"relay-leaf/backend/internal/database/ent/upstreamcredentialauth"
+	"relay-leaf/backend/internal/database/ent/upstreamcredentialpolicybinding"
 	"relay-leaf/backend/internal/database/ent/upstreamendpoint"
+	"relay-leaf/backend/internal/database/ent/upstreampolicybinding"
 )
 
 var ErrRequestProfileInUse = errors.New("request profile is referenced by gateway keys")
@@ -34,7 +37,7 @@ func (e *RequestProfileInUseError) Unwrap() error {
 // DeleteRequestProfile removes a profile and its owned declaration if no key
 // references it. An in-use error contains the current referencing key IDs.
 func (s *Store) DeleteRequestProfile(ctx context.Context, id int64) error {
-	tables := []string{requestprofile.Table, requestprofilecondition.Table, requestprofileconditionobject.Table, gatewaykey.Table}
+	tables := []string{requestprofile.Table, requestprofilecondition.Table, requestprofileconditionobject.Table, requestprofilepolicybinding.Table, gatewaykey.Table}
 	return s.maintainConfig(ctx, "commit request profile deletion", tables, func(tx transaction) error {
 		exists, err := tx.RequestProfile.Query().Where(requestprofile.IDEQ(id)).Exist(ctx)
 		if err != nil {
@@ -49,6 +52,9 @@ func (s *Store) DeleteRequestProfile(ctx context.Context, id int64) error {
 		}
 		if len(keys) > 0 {
 			return &RequestProfileInUseError{GatewayKeyIDs: keys}
+		}
+		if _, err := tx.RequestProfilePolicyBinding.Delete().Where(requestprofilepolicybinding.RequestProfileIDEQ(id)).Exec(ctx); err != nil {
+			return dbError("delete request profile policy bindings", err)
 		}
 		if _, err := tx.RequestProfileConditionObject.Delete().Where(requestprofileconditionobject.HasConditionWith(
 			requestprofilecondition.RequestProfileIDEQ(id))).Exec(ctx); err != nil {
@@ -71,7 +77,7 @@ func (s *Store) DeleteUpstreamCredential(ctx context.Context, id int64) error {
 }
 
 func (s *Store) DeleteCredentialRestricted(ctx context.Context, id int64, guard func()) error {
-	tables := []string{upstreamcredential.Table, upstreamcredentialauth.Table, requestprofileconditionobject.Table}
+	tables := []string{upstreamcredential.Table, upstreamcredentialauth.Table, upstreamcredentialpolicybinding.Table, requestprofileconditionobject.Table}
 	return s.maintainConfig(ctx, "commit upstream credential deletion", tables, func(tx transaction) error {
 		exists, err := tx.UpstreamCredential.Query().Where(upstreamcredential.IDEQ(id)).Exist(ctx)
 		if err != nil {
@@ -95,8 +101,8 @@ func (s *Store) DeleteUpstream(ctx context.Context, id int64) error {
 }
 
 func (s *Store) DeleteUpstreamRestricted(ctx context.Context, id int64, guard func()) error {
-	tables := []string{upstream.Table, upstreamconnection.Table, upstreamendpoint.Table,
-		upstreamcredential.Table, upstreamcredentialauth.Table, requestprofileconditionobject.Table}
+	tables := []string{upstream.Table, upstreamconnection.Table, upstreamendpoint.Table, upstreampolicybinding.Table,
+		upstreamcredential.Table, upstreamcredentialauth.Table, upstreamcredentialpolicybinding.Table, requestprofileconditionobject.Table}
 	return s.maintainConfig(ctx, "commit upstream deletion", tables, func(tx transaction) error {
 		exists, err := tx.Upstream.Query().Where(upstream.IDEQ(id)).Exist(ctx)
 		if err != nil {
@@ -114,6 +120,9 @@ func (s *Store) DeleteUpstreamRestricted(ctx context.Context, id int64, guard fu
 		if _, err := tx.RequestProfileConditionObject.Delete().Where(requestprofileconditionobject.UpstreamIDEQ(id)).Exec(ctx); err != nil {
 			return dbError("clear explicit upstream references", err)
 		}
+		if _, err := tx.UpstreamPolicyBinding.Delete().Where(upstreampolicybinding.UpstreamIDEQ(id)).Exec(ctx); err != nil {
+			return dbError("delete upstream policy bindings", err)
+		}
 		if _, err := tx.UpstreamEndpoint.Delete().Where(upstreamendpoint.HasConnectionWith(upstreamconnection.UpstreamIDEQ(id))).Exec(ctx); err != nil {
 			return dbError("delete upstream endpoints", err)
 		}
@@ -128,6 +137,9 @@ func (s *Store) DeleteUpstreamRestricted(ctx context.Context, id int64, guard fu
 }
 
 func deleteCredentials(ctx context.Context, tx transaction, selected predicate.UpstreamCredential) error {
+	if _, err := tx.UpstreamCredentialPolicyBinding.Delete().Where(upstreamcredentialpolicybinding.HasUpstreamCredentialWith(selected)).Exec(ctx); err != nil {
+		return dbError("delete upstream credential policy bindings", err)
+	}
 	if _, err := tx.RequestProfileConditionObject.Delete().Where(requestprofileconditionobject.HasCredentialWith(selected)).Exec(ctx); err != nil {
 		return dbError("clear explicit credential references", err)
 	}

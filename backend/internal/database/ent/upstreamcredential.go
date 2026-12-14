@@ -5,7 +5,6 @@ package ent
 import (
 	"encoding/json"
 	"fmt"
-	"relay-leaf/backend/internal/database/ent/policysource"
 	"relay-leaf/backend/internal/database/ent/upstream"
 	"relay-leaf/backend/internal/database/ent/upstreamcredential"
 	"strings"
@@ -33,10 +32,6 @@ type UpstreamCredential struct {
 	RestrictionGeneration int64 `json:"restriction_generation,omitempty"`
 	// ModelAccess holds the value of the "model_access" field.
 	ModelAccess map[string]json.RawMessage `json:"model_access,omitempty"`
-	// PolicyID holds the value of the "policy_id" field.
-	PolicyID *int64 `json:"policy_id,omitempty"`
-	// RecoveryMemory holds the value of the "recovery_memory" field.
-	RecoveryMemory bool `json:"recovery_memory,omitempty"`
 	// ConcurrencyLimit holds the value of the "concurrency_limit" field.
 	ConcurrencyLimit int `json:"concurrency_limit,omitempty"`
 	// Weight holds the value of the "weight" field.
@@ -55,11 +50,9 @@ type UpstreamCredential struct {
 type UpstreamCredentialEdges struct {
 	// Upstream holds the value of the upstream edge.
 	Upstream *Upstream `json:"upstream,omitempty"`
-	// Policy holds the value of the policy edge.
-	Policy *PolicySource `json:"policy,omitempty"`
 	// loadedTypes holds the information for reporting if a
 	// type was loaded (or requested) in eager-loading or not.
-	loadedTypes [2]bool
+	loadedTypes [1]bool
 }
 
 // UpstreamOrErr returns the Upstream value or an error if the edge
@@ -73,17 +66,6 @@ func (e UpstreamCredentialEdges) UpstreamOrErr() (*Upstream, error) {
 	return nil, &NotLoadedError{edge: "upstream"}
 }
 
-// PolicyOrErr returns the Policy value or an error if the edge
-// was not loaded in eager-loading, or loaded but was not found.
-func (e UpstreamCredentialEdges) PolicyOrErr() (*PolicySource, error) {
-	if e.Policy != nil {
-		return e.Policy, nil
-	} else if e.loadedTypes[1] {
-		return nil, &NotFoundError{label: policysource.Label}
-	}
-	return nil, &NotLoadedError{edge: "policy"}
-}
-
 // scanValues returns the types for scanning values from sql.Rows.
 func (*UpstreamCredential) scanValues(columns []string) ([]any, error) {
 	values := make([]any, len(columns))
@@ -91,9 +73,9 @@ func (*UpstreamCredential) scanValues(columns []string) ([]any, error) {
 		switch columns[i] {
 		case upstreamcredential.FieldLabels, upstreamcredential.FieldModelAccess, upstreamcredential.FieldModelSnapshot:
 			values[i] = new([]byte)
-		case upstreamcredential.FieldEnabled, upstreamcredential.FieldRecoveryMemory:
+		case upstreamcredential.FieldEnabled:
 			values[i] = new(sql.NullBool)
-		case upstreamcredential.FieldID, upstreamcredential.FieldUpstreamID, upstreamcredential.FieldRestrictionGeneration, upstreamcredential.FieldPolicyID, upstreamcredential.FieldConcurrencyLimit, upstreamcredential.FieldWeight, upstreamcredential.FieldPriority:
+		case upstreamcredential.FieldID, upstreamcredential.FieldUpstreamID, upstreamcredential.FieldRestrictionGeneration, upstreamcredential.FieldConcurrencyLimit, upstreamcredential.FieldWeight, upstreamcredential.FieldPriority:
 			values[i] = new(sql.NullInt64)
 		case upstreamcredential.FieldDisplayName, upstreamcredential.FieldMaterial:
 			values[i] = new(sql.NullString)
@@ -165,19 +147,6 @@ func (_m *UpstreamCredential) assignValues(columns []string, values []any) error
 					return fmt.Errorf("unmarshal field model_access: %w", err)
 				}
 			}
-		case upstreamcredential.FieldPolicyID:
-			if value, ok := values[i].(*sql.NullInt64); !ok {
-				return fmt.Errorf("unexpected type %T for field policy_id", values[i])
-			} else if value.Valid {
-				_m.PolicyID = new(int64)
-				*_m.PolicyID = value.Int64
-			}
-		case upstreamcredential.FieldRecoveryMemory:
-			if value, ok := values[i].(*sql.NullBool); !ok {
-				return fmt.Errorf("unexpected type %T for field recovery_memory", values[i])
-			} else if value.Valid {
-				_m.RecoveryMemory = value.Bool
-			}
 		case upstreamcredential.FieldConcurrencyLimit:
 			if value, ok := values[i].(*sql.NullInt64); !ok {
 				return fmt.Errorf("unexpected type %T for field concurrency_limit", values[i])
@@ -220,11 +189,6 @@ func (_m *UpstreamCredential) Value(name string) (ent.Value, error) {
 // QueryUpstream queries the "upstream" edge of the UpstreamCredential entity.
 func (_m *UpstreamCredential) QueryUpstream() *UpstreamQuery {
 	return NewUpstreamCredentialClient(_m.config).QueryUpstream(_m)
-}
-
-// QueryPolicy queries the "policy" edge of the UpstreamCredential entity.
-func (_m *UpstreamCredential) QueryPolicy() *PolicySourceQuery {
-	return NewUpstreamCredentialClient(_m.config).QueryPolicy(_m)
 }
 
 // Update returns a builder for updating this UpstreamCredential.
@@ -271,14 +235,6 @@ func (_m *UpstreamCredential) String() string {
 	builder.WriteString(", ")
 	builder.WriteString("model_access=")
 	builder.WriteString(fmt.Sprintf("%v", _m.ModelAccess))
-	builder.WriteString(", ")
-	if v := _m.PolicyID; v != nil {
-		builder.WriteString("policy_id=")
-		builder.WriteString(fmt.Sprintf("%v", *v))
-	}
-	builder.WriteString(", ")
-	builder.WriteString("recovery_memory=")
-	builder.WriteString(fmt.Sprintf("%v", _m.RecoveryMemory))
 	builder.WriteString(", ")
 	builder.WriteString("concurrency_limit=")
 	builder.WriteString(fmt.Sprintf("%v", _m.ConcurrencyLimit))

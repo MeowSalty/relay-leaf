@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"math"
 	"relay-leaf/backend/internal/database/ent/internal"
-	"relay-leaf/backend/internal/database/ent/policysource"
 	"relay-leaf/backend/internal/database/ent/predicate"
 	"relay-leaf/backend/internal/database/ent/upstream"
 	"relay-leaf/backend/internal/database/ent/upstreamcredential"
@@ -26,7 +25,6 @@ type UpstreamCredentialQuery struct {
 	inters       []Interceptor
 	predicates   []predicate.UpstreamCredential
 	withUpstream *UpstreamQuery
-	withPolicy   *PolicySourceQuery
 	modifiers    []func(*sql.Selector)
 	// intermediate query (i.e. traversal path).
 	sql  *sql.Selector
@@ -82,31 +80,6 @@ func (_q *UpstreamCredentialQuery) QueryUpstream() *UpstreamQuery {
 		)
 		schemaConfig := _q.schemaConfig
 		step.To.Schema = schemaConfig.Upstream
-		step.Edge.Schema = schemaConfig.UpstreamCredential
-		fromU = sqlgraph.SetNeighbors(_q.driver.Dialect(), step)
-		return fromU, nil
-	}
-	return query
-}
-
-// QueryPolicy chains the current query on the "policy" edge.
-func (_q *UpstreamCredentialQuery) QueryPolicy() *PolicySourceQuery {
-	query := (&PolicySourceClient{config: _q.config}).Query()
-	query.path = func(ctx context.Context) (fromU *sql.Selector, err error) {
-		if err := _q.prepareQuery(ctx); err != nil {
-			return nil, err
-		}
-		selector := _q.sqlQuery(ctx)
-		if err := selector.Err(); err != nil {
-			return nil, err
-		}
-		step := sqlgraph.NewStep(
-			sqlgraph.From(upstreamcredential.Table, upstreamcredential.FieldID, selector),
-			sqlgraph.To(policysource.Table, policysource.FieldID),
-			sqlgraph.Edge(sqlgraph.M2O, false, upstreamcredential.PolicyTable, upstreamcredential.PolicyColumn),
-		)
-		schemaConfig := _q.schemaConfig
-		step.To.Schema = schemaConfig.PolicySource
 		step.Edge.Schema = schemaConfig.UpstreamCredential
 		fromU = sqlgraph.SetNeighbors(_q.driver.Dialect(), step)
 		return fromU, nil
@@ -307,7 +280,6 @@ func (_q *UpstreamCredentialQuery) Clone() *UpstreamCredentialQuery {
 		inters:       append([]Interceptor{}, _q.inters...),
 		predicates:   append([]predicate.UpstreamCredential{}, _q.predicates...),
 		withUpstream: _q.withUpstream.Clone(),
-		withPolicy:   _q.withPolicy.Clone(),
 		// clone intermediate query.
 		sql:       _q.sql.Clone(),
 		path:      _q.path,
@@ -323,17 +295,6 @@ func (_q *UpstreamCredentialQuery) WithUpstream(opts ...func(*UpstreamQuery)) *U
 		opt(query)
 	}
 	_q.withUpstream = query
-	return _q
-}
-
-// WithPolicy tells the query-builder to eager-load the nodes that are connected to
-// the "policy" edge. The optional arguments are used to configure the query builder of the edge.
-func (_q *UpstreamCredentialQuery) WithPolicy(opts ...func(*PolicySourceQuery)) *UpstreamCredentialQuery {
-	query := (&PolicySourceClient{config: _q.config}).Query()
-	for _, opt := range opts {
-		opt(query)
-	}
-	_q.withPolicy = query
 	return _q
 }
 
@@ -415,9 +376,8 @@ func (_q *UpstreamCredentialQuery) sqlAll(ctx context.Context, hooks ...queryHoo
 	var (
 		nodes       = []*UpstreamCredential{}
 		_spec       = _q.querySpec()
-		loadedTypes = [2]bool{
+		loadedTypes = [1]bool{
 			_q.withUpstream != nil,
-			_q.withPolicy != nil,
 		}
 	)
 	_spec.ScanValues = func(columns []string) ([]any, error) {
@@ -449,12 +409,6 @@ func (_q *UpstreamCredentialQuery) sqlAll(ctx context.Context, hooks ...queryHoo
 			return nil, err
 		}
 	}
-	if query := _q.withPolicy; query != nil {
-		if err := _q.loadPolicy(ctx, query, nodes, nil,
-			func(n *UpstreamCredential, e *PolicySource) { n.Edges.Policy = e }); err != nil {
-			return nil, err
-		}
-	}
 	return nodes, nil
 }
 
@@ -480,38 +434,6 @@ func (_q *UpstreamCredentialQuery) loadUpstream(ctx context.Context, query *Upst
 		nodes, ok := nodeids[n.ID]
 		if !ok {
 			return fmt.Errorf(`unexpected foreign-key "upstream_id" returned %v`, n.ID)
-		}
-		for i := range nodes {
-			assign(nodes[i], n)
-		}
-	}
-	return nil
-}
-func (_q *UpstreamCredentialQuery) loadPolicy(ctx context.Context, query *PolicySourceQuery, nodes []*UpstreamCredential, init func(*UpstreamCredential), assign func(*UpstreamCredential, *PolicySource)) error {
-	ids := make([]int64, 0, len(nodes))
-	nodeids := make(map[int64][]*UpstreamCredential)
-	for i := range nodes {
-		if nodes[i].PolicyID == nil {
-			continue
-		}
-		fk := *nodes[i].PolicyID
-		if _, ok := nodeids[fk]; !ok {
-			ids = append(ids, fk)
-		}
-		nodeids[fk] = append(nodeids[fk], nodes[i])
-	}
-	if len(ids) == 0 {
-		return nil
-	}
-	query.Where(policysource.IDIn(ids...))
-	neighbors, err := query.All(ctx)
-	if err != nil {
-		return err
-	}
-	for _, n := range neighbors {
-		nodes, ok := nodeids[n.ID]
-		if !ok {
-			return fmt.Errorf(`unexpected foreign-key "policy_id" returned %v`, n.ID)
 		}
 		for i := range nodes {
 			assign(nodes[i], n)
@@ -552,9 +474,6 @@ func (_q *UpstreamCredentialQuery) querySpec() *sqlgraph.QuerySpec {
 		}
 		if _q.withUpstream != nil {
 			_spec.Node.AddColumnOnce(upstreamcredential.FieldUpstreamID)
-		}
-		if _q.withPolicy != nil {
-			_spec.Node.AddColumnOnce(upstreamcredential.FieldPolicyID)
 		}
 	}
 	if ps := _q.predicates; len(ps) > 0 {

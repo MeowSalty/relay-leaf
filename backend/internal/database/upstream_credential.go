@@ -22,11 +22,10 @@ var (
 // UpstreamCredential describes the saved credential without its secret material.
 // An interface absent from Authentication has no configured mode.
 type UpstreamCredential struct {
-	RecoveryMemory   bool                             `json:"recovery_memory"`
 	ConcurrencyLimit int                              `json:"concurrency_limit"`
 	Weight           int                              `json:"weight"`
 	Priority         int                              `json:"priority"`
-	PolicyID         *string                          `json:"policy_id"`
+	PolicyBindings   []PolicyBinding                  `json:"policy_bindings"`
 	ID               int64                            `json:"id,string"`
 	UpstreamID       int64                            `json:"upstream_id,string"`
 	DisplayName      *string                          `json:"display_name"`
@@ -38,11 +37,10 @@ type UpstreamCredential struct {
 }
 
 type NewUpstreamCredential struct {
-	RecoveryMemory   bool                             `json:"recovery_memory"`
 	ConcurrencyLimit int                              `json:"concurrency_limit"`
 	Weight           int                              `json:"weight"`
 	Priority         int                              `json:"priority"`
-	PolicyID         *string                          `json:"policy_id"`
+	PolicyBindings   []PolicyBinding                  `json:"policy_bindings"`
 	UpstreamID       int64                            `json:"upstream_id,string"`
 	DisplayName      *string                          `json:"display_name"`
 	Labels           []string                         `json:"labels"`
@@ -102,13 +100,13 @@ func createUpstreamCredential(ctx context.Context, tx transaction, input NewUpst
 	if !exists {
 		return 0, ErrUpstreamNotFound
 	}
-	policyID, err := checkedPolicyID(ctx, tx, input.PolicyID)
+	bindings, err := validatePolicyBindings(ctx, tx, input.PolicyBindings)
 	if err != nil {
 		return 0, err
 	}
 	builder := tx.UpstreamCredential.Create().SetUpstreamID(input.UpstreamID).
-		SetNillableDisplayName(input.DisplayName).SetMaterial(input.Material).SetNillablePolicyID(policyID).
-		SetConcurrencyLimit(input.ConcurrencyLimit).SetRecoveryMemory(input.RecoveryMemory).
+		SetNillableDisplayName(input.DisplayName).SetMaterial(input.Material).
+		SetConcurrencyLimit(input.ConcurrencyLimit).
 		SetWeight(input.Weight).SetPriority(input.Priority)
 	access, err := encodeModelAccess(input.ModelAccess)
 	if err != nil {
@@ -123,6 +121,9 @@ func createUpstreamCredential(ctx context.Context, tx transaction, input NewUpst
 	root, err := builder.Save(ctx)
 	if err != nil {
 		return 0, dbError("insert upstream credential", err)
+	}
+	if err := replaceCredentialPolicyBindings(ctx, tx, root.ID, bindings); err != nil {
+		return 0, err
 	}
 	for native, auth := range input.Authentication {
 		if err := tx.UpstreamCredentialAuth.Create().SetCredentialID(root.ID).
@@ -155,9 +156,7 @@ func readUpstreamCredential(ctx context.Context, tx transaction, id int64, mater
 			ModelAccess      []byte  `sql:"model_access"`
 			Enabled          bool    `sql:"enabled"`
 			Generation       int64   `sql:"restriction_generation"`
-			PolicyID         *int64  `sql:"policy_id"`
 			ConcurrencyLimit int     `sql:"concurrency_limit"`
-			RecoveryMemory   bool    `sql:"recovery_memory"`
 			Weight           int     `sql:"weight"`
 			Priority         int     `sql:"priority"`
 			NativeInterface  *string `sql:"native_interface"`
@@ -173,7 +172,7 @@ func readUpstreamCredential(ctx context.Context, tx transaction, id int64, mater
 			root.LeftJoin(auth).On(auth.C(upstreamcredentialauth.FieldCredentialID), root.C(upstreamcredential.FieldID)).
 				LeftJoin(owner).On(owner.C(upstream.FieldID), root.C(upstreamcredential.FieldUpstreamID)).
 				Select(root.C(upstreamcredential.FieldDisplayName), root.C(upstreamcredential.FieldLabels),
-					root.C(upstreamcredential.FieldModelAccess), root.C(upstreamcredential.FieldEnabled), root.C(upstreamcredential.FieldRestrictionGeneration), root.C(upstreamcredential.FieldPolicyID), root.C(upstreamcredential.FieldConcurrencyLimit), root.C(upstreamcredential.FieldRecoveryMemory), root.C(upstreamcredential.FieldWeight), root.C(upstreamcredential.FieldPriority),
+					root.C(upstreamcredential.FieldModelAccess), root.C(upstreamcredential.FieldEnabled), root.C(upstreamcredential.FieldRestrictionGeneration), root.C(upstreamcredential.FieldConcurrencyLimit), root.C(upstreamcredential.FieldWeight), root.C(upstreamcredential.FieldPriority),
 					auth.C(upstreamcredentialauth.FieldNativeInterface), auth.C(upstreamcredentialauth.FieldMode),
 					auth.C(upstreamcredentialauth.FieldHeaderName), auth.C(upstreamcredentialauth.FieldPrefix)).
 				AppendSelectAs(owner.C(upstream.FieldID), "upstream_id")
@@ -204,8 +203,11 @@ func readUpstreamCredential(ctx context.Context, tx transaction, id int64, mater
 			}
 			*material = *rows[0].Material
 		}
+		bindings, err := readCredentialPolicyBindings(ctx, tx, id)
+		if err != nil {
+			return err
+		}
 		result = UpstreamCredential{
-			RecoveryMemory:   rows[0].RecoveryMemory,
 			ConcurrencyLimit: rows[0].ConcurrencyLimit,
 			Weight:           rows[0].Weight,
 			Priority:         rows[0].Priority,
@@ -216,7 +218,7 @@ func readUpstreamCredential(ctx context.Context, tx transaction, id int64, mater
 			ModelAccess:      access,
 			Enabled:          rows[0].Enabled,
 			Generation:       rows[0].Generation,
-			PolicyID:         stringID(rows[0].PolicyID),
+			PolicyBindings:   bindings,
 		}
 		if result.ID <= 0 || result.UpstreamID <= 0 || !validDisplayName(result.DisplayName) {
 			return fmt.Errorf("%w: stored upstream credential metadata is invalid", ErrUnverifiedDatabase)

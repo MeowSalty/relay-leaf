@@ -116,11 +116,12 @@ func testUpstream(t *testing.T, config Config) {
 	saved, err := reader.GetUpstream(ctx, configuredResult.id)
 	expected := input
 	expected.Labels = []string{"GPU", "生产"}
+	expected.PolicyBindings = []PolicyBinding{}
 	if err != nil || saved.ID != configuredResult.id || !reflect.DeepEqual(saved.UpstreamConfig, expected) {
 		t.Fatalf("read configured upstream = %+v, %v", saved, err)
 	}
 	empty, err := reader.GetUpstream(ctx, sameNameResult.id)
-	if err != nil || empty.ID != sameNameResult.id || !reflect.DeepEqual(empty.UpstreamConfig, UpstreamConfig{DisplayName: &name}) {
+	if err != nil || empty.ID != sameNameResult.id || !reflect.DeepEqual(empty.UpstreamConfig, UpstreamConfig{DisplayName: &name, PolicyBindings: []PolicyBinding{}}) {
 		t.Fatalf("read same-name upstream = %+v, %v", empty, err)
 	}
 	newID, err := store.CreateUpstream(ctx, UpstreamConfig{})

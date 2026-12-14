@@ -6,15 +6,17 @@ import (
 	"maps"
 
 	"relay-leaf/backend/internal/database/ent"
+	"relay-leaf/backend/internal/database/ent/policysource"
 	"relay-leaf/backend/internal/database/ent/upstream"
 	"relay-leaf/backend/internal/database/ent/upstreamconnection"
 	"relay-leaf/backend/internal/database/ent/upstreamendpoint"
+	"relay-leaf/backend/internal/database/ent/upstreampolicybinding"
 )
 
 type UpstreamEditMarks struct {
 	Enabled         EditMark                                    `json:"enabled"`
 	RuntimeSettings EditMark                                    `json:"runtime_settings"`
-	PolicyID        EditMark                                    `json:"policy_id"`
+	PolicyBindings  EditMark                                    `json:"policy_bindings"`
 	DisplayName     EditMark                                    `json:"display_name"`
 	Labels          EditMark                                    `json:"labels"`
 	DefaultBaseURL  EditMark                                    `json:"default_base_url"`
@@ -28,7 +30,7 @@ type UpstreamConnectionMarks struct {
 
 type UpstreamEdit struct {
 	RuntimeSettings *FieldEdit[UpstreamRuntime]                `json:"runtime_settings"`
-	PolicyID        *FieldEdit[*string]                        `json:"policy_id"`
+	PolicyBindings  *FieldEdit[[]PolicyBinding]                `json:"policy_bindings"`
 	DisplayName     *FieldEdit[*string]                        `json:"display_name"`
 	Labels          *FieldEdit[[]string]                       `json:"labels"`
 	DefaultBaseURL  *FieldEdit[*string]                        `json:"default_base_url"`
@@ -61,7 +63,7 @@ func (s *Store) GetUpstreamForEdit(ctx context.Context, id int64) (Upstream, Ups
 	marks := UpstreamEditMarks{
 		Enabled:         editSigningKey.mark("upstream", id, "enabled", current.Enabled),
 		RuntimeSettings: editSigningKey.mark("upstream", id, "runtime_settings", current.RuntimeSettings),
-		PolicyID:        editSigningKey.mark("upstream", id, "policy_id", current.PolicyID),
+		PolicyBindings:  editSigningKey.mark("upstream", id, "policy_bindings", current.PolicyBindings),
 		DisplayName:     editSigningKey.mark("upstream", id, "display_name", current.DisplayName),
 		Labels:          editSigningKey.mark("upstream", id, "labels", current.Labels),
 		DefaultBaseURL:  editSigningKey.mark("upstream", id, "default_base_url", current.DefaultBaseURL),
@@ -88,7 +90,7 @@ func (s *Store) GetUpstreamForEdit(ctx context.Context, id int64) (Upstream, Ups
 }
 
 func (s *Store) UpdateUpstream(ctx context.Context, id int64, edit UpstreamEdit) error {
-	tables := []string{upstream.Table, upstreamconnection.Table, upstreamendpoint.Table}
+	tables := []string{upstream.Table, upstreamconnection.Table, upstreamendpoint.Table, upstreampolicybinding.Table, policysource.Table}
 	return s.maintainConfig(ctx, "commit upstream edit", tables, func(tx transaction) error {
 		current, err := readUpstream(ctx, tx, id)
 		if err != nil {
@@ -98,13 +100,25 @@ func (s *Store) UpdateUpstream(ctx context.Context, id int64, edit UpstreamEdit)
 		if err != nil {
 			return err
 		}
-		if err := checkEdit(edit.PolicyID, "upstream", id, "policy_id", current.PolicyID); err != nil {
+		if err := checkEdit(edit.PolicyBindings, "upstream", id, "policy_bindings", current.PolicyBindings); err != nil {
 			return err
 		}
 		if err := checkEdit(edit.RuntimeSettings, "upstream", id, "runtime_settings", current.RuntimeSettings); err != nil {
 			return err
 		}
-		if edit.DisplayName != nil || edit.Labels != nil || edit.PolicyID != nil || edit.RuntimeSettings != nil || edit.DefaultBaseURL != nil {
+		if edit.PolicyBindings != nil {
+			if edit.PolicyBindings.Value == nil {
+				return &FieldInputError{Field: "policy_bindings", Err: fmt.Errorf("%w: policy_bindings cannot be null", ErrInvalidPolicy)}
+			}
+			bindings, err := validatePolicyBindings(ctx, tx, edit.PolicyBindings.Value)
+			if err != nil {
+				return err
+			}
+			if err := replaceUpstreamPolicyBindings(ctx, tx, id, bindings); err != nil {
+				return err
+			}
+		}
+		if edit.DisplayName != nil || edit.Labels != nil || edit.RuntimeSettings != nil || edit.DefaultBaseURL != nil {
 			update := tx.Upstream.UpdateOneID(id)
 			if edit.RuntimeSettings != nil || edit.DefaultBaseURL != nil {
 				runtime := current.RuntimeSettings
@@ -116,17 +130,6 @@ func (s *Store) UpdateUpstream(ctx context.Context, id int64, edit UpstreamEdit)
 					return err
 				}
 				update.SetRuntimeSettings(settings)
-			}
-			if edit.PolicyID != nil {
-				policyID, err := checkedPolicyID(ctx, tx, edit.PolicyID.Value)
-				if err != nil {
-					return err
-				}
-				if policyID == nil {
-					update.ClearPolicyID()
-				} else {
-					update.SetPolicyID(*policyID)
-				}
 			}
 			if edit.DisplayName != nil {
 				if after.DisplayName == nil {

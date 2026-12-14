@@ -211,21 +211,12 @@ var (
 		{Name: "credential_allow_mode", Type: field.TypeEnum, Enums: []string{"all", "matching"}},
 		{Name: "allow_native_passthrough", Type: field.TypeBool, Default: false},
 		{Name: "routing", Type: field.TypeJSON, Nullable: true},
-		{Name: "policy_id", Type: field.TypeInt64, Nullable: true},
 	}
 	// RelayRequestProfilesTable holds the schema information for the "relay_request_profiles" table.
 	RelayRequestProfilesTable = &schema.Table{
 		Name:       "relay_request_profiles",
 		Columns:    RelayRequestProfilesColumns,
 		PrimaryKey: []*schema.Column{RelayRequestProfilesColumns[0]},
-		ForeignKeys: []*schema.ForeignKey{
-			{
-				Symbol:     "relay_request_profiles_relay_policy_sources_policy",
-				Columns:    []*schema.Column{RelayRequestProfilesColumns[6]},
-				RefColumns: []*schema.Column{RelayPolicySourcesColumns[0]},
-				OnDelete:   schema.NoAction,
-			},
-		},
 	}
 	// RelayRequestProfileConditionsColumns holds the columns for the "relay_request_profile_conditions" table.
 	RelayRequestProfileConditionsColumns = []*schema.Column{
@@ -313,6 +304,52 @@ var (
 			},
 		},
 	}
+	// RelayRequestProfilePolicyBindingsColumns holds the columns for the "relay_request_profile_policy_bindings" table.
+	RelayRequestProfilePolicyBindingsColumns = []*schema.Column{
+		{Name: "id", Type: field.TypeInt64, Increment: true},
+		{Name: "ordinal", Type: field.TypeInt},
+		{Name: "enabled", Type: field.TypeBool, Default: true},
+		{Name: "recovery_memory", Type: field.TypeBool, Default: false},
+		{Name: "request_profile_id", Type: field.TypeInt64},
+		{Name: "policy_id", Type: field.TypeInt64},
+	}
+	// RelayRequestProfilePolicyBindingsTable holds the schema information for the "relay_request_profile_policy_bindings" table.
+	RelayRequestProfilePolicyBindingsTable = &schema.Table{
+		Name:       "relay_request_profile_policy_bindings",
+		Columns:    RelayRequestProfilePolicyBindingsColumns,
+		PrimaryKey: []*schema.Column{RelayRequestProfilePolicyBindingsColumns[0]},
+		ForeignKeys: []*schema.ForeignKey{
+			{
+				Symbol:     "relay_request_profile_policy_bindings_relay_request_profiles_request_profile",
+				Columns:    []*schema.Column{RelayRequestProfilePolicyBindingsColumns[4]},
+				RefColumns: []*schema.Column{RelayRequestProfilesColumns[0]},
+				OnDelete:   schema.NoAction,
+			},
+			{
+				Symbol:     "relay_request_profile_policy_bindings_relay_policy_sources_policy",
+				Columns:    []*schema.Column{RelayRequestProfilePolicyBindingsColumns[5]},
+				RefColumns: []*schema.Column{RelayPolicySourcesColumns[0]},
+				OnDelete:   schema.NoAction,
+			},
+		},
+		Indexes: []*schema.Index{
+			{
+				Name:    "requestprofilepolicybinding_request_profile_id_ordinal",
+				Unique:  true,
+				Columns: []*schema.Column{RelayRequestProfilePolicyBindingsColumns[4], RelayRequestProfilePolicyBindingsColumns[1]},
+			},
+			{
+				Name:    "requestprofilepolicybinding_request_profile_id_policy_id",
+				Unique:  true,
+				Columns: []*schema.Column{RelayRequestProfilePolicyBindingsColumns[4], RelayRequestProfilePolicyBindingsColumns[5]},
+			},
+			{
+				Name:    "requestprofilepolicybinding_policy_id",
+				Unique:  false,
+				Columns: []*schema.Column{RelayRequestProfilePolicyBindingsColumns[5]},
+			},
+		},
+	}
 	// RelayResponseBindingsColumns holds the columns for the "relay_response_bindings" table.
 	RelayResponseBindingsColumns = []*schema.Column{
 		{Name: "id", Type: field.TypeInt64, Increment: true},
@@ -349,21 +386,12 @@ var (
 		{Name: "enabled", Type: field.TypeBool, Default: true},
 		{Name: "restriction_generation", Type: field.TypeInt64, Default: 0},
 		{Name: "runtime_settings", Type: field.TypeJSON, Nullable: true},
-		{Name: "policy_id", Type: field.TypeInt64, Nullable: true},
 	}
 	// RelayUpstreamsTable holds the schema information for the "relay_upstreams" table.
 	RelayUpstreamsTable = &schema.Table{
 		Name:       "relay_upstreams",
 		Columns:    RelayUpstreamsColumns,
 		PrimaryKey: []*schema.Column{RelayUpstreamsColumns[0]},
-		ForeignKeys: []*schema.ForeignKey{
-			{
-				Symbol:     "relay_upstreams_relay_policy_sources_policy",
-				Columns:    []*schema.Column{RelayUpstreamsColumns[6]},
-				RefColumns: []*schema.Column{RelayPolicySourcesColumns[0]},
-				OnDelete:   schema.NoAction,
-			},
-		},
 	}
 	// RelayUpstreamConnectionsColumns holds the columns for the "relay_upstream_connections" table.
 	RelayUpstreamConnectionsColumns = []*schema.Column{
@@ -402,13 +430,11 @@ var (
 		{Name: "enabled", Type: field.TypeBool, Default: true},
 		{Name: "restriction_generation", Type: field.TypeInt64, Default: 0},
 		{Name: "model_access", Type: field.TypeJSON, Nullable: true},
-		{Name: "recovery_memory", Type: field.TypeBool, Default: false},
 		{Name: "concurrency_limit", Type: field.TypeInt, Default: 0},
 		{Name: "weight", Type: field.TypeInt, Default: 0},
 		{Name: "priority", Type: field.TypeInt, Default: 0},
 		{Name: "model_snapshot", Type: field.TypeJSON, Nullable: true},
 		{Name: "upstream_id", Type: field.TypeInt64},
-		{Name: "policy_id", Type: field.TypeInt64, Nullable: true},
 	}
 	// RelayUpstreamCredentialsTable holds the schema information for the "relay_upstream_credentials" table.
 	RelayUpstreamCredentialsTable = &schema.Table{
@@ -418,14 +444,8 @@ var (
 		ForeignKeys: []*schema.ForeignKey{
 			{
 				Symbol:     "relay_upstream_credentials_relay_upstreams_upstream",
-				Columns:    []*schema.Column{RelayUpstreamCredentialsColumns[12]},
+				Columns:    []*schema.Column{RelayUpstreamCredentialsColumns[11]},
 				RefColumns: []*schema.Column{RelayUpstreamsColumns[0]},
-				OnDelete:   schema.NoAction,
-			},
-			{
-				Symbol:     "relay_upstream_credentials_relay_policy_sources_policy",
-				Columns:    []*schema.Column{RelayUpstreamCredentialsColumns[13]},
-				RefColumns: []*schema.Column{RelayPolicySourcesColumns[0]},
 				OnDelete:   schema.NoAction,
 			},
 		},
@@ -433,7 +453,7 @@ var (
 			{
 				Name:    "upstreamcredential_upstream_id",
 				Unique:  false,
-				Columns: []*schema.Column{RelayUpstreamCredentialsColumns[12]},
+				Columns: []*schema.Column{RelayUpstreamCredentialsColumns[11]},
 			},
 		},
 	}
@@ -467,6 +487,52 @@ var (
 			},
 		},
 	}
+	// RelayUpstreamCredentialPolicyBindingsColumns holds the columns for the "relay_upstream_credential_policy_bindings" table.
+	RelayUpstreamCredentialPolicyBindingsColumns = []*schema.Column{
+		{Name: "id", Type: field.TypeInt64, Increment: true},
+		{Name: "ordinal", Type: field.TypeInt},
+		{Name: "enabled", Type: field.TypeBool, Default: true},
+		{Name: "recovery_memory", Type: field.TypeBool, Default: false},
+		{Name: "upstream_credential_id", Type: field.TypeInt64},
+		{Name: "policy_id", Type: field.TypeInt64},
+	}
+	// RelayUpstreamCredentialPolicyBindingsTable holds the schema information for the "relay_upstream_credential_policy_bindings" table.
+	RelayUpstreamCredentialPolicyBindingsTable = &schema.Table{
+		Name:       "relay_upstream_credential_policy_bindings",
+		Columns:    RelayUpstreamCredentialPolicyBindingsColumns,
+		PrimaryKey: []*schema.Column{RelayUpstreamCredentialPolicyBindingsColumns[0]},
+		ForeignKeys: []*schema.ForeignKey{
+			{
+				Symbol:     "relay_upstream_credential_policy_bindings_relay_upstream_credentials_upstream_credential",
+				Columns:    []*schema.Column{RelayUpstreamCredentialPolicyBindingsColumns[4]},
+				RefColumns: []*schema.Column{RelayUpstreamCredentialsColumns[0]},
+				OnDelete:   schema.NoAction,
+			},
+			{
+				Symbol:     "relay_upstream_credential_policy_bindings_relay_policy_sources_policy",
+				Columns:    []*schema.Column{RelayUpstreamCredentialPolicyBindingsColumns[5]},
+				RefColumns: []*schema.Column{RelayPolicySourcesColumns[0]},
+				OnDelete:   schema.NoAction,
+			},
+		},
+		Indexes: []*schema.Index{
+			{
+				Name:    "upstreamcredentialpolicybinding_upstream_credential_id_ordinal",
+				Unique:  true,
+				Columns: []*schema.Column{RelayUpstreamCredentialPolicyBindingsColumns[4], RelayUpstreamCredentialPolicyBindingsColumns[1]},
+			},
+			{
+				Name:    "upstreamcredentialpolicybinding_upstream_credential_id_policy_id",
+				Unique:  true,
+				Columns: []*schema.Column{RelayUpstreamCredentialPolicyBindingsColumns[4], RelayUpstreamCredentialPolicyBindingsColumns[5]},
+			},
+			{
+				Name:    "upstreamcredentialpolicybinding_policy_id",
+				Unique:  false,
+				Columns: []*schema.Column{RelayUpstreamCredentialPolicyBindingsColumns[5]},
+			},
+		},
+	}
 	// RelayUpstreamEndpointsColumns holds the columns for the "relay_upstream_endpoints" table.
 	RelayUpstreamEndpointsColumns = []*schema.Column{
 		{Name: "id", Type: field.TypeInt64, Increment: true},
@@ -496,6 +562,52 @@ var (
 			},
 		},
 	}
+	// RelayUpstreamPolicyBindingsColumns holds the columns for the "relay_upstream_policy_bindings" table.
+	RelayUpstreamPolicyBindingsColumns = []*schema.Column{
+		{Name: "id", Type: field.TypeInt64, Increment: true},
+		{Name: "ordinal", Type: field.TypeInt},
+		{Name: "enabled", Type: field.TypeBool, Default: true},
+		{Name: "recovery_memory", Type: field.TypeBool, Default: false},
+		{Name: "upstream_id", Type: field.TypeInt64},
+		{Name: "policy_id", Type: field.TypeInt64},
+	}
+	// RelayUpstreamPolicyBindingsTable holds the schema information for the "relay_upstream_policy_bindings" table.
+	RelayUpstreamPolicyBindingsTable = &schema.Table{
+		Name:       "relay_upstream_policy_bindings",
+		Columns:    RelayUpstreamPolicyBindingsColumns,
+		PrimaryKey: []*schema.Column{RelayUpstreamPolicyBindingsColumns[0]},
+		ForeignKeys: []*schema.ForeignKey{
+			{
+				Symbol:     "relay_upstream_policy_bindings_relay_upstreams_upstream",
+				Columns:    []*schema.Column{RelayUpstreamPolicyBindingsColumns[4]},
+				RefColumns: []*schema.Column{RelayUpstreamsColumns[0]},
+				OnDelete:   schema.NoAction,
+			},
+			{
+				Symbol:     "relay_upstream_policy_bindings_relay_policy_sources_policy",
+				Columns:    []*schema.Column{RelayUpstreamPolicyBindingsColumns[5]},
+				RefColumns: []*schema.Column{RelayPolicySourcesColumns[0]},
+				OnDelete:   schema.NoAction,
+			},
+		},
+		Indexes: []*schema.Index{
+			{
+				Name:    "upstreampolicybinding_upstream_id_ordinal",
+				Unique:  true,
+				Columns: []*schema.Column{RelayUpstreamPolicyBindingsColumns[4], RelayUpstreamPolicyBindingsColumns[1]},
+			},
+			{
+				Name:    "upstreampolicybinding_upstream_id_policy_id",
+				Unique:  true,
+				Columns: []*schema.Column{RelayUpstreamPolicyBindingsColumns[4], RelayUpstreamPolicyBindingsColumns[5]},
+			},
+			{
+				Name:    "upstreampolicybinding_policy_id",
+				Unique:  false,
+				Columns: []*schema.Column{RelayUpstreamPolicyBindingsColumns[5]},
+			},
+		},
+	}
 	// Tables holds all the tables in the schema.
 	Tables = []*schema.Table{
 		RelayAdminAccountsTable,
@@ -511,12 +623,15 @@ var (
 		RelayRequestProfilesTable,
 		RelayRequestProfileConditionsTable,
 		RelayRequestProfileConditionObjectsTable,
+		RelayRequestProfilePolicyBindingsTable,
 		RelayResponseBindingsTable,
 		RelayUpstreamsTable,
 		RelayUpstreamConnectionsTable,
 		RelayUpstreamCredentialsTable,
 		RelayUpstreamCredentialAuthTable,
+		RelayUpstreamCredentialPolicyBindingsTable,
 		RelayUpstreamEndpointsTable,
+		RelayUpstreamPolicyBindingsTable,
 	}
 )
 
@@ -571,7 +686,6 @@ func init() {
 	RelayRequestObservationsTable.Annotation = &entsql.Annotation{
 		Table: "relay_request_observations",
 	}
-	RelayRequestProfilesTable.ForeignKeys[0].RefTable = RelayPolicySourcesTable
 	RelayRequestProfilesTable.Annotation = &entsql.Annotation{
 		Table: "relay_request_profiles",
 	}
@@ -596,10 +710,17 @@ func init() {
 	RelayRequestProfileConditionObjectsTable.Annotation.Checks = map[string]string{
 		"relay_request_profile_condition_object_has_target": "((upstream_id IS NULL) <> (credential_id IS NULL))",
 	}
+	RelayRequestProfilePolicyBindingsTable.ForeignKeys[0].RefTable = RelayRequestProfilesTable
+	RelayRequestProfilePolicyBindingsTable.ForeignKeys[1].RefTable = RelayPolicySourcesTable
+	RelayRequestProfilePolicyBindingsTable.Annotation = &entsql.Annotation{
+		Table: "relay_request_profile_policy_bindings",
+	}
+	RelayRequestProfilePolicyBindingsTable.Annotation.Checks = map[string]string{
+		"relay_request_profile_policy_binding_ordinal_nonnegative": "ordinal >= 0",
+	}
 	RelayResponseBindingsTable.Annotation = &entsql.Annotation{
 		Table: "relay_response_bindings",
 	}
-	RelayUpstreamsTable.ForeignKeys[0].RefTable = RelayPolicySourcesTable
 	RelayUpstreamsTable.Annotation = &entsql.Annotation{
 		Table: "relay_upstreams",
 	}
@@ -614,7 +735,6 @@ func init() {
 		"relay_upstream_base_present": "base_url <> ''",
 	}
 	RelayUpstreamCredentialsTable.ForeignKeys[0].RefTable = RelayUpstreamsTable
-	RelayUpstreamCredentialsTable.ForeignKeys[1].RefTable = RelayPolicySourcesTable
 	RelayUpstreamCredentialsTable.Annotation = &entsql.Annotation{
 		Table: "relay_upstream_credentials",
 	}
@@ -629,11 +749,27 @@ func init() {
 	RelayUpstreamCredentialAuthTable.Annotation.Checks = map[string]string{
 		"relay_upstream_credential_auth_fields": "((mode = 'bearer' AND header_name = '' AND prefix = '') OR (mode = 'header' AND header_name <> ''))",
 	}
+	RelayUpstreamCredentialPolicyBindingsTable.ForeignKeys[0].RefTable = RelayUpstreamCredentialsTable
+	RelayUpstreamCredentialPolicyBindingsTable.ForeignKeys[1].RefTable = RelayPolicySourcesTable
+	RelayUpstreamCredentialPolicyBindingsTable.Annotation = &entsql.Annotation{
+		Table: "relay_upstream_credential_policy_bindings",
+	}
+	RelayUpstreamCredentialPolicyBindingsTable.Annotation.Checks = map[string]string{
+		"relay_upstream_credential_policy_binding_ordinal_nonnegative": "ordinal >= 0",
+	}
 	RelayUpstreamEndpointsTable.ForeignKeys[0].RefTable = RelayUpstreamConnectionsTable
 	RelayUpstreamEndpointsTable.Annotation = &entsql.Annotation{
 		Table: "relay_upstream_endpoints",
 	}
 	RelayUpstreamEndpointsTable.Annotation.Checks = map[string]string{
 		"relay_upstream_path_present": "path <> ''",
+	}
+	RelayUpstreamPolicyBindingsTable.ForeignKeys[0].RefTable = RelayUpstreamsTable
+	RelayUpstreamPolicyBindingsTable.ForeignKeys[1].RefTable = RelayPolicySourcesTable
+	RelayUpstreamPolicyBindingsTable.Annotation = &entsql.Annotation{
+		Table: "relay_upstream_policy_bindings",
+	}
+	RelayUpstreamPolicyBindingsTable.Annotation.Checks = map[string]string{
+		"relay_upstream_policy_binding_ordinal_nonnegative": "ordinal >= 0",
 	}
 }

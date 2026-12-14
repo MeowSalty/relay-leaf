@@ -24,12 +24,15 @@ import (
 	"relay-leaf/backend/internal/database/ent/requestprofile"
 	"relay-leaf/backend/internal/database/ent/requestprofilecondition"
 	"relay-leaf/backend/internal/database/ent/requestprofileconditionobject"
+	"relay-leaf/backend/internal/database/ent/requestprofilepolicybinding"
 	"relay-leaf/backend/internal/database/ent/responsebinding"
 	"relay-leaf/backend/internal/database/ent/upstream"
 	"relay-leaf/backend/internal/database/ent/upstreamconnection"
 	"relay-leaf/backend/internal/database/ent/upstreamcredential"
 	"relay-leaf/backend/internal/database/ent/upstreamcredentialauth"
+	"relay-leaf/backend/internal/database/ent/upstreamcredentialpolicybinding"
 	"relay-leaf/backend/internal/database/ent/upstreamendpoint"
+	"relay-leaf/backend/internal/database/ent/upstreampolicybinding"
 
 	"entgo.io/ent"
 	"entgo.io/ent/dialect"
@@ -70,6 +73,8 @@ type Client struct {
 	RequestProfileCondition *RequestProfileConditionClient
 	// RequestProfileConditionObject is the client for interacting with the RequestProfileConditionObject builders.
 	RequestProfileConditionObject *RequestProfileConditionObjectClient
+	// RequestProfilePolicyBinding is the client for interacting with the RequestProfilePolicyBinding builders.
+	RequestProfilePolicyBinding *RequestProfilePolicyBindingClient
 	// ResponseBinding is the client for interacting with the ResponseBinding builders.
 	ResponseBinding *ResponseBindingClient
 	// Upstream is the client for interacting with the Upstream builders.
@@ -80,8 +85,12 @@ type Client struct {
 	UpstreamCredential *UpstreamCredentialClient
 	// UpstreamCredentialAuth is the client for interacting with the UpstreamCredentialAuth builders.
 	UpstreamCredentialAuth *UpstreamCredentialAuthClient
+	// UpstreamCredentialPolicyBinding is the client for interacting with the UpstreamCredentialPolicyBinding builders.
+	UpstreamCredentialPolicyBinding *UpstreamCredentialPolicyBindingClient
 	// UpstreamEndpoint is the client for interacting with the UpstreamEndpoint builders.
 	UpstreamEndpoint *UpstreamEndpointClient
+	// UpstreamPolicyBinding is the client for interacting with the UpstreamPolicyBinding builders.
+	UpstreamPolicyBinding *UpstreamPolicyBindingClient
 }
 
 // NewClient creates a new client configured with the given options.
@@ -106,12 +115,15 @@ func (c *Client) init() {
 	c.RequestProfile = NewRequestProfileClient(c.config)
 	c.RequestProfileCondition = NewRequestProfileConditionClient(c.config)
 	c.RequestProfileConditionObject = NewRequestProfileConditionObjectClient(c.config)
+	c.RequestProfilePolicyBinding = NewRequestProfilePolicyBindingClient(c.config)
 	c.ResponseBinding = NewResponseBindingClient(c.config)
 	c.Upstream = NewUpstreamClient(c.config)
 	c.UpstreamConnection = NewUpstreamConnectionClient(c.config)
 	c.UpstreamCredential = NewUpstreamCredentialClient(c.config)
 	c.UpstreamCredentialAuth = NewUpstreamCredentialAuthClient(c.config)
+	c.UpstreamCredentialPolicyBinding = NewUpstreamCredentialPolicyBindingClient(c.config)
 	c.UpstreamEndpoint = NewUpstreamEndpointClient(c.config)
+	c.UpstreamPolicyBinding = NewUpstreamPolicyBindingClient(c.config)
 }
 
 type (
@@ -204,27 +216,30 @@ func (c *Client) Tx(ctx context.Context) (*Tx, error) {
 	cfg := c.config
 	cfg.driver = tx
 	return &Tx{
-		ctx:                           ctx,
-		config:                        cfg,
-		AdminAccount:                  NewAdminAccountClient(cfg),
-		AdminCredential:               NewAdminCredentialClient(cfg),
-		DirectorySnapshot:             NewDirectorySnapshotClient(cfg),
-		GatewayKey:                    NewGatewayKeyClient(cfg),
-		Initialization:                NewInitializationClient(cfg),
-		ModelRule:                     NewModelRuleClient(cfg),
-		ObservationRetention:          NewObservationRetentionClient(cfg),
-		PolicySource:                  NewPolicySourceClient(cfg),
-		PublicModel:                   NewPublicModelClient(cfg),
-		RequestObservation:            NewRequestObservationClient(cfg),
-		RequestProfile:                NewRequestProfileClient(cfg),
-		RequestProfileCondition:       NewRequestProfileConditionClient(cfg),
-		RequestProfileConditionObject: NewRequestProfileConditionObjectClient(cfg),
-		ResponseBinding:               NewResponseBindingClient(cfg),
-		Upstream:                      NewUpstreamClient(cfg),
-		UpstreamConnection:            NewUpstreamConnectionClient(cfg),
-		UpstreamCredential:            NewUpstreamCredentialClient(cfg),
-		UpstreamCredentialAuth:        NewUpstreamCredentialAuthClient(cfg),
-		UpstreamEndpoint:              NewUpstreamEndpointClient(cfg),
+		ctx:                             ctx,
+		config:                          cfg,
+		AdminAccount:                    NewAdminAccountClient(cfg),
+		AdminCredential:                 NewAdminCredentialClient(cfg),
+		DirectorySnapshot:               NewDirectorySnapshotClient(cfg),
+		GatewayKey:                      NewGatewayKeyClient(cfg),
+		Initialization:                  NewInitializationClient(cfg),
+		ModelRule:                       NewModelRuleClient(cfg),
+		ObservationRetention:            NewObservationRetentionClient(cfg),
+		PolicySource:                    NewPolicySourceClient(cfg),
+		PublicModel:                     NewPublicModelClient(cfg),
+		RequestObservation:              NewRequestObservationClient(cfg),
+		RequestProfile:                  NewRequestProfileClient(cfg),
+		RequestProfileCondition:         NewRequestProfileConditionClient(cfg),
+		RequestProfileConditionObject:   NewRequestProfileConditionObjectClient(cfg),
+		RequestProfilePolicyBinding:     NewRequestProfilePolicyBindingClient(cfg),
+		ResponseBinding:                 NewResponseBindingClient(cfg),
+		Upstream:                        NewUpstreamClient(cfg),
+		UpstreamConnection:              NewUpstreamConnectionClient(cfg),
+		UpstreamCredential:              NewUpstreamCredentialClient(cfg),
+		UpstreamCredentialAuth:          NewUpstreamCredentialAuthClient(cfg),
+		UpstreamCredentialPolicyBinding: NewUpstreamCredentialPolicyBindingClient(cfg),
+		UpstreamEndpoint:                NewUpstreamEndpointClient(cfg),
+		UpstreamPolicyBinding:           NewUpstreamPolicyBindingClient(cfg),
 	}, nil
 }
 
@@ -242,27 +257,30 @@ func (c *Client) BeginTx(ctx context.Context, opts *sql.TxOptions) (*Tx, error) 
 	cfg := c.config
 	cfg.driver = &txDriver{tx: tx, drv: c.driver}
 	return &Tx{
-		ctx:                           ctx,
-		config:                        cfg,
-		AdminAccount:                  NewAdminAccountClient(cfg),
-		AdminCredential:               NewAdminCredentialClient(cfg),
-		DirectorySnapshot:             NewDirectorySnapshotClient(cfg),
-		GatewayKey:                    NewGatewayKeyClient(cfg),
-		Initialization:                NewInitializationClient(cfg),
-		ModelRule:                     NewModelRuleClient(cfg),
-		ObservationRetention:          NewObservationRetentionClient(cfg),
-		PolicySource:                  NewPolicySourceClient(cfg),
-		PublicModel:                   NewPublicModelClient(cfg),
-		RequestObservation:            NewRequestObservationClient(cfg),
-		RequestProfile:                NewRequestProfileClient(cfg),
-		RequestProfileCondition:       NewRequestProfileConditionClient(cfg),
-		RequestProfileConditionObject: NewRequestProfileConditionObjectClient(cfg),
-		ResponseBinding:               NewResponseBindingClient(cfg),
-		Upstream:                      NewUpstreamClient(cfg),
-		UpstreamConnection:            NewUpstreamConnectionClient(cfg),
-		UpstreamCredential:            NewUpstreamCredentialClient(cfg),
-		UpstreamCredentialAuth:        NewUpstreamCredentialAuthClient(cfg),
-		UpstreamEndpoint:              NewUpstreamEndpointClient(cfg),
+		ctx:                             ctx,
+		config:                          cfg,
+		AdminAccount:                    NewAdminAccountClient(cfg),
+		AdminCredential:                 NewAdminCredentialClient(cfg),
+		DirectorySnapshot:               NewDirectorySnapshotClient(cfg),
+		GatewayKey:                      NewGatewayKeyClient(cfg),
+		Initialization:                  NewInitializationClient(cfg),
+		ModelRule:                       NewModelRuleClient(cfg),
+		ObservationRetention:            NewObservationRetentionClient(cfg),
+		PolicySource:                    NewPolicySourceClient(cfg),
+		PublicModel:                     NewPublicModelClient(cfg),
+		RequestObservation:              NewRequestObservationClient(cfg),
+		RequestProfile:                  NewRequestProfileClient(cfg),
+		RequestProfileCondition:         NewRequestProfileConditionClient(cfg),
+		RequestProfileConditionObject:   NewRequestProfileConditionObjectClient(cfg),
+		RequestProfilePolicyBinding:     NewRequestProfilePolicyBindingClient(cfg),
+		ResponseBinding:                 NewResponseBindingClient(cfg),
+		Upstream:                        NewUpstreamClient(cfg),
+		UpstreamConnection:              NewUpstreamConnectionClient(cfg),
+		UpstreamCredential:              NewUpstreamCredentialClient(cfg),
+		UpstreamCredentialAuth:          NewUpstreamCredentialAuthClient(cfg),
+		UpstreamCredentialPolicyBinding: NewUpstreamCredentialPolicyBindingClient(cfg),
+		UpstreamEndpoint:                NewUpstreamEndpointClient(cfg),
+		UpstreamPolicyBinding:           NewUpstreamPolicyBindingClient(cfg),
 	}, nil
 }
 
@@ -295,9 +313,10 @@ func (c *Client) Use(hooks ...Hook) {
 		c.AdminAccount, c.AdminCredential, c.DirectorySnapshot, c.GatewayKey,
 		c.Initialization, c.ModelRule, c.ObservationRetention, c.PolicySource,
 		c.PublicModel, c.RequestObservation, c.RequestProfile,
-		c.RequestProfileCondition, c.RequestProfileConditionObject, c.ResponseBinding,
-		c.Upstream, c.UpstreamConnection, c.UpstreamCredential,
-		c.UpstreamCredentialAuth, c.UpstreamEndpoint,
+		c.RequestProfileCondition, c.RequestProfileConditionObject,
+		c.RequestProfilePolicyBinding, c.ResponseBinding, c.Upstream,
+		c.UpstreamConnection, c.UpstreamCredential, c.UpstreamCredentialAuth,
+		c.UpstreamCredentialPolicyBinding, c.UpstreamEndpoint, c.UpstreamPolicyBinding,
 	} {
 		n.Use(hooks...)
 	}
@@ -310,9 +329,10 @@ func (c *Client) Intercept(interceptors ...Interceptor) {
 		c.AdminAccount, c.AdminCredential, c.DirectorySnapshot, c.GatewayKey,
 		c.Initialization, c.ModelRule, c.ObservationRetention, c.PolicySource,
 		c.PublicModel, c.RequestObservation, c.RequestProfile,
-		c.RequestProfileCondition, c.RequestProfileConditionObject, c.ResponseBinding,
-		c.Upstream, c.UpstreamConnection, c.UpstreamCredential,
-		c.UpstreamCredentialAuth, c.UpstreamEndpoint,
+		c.RequestProfileCondition, c.RequestProfileConditionObject,
+		c.RequestProfilePolicyBinding, c.ResponseBinding, c.Upstream,
+		c.UpstreamConnection, c.UpstreamCredential, c.UpstreamCredentialAuth,
+		c.UpstreamCredentialPolicyBinding, c.UpstreamEndpoint, c.UpstreamPolicyBinding,
 	} {
 		n.Intercept(interceptors...)
 	}
@@ -347,6 +367,8 @@ func (c *Client) Mutate(ctx context.Context, m Mutation) (Value, error) {
 		return c.RequestProfileCondition.mutate(ctx, m)
 	case *RequestProfileConditionObjectMutation:
 		return c.RequestProfileConditionObject.mutate(ctx, m)
+	case *RequestProfilePolicyBindingMutation:
+		return c.RequestProfilePolicyBinding.mutate(ctx, m)
 	case *ResponseBindingMutation:
 		return c.ResponseBinding.mutate(ctx, m)
 	case *UpstreamMutation:
@@ -357,8 +379,12 @@ func (c *Client) Mutate(ctx context.Context, m Mutation) (Value, error) {
 		return c.UpstreamCredential.mutate(ctx, m)
 	case *UpstreamCredentialAuthMutation:
 		return c.UpstreamCredentialAuth.mutate(ctx, m)
+	case *UpstreamCredentialPolicyBindingMutation:
+		return c.UpstreamCredentialPolicyBinding.mutate(ctx, m)
 	case *UpstreamEndpointMutation:
 		return c.UpstreamEndpoint.mutate(ctx, m)
+	case *UpstreamPolicyBindingMutation:
+		return c.UpstreamPolicyBinding.mutate(ctx, m)
 	default:
 		return nil, fmt.Errorf("ent: unknown mutation type %T", m)
 	}
@@ -1897,25 +1923,6 @@ func (c *RequestProfileClient) GetX(ctx context.Context, id int64) *RequestProfi
 	return obj
 }
 
-// QueryPolicy queries the policy edge of a RequestProfile.
-func (c *RequestProfileClient) QueryPolicy(_m *RequestProfile) *PolicySourceQuery {
-	query := (&PolicySourceClient{config: c.config}).Query()
-	query.path = func(context.Context) (fromV *sql.Selector, _ error) {
-		id := _m.ID
-		step := sqlgraph.NewStep(
-			sqlgraph.From(requestprofile.Table, requestprofile.FieldID, id),
-			sqlgraph.To(policysource.Table, policysource.FieldID),
-			sqlgraph.Edge(sqlgraph.M2O, false, requestprofile.PolicyTable, requestprofile.PolicyColumn),
-		)
-		schemaConfig := _m.schemaConfig
-		step.To.Schema = schemaConfig.PolicySource
-		step.Edge.Schema = schemaConfig.RequestProfile
-		fromV = sqlgraph.Neighbors(_m.driver.Dialect(), step)
-		return fromV, nil
-	}
-	return query
-}
-
 // Hooks returns the client hooks.
 func (c *RequestProfileClient) Hooks() []Hook {
 	return c.hooks.RequestProfile
@@ -2283,6 +2290,177 @@ func (c *RequestProfileConditionObjectClient) mutate(ctx context.Context, m *Req
 	}
 }
 
+// RequestProfilePolicyBindingClient is a client for the RequestProfilePolicyBinding schema.
+type RequestProfilePolicyBindingClient struct {
+	config
+}
+
+// NewRequestProfilePolicyBindingClient returns a client for the RequestProfilePolicyBinding from the given config.
+func NewRequestProfilePolicyBindingClient(c config) *RequestProfilePolicyBindingClient {
+	return &RequestProfilePolicyBindingClient{config: c}
+}
+
+// Use adds a list of mutation hooks to the hooks stack.
+// A call to `Use(f, g, h)` equals to `requestprofilepolicybinding.Hooks(f(g(h())))`.
+func (c *RequestProfilePolicyBindingClient) Use(hooks ...Hook) {
+	c.hooks.RequestProfilePolicyBinding = append(c.hooks.RequestProfilePolicyBinding, hooks...)
+}
+
+// Intercept adds a list of query interceptors to the interceptors stack.
+// A call to `Intercept(f, g, h)` equals to `requestprofilepolicybinding.Intercept(f(g(h())))`.
+func (c *RequestProfilePolicyBindingClient) Intercept(interceptors ...Interceptor) {
+	c.inters.RequestProfilePolicyBinding = append(c.inters.RequestProfilePolicyBinding, interceptors...)
+}
+
+// Create returns a builder for creating a RequestProfilePolicyBinding entity.
+func (c *RequestProfilePolicyBindingClient) Create() *RequestProfilePolicyBindingCreate {
+	mutation := newRequestProfilePolicyBindingMutation(c.config, OpCreate)
+	return &RequestProfilePolicyBindingCreate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// CreateBulk returns a builder for creating a bulk of RequestProfilePolicyBinding entities.
+func (c *RequestProfilePolicyBindingClient) CreateBulk(builders ...*RequestProfilePolicyBindingCreate) *RequestProfilePolicyBindingCreateBulk {
+	return &RequestProfilePolicyBindingCreateBulk{config: c.config, builders: builders}
+}
+
+// MapCreateBulk creates a bulk creation builder from the given slice. For each item in the slice, the function creates
+// a builder and applies setFunc on it.
+func (c *RequestProfilePolicyBindingClient) MapCreateBulk(slice any, setFunc func(*RequestProfilePolicyBindingCreate, int)) *RequestProfilePolicyBindingCreateBulk {
+	rv := reflect.ValueOf(slice)
+	if rv.Kind() != reflect.Slice {
+		return &RequestProfilePolicyBindingCreateBulk{err: fmt.Errorf("calling to RequestProfilePolicyBindingClient.MapCreateBulk with wrong type %T, need slice", slice)}
+	}
+	builders := make([]*RequestProfilePolicyBindingCreate, rv.Len())
+	for i := 0; i < rv.Len(); i++ {
+		builders[i] = c.Create()
+		setFunc(builders[i], i)
+	}
+	return &RequestProfilePolicyBindingCreateBulk{config: c.config, builders: builders}
+}
+
+// Update returns an update builder for RequestProfilePolicyBinding.
+func (c *RequestProfilePolicyBindingClient) Update() *RequestProfilePolicyBindingUpdate {
+	mutation := newRequestProfilePolicyBindingMutation(c.config, OpUpdate)
+	return &RequestProfilePolicyBindingUpdate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOne returns an update builder for the given entity.
+func (c *RequestProfilePolicyBindingClient) UpdateOne(_m *RequestProfilePolicyBinding) *RequestProfilePolicyBindingUpdateOne {
+	mutation := newRequestProfilePolicyBindingMutation(c.config, OpUpdateOne, withRequestProfilePolicyBinding(_m))
+	return &RequestProfilePolicyBindingUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOneID returns an update builder for the given id.
+func (c *RequestProfilePolicyBindingClient) UpdateOneID(id int64) *RequestProfilePolicyBindingUpdateOne {
+	mutation := newRequestProfilePolicyBindingMutation(c.config, OpUpdateOne, withRequestProfilePolicyBindingID(id))
+	return &RequestProfilePolicyBindingUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// Delete returns a delete builder for RequestProfilePolicyBinding.
+func (c *RequestProfilePolicyBindingClient) Delete() *RequestProfilePolicyBindingDelete {
+	mutation := newRequestProfilePolicyBindingMutation(c.config, OpDelete)
+	return &RequestProfilePolicyBindingDelete{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// DeleteOne returns a builder for deleting the given entity.
+func (c *RequestProfilePolicyBindingClient) DeleteOne(_m *RequestProfilePolicyBinding) *RequestProfilePolicyBindingDeleteOne {
+	return c.DeleteOneID(_m.ID)
+}
+
+// DeleteOneID returns a builder for deleting the given entity by its id.
+func (c *RequestProfilePolicyBindingClient) DeleteOneID(id int64) *RequestProfilePolicyBindingDeleteOne {
+	builder := c.Delete().Where(requestprofilepolicybinding.ID(id))
+	builder.mutation.id = &id
+	builder.mutation.op = OpDeleteOne
+	return &RequestProfilePolicyBindingDeleteOne{builder}
+}
+
+// Query returns a query builder for RequestProfilePolicyBinding.
+func (c *RequestProfilePolicyBindingClient) Query() *RequestProfilePolicyBindingQuery {
+	return &RequestProfilePolicyBindingQuery{
+		config: c.config,
+		ctx:    &QueryContext{Type: TypeRequestProfilePolicyBinding},
+		inters: c.Interceptors(),
+	}
+}
+
+// Get returns a RequestProfilePolicyBinding entity by its id.
+func (c *RequestProfilePolicyBindingClient) Get(ctx context.Context, id int64) (*RequestProfilePolicyBinding, error) {
+	return c.Query().Where(requestprofilepolicybinding.ID(id)).Only(ctx)
+}
+
+// GetX is like Get, but panics if an error occurs.
+func (c *RequestProfilePolicyBindingClient) GetX(ctx context.Context, id int64) *RequestProfilePolicyBinding {
+	obj, err := c.Get(ctx, id)
+	if err != nil {
+		panic(err)
+	}
+	return obj
+}
+
+// QueryRequestProfile queries the request_profile edge of a RequestProfilePolicyBinding.
+func (c *RequestProfilePolicyBindingClient) QueryRequestProfile(_m *RequestProfilePolicyBinding) *RequestProfileQuery {
+	query := (&RequestProfileClient{config: c.config}).Query()
+	query.path = func(context.Context) (fromV *sql.Selector, _ error) {
+		id := _m.ID
+		step := sqlgraph.NewStep(
+			sqlgraph.From(requestprofilepolicybinding.Table, requestprofilepolicybinding.FieldID, id),
+			sqlgraph.To(requestprofile.Table, requestprofile.FieldID),
+			sqlgraph.Edge(sqlgraph.M2O, false, requestprofilepolicybinding.RequestProfileTable, requestprofilepolicybinding.RequestProfileColumn),
+		)
+		schemaConfig := _m.schemaConfig
+		step.To.Schema = schemaConfig.RequestProfile
+		step.Edge.Schema = schemaConfig.RequestProfilePolicyBinding
+		fromV = sqlgraph.Neighbors(_m.driver.Dialect(), step)
+		return fromV, nil
+	}
+	return query
+}
+
+// QueryPolicy queries the policy edge of a RequestProfilePolicyBinding.
+func (c *RequestProfilePolicyBindingClient) QueryPolicy(_m *RequestProfilePolicyBinding) *PolicySourceQuery {
+	query := (&PolicySourceClient{config: c.config}).Query()
+	query.path = func(context.Context) (fromV *sql.Selector, _ error) {
+		id := _m.ID
+		step := sqlgraph.NewStep(
+			sqlgraph.From(requestprofilepolicybinding.Table, requestprofilepolicybinding.FieldID, id),
+			sqlgraph.To(policysource.Table, policysource.FieldID),
+			sqlgraph.Edge(sqlgraph.M2O, false, requestprofilepolicybinding.PolicyTable, requestprofilepolicybinding.PolicyColumn),
+		)
+		schemaConfig := _m.schemaConfig
+		step.To.Schema = schemaConfig.PolicySource
+		step.Edge.Schema = schemaConfig.RequestProfilePolicyBinding
+		fromV = sqlgraph.Neighbors(_m.driver.Dialect(), step)
+		return fromV, nil
+	}
+	return query
+}
+
+// Hooks returns the client hooks.
+func (c *RequestProfilePolicyBindingClient) Hooks() []Hook {
+	return c.hooks.RequestProfilePolicyBinding
+}
+
+// Interceptors returns the client interceptors.
+func (c *RequestProfilePolicyBindingClient) Interceptors() []Interceptor {
+	return c.inters.RequestProfilePolicyBinding
+}
+
+func (c *RequestProfilePolicyBindingClient) mutate(ctx context.Context, m *RequestProfilePolicyBindingMutation) (Value, error) {
+	switch m.Op() {
+	case OpCreate:
+		return (&RequestProfilePolicyBindingCreate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdate:
+		return (&RequestProfilePolicyBindingUpdate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdateOne:
+		return (&RequestProfilePolicyBindingUpdateOne{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpDelete, OpDeleteOne:
+		return (&RequestProfilePolicyBindingDelete{config: c.config, hooks: c.Hooks(), mutation: m}).Exec(ctx)
+	default:
+		return nil, fmt.Errorf("ent: unknown RequestProfilePolicyBinding mutation op: %q", m.Op())
+	}
+}
+
 // ResponseBindingClient is a client for the ResponseBinding schema.
 type ResponseBindingClient struct {
 	config
@@ -2537,25 +2715,6 @@ func (c *UpstreamClient) QueryConnections(_m *Upstream) *UpstreamConnectionQuery
 		schemaConfig := _m.schemaConfig
 		step.To.Schema = schemaConfig.UpstreamConnection
 		step.Edge.Schema = schemaConfig.UpstreamConnection
-		fromV = sqlgraph.Neighbors(_m.driver.Dialect(), step)
-		return fromV, nil
-	}
-	return query
-}
-
-// QueryPolicy queries the policy edge of a Upstream.
-func (c *UpstreamClient) QueryPolicy(_m *Upstream) *PolicySourceQuery {
-	query := (&PolicySourceClient{config: c.config}).Query()
-	query.path = func(context.Context) (fromV *sql.Selector, _ error) {
-		id := _m.ID
-		step := sqlgraph.NewStep(
-			sqlgraph.From(upstream.Table, upstream.FieldID, id),
-			sqlgraph.To(policysource.Table, policysource.FieldID),
-			sqlgraph.Edge(sqlgraph.M2O, false, upstream.PolicyTable, upstream.PolicyColumn),
-		)
-		schemaConfig := _m.schemaConfig
-		step.To.Schema = schemaConfig.PolicySource
-		step.Edge.Schema = schemaConfig.Upstream
 		fromV = sqlgraph.Neighbors(_m.driver.Dialect(), step)
 		return fromV, nil
 	}
@@ -2885,25 +3044,6 @@ func (c *UpstreamCredentialClient) QueryUpstream(_m *UpstreamCredential) *Upstre
 	return query
 }
 
-// QueryPolicy queries the policy edge of a UpstreamCredential.
-func (c *UpstreamCredentialClient) QueryPolicy(_m *UpstreamCredential) *PolicySourceQuery {
-	query := (&PolicySourceClient{config: c.config}).Query()
-	query.path = func(context.Context) (fromV *sql.Selector, _ error) {
-		id := _m.ID
-		step := sqlgraph.NewStep(
-			sqlgraph.From(upstreamcredential.Table, upstreamcredential.FieldID, id),
-			sqlgraph.To(policysource.Table, policysource.FieldID),
-			sqlgraph.Edge(sqlgraph.M2O, false, upstreamcredential.PolicyTable, upstreamcredential.PolicyColumn),
-		)
-		schemaConfig := _m.schemaConfig
-		step.To.Schema = schemaConfig.PolicySource
-		step.Edge.Schema = schemaConfig.UpstreamCredential
-		fromV = sqlgraph.Neighbors(_m.driver.Dialect(), step)
-		return fromV, nil
-	}
-	return query
-}
-
 // Hooks returns the client hooks.
 func (c *UpstreamCredentialClient) Hooks() []Hook {
 	return c.hooks.UpstreamCredential
@@ -3081,6 +3221,177 @@ func (c *UpstreamCredentialAuthClient) mutate(ctx context.Context, m *UpstreamCr
 	}
 }
 
+// UpstreamCredentialPolicyBindingClient is a client for the UpstreamCredentialPolicyBinding schema.
+type UpstreamCredentialPolicyBindingClient struct {
+	config
+}
+
+// NewUpstreamCredentialPolicyBindingClient returns a client for the UpstreamCredentialPolicyBinding from the given config.
+func NewUpstreamCredentialPolicyBindingClient(c config) *UpstreamCredentialPolicyBindingClient {
+	return &UpstreamCredentialPolicyBindingClient{config: c}
+}
+
+// Use adds a list of mutation hooks to the hooks stack.
+// A call to `Use(f, g, h)` equals to `upstreamcredentialpolicybinding.Hooks(f(g(h())))`.
+func (c *UpstreamCredentialPolicyBindingClient) Use(hooks ...Hook) {
+	c.hooks.UpstreamCredentialPolicyBinding = append(c.hooks.UpstreamCredentialPolicyBinding, hooks...)
+}
+
+// Intercept adds a list of query interceptors to the interceptors stack.
+// A call to `Intercept(f, g, h)` equals to `upstreamcredentialpolicybinding.Intercept(f(g(h())))`.
+func (c *UpstreamCredentialPolicyBindingClient) Intercept(interceptors ...Interceptor) {
+	c.inters.UpstreamCredentialPolicyBinding = append(c.inters.UpstreamCredentialPolicyBinding, interceptors...)
+}
+
+// Create returns a builder for creating a UpstreamCredentialPolicyBinding entity.
+func (c *UpstreamCredentialPolicyBindingClient) Create() *UpstreamCredentialPolicyBindingCreate {
+	mutation := newUpstreamCredentialPolicyBindingMutation(c.config, OpCreate)
+	return &UpstreamCredentialPolicyBindingCreate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// CreateBulk returns a builder for creating a bulk of UpstreamCredentialPolicyBinding entities.
+func (c *UpstreamCredentialPolicyBindingClient) CreateBulk(builders ...*UpstreamCredentialPolicyBindingCreate) *UpstreamCredentialPolicyBindingCreateBulk {
+	return &UpstreamCredentialPolicyBindingCreateBulk{config: c.config, builders: builders}
+}
+
+// MapCreateBulk creates a bulk creation builder from the given slice. For each item in the slice, the function creates
+// a builder and applies setFunc on it.
+func (c *UpstreamCredentialPolicyBindingClient) MapCreateBulk(slice any, setFunc func(*UpstreamCredentialPolicyBindingCreate, int)) *UpstreamCredentialPolicyBindingCreateBulk {
+	rv := reflect.ValueOf(slice)
+	if rv.Kind() != reflect.Slice {
+		return &UpstreamCredentialPolicyBindingCreateBulk{err: fmt.Errorf("calling to UpstreamCredentialPolicyBindingClient.MapCreateBulk with wrong type %T, need slice", slice)}
+	}
+	builders := make([]*UpstreamCredentialPolicyBindingCreate, rv.Len())
+	for i := 0; i < rv.Len(); i++ {
+		builders[i] = c.Create()
+		setFunc(builders[i], i)
+	}
+	return &UpstreamCredentialPolicyBindingCreateBulk{config: c.config, builders: builders}
+}
+
+// Update returns an update builder for UpstreamCredentialPolicyBinding.
+func (c *UpstreamCredentialPolicyBindingClient) Update() *UpstreamCredentialPolicyBindingUpdate {
+	mutation := newUpstreamCredentialPolicyBindingMutation(c.config, OpUpdate)
+	return &UpstreamCredentialPolicyBindingUpdate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOne returns an update builder for the given entity.
+func (c *UpstreamCredentialPolicyBindingClient) UpdateOne(_m *UpstreamCredentialPolicyBinding) *UpstreamCredentialPolicyBindingUpdateOne {
+	mutation := newUpstreamCredentialPolicyBindingMutation(c.config, OpUpdateOne, withUpstreamCredentialPolicyBinding(_m))
+	return &UpstreamCredentialPolicyBindingUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOneID returns an update builder for the given id.
+func (c *UpstreamCredentialPolicyBindingClient) UpdateOneID(id int64) *UpstreamCredentialPolicyBindingUpdateOne {
+	mutation := newUpstreamCredentialPolicyBindingMutation(c.config, OpUpdateOne, withUpstreamCredentialPolicyBindingID(id))
+	return &UpstreamCredentialPolicyBindingUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// Delete returns a delete builder for UpstreamCredentialPolicyBinding.
+func (c *UpstreamCredentialPolicyBindingClient) Delete() *UpstreamCredentialPolicyBindingDelete {
+	mutation := newUpstreamCredentialPolicyBindingMutation(c.config, OpDelete)
+	return &UpstreamCredentialPolicyBindingDelete{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// DeleteOne returns a builder for deleting the given entity.
+func (c *UpstreamCredentialPolicyBindingClient) DeleteOne(_m *UpstreamCredentialPolicyBinding) *UpstreamCredentialPolicyBindingDeleteOne {
+	return c.DeleteOneID(_m.ID)
+}
+
+// DeleteOneID returns a builder for deleting the given entity by its id.
+func (c *UpstreamCredentialPolicyBindingClient) DeleteOneID(id int64) *UpstreamCredentialPolicyBindingDeleteOne {
+	builder := c.Delete().Where(upstreamcredentialpolicybinding.ID(id))
+	builder.mutation.id = &id
+	builder.mutation.op = OpDeleteOne
+	return &UpstreamCredentialPolicyBindingDeleteOne{builder}
+}
+
+// Query returns a query builder for UpstreamCredentialPolicyBinding.
+func (c *UpstreamCredentialPolicyBindingClient) Query() *UpstreamCredentialPolicyBindingQuery {
+	return &UpstreamCredentialPolicyBindingQuery{
+		config: c.config,
+		ctx:    &QueryContext{Type: TypeUpstreamCredentialPolicyBinding},
+		inters: c.Interceptors(),
+	}
+}
+
+// Get returns a UpstreamCredentialPolicyBinding entity by its id.
+func (c *UpstreamCredentialPolicyBindingClient) Get(ctx context.Context, id int64) (*UpstreamCredentialPolicyBinding, error) {
+	return c.Query().Where(upstreamcredentialpolicybinding.ID(id)).Only(ctx)
+}
+
+// GetX is like Get, but panics if an error occurs.
+func (c *UpstreamCredentialPolicyBindingClient) GetX(ctx context.Context, id int64) *UpstreamCredentialPolicyBinding {
+	obj, err := c.Get(ctx, id)
+	if err != nil {
+		panic(err)
+	}
+	return obj
+}
+
+// QueryUpstreamCredential queries the upstream_credential edge of a UpstreamCredentialPolicyBinding.
+func (c *UpstreamCredentialPolicyBindingClient) QueryUpstreamCredential(_m *UpstreamCredentialPolicyBinding) *UpstreamCredentialQuery {
+	query := (&UpstreamCredentialClient{config: c.config}).Query()
+	query.path = func(context.Context) (fromV *sql.Selector, _ error) {
+		id := _m.ID
+		step := sqlgraph.NewStep(
+			sqlgraph.From(upstreamcredentialpolicybinding.Table, upstreamcredentialpolicybinding.FieldID, id),
+			sqlgraph.To(upstreamcredential.Table, upstreamcredential.FieldID),
+			sqlgraph.Edge(sqlgraph.M2O, false, upstreamcredentialpolicybinding.UpstreamCredentialTable, upstreamcredentialpolicybinding.UpstreamCredentialColumn),
+		)
+		schemaConfig := _m.schemaConfig
+		step.To.Schema = schemaConfig.UpstreamCredential
+		step.Edge.Schema = schemaConfig.UpstreamCredentialPolicyBinding
+		fromV = sqlgraph.Neighbors(_m.driver.Dialect(), step)
+		return fromV, nil
+	}
+	return query
+}
+
+// QueryPolicy queries the policy edge of a UpstreamCredentialPolicyBinding.
+func (c *UpstreamCredentialPolicyBindingClient) QueryPolicy(_m *UpstreamCredentialPolicyBinding) *PolicySourceQuery {
+	query := (&PolicySourceClient{config: c.config}).Query()
+	query.path = func(context.Context) (fromV *sql.Selector, _ error) {
+		id := _m.ID
+		step := sqlgraph.NewStep(
+			sqlgraph.From(upstreamcredentialpolicybinding.Table, upstreamcredentialpolicybinding.FieldID, id),
+			sqlgraph.To(policysource.Table, policysource.FieldID),
+			sqlgraph.Edge(sqlgraph.M2O, false, upstreamcredentialpolicybinding.PolicyTable, upstreamcredentialpolicybinding.PolicyColumn),
+		)
+		schemaConfig := _m.schemaConfig
+		step.To.Schema = schemaConfig.PolicySource
+		step.Edge.Schema = schemaConfig.UpstreamCredentialPolicyBinding
+		fromV = sqlgraph.Neighbors(_m.driver.Dialect(), step)
+		return fromV, nil
+	}
+	return query
+}
+
+// Hooks returns the client hooks.
+func (c *UpstreamCredentialPolicyBindingClient) Hooks() []Hook {
+	return c.hooks.UpstreamCredentialPolicyBinding
+}
+
+// Interceptors returns the client interceptors.
+func (c *UpstreamCredentialPolicyBindingClient) Interceptors() []Interceptor {
+	return c.inters.UpstreamCredentialPolicyBinding
+}
+
+func (c *UpstreamCredentialPolicyBindingClient) mutate(ctx context.Context, m *UpstreamCredentialPolicyBindingMutation) (Value, error) {
+	switch m.Op() {
+	case OpCreate:
+		return (&UpstreamCredentialPolicyBindingCreate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdate:
+		return (&UpstreamCredentialPolicyBindingUpdate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdateOne:
+		return (&UpstreamCredentialPolicyBindingUpdateOne{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpDelete, OpDeleteOne:
+		return (&UpstreamCredentialPolicyBindingDelete{config: c.config, hooks: c.Hooks(), mutation: m}).Exec(ctx)
+	default:
+		return nil, fmt.Errorf("ent: unknown UpstreamCredentialPolicyBinding mutation op: %q", m.Op())
+	}
+}
+
 // UpstreamEndpointClient is a client for the UpstreamEndpoint schema.
 type UpstreamEndpointClient struct {
 	config
@@ -3233,21 +3544,194 @@ func (c *UpstreamEndpointClient) mutate(ctx context.Context, m *UpstreamEndpoint
 	}
 }
 
+// UpstreamPolicyBindingClient is a client for the UpstreamPolicyBinding schema.
+type UpstreamPolicyBindingClient struct {
+	config
+}
+
+// NewUpstreamPolicyBindingClient returns a client for the UpstreamPolicyBinding from the given config.
+func NewUpstreamPolicyBindingClient(c config) *UpstreamPolicyBindingClient {
+	return &UpstreamPolicyBindingClient{config: c}
+}
+
+// Use adds a list of mutation hooks to the hooks stack.
+// A call to `Use(f, g, h)` equals to `upstreampolicybinding.Hooks(f(g(h())))`.
+func (c *UpstreamPolicyBindingClient) Use(hooks ...Hook) {
+	c.hooks.UpstreamPolicyBinding = append(c.hooks.UpstreamPolicyBinding, hooks...)
+}
+
+// Intercept adds a list of query interceptors to the interceptors stack.
+// A call to `Intercept(f, g, h)` equals to `upstreampolicybinding.Intercept(f(g(h())))`.
+func (c *UpstreamPolicyBindingClient) Intercept(interceptors ...Interceptor) {
+	c.inters.UpstreamPolicyBinding = append(c.inters.UpstreamPolicyBinding, interceptors...)
+}
+
+// Create returns a builder for creating a UpstreamPolicyBinding entity.
+func (c *UpstreamPolicyBindingClient) Create() *UpstreamPolicyBindingCreate {
+	mutation := newUpstreamPolicyBindingMutation(c.config, OpCreate)
+	return &UpstreamPolicyBindingCreate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// CreateBulk returns a builder for creating a bulk of UpstreamPolicyBinding entities.
+func (c *UpstreamPolicyBindingClient) CreateBulk(builders ...*UpstreamPolicyBindingCreate) *UpstreamPolicyBindingCreateBulk {
+	return &UpstreamPolicyBindingCreateBulk{config: c.config, builders: builders}
+}
+
+// MapCreateBulk creates a bulk creation builder from the given slice. For each item in the slice, the function creates
+// a builder and applies setFunc on it.
+func (c *UpstreamPolicyBindingClient) MapCreateBulk(slice any, setFunc func(*UpstreamPolicyBindingCreate, int)) *UpstreamPolicyBindingCreateBulk {
+	rv := reflect.ValueOf(slice)
+	if rv.Kind() != reflect.Slice {
+		return &UpstreamPolicyBindingCreateBulk{err: fmt.Errorf("calling to UpstreamPolicyBindingClient.MapCreateBulk with wrong type %T, need slice", slice)}
+	}
+	builders := make([]*UpstreamPolicyBindingCreate, rv.Len())
+	for i := 0; i < rv.Len(); i++ {
+		builders[i] = c.Create()
+		setFunc(builders[i], i)
+	}
+	return &UpstreamPolicyBindingCreateBulk{config: c.config, builders: builders}
+}
+
+// Update returns an update builder for UpstreamPolicyBinding.
+func (c *UpstreamPolicyBindingClient) Update() *UpstreamPolicyBindingUpdate {
+	mutation := newUpstreamPolicyBindingMutation(c.config, OpUpdate)
+	return &UpstreamPolicyBindingUpdate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOne returns an update builder for the given entity.
+func (c *UpstreamPolicyBindingClient) UpdateOne(_m *UpstreamPolicyBinding) *UpstreamPolicyBindingUpdateOne {
+	mutation := newUpstreamPolicyBindingMutation(c.config, OpUpdateOne, withUpstreamPolicyBinding(_m))
+	return &UpstreamPolicyBindingUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOneID returns an update builder for the given id.
+func (c *UpstreamPolicyBindingClient) UpdateOneID(id int64) *UpstreamPolicyBindingUpdateOne {
+	mutation := newUpstreamPolicyBindingMutation(c.config, OpUpdateOne, withUpstreamPolicyBindingID(id))
+	return &UpstreamPolicyBindingUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// Delete returns a delete builder for UpstreamPolicyBinding.
+func (c *UpstreamPolicyBindingClient) Delete() *UpstreamPolicyBindingDelete {
+	mutation := newUpstreamPolicyBindingMutation(c.config, OpDelete)
+	return &UpstreamPolicyBindingDelete{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// DeleteOne returns a builder for deleting the given entity.
+func (c *UpstreamPolicyBindingClient) DeleteOne(_m *UpstreamPolicyBinding) *UpstreamPolicyBindingDeleteOne {
+	return c.DeleteOneID(_m.ID)
+}
+
+// DeleteOneID returns a builder for deleting the given entity by its id.
+func (c *UpstreamPolicyBindingClient) DeleteOneID(id int64) *UpstreamPolicyBindingDeleteOne {
+	builder := c.Delete().Where(upstreampolicybinding.ID(id))
+	builder.mutation.id = &id
+	builder.mutation.op = OpDeleteOne
+	return &UpstreamPolicyBindingDeleteOne{builder}
+}
+
+// Query returns a query builder for UpstreamPolicyBinding.
+func (c *UpstreamPolicyBindingClient) Query() *UpstreamPolicyBindingQuery {
+	return &UpstreamPolicyBindingQuery{
+		config: c.config,
+		ctx:    &QueryContext{Type: TypeUpstreamPolicyBinding},
+		inters: c.Interceptors(),
+	}
+}
+
+// Get returns a UpstreamPolicyBinding entity by its id.
+func (c *UpstreamPolicyBindingClient) Get(ctx context.Context, id int64) (*UpstreamPolicyBinding, error) {
+	return c.Query().Where(upstreampolicybinding.ID(id)).Only(ctx)
+}
+
+// GetX is like Get, but panics if an error occurs.
+func (c *UpstreamPolicyBindingClient) GetX(ctx context.Context, id int64) *UpstreamPolicyBinding {
+	obj, err := c.Get(ctx, id)
+	if err != nil {
+		panic(err)
+	}
+	return obj
+}
+
+// QueryUpstream queries the upstream edge of a UpstreamPolicyBinding.
+func (c *UpstreamPolicyBindingClient) QueryUpstream(_m *UpstreamPolicyBinding) *UpstreamQuery {
+	query := (&UpstreamClient{config: c.config}).Query()
+	query.path = func(context.Context) (fromV *sql.Selector, _ error) {
+		id := _m.ID
+		step := sqlgraph.NewStep(
+			sqlgraph.From(upstreampolicybinding.Table, upstreampolicybinding.FieldID, id),
+			sqlgraph.To(upstream.Table, upstream.FieldID),
+			sqlgraph.Edge(sqlgraph.M2O, false, upstreampolicybinding.UpstreamTable, upstreampolicybinding.UpstreamColumn),
+		)
+		schemaConfig := _m.schemaConfig
+		step.To.Schema = schemaConfig.Upstream
+		step.Edge.Schema = schemaConfig.UpstreamPolicyBinding
+		fromV = sqlgraph.Neighbors(_m.driver.Dialect(), step)
+		return fromV, nil
+	}
+	return query
+}
+
+// QueryPolicy queries the policy edge of a UpstreamPolicyBinding.
+func (c *UpstreamPolicyBindingClient) QueryPolicy(_m *UpstreamPolicyBinding) *PolicySourceQuery {
+	query := (&PolicySourceClient{config: c.config}).Query()
+	query.path = func(context.Context) (fromV *sql.Selector, _ error) {
+		id := _m.ID
+		step := sqlgraph.NewStep(
+			sqlgraph.From(upstreampolicybinding.Table, upstreampolicybinding.FieldID, id),
+			sqlgraph.To(policysource.Table, policysource.FieldID),
+			sqlgraph.Edge(sqlgraph.M2O, false, upstreampolicybinding.PolicyTable, upstreampolicybinding.PolicyColumn),
+		)
+		schemaConfig := _m.schemaConfig
+		step.To.Schema = schemaConfig.PolicySource
+		step.Edge.Schema = schemaConfig.UpstreamPolicyBinding
+		fromV = sqlgraph.Neighbors(_m.driver.Dialect(), step)
+		return fromV, nil
+	}
+	return query
+}
+
+// Hooks returns the client hooks.
+func (c *UpstreamPolicyBindingClient) Hooks() []Hook {
+	return c.hooks.UpstreamPolicyBinding
+}
+
+// Interceptors returns the client interceptors.
+func (c *UpstreamPolicyBindingClient) Interceptors() []Interceptor {
+	return c.inters.UpstreamPolicyBinding
+}
+
+func (c *UpstreamPolicyBindingClient) mutate(ctx context.Context, m *UpstreamPolicyBindingMutation) (Value, error) {
+	switch m.Op() {
+	case OpCreate:
+		return (&UpstreamPolicyBindingCreate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdate:
+		return (&UpstreamPolicyBindingUpdate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdateOne:
+		return (&UpstreamPolicyBindingUpdateOne{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpDelete, OpDeleteOne:
+		return (&UpstreamPolicyBindingDelete{config: c.config, hooks: c.Hooks(), mutation: m}).Exec(ctx)
+	default:
+		return nil, fmt.Errorf("ent: unknown UpstreamPolicyBinding mutation op: %q", m.Op())
+	}
+}
+
 // hooks and interceptors per client, for fast access.
 type (
 	hooks struct {
 		AdminAccount, AdminCredential, DirectorySnapshot, GatewayKey, Initialization,
 		ModelRule, ObservationRetention, PolicySource, PublicModel, RequestObservation,
 		RequestProfile, RequestProfileCondition, RequestProfileConditionObject,
-		ResponseBinding, Upstream, UpstreamConnection, UpstreamCredential,
-		UpstreamCredentialAuth, UpstreamEndpoint []ent.Hook
+		RequestProfilePolicyBinding, ResponseBinding, Upstream, UpstreamConnection,
+		UpstreamCredential, UpstreamCredentialAuth, UpstreamCredentialPolicyBinding,
+		UpstreamEndpoint, UpstreamPolicyBinding []ent.Hook
 	}
 	inters struct {
 		AdminAccount, AdminCredential, DirectorySnapshot, GatewayKey, Initialization,
 		ModelRule, ObservationRetention, PolicySource, PublicModel, RequestObservation,
 		RequestProfile, RequestProfileCondition, RequestProfileConditionObject,
-		ResponseBinding, Upstream, UpstreamConnection, UpstreamCredential,
-		UpstreamCredentialAuth, UpstreamEndpoint []ent.Interceptor
+		RequestProfilePolicyBinding, ResponseBinding, Upstream, UpstreamConnection,
+		UpstreamCredential, UpstreamCredentialAuth, UpstreamCredentialPolicyBinding,
+		UpstreamEndpoint, UpstreamPolicyBinding []ent.Interceptor
 	}
 )
 

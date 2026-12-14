@@ -5,7 +5,6 @@ package ent
 import (
 	"encoding/json"
 	"fmt"
-	"relay-leaf/backend/internal/database/ent/policysource"
 	"relay-leaf/backend/internal/database/ent/requestprofile"
 	"strings"
 
@@ -27,33 +26,8 @@ type RequestProfile struct {
 	// AllowNativePassthrough holds the value of the "allow_native_passthrough" field.
 	AllowNativePassthrough bool `json:"allow_native_passthrough,omitempty"`
 	// Routing holds the value of the "routing" field.
-	Routing json.RawMessage `json:"routing,omitempty"`
-	// PolicyID holds the value of the "policy_id" field.
-	PolicyID *int64 `json:"policy_id,omitempty"`
-	// Edges holds the relations/edges for other nodes in the graph.
-	// The values are being populated by the RequestProfileQuery when eager-loading is set.
-	Edges        RequestProfileEdges `json:"edges"`
+	Routing      json.RawMessage `json:"routing,omitempty"`
 	selectValues sql.SelectValues
-}
-
-// RequestProfileEdges holds the relations/edges for other nodes in the graph.
-type RequestProfileEdges struct {
-	// Policy holds the value of the policy edge.
-	Policy *PolicySource `json:"policy,omitempty"`
-	// loadedTypes holds the information for reporting if a
-	// type was loaded (or requested) in eager-loading or not.
-	loadedTypes [1]bool
-}
-
-// PolicyOrErr returns the Policy value or an error if the edge
-// was not loaded in eager-loading, or loaded but was not found.
-func (e RequestProfileEdges) PolicyOrErr() (*PolicySource, error) {
-	if e.Policy != nil {
-		return e.Policy, nil
-	} else if e.loadedTypes[0] {
-		return nil, &NotFoundError{label: policysource.Label}
-	}
-	return nil, &NotLoadedError{edge: "policy"}
 }
 
 // scanValues returns the types for scanning values from sql.Rows.
@@ -65,7 +39,7 @@ func (*RequestProfile) scanValues(columns []string) ([]any, error) {
 			values[i] = new([]byte)
 		case requestprofile.FieldAllowNativePassthrough:
 			values[i] = new(sql.NullBool)
-		case requestprofile.FieldID, requestprofile.FieldPolicyID:
+		case requestprofile.FieldID:
 			values[i] = new(sql.NullInt64)
 		case requestprofile.FieldDisplayName, requestprofile.FieldUpstreamAllowMode, requestprofile.FieldCredentialAllowMode:
 			values[i] = new(sql.NullString)
@@ -123,13 +97,6 @@ func (_m *RequestProfile) assignValues(columns []string, values []any) error {
 					return fmt.Errorf("unmarshal field routing: %w", err)
 				}
 			}
-		case requestprofile.FieldPolicyID:
-			if value, ok := values[i].(*sql.NullInt64); !ok {
-				return fmt.Errorf("unexpected type %T for field policy_id", values[i])
-			} else if value.Valid {
-				_m.PolicyID = new(int64)
-				*_m.PolicyID = value.Int64
-			}
 		default:
 			_m.selectValues.Set(columns[i], values[i])
 		}
@@ -141,11 +108,6 @@ func (_m *RequestProfile) assignValues(columns []string, values []any) error {
 // This includes values selected through modifiers, order, etc.
 func (_m *RequestProfile) Value(name string) (ent.Value, error) {
 	return _m.selectValues.Get(name)
-}
-
-// QueryPolicy queries the "policy" edge of the RequestProfile entity.
-func (_m *RequestProfile) QueryPolicy() *PolicySourceQuery {
-	return NewRequestProfileClient(_m.config).QueryPolicy(_m)
 }
 
 // Update returns a builder for updating this RequestProfile.
@@ -187,11 +149,6 @@ func (_m *RequestProfile) String() string {
 	builder.WriteString(", ")
 	builder.WriteString("routing=")
 	builder.WriteString(fmt.Sprintf("%v", _m.Routing))
-	builder.WriteString(", ")
-	if v := _m.PolicyID; v != nil {
-		builder.WriteString("policy_id=")
-		builder.WriteString(fmt.Sprintf("%v", *v))
-	}
 	builder.WriteByte(')')
 	return builder.String()
 }

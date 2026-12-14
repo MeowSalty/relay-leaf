@@ -6,12 +6,14 @@ import (
 	"slices"
 
 	"relay-leaf/backend/internal/database/ent"
+	"relay-leaf/backend/internal/database/ent/policysource"
 	"relay-leaf/backend/internal/database/ent/requestprofile"
 	"relay-leaf/backend/internal/database/ent/requestprofilecondition"
 	"relay-leaf/backend/internal/database/ent/requestprofileconditionobject"
 	"relay-leaf/backend/internal/database/ent/upstream"
 	"relay-leaf/backend/internal/database/ent/upstreamcredential"
 	"relay-leaf/backend/internal/database/ent/upstreamcredentialauth"
+	"relay-leaf/backend/internal/database/ent/upstreamcredentialpolicybinding"
 )
 
 // CredentialReference selects the old credential's explicit membership in
@@ -27,8 +29,8 @@ func (s *Store) CreateUpstreamCredentialAndReplace(ctx context.Context, oldID in
 	if len(selected) == 0 {
 		return 0, fmt.Errorf("%w: select at least one explicit credential reference", ErrInvalidUpstreamCredential)
 	}
-	tables := []string{upstream.Table, upstreamcredential.Table, upstreamcredentialauth.Table,
-		requestprofile.Table, requestprofilecondition.Table, requestprofileconditionobject.Table}
+	tables := []string{upstream.Table, upstreamcredential.Table, upstreamcredentialauth.Table, upstreamcredentialpolicybinding.Table,
+		policysource.Table, requestprofile.Table, requestprofilecondition.Table, requestprofileconditionobject.Table}
 	var newID int64
 	err := s.maintainConfig(ctx, "commit credential creation and reference replacement", tables, func(tx transaction) error {
 		old, err := tx.UpstreamCredential.Query().Where(upstreamcredential.IDEQ(oldID)).
@@ -47,7 +49,7 @@ func (s *Store) CreateUpstreamCredentialAndReplace(ctx context.Context, oldID in
 		}
 		newID, err = createUpstreamCredential(ctx, tx, input)
 		if err != nil {
-			return err
+			return prefixFieldError("credential", err)
 		}
 		for _, ref := range selected {
 			if _, err := tx.RequestProfileConditionObject.Delete().Where(requestprofileconditionobject.ConditionIDEQ(ref.ConditionID),

@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"relay-leaf/backend/internal/database/ent/internal"
-	"relay-leaf/backend/internal/database/ent/policysource"
 	"relay-leaf/backend/internal/database/ent/predicate"
 	"relay-leaf/backend/internal/database/ent/requestprofile"
 
@@ -112,40 +111,9 @@ func (_u *RequestProfileUpdate) ClearRouting() *RequestProfileUpdate {
 	return _u
 }
 
-// SetPolicyID sets the "policy_id" field.
-func (_u *RequestProfileUpdate) SetPolicyID(v int64) *RequestProfileUpdate {
-	_u.mutation.SetPolicyID(v)
-	return _u
-}
-
-// SetNillablePolicyID sets the "policy_id" field if the given value is not nil.
-func (_u *RequestProfileUpdate) SetNillablePolicyID(v *int64) *RequestProfileUpdate {
-	if v != nil {
-		_u.SetPolicyID(*v)
-	}
-	return _u
-}
-
-// ClearPolicyID clears the value of the "policy_id" field.
-func (_u *RequestProfileUpdate) ClearPolicyID() *RequestProfileUpdate {
-	_u.mutation.ClearPolicyID()
-	return _u
-}
-
-// SetPolicy sets the "policy" edge to the PolicySource entity.
-func (_u *RequestProfileUpdate) SetPolicy(v *PolicySource) *RequestProfileUpdate {
-	return _u.SetPolicyID(v.ID)
-}
-
 // Mutation returns the RequestProfileMutation object of the builder.
 func (_u *RequestProfileUpdate) Mutation() *RequestProfileMutation {
 	return _u.mutation
-}
-
-// ClearPolicy clears the "policy" edge to the PolicySource entity.
-func (_u *RequestProfileUpdate) ClearPolicy() *RequestProfileUpdate {
-	_u.mutation.ClearPolicy()
-	return _u
 }
 
 // Save executes the query and returns the number of nodes affected by the update operation.
@@ -233,37 +201,6 @@ func (_u *RequestProfileUpdate) sqlSave(ctx context.Context) (_node int, err err
 	}
 	if _u.mutation.RoutingCleared() {
 		_spec.ClearField(requestprofile.FieldRouting, field.TypeJSON)
-	}
-	if _u.mutation.PolicyCleared() {
-		edge := &sqlgraph.EdgeSpec{
-			Rel:     sqlgraph.M2O,
-			Inverse: false,
-			Table:   requestprofile.PolicyTable,
-			Columns: []string{requestprofile.PolicyColumn},
-			Bidi:    false,
-			Target: &sqlgraph.EdgeTarget{
-				IDSpec: sqlgraph.NewFieldSpec(policysource.FieldID, field.TypeInt64),
-			},
-		}
-		edge.Schema = _u.schemaConfig.RequestProfile
-		_spec.Edges.Clear = append(_spec.Edges.Clear, edge)
-	}
-	if nodes := _u.mutation.PolicyIDs(); len(nodes) > 0 {
-		edge := &sqlgraph.EdgeSpec{
-			Rel:     sqlgraph.M2O,
-			Inverse: false,
-			Table:   requestprofile.PolicyTable,
-			Columns: []string{requestprofile.PolicyColumn},
-			Bidi:    false,
-			Target: &sqlgraph.EdgeTarget{
-				IDSpec: sqlgraph.NewFieldSpec(policysource.FieldID, field.TypeInt64),
-			},
-		}
-		edge.Schema = _u.schemaConfig.RequestProfile
-		for _, k := range nodes {
-			edge.Target.Nodes = append(edge.Target.Nodes, k)
-		}
-		_spec.Edges.Add = append(_spec.Edges.Add, edge)
 	}
 	_spec.Node.Schema = _u.schemaConfig.RequestProfile
 	ctx = internal.NewSchemaConfigContext(ctx, _u.schemaConfig)
@@ -369,40 +306,9 @@ func (_u *RequestProfileUpdateOne) ClearRouting() *RequestProfileUpdateOne {
 	return _u
 }
 
-// SetPolicyID sets the "policy_id" field.
-func (_u *RequestProfileUpdateOne) SetPolicyID(v int64) *RequestProfileUpdateOne {
-	_u.mutation.SetPolicyID(v)
-	return _u
-}
-
-// SetNillablePolicyID sets the "policy_id" field if the given value is not nil.
-func (_u *RequestProfileUpdateOne) SetNillablePolicyID(v *int64) *RequestProfileUpdateOne {
-	if v != nil {
-		_u.SetPolicyID(*v)
-	}
-	return _u
-}
-
-// ClearPolicyID clears the value of the "policy_id" field.
-func (_u *RequestProfileUpdateOne) ClearPolicyID() *RequestProfileUpdateOne {
-	_u.mutation.ClearPolicyID()
-	return _u
-}
-
-// SetPolicy sets the "policy" edge to the PolicySource entity.
-func (_u *RequestProfileUpdateOne) SetPolicy(v *PolicySource) *RequestProfileUpdateOne {
-	return _u.SetPolicyID(v.ID)
-}
-
 // Mutation returns the RequestProfileMutation object of the builder.
 func (_u *RequestProfileUpdateOne) Mutation() *RequestProfileMutation {
 	return _u.mutation
-}
-
-// ClearPolicy clears the "policy" edge to the PolicySource entity.
-func (_u *RequestProfileUpdateOne) ClearPolicy() *RequestProfileUpdateOne {
-	_u.mutation.ClearPolicy()
-	return _u
 }
 
 // Where appends a list predicates to the RequestProfileUpdate builder.
@@ -520,37 +426,6 @@ func (_u *RequestProfileUpdateOne) sqlSave(ctx context.Context) (_node *RequestP
 	}
 	if _u.mutation.RoutingCleared() {
 		_spec.ClearField(requestprofile.FieldRouting, field.TypeJSON)
-	}
-	if _u.mutation.PolicyCleared() {
-		edge := &sqlgraph.EdgeSpec{
-			Rel:     sqlgraph.M2O,
-			Inverse: false,
-			Table:   requestprofile.PolicyTable,
-			Columns: []string{requestprofile.PolicyColumn},
-			Bidi:    false,
-			Target: &sqlgraph.EdgeTarget{
-				IDSpec: sqlgraph.NewFieldSpec(policysource.FieldID, field.TypeInt64),
-			},
-		}
-		edge.Schema = _u.schemaConfig.RequestProfile
-		_spec.Edges.Clear = append(_spec.Edges.Clear, edge)
-	}
-	if nodes := _u.mutation.PolicyIDs(); len(nodes) > 0 {
-		edge := &sqlgraph.EdgeSpec{
-			Rel:     sqlgraph.M2O,
-			Inverse: false,
-			Table:   requestprofile.PolicyTable,
-			Columns: []string{requestprofile.PolicyColumn},
-			Bidi:    false,
-			Target: &sqlgraph.EdgeTarget{
-				IDSpec: sqlgraph.NewFieldSpec(policysource.FieldID, field.TypeInt64),
-			},
-		}
-		edge.Schema = _u.schemaConfig.RequestProfile
-		for _, k := range nodes {
-			edge.Target.Nodes = append(edge.Target.Nodes, k)
-		}
-		_spec.Edges.Add = append(_spec.Edges.Add, edge)
 	}
 	_spec.Node.Schema = _u.schemaConfig.RequestProfile
 	ctx = internal.NewSchemaConfigContext(ctx, _u.schemaConfig)

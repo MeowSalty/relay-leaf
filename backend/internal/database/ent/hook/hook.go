@@ -164,6 +164,18 @@ func (f RequestProfileConditionObjectFunc) Mutate(ctx context.Context, m ent.Mut
 	return nil, fmt.Errorf("unexpected mutation type %T. expect *ent.RequestProfileConditionObjectMutation", m)
 }
 
+// The RequestProfilePolicyBindingFunc type is an adapter to allow the use of ordinary
+// function as RequestProfilePolicyBinding mutator.
+type RequestProfilePolicyBindingFunc func(context.Context, *ent.RequestProfilePolicyBindingMutation) (ent.Value, error)
+
+// Mutate calls f(ctx, m).
+func (f RequestProfilePolicyBindingFunc) Mutate(ctx context.Context, m ent.Mutation) (ent.Value, error) {
+	if mv, ok := m.(*ent.RequestProfilePolicyBindingMutation); ok {
+		return f(ctx, mv)
+	}
+	return nil, fmt.Errorf("unexpected mutation type %T. expect *ent.RequestProfilePolicyBindingMutation", m)
+}
+
 // The ResponseBindingFunc type is an adapter to allow the use of ordinary
 // function as ResponseBinding mutator.
 type ResponseBindingFunc func(context.Context, *ent.ResponseBindingMutation) (ent.Value, error)
@@ -224,6 +236,18 @@ func (f UpstreamCredentialAuthFunc) Mutate(ctx context.Context, m ent.Mutation) 
 	return nil, fmt.Errorf("unexpected mutation type %T. expect *ent.UpstreamCredentialAuthMutation", m)
 }
 
+// The UpstreamCredentialPolicyBindingFunc type is an adapter to allow the use of ordinary
+// function as UpstreamCredentialPolicyBinding mutator.
+type UpstreamCredentialPolicyBindingFunc func(context.Context, *ent.UpstreamCredentialPolicyBindingMutation) (ent.Value, error)
+
+// Mutate calls f(ctx, m).
+func (f UpstreamCredentialPolicyBindingFunc) Mutate(ctx context.Context, m ent.Mutation) (ent.Value, error) {
+	if mv, ok := m.(*ent.UpstreamCredentialPolicyBindingMutation); ok {
+		return f(ctx, mv)
+	}
+	return nil, fmt.Errorf("unexpected mutation type %T. expect *ent.UpstreamCredentialPolicyBindingMutation", m)
+}
+
 // The UpstreamEndpointFunc type is an adapter to allow the use of ordinary
 // function as UpstreamEndpoint mutator.
 type UpstreamEndpointFunc func(context.Context, *ent.UpstreamEndpointMutation) (ent.Value, error)
@@ -234,6 +258,18 @@ func (f UpstreamEndpointFunc) Mutate(ctx context.Context, m ent.Mutation) (ent.V
 		return f(ctx, mv)
 	}
 	return nil, fmt.Errorf("unexpected mutation type %T. expect *ent.UpstreamEndpointMutation", m)
+}
+
+// The UpstreamPolicyBindingFunc type is an adapter to allow the use of ordinary
+// function as UpstreamPolicyBinding mutator.
+type UpstreamPolicyBindingFunc func(context.Context, *ent.UpstreamPolicyBindingMutation) (ent.Value, error)
+
+// Mutate calls f(ctx, m).
+func (f UpstreamPolicyBindingFunc) Mutate(ctx context.Context, m ent.Mutation) (ent.Value, error) {
+	if mv, ok := m.(*ent.UpstreamPolicyBindingMutation); ok {
+		return f(ctx, mv)
+	}
+	return nil, fmt.Errorf("unexpected mutation type %T. expect *ent.UpstreamPolicyBindingMutation", m)
 }
 
 // Condition is a hook condition function.

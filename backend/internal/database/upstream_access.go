@@ -63,10 +63,18 @@ func createUpstreamAccess(ctx context.Context, tx transaction, upstream Upstream
 	return UpstreamAccessIDs{group.UpstreamID, group.CredentialIDs[0]}, nil
 }
 
+func wrapUpstreamAccessError(prefix string, err error) error {
+	var fieldErr *FieldInputError
+	if errors.As(err, &fieldErr) {
+		return &UpstreamAccessInputError{Field: prefix + "." + fieldErr.Field, Err: fieldErr.Err}
+	}
+	return &UpstreamAccessInputError{Field: prefix, Err: err}
+}
+
 func createUpstreamAccessGroup(ctx context.Context, tx transaction, upstream UpstreamConfig, credentials []NewUpstreamCredential) (UpstreamAccessGroup, error) {
 	upstreamID, err := createUpstream(ctx, tx, upstream)
 	if err != nil {
-		return UpstreamAccessGroup{}, &UpstreamAccessInputError{Field: "upstream", Err: err}
+		return UpstreamAccessGroup{}, wrapUpstreamAccessError("upstream", err)
 	}
 	ids := make([]int64, 0, len(credentials))
 	for index, credential := range credentials {
@@ -77,7 +85,7 @@ func createUpstreamAccessGroup(ctx context.Context, tx transaction, upstream Ups
 		credential.UpstreamID = upstreamID
 		credentialID, err := createUpstreamCredential(ctx, tx, credential)
 		if err != nil {
-			return UpstreamAccessGroup{}, &UpstreamAccessInputError{Field: fmt.Sprintf("credentials.%d", index), Err: err}
+			return UpstreamAccessGroup{}, wrapUpstreamAccessError(fmt.Sprintf("credentials.%d", index), err)
 		}
 		ids = append(ids, credentialID)
 	}

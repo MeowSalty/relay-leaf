@@ -80,16 +80,6 @@ func RestrictionGeneration(v int64) predicate.UpstreamCredential {
 	return predicate.UpstreamCredential(sql.FieldEQ(FieldRestrictionGeneration, v))
 }
 
-// PolicyID applies equality check predicate on the "policy_id" field. It's identical to PolicyIDEQ.
-func PolicyID(v int64) predicate.UpstreamCredential {
-	return predicate.UpstreamCredential(sql.FieldEQ(FieldPolicyID, v))
-}
-
-// RecoveryMemory applies equality check predicate on the "recovery_memory" field. It's identical to RecoveryMemoryEQ.
-func RecoveryMemory(v bool) predicate.UpstreamCredential {
-	return predicate.UpstreamCredential(sql.FieldEQ(FieldRecoveryMemory, v))
-}
-
 // ConcurrencyLimit applies equality check predicate on the "concurrency_limit" field. It's identical to ConcurrencyLimitEQ.
 func ConcurrencyLimit(v int) predicate.UpstreamCredential {
 	return predicate.UpstreamCredential(sql.FieldEQ(FieldConcurrencyLimit, v))
@@ -335,46 +325,6 @@ func ModelAccessNotNil() predicate.UpstreamCredential {
 	return predicate.UpstreamCredential(sql.FieldNotNull(FieldModelAccess))
 }
 
-// PolicyIDEQ applies the EQ predicate on the "policy_id" field.
-func PolicyIDEQ(v int64) predicate.UpstreamCredential {
-	return predicate.UpstreamCredential(sql.FieldEQ(FieldPolicyID, v))
-}
-
-// PolicyIDNEQ applies the NEQ predicate on the "policy_id" field.
-func PolicyIDNEQ(v int64) predicate.UpstreamCredential {
-	return predicate.UpstreamCredential(sql.FieldNEQ(FieldPolicyID, v))
-}
-
-// PolicyIDIn applies the In predicate on the "policy_id" field.
-func PolicyIDIn(vs ...int64) predicate.UpstreamCredential {
-	return predicate.UpstreamCredential(sql.FieldIn(FieldPolicyID, vs...))
-}
-
-// PolicyIDNotIn applies the NotIn predicate on the "policy_id" field.
-func PolicyIDNotIn(vs ...int64) predicate.UpstreamCredential {
-	return predicate.UpstreamCredential(sql.FieldNotIn(FieldPolicyID, vs...))
-}
-
-// PolicyIDIsNil applies the IsNil predicate on the "policy_id" field.
-func PolicyIDIsNil() predicate.UpstreamCredential {
-	return predicate.UpstreamCredential(sql.FieldIsNull(FieldPolicyID))
-}
-
-// PolicyIDNotNil applies the NotNil predicate on the "policy_id" field.
-func PolicyIDNotNil() predicate.UpstreamCredential {
-	return predicate.UpstreamCredential(sql.FieldNotNull(FieldPolicyID))
-}
-
-// RecoveryMemoryEQ applies the EQ predicate on the "recovery_memory" field.
-func RecoveryMemoryEQ(v bool) predicate.UpstreamCredential {
-	return predicate.UpstreamCredential(sql.FieldEQ(FieldRecoveryMemory, v))
-}
-
-// RecoveryMemoryNEQ applies the NEQ predicate on the "recovery_memory" field.
-func RecoveryMemoryNEQ(v bool) predicate.UpstreamCredential {
-	return predicate.UpstreamCredential(sql.FieldNEQ(FieldRecoveryMemory, v))
-}
-
 // ConcurrencyLimitEQ applies the EQ predicate on the "concurrency_limit" field.
 func ConcurrencyLimitEQ(v int) predicate.UpstreamCredential {
 	return predicate.UpstreamCredential(sql.FieldEQ(FieldConcurrencyLimit, v))
@@ -525,35 +475,6 @@ func HasUpstreamWith(preds ...predicate.Upstream) predicate.UpstreamCredential {
 		step := newUpstreamStep()
 		schemaConfig := internal.SchemaConfigFromContext(s.Context())
 		step.To.Schema = schemaConfig.Upstream
-		step.Edge.Schema = schemaConfig.UpstreamCredential
-		sqlgraph.HasNeighborsWith(s, step, func(s *sql.Selector) {
-			for _, p := range preds {
-				p(s)
-			}
-		})
-	})
-}
-
-// HasPolicy applies the HasEdge predicate on the "policy" edge.
-func HasPolicy() predicate.UpstreamCredential {
-	return predicate.UpstreamCredential(func(s *sql.Selector) {
-		step := sqlgraph.NewStep(
-			sqlgraph.From(Table, FieldID),
-			sqlgraph.Edge(sqlgraph.M2O, false, PolicyTable, PolicyColumn),
-		)
-		schemaConfig := internal.SchemaConfigFromContext(s.Context())
-		step.To.Schema = schemaConfig.PolicySource
-		step.Edge.Schema = schemaConfig.UpstreamCredential
-		sqlgraph.HasNeighbors(s, step)
-	})
-}
-
-// HasPolicyWith applies the HasEdge predicate on the "policy" edge with a given conditions (other predicates).
-func HasPolicyWith(preds ...predicate.PolicySource) predicate.UpstreamCredential {
-	return predicate.UpstreamCredential(func(s *sql.Selector) {
-		step := newPolicyStep()
-		schemaConfig := internal.SchemaConfigFromContext(s.Context())
-		step.To.Schema = schemaConfig.PolicySource
 		step.Edge.Schema = schemaConfig.UpstreamCredential
 		sqlgraph.HasNeighborsWith(s, step, func(s *sql.Selector) {
 			for _, p := range preds {

@@ -38,6 +38,8 @@ type Tx struct {
 	RequestProfileCondition *RequestProfileConditionClient
 	// RequestProfileConditionObject is the client for interacting with the RequestProfileConditionObject builders.
 	RequestProfileConditionObject *RequestProfileConditionObjectClient
+	// RequestProfilePolicyBinding is the client for interacting with the RequestProfilePolicyBinding builders.
+	RequestProfilePolicyBinding *RequestProfilePolicyBindingClient
 	// ResponseBinding is the client for interacting with the ResponseBinding builders.
 	ResponseBinding *ResponseBindingClient
 	// Upstream is the client for interacting with the Upstream builders.
@@ -48,8 +50,12 @@ type Tx struct {
 	UpstreamCredential *UpstreamCredentialClient
 	// UpstreamCredentialAuth is the client for interacting with the UpstreamCredentialAuth builders.
 	UpstreamCredentialAuth *UpstreamCredentialAuthClient
+	// UpstreamCredentialPolicyBinding is the client for interacting with the UpstreamCredentialPolicyBinding builders.
+	UpstreamCredentialPolicyBinding *UpstreamCredentialPolicyBindingClient
 	// UpstreamEndpoint is the client for interacting with the UpstreamEndpoint builders.
 	UpstreamEndpoint *UpstreamEndpointClient
+	// UpstreamPolicyBinding is the client for interacting with the UpstreamPolicyBinding builders.
+	UpstreamPolicyBinding *UpstreamPolicyBindingClient
 
 	// lazily loaded.
 	client     *Client
@@ -194,12 +200,15 @@ func (tx *Tx) init() {
 	tx.RequestProfile = NewRequestProfileClient(tx.config)
 	tx.RequestProfileCondition = NewRequestProfileConditionClient(tx.config)
 	tx.RequestProfileConditionObject = NewRequestProfileConditionObjectClient(tx.config)
+	tx.RequestProfilePolicyBinding = NewRequestProfilePolicyBindingClient(tx.config)
 	tx.ResponseBinding = NewResponseBindingClient(tx.config)
 	tx.Upstream = NewUpstreamClient(tx.config)
 	tx.UpstreamConnection = NewUpstreamConnectionClient(tx.config)
 	tx.UpstreamCredential = NewUpstreamCredentialClient(tx.config)
 	tx.UpstreamCredentialAuth = NewUpstreamCredentialAuthClient(tx.config)
+	tx.UpstreamCredentialPolicyBinding = NewUpstreamCredentialPolicyBindingClient(tx.config)
 	tx.UpstreamEndpoint = NewUpstreamEndpointClient(tx.config)
+	tx.UpstreamPolicyBinding = NewUpstreamPolicyBindingClient(tx.config)
 }
 
 // txDriver wraps the given dialect.Tx with a nop dialect.Driver implementation.

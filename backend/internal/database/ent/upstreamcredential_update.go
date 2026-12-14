@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"relay-leaf/backend/internal/database/ent/internal"
-	"relay-leaf/backend/internal/database/ent/policysource"
 	"relay-leaf/backend/internal/database/ent/predicate"
 	"relay-leaf/backend/internal/database/ent/upstreamcredential"
 
@@ -131,40 +130,6 @@ func (_u *UpstreamCredentialUpdate) ClearModelAccess() *UpstreamCredentialUpdate
 	return _u
 }
 
-// SetPolicyID sets the "policy_id" field.
-func (_u *UpstreamCredentialUpdate) SetPolicyID(v int64) *UpstreamCredentialUpdate {
-	_u.mutation.SetPolicyID(v)
-	return _u
-}
-
-// SetNillablePolicyID sets the "policy_id" field if the given value is not nil.
-func (_u *UpstreamCredentialUpdate) SetNillablePolicyID(v *int64) *UpstreamCredentialUpdate {
-	if v != nil {
-		_u.SetPolicyID(*v)
-	}
-	return _u
-}
-
-// ClearPolicyID clears the value of the "policy_id" field.
-func (_u *UpstreamCredentialUpdate) ClearPolicyID() *UpstreamCredentialUpdate {
-	_u.mutation.ClearPolicyID()
-	return _u
-}
-
-// SetRecoveryMemory sets the "recovery_memory" field.
-func (_u *UpstreamCredentialUpdate) SetRecoveryMemory(v bool) *UpstreamCredentialUpdate {
-	_u.mutation.SetRecoveryMemory(v)
-	return _u
-}
-
-// SetNillableRecoveryMemory sets the "recovery_memory" field if the given value is not nil.
-func (_u *UpstreamCredentialUpdate) SetNillableRecoveryMemory(v *bool) *UpstreamCredentialUpdate {
-	if v != nil {
-		_u.SetRecoveryMemory(*v)
-	}
-	return _u
-}
-
 // SetConcurrencyLimit sets the "concurrency_limit" field.
 func (_u *UpstreamCredentialUpdate) SetConcurrencyLimit(v int) *UpstreamCredentialUpdate {
 	_u.mutation.ResetConcurrencyLimit()
@@ -240,20 +205,9 @@ func (_u *UpstreamCredentialUpdate) ClearModelSnapshot() *UpstreamCredentialUpda
 	return _u
 }
 
-// SetPolicy sets the "policy" edge to the PolicySource entity.
-func (_u *UpstreamCredentialUpdate) SetPolicy(v *PolicySource) *UpstreamCredentialUpdate {
-	return _u.SetPolicyID(v.ID)
-}
-
 // Mutation returns the UpstreamCredentialMutation object of the builder.
 func (_u *UpstreamCredentialUpdate) Mutation() *UpstreamCredentialMutation {
 	return _u.mutation
-}
-
-// ClearPolicy clears the "policy" edge to the PolicySource entity.
-func (_u *UpstreamCredentialUpdate) ClearPolicy() *UpstreamCredentialUpdate {
-	_u.mutation.ClearPolicy()
-	return _u
 }
 
 // Save executes the query and returns the number of nodes affected by the update operation.
@@ -344,9 +298,6 @@ func (_u *UpstreamCredentialUpdate) sqlSave(ctx context.Context) (_node int, err
 	if _u.mutation.ModelAccessCleared() {
 		_spec.ClearField(upstreamcredential.FieldModelAccess, field.TypeJSON)
 	}
-	if value, ok := _u.mutation.RecoveryMemory(); ok {
-		_spec.SetField(upstreamcredential.FieldRecoveryMemory, field.TypeBool, value)
-	}
 	if value, ok := _u.mutation.ConcurrencyLimit(); ok {
 		_spec.SetField(upstreamcredential.FieldConcurrencyLimit, field.TypeInt, value)
 	}
@@ -370,37 +321,6 @@ func (_u *UpstreamCredentialUpdate) sqlSave(ctx context.Context) (_node int, err
 	}
 	if _u.mutation.ModelSnapshotCleared() {
 		_spec.ClearField(upstreamcredential.FieldModelSnapshot, field.TypeJSON)
-	}
-	if _u.mutation.PolicyCleared() {
-		edge := &sqlgraph.EdgeSpec{
-			Rel:     sqlgraph.M2O,
-			Inverse: false,
-			Table:   upstreamcredential.PolicyTable,
-			Columns: []string{upstreamcredential.PolicyColumn},
-			Bidi:    false,
-			Target: &sqlgraph.EdgeTarget{
-				IDSpec: sqlgraph.NewFieldSpec(policysource.FieldID, field.TypeInt64),
-			},
-		}
-		edge.Schema = _u.schemaConfig.UpstreamCredential
-		_spec.Edges.Clear = append(_spec.Edges.Clear, edge)
-	}
-	if nodes := _u.mutation.PolicyIDs(); len(nodes) > 0 {
-		edge := &sqlgraph.EdgeSpec{
-			Rel:     sqlgraph.M2O,
-			Inverse: false,
-			Table:   upstreamcredential.PolicyTable,
-			Columns: []string{upstreamcredential.PolicyColumn},
-			Bidi:    false,
-			Target: &sqlgraph.EdgeTarget{
-				IDSpec: sqlgraph.NewFieldSpec(policysource.FieldID, field.TypeInt64),
-			},
-		}
-		edge.Schema = _u.schemaConfig.UpstreamCredential
-		for _, k := range nodes {
-			edge.Target.Nodes = append(edge.Target.Nodes, k)
-		}
-		_spec.Edges.Add = append(_spec.Edges.Add, edge)
 	}
 	_spec.Node.Schema = _u.schemaConfig.UpstreamCredential
 	ctx = internal.NewSchemaConfigContext(ctx, _u.schemaConfig)
@@ -525,40 +445,6 @@ func (_u *UpstreamCredentialUpdateOne) ClearModelAccess() *UpstreamCredentialUpd
 	return _u
 }
 
-// SetPolicyID sets the "policy_id" field.
-func (_u *UpstreamCredentialUpdateOne) SetPolicyID(v int64) *UpstreamCredentialUpdateOne {
-	_u.mutation.SetPolicyID(v)
-	return _u
-}
-
-// SetNillablePolicyID sets the "policy_id" field if the given value is not nil.
-func (_u *UpstreamCredentialUpdateOne) SetNillablePolicyID(v *int64) *UpstreamCredentialUpdateOne {
-	if v != nil {
-		_u.SetPolicyID(*v)
-	}
-	return _u
-}
-
-// ClearPolicyID clears the value of the "policy_id" field.
-func (_u *UpstreamCredentialUpdateOne) ClearPolicyID() *UpstreamCredentialUpdateOne {
-	_u.mutation.ClearPolicyID()
-	return _u
-}
-
-// SetRecoveryMemory sets the "recovery_memory" field.
-func (_u *UpstreamCredentialUpdateOne) SetRecoveryMemory(v bool) *UpstreamCredentialUpdateOne {
-	_u.mutation.SetRecoveryMemory(v)
-	return _u
-}
-
-// SetNillableRecoveryMemory sets the "recovery_memory" field if the given value is not nil.
-func (_u *UpstreamCredentialUpdateOne) SetNillableRecoveryMemory(v *bool) *UpstreamCredentialUpdateOne {
-	if v != nil {
-		_u.SetRecoveryMemory(*v)
-	}
-	return _u
-}
-
 // SetConcurrencyLimit sets the "concurrency_limit" field.
 func (_u *UpstreamCredentialUpdateOne) SetConcurrencyLimit(v int) *UpstreamCredentialUpdateOne {
 	_u.mutation.ResetConcurrencyLimit()
@@ -634,20 +520,9 @@ func (_u *UpstreamCredentialUpdateOne) ClearModelSnapshot() *UpstreamCredentialU
 	return _u
 }
 
-// SetPolicy sets the "policy" edge to the PolicySource entity.
-func (_u *UpstreamCredentialUpdateOne) SetPolicy(v *PolicySource) *UpstreamCredentialUpdateOne {
-	return _u.SetPolicyID(v.ID)
-}
-
 // Mutation returns the UpstreamCredentialMutation object of the builder.
 func (_u *UpstreamCredentialUpdateOne) Mutation() *UpstreamCredentialMutation {
 	return _u.mutation
-}
-
-// ClearPolicy clears the "policy" edge to the PolicySource entity.
-func (_u *UpstreamCredentialUpdateOne) ClearPolicy() *UpstreamCredentialUpdateOne {
-	_u.mutation.ClearPolicy()
-	return _u
 }
 
 // Where appends a list predicates to the UpstreamCredentialUpdate builder.
@@ -768,9 +643,6 @@ func (_u *UpstreamCredentialUpdateOne) sqlSave(ctx context.Context) (_node *Upst
 	if _u.mutation.ModelAccessCleared() {
 		_spec.ClearField(upstreamcredential.FieldModelAccess, field.TypeJSON)
 	}
-	if value, ok := _u.mutation.RecoveryMemory(); ok {
-		_spec.SetField(upstreamcredential.FieldRecoveryMemory, field.TypeBool, value)
-	}
 	if value, ok := _u.mutation.ConcurrencyLimit(); ok {
 		_spec.SetField(upstreamcredential.FieldConcurrencyLimit, field.TypeInt, value)
 	}
@@ -794,37 +666,6 @@ func (_u *UpstreamCredentialUpdateOne) sqlSave(ctx context.Context) (_node *Upst
 	}
 	if _u.mutation.ModelSnapshotCleared() {
 		_spec.ClearField(upstreamcredential.FieldModelSnapshot, field.TypeJSON)
-	}
-	if _u.mutation.PolicyCleared() {
-		edge := &sqlgraph.EdgeSpec{
-			Rel:     sqlgraph.M2O,
-			Inverse: false,
-			Table:   upstreamcredential.PolicyTable,
-			Columns: []string{upstreamcredential.PolicyColumn},
-			Bidi:    false,
-			Target: &sqlgraph.EdgeTarget{
-				IDSpec: sqlgraph.NewFieldSpec(policysource.FieldID, field.TypeInt64),
-			},
-		}
-		edge.Schema = _u.schemaConfig.UpstreamCredential
-		_spec.Edges.Clear = append(_spec.Edges.Clear, edge)
-	}
-	if nodes := _u.mutation.PolicyIDs(); len(nodes) > 0 {
-		edge := &sqlgraph.EdgeSpec{
-			Rel:     sqlgraph.M2O,
-			Inverse: false,
-			Table:   upstreamcredential.PolicyTable,
-			Columns: []string{upstreamcredential.PolicyColumn},
-			Bidi:    false,
-			Target: &sqlgraph.EdgeTarget{
-				IDSpec: sqlgraph.NewFieldSpec(policysource.FieldID, field.TypeInt64),
-			},
-		}
-		edge.Schema = _u.schemaConfig.UpstreamCredential
-		for _, k := range nodes {
-			edge.Target.Nodes = append(edge.Target.Nodes, k)
-		}
-		_spec.Edges.Add = append(_spec.Edges.Add, edge)
 	}
 	_spec.Node.Schema = _u.schemaConfig.UpstreamCredential
 	ctx = internal.NewSchemaConfigContext(ctx, _u.schemaConfig)

@@ -107,7 +107,7 @@ func testUpstreamCredential(t *testing.T, config Config) {
 		expected := UpstreamCredential{
 			ID: want.id, UpstreamID: want.input.UpstreamID, DisplayName: want.input.DisplayName,
 			Labels: want.labels, Authentication: want.input.Authentication,
-			Enabled: true, ModelAccess: want.input.ModelAccess,
+			Enabled: true, ModelAccess: want.input.ModelAccess, PolicyBindings: []PolicyBinding{},
 		}
 		if err != nil || !reflect.DeepEqual(saved, expected) {
 			t.Fatalf("verify saved credential ID %d = %+v, %v", want.id, saved, err)

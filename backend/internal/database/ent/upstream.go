@@ -5,7 +5,6 @@ package ent
 import (
 	"encoding/json"
 	"fmt"
-	"relay-leaf/backend/internal/database/ent/policysource"
 	"relay-leaf/backend/internal/database/ent/upstream"
 	"strings"
 
@@ -26,8 +25,6 @@ type Upstream struct {
 	Enabled bool `json:"enabled,omitempty"`
 	// RestrictionGeneration holds the value of the "restriction_generation" field.
 	RestrictionGeneration int64 `json:"restriction_generation,omitempty"`
-	// PolicyID holds the value of the "policy_id" field.
-	PolicyID *int64 `json:"policy_id,omitempty"`
 	// RuntimeSettings holds the value of the "runtime_settings" field.
 	RuntimeSettings json.RawMessage `json:"runtime_settings,omitempty"`
 	// Edges holds the relations/edges for other nodes in the graph.
@@ -40,11 +37,9 @@ type Upstream struct {
 type UpstreamEdges struct {
 	// Connections holds the value of the connections edge.
 	Connections []*UpstreamConnection `json:"connections,omitempty"`
-	// Policy holds the value of the policy edge.
-	Policy *PolicySource `json:"policy,omitempty"`
 	// loadedTypes holds the information for reporting if a
 	// type was loaded (or requested) in eager-loading or not.
-	loadedTypes [2]bool
+	loadedTypes [1]bool
 }
 
 // ConnectionsOrErr returns the Connections value or an error if the edge
@@ -56,17 +51,6 @@ func (e UpstreamEdges) ConnectionsOrErr() ([]*UpstreamConnection, error) {
 	return nil, &NotLoadedError{edge: "connections"}
 }
 
-// PolicyOrErr returns the Policy value or an error if the edge
-// was not loaded in eager-loading, or loaded but was not found.
-func (e UpstreamEdges) PolicyOrErr() (*PolicySource, error) {
-	if e.Policy != nil {
-		return e.Policy, nil
-	} else if e.loadedTypes[1] {
-		return nil, &NotFoundError{label: policysource.Label}
-	}
-	return nil, &NotLoadedError{edge: "policy"}
-}
-
 // scanValues returns the types for scanning values from sql.Rows.
 func (*Upstream) scanValues(columns []string) ([]any, error) {
 	values := make([]any, len(columns))
@@ -76,7 +60,7 @@ func (*Upstream) scanValues(columns []string) ([]any, error) {
 			values[i] = new([]byte)
 		case upstream.FieldEnabled:
 			values[i] = new(sql.NullBool)
-		case upstream.FieldID, upstream.FieldRestrictionGeneration, upstream.FieldPolicyID:
+		case upstream.FieldID, upstream.FieldRestrictionGeneration:
 			values[i] = new(sql.NullInt64)
 		case upstream.FieldDisplayName:
 			values[i] = new(sql.NullString)
@@ -128,13 +112,6 @@ func (_m *Upstream) assignValues(columns []string, values []any) error {
 			} else if value.Valid {
 				_m.RestrictionGeneration = value.Int64
 			}
-		case upstream.FieldPolicyID:
-			if value, ok := values[i].(*sql.NullInt64); !ok {
-				return fmt.Errorf("unexpected type %T for field policy_id", values[i])
-			} else if value.Valid {
-				_m.PolicyID = new(int64)
-				*_m.PolicyID = value.Int64
-			}
 		case upstream.FieldRuntimeSettings:
 			if value, ok := values[i].(*[]byte); !ok {
 				return fmt.Errorf("unexpected type %T for field runtime_settings", values[i])
@@ -159,11 +136,6 @@ func (_m *Upstream) Value(name string) (ent.Value, error) {
 // QueryConnections queries the "connections" edge of the Upstream entity.
 func (_m *Upstream) QueryConnections() *UpstreamConnectionQuery {
 	return NewUpstreamClient(_m.config).QueryConnections(_m)
-}
-
-// QueryPolicy queries the "policy" edge of the Upstream entity.
-func (_m *Upstream) QueryPolicy() *PolicySourceQuery {
-	return NewUpstreamClient(_m.config).QueryPolicy(_m)
 }
 
 // Update returns a builder for updating this Upstream.
@@ -202,11 +174,6 @@ func (_m *Upstream) String() string {
 	builder.WriteString(", ")
 	builder.WriteString("restriction_generation=")
 	builder.WriteString(fmt.Sprintf("%v", _m.RestrictionGeneration))
-	builder.WriteString(", ")
-	if v := _m.PolicyID; v != nil {
-		builder.WriteString("policy_id=")
-		builder.WriteString(fmt.Sprintf("%v", *v))
-	}
 	builder.WriteString(", ")
 	builder.WriteString("runtime_settings=")
 	builder.WriteString(fmt.Sprintf("%v", _m.RuntimeSettings))

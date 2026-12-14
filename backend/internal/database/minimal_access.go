@@ -17,8 +17,7 @@ type NewMinimalAccess struct {
 }
 
 type NewMinimalAccessCredential struct {
-	RecoveryMemory   bool
-	PolicyID         *string
+	PolicyBindings   []PolicyBinding
 	ConcurrencyLimit int
 	Weight           int
 	Priority         int
@@ -57,22 +56,25 @@ func (s *Store) CreateMinimalAccess(ctx context.Context, input NewMinimalAccess)
 			return ErrDatabaseUninitialized
 		}
 
-		access, err := createUpstreamAccess(ctx, tx, input.Upstream, NewUpstreamCredential{
+		ids.UpstreamID, err = createUpstream(ctx, tx, input.Upstream)
+		if err != nil {
+			return prefixFieldError("upstream", err)
+		}
+		ids.UpstreamCredentialID, err = createUpstreamCredential(ctx, tx, NewUpstreamCredential{
+			UpstreamID:       ids.UpstreamID,
 			DisplayName:      input.Credential.DisplayName,
 			Labels:           input.Credential.Labels,
 			Authentication:   input.Credential.Authentication,
 			ModelAccess:      input.Credential.ModelAccess,
-			PolicyID:         input.Credential.PolicyID,
+			PolicyBindings:   input.Credential.PolicyBindings,
 			ConcurrencyLimit: input.Credential.ConcurrencyLimit,
 			Weight:           input.Credential.Weight,
 			Priority:         input.Credential.Priority,
-			RecoveryMemory:   input.Credential.RecoveryMemory,
 			Material:         input.Credential.Material,
 		})
 		if err != nil {
-			return err
+			return prefixFieldError("credential", err)
 		}
-		ids.UpstreamID, ids.UpstreamCredentialID = access.UpstreamID, access.CredentialID
 		ids.RequestProfileID, err = createRequestProfile(ctx, tx, NewRequestProfile{
 			DisplayName:            input.RequestProfileDisplayName,
 			AllowNativePassthrough: input.AllowNativePassthrough,

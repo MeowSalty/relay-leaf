@@ -20,12 +20,15 @@ import (
 	"relay-leaf/backend/internal/database/ent/requestprofile"
 	"relay-leaf/backend/internal/database/ent/requestprofilecondition"
 	"relay-leaf/backend/internal/database/ent/requestprofileconditionobject"
+	"relay-leaf/backend/internal/database/ent/requestprofilepolicybinding"
 	"relay-leaf/backend/internal/database/ent/responsebinding"
 	"relay-leaf/backend/internal/database/ent/upstream"
 	"relay-leaf/backend/internal/database/ent/upstreamconnection"
 	"relay-leaf/backend/internal/database/ent/upstreamcredential"
 	"relay-leaf/backend/internal/database/ent/upstreamcredentialauth"
+	"relay-leaf/backend/internal/database/ent/upstreamcredentialpolicybinding"
 	"relay-leaf/backend/internal/database/ent/upstreamendpoint"
+	"relay-leaf/backend/internal/database/ent/upstreampolicybinding"
 	"sync"
 
 	"entgo.io/ent"
@@ -91,25 +94,28 @@ var (
 func checkColumn(t, c string) error {
 	initCheck.Do(func() {
 		columnCheck = sql.NewColumnCheck(map[string]func(string) bool{
-			adminaccount.Table:                  adminaccount.ValidColumn,
-			admincredential.Table:               admincredential.ValidColumn,
-			directorysnapshot.Table:             directorysnapshot.ValidColumn,
-			gatewaykey.Table:                    gatewaykey.ValidColumn,
-			initialization.Table:                initialization.ValidColumn,
-			modelrule.Table:                     modelrule.ValidColumn,
-			observationretention.Table:          observationretention.ValidColumn,
-			policysource.Table:                  policysource.ValidColumn,
-			publicmodel.Table:                   publicmodel.ValidColumn,
-			requestobservation.Table:            requestobservation.ValidColumn,
-			requestprofile.Table:                requestprofile.ValidColumn,
-			requestprofilecondition.Table:       requestprofilecondition.ValidColumn,
-			requestprofileconditionobject.Table: requestprofileconditionobject.ValidColumn,
-			responsebinding.Table:               responsebinding.ValidColumn,
-			upstream.Table:                      upstream.ValidColumn,
-			upstreamconnection.Table:            upstreamconnection.ValidColumn,
-			upstreamcredential.Table:            upstreamcredential.ValidColumn,
-			upstreamcredentialauth.Table:        upstreamcredentialauth.ValidColumn,
-			upstreamendpoint.Table:              upstreamendpoint.ValidColumn,
+			adminaccount.Table:                    adminaccount.ValidColumn,
+			admincredential.Table:                 admincredential.ValidColumn,
+			directorysnapshot.Table:               directorysnapshot.ValidColumn,
+			gatewaykey.Table:                      gatewaykey.ValidColumn,
+			initialization.Table:                  initialization.ValidColumn,
+			modelrule.Table:                       modelrule.ValidColumn,
+			observationretention.Table:            observationretention.ValidColumn,
+			policysource.Table:                    policysource.ValidColumn,
+			publicmodel.Table:                     publicmodel.ValidColumn,
+			requestobservation.Table:              requestobservation.ValidColumn,
+			requestprofile.Table:                  requestprofile.ValidColumn,
+			requestprofilecondition.Table:         requestprofilecondition.ValidColumn,
+			requestprofileconditionobject.Table:   requestprofileconditionobject.ValidColumn,
+			requestprofilepolicybinding.Table:     requestprofilepolicybinding.ValidColumn,
+			responsebinding.Table:                 responsebinding.ValidColumn,
+			upstream.Table:                        upstream.ValidColumn,
+			upstreamconnection.Table:              upstreamconnection.ValidColumn,
+			upstreamcredential.Table:              upstreamcredential.ValidColumn,
+			upstreamcredentialauth.Table:          upstreamcredentialauth.ValidColumn,
+			upstreamcredentialpolicybinding.Table: upstreamcredentialpolicybinding.ValidColumn,
+			upstreamendpoint.Table:                upstreamendpoint.ValidColumn,
+			upstreampolicybinding.Table:           upstreampolicybinding.ValidColumn,
 		})
 	})
 	return columnCheck(t, c)
