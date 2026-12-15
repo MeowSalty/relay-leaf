@@ -127,15 +127,15 @@ func TestGatewayLoggingRequestCorrelationRetryAndStreamAbort(t *testing.T) {
 		t.Helper()
 		ids, _, err := store.CreateMinimalAccess(ctx, database.NewMinimalAccess{
 			Upstream: database.UpstreamConfig{Connections: map[database.NativeInterface]database.UpstreamConnection{
-				database.NativeMessages: {
+				database.NativeAnthropic: {
 					BaseURL:   address,
-					Endpoints: map[database.NativeEndpoint]string{{Version: "v1", Operation: database.OperationGenerate}: "/messages"},
+					Endpoints: map[database.NativeEndpoint]string{{Version: "v1", Operation: database.OperationMessages}: "/messages"},
 				},
 			}},
 			Credential: database.NewMinimalAccessCredential{
 				Material:       "upstream-secret-material-alpha",
-				Authentication: map[database.NativeInterface]database.UpstreamAuth{database.NativeMessages: {Mode: database.UpstreamAuthBearer}},
-				ModelAccess:    map[database.NativeInterface]database.ModelAccess{database.NativeMessages: {Mode: database.ModelAccessDiscovery}},
+				Authentication: map[database.NativeInterface]database.UpstreamAuth{database.NativeAnthropic: {Mode: database.UpstreamAuthBearer}},
+				ModelAccess:    map[database.NativeInterface]database.ModelAccess{database.NativeAnthropic: {Mode: database.ModelAccessDiscovery}},
 			},
 		})
 		if err != nil {
@@ -402,7 +402,7 @@ func TestAsyncObservationCatalogAndResponsesFallbackLogging(t *testing.T) {
 	}))
 	t.Cleanup(upstream.Close)
 
-	const native = database.NativeResponses
+	const native = database.NativeOpenAI
 	access := database.ModelAccess{
 		Mode:          database.ModelAccessDiscovery,
 		AutoUpdate:    false,
@@ -411,7 +411,7 @@ func TestAsyncObservationCatalogAndResponsesFallbackLogging(t *testing.T) {
 	created, err := store.CreateUpstreamAccessGroup(ctx, database.UpstreamConfig{
 		DefaultBaseURL: &upstream.URL,
 		Connections: map[database.NativeInterface]database.UpstreamConnection{
-			native: {Endpoints: map[database.NativeEndpoint]string{{Version: "v1", Operation: database.OperationGenerate}: "/v1/responses"}},
+			native: {Endpoints: map[database.NativeEndpoint]string{{Version: "v1", Operation: database.OperationResponses}: "/v1/responses"}},
 		},
 	}, []database.NewUpstreamCredential{{
 		Material:       "ASYNC_UPSTREAM_CREDENTIAL_SECRET",

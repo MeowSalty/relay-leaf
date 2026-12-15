@@ -54,11 +54,11 @@ func TestBuiltInFailoverUsesSendingFactsAndAttemptLimit(t *testing.T) {
 		t.Helper()
 		ids, _, err := store.CreateMinimalAccess(ctx, database.NewMinimalAccess{
 			Upstream: database.UpstreamConfig{Connections: map[database.NativeInterface]database.UpstreamConnection{
-				database.NativeMessages: {BaseURL: address, Endpoints: map[database.NativeEndpoint]string{{Version: "v1", Operation: database.OperationGenerate}: "/messages"}},
+				database.NativeAnthropic: {BaseURL: address, Endpoints: map[database.NativeEndpoint]string{{Version: "v1", Operation: database.OperationMessages}: "/messages"}},
 			}},
 			Credential: database.NewMinimalAccessCredential{Material: "fixture-token",
-				Authentication: map[database.NativeInterface]database.UpstreamAuth{database.NativeMessages: {Mode: database.UpstreamAuthBearer}},
-				ModelAccess:    map[database.NativeInterface]database.ModelAccess{database.NativeMessages: {Mode: database.ModelAccessDiscovery}},
+				Authentication: map[database.NativeInterface]database.UpstreamAuth{database.NativeAnthropic: {Mode: database.UpstreamAuthBearer}},
+				ModelAccess:    map[database.NativeInterface]database.ModelAccess{database.NativeAnthropic: {Mode: database.ModelAccessDiscovery}},
 			},
 		})
 		if err != nil {
@@ -174,11 +174,11 @@ func TestExplicitContinuation(t *testing.T) {
 		Upstream: database.UpstreamConfig{PolicyBindings: []database.PolicyBinding{{PolicyID: policyName, Enabled: true}}, RuntimeSettings: database.UpstreamRuntime{
 			ConcurrencyLimit: 1, CooldownMilliseconds: 10, CooldownStatuses: []int{503},
 		}, Connections: map[database.NativeInterface]database.UpstreamConnection{
-			database.NativeMessages: {BaseURL: upstream.URL, Endpoints: map[database.NativeEndpoint]string{{Version: "v1", Operation: database.OperationGenerate}: "/messages"}},
+			database.NativeAnthropic: {BaseURL: upstream.URL, Endpoints: map[database.NativeEndpoint]string{{Version: "v1", Operation: database.OperationMessages}: "/messages"}},
 		}},
 		Credential: database.NewMinimalAccessCredential{Material: "fixture token",
-			Authentication: map[database.NativeInterface]database.UpstreamAuth{database.NativeMessages: {Mode: database.UpstreamAuthHeader, HeaderName: "X-Api-Key"}},
-			ModelAccess:    map[database.NativeInterface]database.ModelAccess{database.NativeMessages: {Mode: database.ModelAccessDiscovery}},
+			Authentication: map[database.NativeInterface]database.UpstreamAuth{database.NativeAnthropic: {Mode: database.UpstreamAuthHeader, HeaderName: "X-Api-Key"}},
+			ModelAccess:    map[database.NativeInterface]database.ModelAccess{database.NativeAnthropic: {Mode: database.ModelAccessDiscovery}},
 		}, AllowNativePassthrough: true,
 	})
 	if err != nil {
@@ -227,7 +227,7 @@ func TestSameTargetRetrySingleTargetEnabledAndDisabled(t *testing.T) {
 		_, _ = io.WriteString(w, `{"ok":true}`)
 	}))
 	defer upstream.Close()
-	ep := database.NativeEndpoint{Version: "v1", Operation: database.OperationGenerate}
+	ep := database.NativeEndpoint{Version: "v1", Operation: database.OperationMessages}
 
 	t.Run("A1 enabled retries same target with backoff", func(t *testing.T) {
 		calls.Store(0)
@@ -238,7 +238,7 @@ func TestSameTargetRetrySingleTargetEnabledAndDisabled(t *testing.T) {
 			SameTargetRetry:        true,
 			SameTargetRetryDelayMs: 15,
 		}
-		runtime, _, _ := closureRuntime(database.NativeMessages, ep, upstream.URL, "/messages", routing)
+		runtime, _, _ := closureRuntime(database.NativeAnthropic, ep, upstream.URL, "/messages", routing)
 		resp := httptest.NewRecorder()
 		runtime.ServeHTTP(resp, closureRequest("/v1/messages", strings.NewReader(`{"model":"initial"}`)))
 		if resp.Code != http.StatusOK || calls.Load() != 3 {
@@ -264,7 +264,7 @@ func TestSameTargetRetrySingleTargetEnabledAndDisabled(t *testing.T) {
 			SameTargetRetry:        false,
 			SameTargetRetryDelayMs: 15,
 		}
-		runtime, _, _ := closureRuntime(database.NativeMessages, ep, upstream.URL, "/messages", routing)
+		runtime, _, _ := closureRuntime(database.NativeAnthropic, ep, upstream.URL, "/messages", routing)
 		resp := httptest.NewRecorder()
 		runtime.ServeHTTP(resp, closureRequest("/v1/messages", strings.NewReader(`{"model":"initial"}`)))
 		if resp.Code != http.StatusTooManyRequests || calls.Load() != 1 {
@@ -299,14 +299,14 @@ func TestSameTargetRetryOrderingFailoverFirstAndSameTargetFirst(t *testing.T) {
 	}))
 	defer serverB.Close()
 
-	ep := database.NativeEndpoint{Version: "v1", Operation: database.OperationGenerate}
+	ep := database.NativeEndpoint{Version: "v1", Operation: database.OperationMessages}
 	setupTwoTargets := func(routing database.Routing) *Runtime {
-		runtime, active, targetA := closureRuntime(database.NativeMessages, ep, serverA.URL, "/messages", routing)
+		runtime, active, targetA := closureRuntime(database.NativeAnthropic, ep, serverA.URL, "/messages", routing)
 		targetB := targetA
 		targetB.upstream.ID = targetA.upstream.ID + 1
 		targetB.credential.ID = targetA.credential.ID + 1
 		targetB.upstream.Connections = map[database.NativeInterface]database.UpstreamConnection{
-			database.NativeMessages: {BaseURL: serverB.URL, Endpoints: map[database.NativeEndpoint]string{ep: "/messages"}},
+			database.NativeAnthropic: {BaseURL: serverB.URL, Endpoints: map[database.NativeEndpoint]string{ep: "/messages"}},
 		}
 		runtime.permissions[database.Restriction{Kind: database.RestrictUpstream, ID: targetB.upstream.ID}] = permission{enabled: true}
 		runtime.permissions[database.Restriction{Kind: database.RestrictCredential, ID: targetB.credential.ID}] = permission{enabled: true}
@@ -359,7 +359,7 @@ func TestSameTargetRetryOrderingFailoverFirstAndSameTargetFirst(t *testing.T) {
 
 func TestCumulativeRetryWaitCapAndUpstreamDurationExclusion(t *testing.T) {
 	// Covers A5 (60s cap: 3x20s accepted, 4th 20s rejected) and A6 (upstream latency excluded from wait cap).
-	ep := database.NativeEndpoint{Version: "v1", Operation: database.OperationGenerate}
+	ep := database.NativeEndpoint{Version: "v1", Operation: database.OperationMessages}
 
 	t.Run("A5 caps pure backoff at 60s", func(t *testing.T) {
 		origWait := waitRetryDelay
@@ -384,7 +384,7 @@ func TestCumulativeRetryWaitCapAndUpstreamDurationExclusion(t *testing.T) {
 			SameTargetRetry:        true,
 			SameTargetRetryDelayMs: 20000,
 		}
-		runtime, _, _ := closureRuntime(database.NativeMessages, ep, upstream.URL, "/messages", routing)
+		runtime, _, _ := closureRuntime(database.NativeAnthropic, ep, upstream.URL, "/messages", routing)
 		resp := httptest.NewRecorder()
 		runtime.ServeHTTP(resp, closureRequest("/v1/messages", strings.NewReader(`{"model":"initial"}`)))
 		if resp.Code != http.StatusTooManyRequests || calls.Load() != 4 || len(waits) != 3 {
@@ -412,7 +412,7 @@ func TestCumulativeRetryWaitCapAndUpstreamDurationExclusion(t *testing.T) {
 			SameTargetRetry:        true,
 			SameTargetRetryDelayMs: 10,
 		}
-		runtime, _, _ := closureRuntime(database.NativeMessages, ep, upstream.URL, "/messages", routing)
+		runtime, _, _ := closureRuntime(database.NativeAnthropic, ep, upstream.URL, "/messages", routing)
 		resp := httptest.NewRecorder()
 		runtime.ServeHTTP(resp, closureRequest("/v1/messages", strings.NewReader(`{"model":"initial"}`)))
 		if resp.Code != http.StatusOK || calls.Load() != 2 {
@@ -423,7 +423,7 @@ func TestCumulativeRetryWaitCapAndUpstreamDurationExclusion(t *testing.T) {
 
 func TestSameTargetRetryWithCooldown(t *testing.T) {
 	// Covers A7: cooldown > delay returns 503 continuation_unavailable; cooldown < delay succeeds.
-	ep := database.NativeEndpoint{Version: "v1", Operation: database.OperationGenerate}
+	ep := database.NativeEndpoint{Version: "v1", Operation: database.OperationMessages}
 
 	t.Run("cooldown longer than delay stops after wake", func(t *testing.T) {
 		var calls atomic.Int32
@@ -440,7 +440,7 @@ func TestSameTargetRetryWithCooldown(t *testing.T) {
 			SameTargetRetry:        true,
 			SameTargetRetryDelayMs: 25,
 		}
-		runtime, active, _ := closureRuntime(database.NativeMessages, ep, upstream.URL, "/messages", routing)
+		runtime, active, _ := closureRuntime(database.NativeAnthropic, ep, upstream.URL, "/messages", routing)
 		active.targets[0].upstream.RuntimeSettings = database.UpstreamRuntime{
 			CooldownMilliseconds: 5000,
 			CooldownStatuses:     []int{429},
@@ -471,7 +471,7 @@ func TestSameTargetRetryWithCooldown(t *testing.T) {
 			SameTargetRetry:        true,
 			SameTargetRetryDelayMs: 60,
 		}
-		runtime, active, _ := closureRuntime(database.NativeMessages, ep, upstream.URL, "/messages", routing)
+		runtime, active, _ := closureRuntime(database.NativeAnthropic, ep, upstream.URL, "/messages", routing)
 		active.targets[0].upstream.RuntimeSettings = database.UpstreamRuntime{
 			CooldownMilliseconds: 10,
 			CooldownStatuses:     []int{429},
@@ -494,7 +494,7 @@ func TestSameTargetRetryCancelsImmediatelyOnClientDisconnect(t *testing.T) {
 	}))
 	defer upstream.Close()
 
-	ep := database.NativeEndpoint{Version: "v1", Operation: database.OperationGenerate}
+	ep := database.NativeEndpoint{Version: "v1", Operation: database.OperationMessages}
 	routing := database.Routing{
 		AllowRetries:           true,
 		MaxAttempts:            3,
@@ -502,7 +502,7 @@ func TestSameTargetRetryCancelsImmediatelyOnClientDisconnect(t *testing.T) {
 		SameTargetRetry:        true,
 		SameTargetRetryDelayMs: 5000,
 	}
-	runtime, _, _ := closureRuntime(database.NativeMessages, ep, upstream.URL, "/messages", routing)
+	runtime, _, _ := closureRuntime(database.NativeAnthropic, ep, upstream.URL, "/messages", routing)
 	reqCtx, cancel := context.WithCancel(t.Context())
 	req := closureRequest("/v1/messages", strings.NewReader(`{"model":"initial"}`)).WithContext(reqCtx)
 
@@ -535,7 +535,7 @@ func (timeoutNetError) Temporary() bool { return true }
 
 func TestSameTargetRetryBlocksUnauthorizedTransportDuplicate(t *testing.T) {
 	// Covers A9: transport timeout without failover_duplicate_transport_errors must not retry even with same_target_retry=true.
-	ep := database.NativeEndpoint{Version: "v1", Operation: database.OperationGenerate}
+	ep := database.NativeEndpoint{Version: "v1", Operation: database.OperationMessages}
 	routing := database.Routing{
 		AllowRetries:            true,
 		MaxAttempts:             3,
@@ -543,7 +543,7 @@ func TestSameTargetRetryBlocksUnauthorizedTransportDuplicate(t *testing.T) {
 		SameTargetRetry:         true,
 		SameTargetRetryDelayMs:  10,
 	}
-	runtime, _, _ := closureRuntime(database.NativeMessages, ep, "http://127.0.0.1:1", "/messages", routing)
+	runtime, _, _ := closureRuntime(database.NativeAnthropic, ep, "http://127.0.0.1:1", "/messages", routing)
 	var calls atomic.Int32
 	runtime.transport = &http.Transport{}
 	// Inject a transport that reports a timeout after connection/send ambiguity.
@@ -567,7 +567,7 @@ func TestPolicyStopOverridesBuiltInSameTargetRetry(t *testing.T) {
 	}))
 	defer upstream.Close()
 
-	ep := database.NativeEndpoint{Version: "v1", Operation: database.OperationGenerate}
+	ep := database.NativeEndpoint{Version: "v1", Operation: database.OperationMessages}
 	routing := database.Routing{
 		AllowRetries:           true,
 		MaxAttempts:            3,
@@ -575,7 +575,7 @@ func TestPolicyStopOverridesBuiltInSameTargetRetry(t *testing.T) {
 		SameTargetRetry:        true,
 		SameTargetRetryDelayMs: 10,
 	}
-	runtime, active, selected := closureRuntime(database.NativeMessages, ep, upstream.URL, "/messages", routing)
+	runtime, active, selected := closureRuntime(database.NativeAnthropic, ep, upstream.URL, "/messages", routing)
 	selected.policies = []*policy.Program{closurePolicy(t, `def response_headers(ctx):
     if ctx.facts["status"] == 429:
         return {"continue": {"action": "stop"}}
@@ -604,7 +604,7 @@ func TestStreamPrecommitWindowSupportsBuiltInSameTargetRetry(t *testing.T) {
 	}))
 	defer upstream.Close()
 
-	ep := database.NativeEndpoint{Version: "v1", Operation: database.OperationGenerate}
+	ep := database.NativeEndpoint{Version: "v1", Operation: database.OperationMessages}
 	routing := database.Routing{
 		AllowRetries:           true,
 		MaxAttempts:            3,
@@ -612,7 +612,7 @@ func TestStreamPrecommitWindowSupportsBuiltInSameTargetRetry(t *testing.T) {
 		SameTargetRetry:        true,
 		SameTargetRetryDelayMs: 10,
 	}
-	runtime, active, selected := closureRuntime(database.NativeMessages, ep, upstream.URL, "/messages", routing)
+	runtime, active, selected := closureRuntime(database.NativeAnthropic, ep, upstream.URL, "/messages", routing)
 	selected.policies = []*policy.Program{closurePolicy(t, `def response_headers(ctx):
     return {"buffer": {"max_bytes": 512, "allow_passthrough": False}}
 `)}

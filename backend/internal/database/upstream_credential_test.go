@@ -44,11 +44,11 @@ func testUpstreamCredential(t *testing.T, config Config) {
 		Material:    firstMaterial,
 		Labels:      []string{" live ", "live", "key"},
 		Authentication: map[NativeInterface]UpstreamAuth{
-			NativeResponses: {Mode: UpstreamAuthBearer},
-			NativeMessages:  {Mode: UpstreamAuthHeader, HeaderName: "X-Api-Key", Prefix: "Fixed "},
+			NativeOpenAI:    {Mode: UpstreamAuthBearer},
+			NativeAnthropic: {Mode: UpstreamAuthHeader, HeaderName: "X-Api-Key", Prefix: "Fixed "},
 			NativeGemini:    {Mode: UpstreamAuthHeader, HeaderName: "x-goog-api-key"},
 		},
-		ModelAccess: map[NativeInterface]ModelAccess{NativeResponses: {Mode: ModelAccessDiscovery, Models: []string{"fixture-model"}}},
+		ModelAccess: map[NativeInterface]ModelAccess{NativeOpenAI: {Mode: ModelAccessDiscovery, Models: []string{"fixture-model"}}},
 	}
 	if id, err := store.CreateUpstreamCredential(ctx, input); id != 0 || !errors.Is(err, ErrDatabaseUninitialized) {
 		t.Fatalf("create credential in empty database = %d, %v", id, err)
@@ -63,7 +63,7 @@ func testUpstreamCredential(t *testing.T, config Config) {
 	createOwner := func() int64 {
 		t.Helper()
 		id, err := store.CreateUpstream(ctx, UpstreamConfig{Labels: []string{"owner"}, Connections: map[NativeInterface]UpstreamConnection{
-			NativeResponses: {BaseURL: "https://upstream.test"},
+			NativeOpenAI: {BaseURL: "https://upstream.test"},
 		}})
 		if err != nil {
 			t.Fatal(err)
@@ -84,7 +84,7 @@ func testUpstreamCredential(t *testing.T, config Config) {
 	siblingInput := input
 	siblingInput.Material = secondMaterial
 	siblingInput.Labels = nil
-	siblingInput.Authentication = map[NativeInterface]UpstreamAuth{NativeChatCompletions: {Mode: UpstreamAuthBearer}}
+	siblingInput.Authentication = map[NativeInterface]UpstreamAuth{NativeOpenAI: {Mode: UpstreamAuthBearer}}
 	siblingInput.ModelAccess = nil
 	sibling := createCredential(siblingInput)
 	otherInput := input
@@ -205,19 +205,19 @@ func TestUpstreamCredentialValidation(t *testing.T) {
 		material string
 		valid    bool
 	}{
-		{name: "bearer", native: NativeResponses, auth: UpstreamAuth{Mode: UpstreamAuthBearer}, material: material, valid: true},
-		{name: "header", native: NativeMessages, auth: UpstreamAuth{Mode: UpstreamAuthHeader, HeaderName: "X-Test-Key", Prefix: "Token "}, material: material, valid: true},
-		{name: "missing mode", native: NativeResponses, material: material},
+		{name: "bearer", native: NativeOpenAI, auth: UpstreamAuth{Mode: UpstreamAuthBearer}, material: material, valid: true},
+		{name: "header", native: NativeAnthropic, auth: UpstreamAuth{Mode: UpstreamAuthHeader, HeaderName: "X-Test-Key", Prefix: "Token "}, material: material, valid: true},
+		{name: "missing mode", native: NativeOpenAI, material: material},
 		{name: "unknown native interface", native: NativeInterface(material), auth: UpstreamAuth{Mode: UpstreamAuthBearer}, material: material},
-		{name: "empty material", native: NativeMessages, auth: UpstreamAuth{Mode: UpstreamAuthBearer}},
-		{name: "Bearer header override", native: NativeResponses, auth: UpstreamAuth{Mode: UpstreamAuthBearer, HeaderName: material}, material: material},
-		{name: "invalid material", native: NativeResponses, auth: UpstreamAuth{Mode: UpstreamAuthBearer}, material: material + "\r\n"},
-		{name: "invalid header name", native: NativeMessages, auth: UpstreamAuth{Mode: UpstreamAuthHeader, HeaderName: material + ":"}, material: material},
-		{name: "invalid prefix", native: NativeMessages, auth: UpstreamAuth{Mode: UpstreamAuthHeader, HeaderName: "X-Test-Key", Prefix: material + "\r\n"}, material: material},
-		{name: "Host", native: NativeMessages, auth: UpstreamAuth{Mode: UpstreamAuthHeader, HeaderName: "hOsT"}, material: material},
-		{name: "framing", native: NativeMessages, auth: UpstreamAuth{Mode: UpstreamAuthHeader, HeaderName: "Content-Length"}, material: material},
-		{name: "project", native: NativeResponses, auth: UpstreamAuth{Mode: UpstreamAuthHeader, HeaderName: "OpenAI-Project"}, material: material},
-		{name: "version", native: NativeMessages, auth: UpstreamAuth{Mode: UpstreamAuthHeader, HeaderName: "Anthropic-Version"}, material: material},
+		{name: "empty material", native: NativeAnthropic, auth: UpstreamAuth{Mode: UpstreamAuthBearer}},
+		{name: "Bearer header override", native: NativeOpenAI, auth: UpstreamAuth{Mode: UpstreamAuthBearer, HeaderName: material}, material: material},
+		{name: "invalid material", native: NativeOpenAI, auth: UpstreamAuth{Mode: UpstreamAuthBearer}, material: material + "\r\n"},
+		{name: "invalid header name", native: NativeAnthropic, auth: UpstreamAuth{Mode: UpstreamAuthHeader, HeaderName: material + ":"}, material: material},
+		{name: "invalid prefix", native: NativeAnthropic, auth: UpstreamAuth{Mode: UpstreamAuthHeader, HeaderName: "X-Test-Key", Prefix: material + "\r\n"}, material: material},
+		{name: "Host", native: NativeAnthropic, auth: UpstreamAuth{Mode: UpstreamAuthHeader, HeaderName: "hOsT"}, material: material},
+		{name: "framing", native: NativeAnthropic, auth: UpstreamAuth{Mode: UpstreamAuthHeader, HeaderName: "Content-Length"}, material: material},
+		{name: "project", native: NativeOpenAI, auth: UpstreamAuth{Mode: UpstreamAuthHeader, HeaderName: "OpenAI-Project"}, material: material},
+		{name: "version", native: NativeAnthropic, auth: UpstreamAuth{Mode: UpstreamAuthHeader, HeaderName: "Anthropic-Version"}, material: material},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			input := NewUpstreamCredential{UpstreamID: 1, Material: test.material,

@@ -31,11 +31,11 @@ func TestColdStartServesIndependentProfileWithInvalidTarget(t *testing.T) {
 		t.Helper()
 		ids, material, err := store.CreateMinimalAccess(ctx, database.NewMinimalAccess{
 			Upstream: database.UpstreamConfig{Connections: map[database.NativeInterface]database.UpstreamConnection{
-				database.NativeMessages: {BaseURL: upstream.URL, Endpoints: map[database.NativeEndpoint]string{{Version: "v1", Operation: database.OperationGenerate}: "/messages"}},
+				database.NativeAnthropic: {BaseURL: upstream.URL, Endpoints: map[database.NativeEndpoint]string{{Version: "v1", Operation: database.OperationMessages}: "/messages"}},
 			}},
 			Credential: database.NewMinimalAccessCredential{Material: "fixture-token", Authentication: map[database.NativeInterface]database.UpstreamAuth{
-				database.NativeMessages: {Mode: database.UpstreamAuthBearer},
-			}, ModelAccess: map[database.NativeInterface]database.ModelAccess{database.NativeMessages: {Mode: database.ModelAccessDiscovery}}},
+				database.NativeAnthropic: {Mode: database.UpstreamAuthBearer},
+			}, ModelAccess: map[database.NativeInterface]database.ModelAccess{database.NativeAnthropic: {Mode: database.ModelAccessDiscovery}}},
 			AllowNativePassthrough: true,
 		})
 		if err != nil {
@@ -159,15 +159,16 @@ func TestDefaultAddressPublishesIndependentlyOfUnrelatedOverride(t *testing.T) {
 		_, _ = io.WriteString(w, req.URL.Path)
 	}))
 	defer provider.Close()
-	endpoint := database.NativeEndpoint{Version: "v1", Operation: database.OperationGenerate}
+	messagesEp := database.NativeEndpoint{Version: "v1", Operation: database.OperationMessages}
+	responsesEp := database.NativeEndpoint{Version: "v1", Operation: database.OperationResponses}
 	base := provider.URL + "/old"
-	messages := database.NativeMessages
-	responses := database.NativeResponses
+	messages := database.NativeAnthropic
+	responses := database.NativeOpenAI
 	shared, err := store.CreateUpstream(ctx, database.UpstreamConfig{
 		DefaultBaseURL: &base,
 		Connections: map[database.NativeInterface]database.UpstreamConnection{
-			messages:  {Endpoints: map[database.NativeEndpoint]string{endpoint: "/messages"}},
-			responses: {BaseURL: provider.URL + "/override", Endpoints: map[database.NativeEndpoint]string{endpoint: "/responses"}},
+			messages:  {Endpoints: map[database.NativeEndpoint]string{messagesEp: "/messages"}},
+			responses: {BaseURL: provider.URL + "/override", Endpoints: map[database.NativeEndpoint]string{responsesEp: "/responses"}},
 		},
 	})
 	if err != nil {
@@ -175,7 +176,7 @@ func TestDefaultAddressPublishesIndependentlyOfUnrelatedOverride(t *testing.T) {
 	}
 	other, err := store.CreateUpstream(ctx, database.UpstreamConfig{
 		Connections: map[database.NativeInterface]database.UpstreamConnection{
-			messages: {BaseURL: provider.URL, Endpoints: map[database.NativeEndpoint]string{endpoint: "/other"}},
+			messages: {BaseURL: provider.URL, Endpoints: map[database.NativeEndpoint]string{messagesEp: "/other"}},
 		},
 	})
 	if err != nil {
@@ -275,10 +276,10 @@ func TestPinnedConfigurationSurvivesPublication(t *testing.T) {
 	defer upstream.Close()
 	ids, secret, err := store.CreateMinimalAccess(ctx, database.NewMinimalAccess{
 		Upstream: database.UpstreamConfig{DefaultBaseURL: &upstream.URL, Connections: map[database.NativeInterface]database.UpstreamConnection{
-			database.NativeMessages: {Endpoints: map[database.NativeEndpoint]string{{Version: "v1", Operation: database.OperationGenerate}: "/messages"}},
+			database.NativeAnthropic: {Endpoints: map[database.NativeEndpoint]string{{Version: "v1", Operation: database.OperationMessages}: "/messages"}},
 		}},
 		Credential: database.NewMinimalAccessCredential{Material: "old-token", Authentication: map[database.NativeInterface]database.UpstreamAuth{
-			database.NativeMessages: {Mode: database.UpstreamAuthBearer},
+			database.NativeAnthropic: {Mode: database.UpstreamAuthBearer},
 		}}, AllowNativePassthrough: true,
 	})
 	if err != nil {
@@ -347,7 +348,7 @@ func TestPinnedConfigurationSurvivesPublication(t *testing.T) {
 	if err != nil || fresh.targets[0].credential.Material != "new-token" {
 		t.Fatal("fresh request did not pin the new material")
 	}
-	if got := fresh.targets[0].upstream.Connections[database.NativeMessages].BaseURL; got != newBase {
+	if got := fresh.targets[0].upstream.Connections[database.NativeAnthropic].BaseURL; got != newBase {
 		t.Fatalf("fresh request pinned %q, want %q", got, newBase)
 	}
 	if _, _, err := runtime.SetRestriction(ctx, database.Restriction{Kind: database.RestrictKey, ID: key.ID}, false, false); err != nil {

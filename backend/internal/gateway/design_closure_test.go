@@ -65,12 +65,12 @@ func TestTargetPolicyUsesCurrentAndOriginalModel(t *testing.T) {
 	models := make(chan string, 1)
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		raw, _ := io.ReadAll(req.Body)
-		models <- inspectModel(req, operation{native: database.NativeMessages}, raw).value
+		models <- inspectModel(req, operation{native: database.NativeAnthropic}, raw).value
 		_, _ = io.WriteString(w, "{}")
 	}))
 	defer upstream.Close()
-	ep := database.NativeEndpoint{Version: "v1", Operation: database.OperationGenerate}
-	runtime, active, selected := closureRuntime(database.NativeMessages, ep, upstream.URL, "/messages", database.Routing{})
+	ep := database.NativeEndpoint{Version: "v1", Operation: database.OperationMessages}
+	runtime, active, selected := closureRuntime(database.NativeAnthropic, ep, upstream.URL, "/messages", database.Routing{})
 	active.entryPolicies = []*policy.Program{closurePolicy(t, `def prepare_request(ctx):
     if ctx.facts["original_model_state"] == "missing":
         return {"model":"initial"}
@@ -113,7 +113,7 @@ func TestContinuationChecksFinalWireModel(t *testing.T) {
 	var calls atomic.Int32
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		body, _ := io.ReadAll(req.Body)
-		if got := inspectModel(req, operation{native: database.NativeMessages}, body).value; got != "mine" {
+		if got := inspectModel(req, operation{native: database.NativeAnthropic}, body).value; got != "mine" {
 			t.Errorf("unexpected actual wire model %q", got)
 		}
 		if calls.Add(1) == 1 {
@@ -123,9 +123,9 @@ func TestContinuationChecksFinalWireModel(t *testing.T) {
 		w.WriteHeader(204)
 	}))
 	defer upstream.Close()
-	ep := database.NativeEndpoint{Version: "v1", Operation: database.OperationGenerate}
+	ep := database.NativeEndpoint{Version: "v1", Operation: database.OperationMessages}
 	routing := database.Routing{AllowRetries: true, AllowPossibleDuplicate: true}
-	runtime, active, selected := closureRuntime(database.NativeMessages, ep, upstream.URL, "/messages", routing)
+	runtime, active, selected := closureRuntime(database.NativeAnthropic, ep, upstream.URL, "/messages", routing)
 	selected.policies = []*policy.Program{closurePolicy(t, `def prepare_request(ctx):
     return {"model":"mine"}
 def attempt_result(ctx):
@@ -260,15 +260,15 @@ func TestSoftAffinityTracksOnlyOptedInAttempts(t *testing.T) {
 	defer primary.Close()
 	backup := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(204) }))
 	defer backup.Close()
-	ep := database.NativeEndpoint{Version: "v1", Operation: database.OperationGenerate}
+	ep := database.NativeEndpoint{Version: "v1", Operation: database.OperationMessages}
 	routing := database.Routing{Selection: "priority", UpstreamPriorities: map[int64]int{10: 1},
 		AllowRetries: true, FailoverStatuses: []int{503},
 		SessionSources: []sessionkey.Source{{ID: "session", Kind: sessionkey.Header, Name: "X-Session"}}}
-	runtime, active, other := closureRuntime(database.NativeMessages, ep, primary.URL, "/messages", routing)
+	runtime, active, other := closureRuntime(database.NativeAnthropic, ep, primary.URL, "/messages", routing)
 	other.upstream.ID++
 	other.credential.ID++
 	other.upstream.Connections = map[database.NativeInterface]database.UpstreamConnection{
-		database.NativeMessages: {BaseURL: backup.URL, Endpoints: map[database.NativeEndpoint]string{ep: "/messages"}},
+		database.NativeAnthropic: {BaseURL: backup.URL, Endpoints: map[database.NativeEndpoint]string{ep: "/messages"}},
 	}
 	runtime.permissions[database.Restriction{Kind: database.RestrictUpstream, ID: other.upstream.ID}] = permission{enabled: true}
 	runtime.permissions[database.Restriction{Kind: database.RestrictCredential, ID: other.credential.ID}] = permission{enabled: true}
@@ -312,8 +312,8 @@ func TestAttemptResultReceivesOriginalTransportFacts(t *testing.T) {
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) { w.WriteHeader(418) }))
 	address := upstream.URL
 	upstream.Close()
-	ep := database.NativeEndpoint{Version: "v1", Operation: database.OperationGenerate}
-	runtime, active, selected := closureRuntime(database.NativeMessages, ep, address, "/messages", database.Routing{})
+	ep := database.NativeEndpoint{Version: "v1", Operation: database.OperationMessages}
+	runtime, active, selected := closureRuntime(database.NativeAnthropic, ep, address, "/messages", database.Routing{})
 	selected.policies = []*policy.Program{closurePolicy(t, `def attempt_result(ctx):
     if "status" in ctx.facts:
         if ctx.facts["status"] != 418 or ctx.facts["sending"] != "sent":
@@ -330,7 +330,7 @@ func TestAttemptResultReceivesOriginalTransportFacts(t *testing.T) {
 	}
 	live := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) { w.WriteHeader(418) }))
 	defer live.Close()
-	active.targets[0].upstream.Connections[database.NativeMessages] = database.UpstreamConnection{BaseURL: live.URL, Endpoints: map[database.NativeEndpoint]string{ep: "/messages"}}
+	active.targets[0].upstream.Connections[database.NativeAnthropic] = database.UpstreamConnection{BaseURL: live.URL, Endpoints: map[database.NativeEndpoint]string{ep: "/messages"}}
 	response = httptest.NewRecorder()
 	runtime.ServeHTTP(response, closureRequest("/v1/messages", strings.NewReader(`{"model":"initial"}`)))
 	if response.Code != 418 {
@@ -402,11 +402,11 @@ func TestRequestInspectionReadDeadline(t *testing.T) {
 }
 
 func TestCredentialCatalogRefreshState(t *testing.T) {
-	ep := database.NativeEndpoint{Version: "v1", Operation: database.OperationGenerate}
-	runtime, _, selected := closureRuntime(database.NativeMessages, ep, "http://example.test", "/messages", database.Routing{})
-	source := database.UpstreamCatalogSource{ID: selected.credential.ID, Native: database.NativeMessages, BaseURL: "http://example.test", Material: selected.credential.Material,
-		Authentication: selected.credential.Authentication[database.NativeMessages], Declaration: database.ModelAccess{Mode: database.ModelAccessDiscovery, CatalogFilter: &database.CatalogFilter{Mode: "all"}}}
-	selected.credential.ModelAccess[database.NativeMessages] = source.Declaration
+	ep := database.NativeEndpoint{Version: "v1", Operation: database.OperationMessages}
+	runtime, _, selected := closureRuntime(database.NativeAnthropic, ep, "http://example.test", "/messages", database.Routing{})
+	source := database.UpstreamCatalogSource{ID: selected.credential.ID, Native: database.NativeAnthropic, BaseURL: "http://example.test", Material: selected.credential.Material,
+		Authentication: selected.credential.Authentication[database.NativeAnthropic], Declaration: database.ModelAccess{Mode: database.ModelAccessDiscovery, CatalogFilter: &database.CatalogFilter{Mode: "all"}}}
+	selected.credential.ModelAccess[database.NativeAnthropic] = source.Declaration
 	runtime.currentTargets = map[int64]target{selected.credential.ID: selected}
 	runtime.noteCatalogRefresh(source, true)
 	runtime.noteCatalogRefresh(source, false)

@@ -144,8 +144,8 @@ func TestCooldownTriggerMetadataAndManualClear(t *testing.T) {
 	rt.mu.Unlock()
 
 	op := operation{
-		native:   database.NativeChatCompletions,
-		endpoint: database.NativeEndpoint{Version: "v1", Operation: database.OperationGenerate},
+		native:   database.NativeOpenAI,
+		endpoint: database.NativeEndpoint{Version: "v1", Operation: database.OperationChatCompletions},
 	}
 
 	rt.noteUpstreamOutcome(t1, op, "gpt-4o", 429)
@@ -181,7 +181,7 @@ func TestCooldownTriggerMetadataAndManualClear(t *testing.T) {
 		CredentialID:    11,
 		NativeInterface: op.native,
 		Version:         "v1",
-		Operation:       database.OperationGenerate,
+		Operation:       database.OperationChatCompletions,
 		WireModel:       "gpt-4o",
 	}
 	if cleared := rt.ClearCooldowns(exact); cleared != 1 {

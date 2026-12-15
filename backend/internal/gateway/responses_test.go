@@ -27,11 +27,11 @@ func TestResponsesBindingSurvivesRestart(t *testing.T) {
 	defer upstream.Close()
 	ids, material, err := store.CreateMinimalAccess(ctx, database.NewMinimalAccess{
 		Upstream: database.UpstreamConfig{Connections: map[database.NativeInterface]database.UpstreamConnection{
-			database.NativeResponses: {BaseURL: upstream.URL, Endpoints: map[database.NativeEndpoint]string{{Version: "v1", Operation: database.OperationGenerate}: "/responses"}},
+			database.NativeOpenAI: {BaseURL: upstream.URL, Endpoints: map[database.NativeEndpoint]string{{Version: "v1", Operation: database.OperationResponses}: "/responses"}},
 		}},
 		Credential: database.NewMinimalAccessCredential{Material: "upstream-token",
-			Authentication: map[database.NativeInterface]database.UpstreamAuth{database.NativeResponses: {Mode: database.UpstreamAuthBearer}},
-			ModelAccess:    map[database.NativeInterface]database.ModelAccess{database.NativeResponses: {Mode: database.ModelAccessDiscovery}},
+			Authentication: map[database.NativeInterface]database.UpstreamAuth{database.NativeOpenAI: {Mode: database.UpstreamAuthBearer}},
+			ModelAccess:    map[database.NativeInterface]database.ModelAccess{database.NativeOpenAI: {Mode: database.ModelAccessDiscovery}},
 		}, AllowNativePassthrough: true,
 	})
 	if err != nil {
@@ -95,7 +95,7 @@ func TestVerifiedResponseBindingSurvivesDatabaseOutage(t *testing.T) {
 	runtime := NewRuntime(store)
 	req := httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
 	selected := target{upstream: database.Upstream{ID: 1}, credential: database.ExecutionCredential{UpstreamCredential: database.UpstreamCredential{
-		ID: 2, ModelAccess: map[database.NativeInterface]database.ModelAccess{database.NativeResponses: {ResponseScope: "team"}},
+		ID: 2, ModelAccess: map[database.NativeInterface]database.ModelAccess{database.NativeOpenAI: {ResponseScope: "team"}},
 	}}}
 	other := selected
 	other.credential.ID = 3

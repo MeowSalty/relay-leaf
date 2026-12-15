@@ -18,8 +18,8 @@ func TestObservationAttemptStatsAndDiagnosticRetention(t *testing.T) {
 			t.Fatal(err)
 		}
 		for i, id := range []string{"a", "b"} {
-			attempt1 := observation.Attempt{StartedAt: start.Add(25*time.Minute + time.Duration(i)*time.Second), Native: "responses",
-				Operation: "generate", UpstreamID: 2, WireModel: "m", Usage: &observation.Usage{
+			attempt1 := observation.Attempt{StartedAt: start.Add(25*time.Minute + time.Duration(i)*time.Second), Native: "openai",
+				Operation: "responses", UpstreamID: 2, WireModel: "m", Usage: &observation.Usage{
 					Counters: map[string]observation.Counter{"input": {Value: "5"}}, Completeness: "partial",
 				}}
 			attempt2 := attempt1
@@ -97,8 +97,8 @@ func TestObservationAttemptStatsOutcomesLatencyAndBreakdown(t *testing.T) {
 						FinishedAt:   start.Add(time.Second + 100*time.Millisecond),
 						UpstreamID:   2,
 						CredentialID: 20,
-						Native:       "responses",
-						Operation:    "generate",
+						Native:       "openai",
+						Operation:    "responses",
 						WireModel:    "m-a",
 						Status:       200,
 						ResponseMode: "sse",
@@ -114,8 +114,8 @@ func TestObservationAttemptStatsOutcomesLatencyAndBreakdown(t *testing.T) {
 						FinishedAt:   start.Add(2*time.Second + 200*time.Millisecond),
 						UpstreamID:   2,
 						CredentialID: 21,
-						Native:       "responses",
-						Operation:    "generate",
+						Native:       "openai",
+						Operation:    "responses",
 						WireModel:    "m-a",
 						Status:       429,
 						ResponseMode: "non_stream",
@@ -134,8 +134,8 @@ func TestObservationAttemptStatsOutcomesLatencyAndBreakdown(t *testing.T) {
 						FinishedAt:   start.Add(time.Minute + time.Second + 300*time.Millisecond),
 						UpstreamID:   1,
 						CredentialID: 10,
-						Native:       "responses",
-						Operation:    "generate",
+						Native:       "openai",
+						Operation:    "responses",
 						WireModel:    "m-b",
 						Status:       200,
 						Canceled:     true,

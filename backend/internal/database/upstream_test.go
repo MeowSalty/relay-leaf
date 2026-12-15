@@ -53,7 +53,7 @@ func testUpstream(t *testing.T, config Config) {
 	if id, err := reader.CreateUpstream(ctx, UpstreamConfig{}); id != 0 || !errors.Is(err, ErrDatabaseReadOnly) {
 		t.Fatalf("create using ReadOnly mode = %d, %v", id, err)
 	}
-	bad := UpstreamConfig{Connections: map[NativeInterface]UpstreamConnection{NativeMessages: {BaseURL: "https://example.test?token=secret"}}}
+	bad := UpstreamConfig{Connections: map[NativeInterface]UpstreamConnection{NativeAnthropic: {BaseURL: "https://example.test?token=secret"}}}
 	if id, err := store.CreateUpstream(ctx, bad); id != 0 || !errors.Is(err, ErrInvalidUpstream) || strings.Contains(err.Error(), "secret") {
 		t.Fatalf("create with invalid config = %d, %v", id, err)
 	}
@@ -187,7 +187,7 @@ func testUpstreamRollback(t *testing.T, ctx context.Context, store, reader *Stor
 	}
 	execTestSQL(t, ctx, store, "CREATE UNIQUE INDEX "+indexName+" ON "+table+" (path) WHERE path = 'custom/count'")
 	input := UpstreamConfig{Connections: map[NativeInterface]UpstreamConnection{
-		NativeMessages: {BaseURL: "https://unreachable.test", Endpoints: map[NativeEndpoint]string{
+		NativeAnthropic: {BaseURL: "https://unreachable.test", Endpoints: map[NativeEndpoint]string{
 			{NativeVersionV1, OperationCountTokens}: "custom/count",
 		}},
 	}}

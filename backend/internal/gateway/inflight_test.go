@@ -10,23 +10,23 @@ func TestInFlightSnapshotSortingFilteringAndTruncation(t *testing.T) {
 	t0 := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
 
 	r1 := rt.inFlight.register("req-1", t0.Add(-30*time.Second))
-	r1.setOperation("messages/v1/generate")
+	r1.setOperation("anthropic/v1/messages")
 	r1.setCaller(101, "configuration")
 	r1.setProfile(11, "input")
 	r1.setModel("claude-sonnet", "routing")
-	r1.beginAttempt(1, t0.Add(-29*time.Second), 5, 8, "messages", "v1", "generate", "wire-a")
+	r1.beginAttempt(1, t0.Add(-29*time.Second), 5, 8, "anthropic", "v1", "messages", "wire-a")
 	r1.setResponseHeaders(200, "sse", 320)
 	r1.setFirstEvent(450)
 	r1.setDelivering()
 
 	r2 := rt.inFlight.register("req-2", t0.Add(-10*time.Second))
-	r2.setOperation("chat/v1/generate")
+	r2.setOperation("openai/v1/chat_completions")
 	r2.setCaller(102, "routing")
 	r2.setModel("gpt-5", "routing")
-	r2.beginAttempt(2, t0.Add(-5*time.Second), 6, 9, "chat", "v1", "generate", "wire-b")
+	r2.beginAttempt(2, t0.Add(-5*time.Second), 6, 9, "openai", "v1", "chat_completions", "wire-b")
 
 	r3 := rt.inFlight.register("req-3", t0.Add(-2*time.Second))
-	r3.setOperation("responses/v1/generate")
+	r3.setOperation("openai/v1/responses")
 	r3.setCaller(101, "routing")
 	r3.setModel("gpt-5", "routing")
 

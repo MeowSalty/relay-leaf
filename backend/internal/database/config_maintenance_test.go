@@ -100,26 +100,26 @@ func testMaintenanceFields(t *testing.T, ctx context.Context, store *Store, conf
 	}), ErrInvalidUpstream)
 	requireMaintenanceError(t, store.UpdateUpstream(ctx, id, UpstreamEdit{Labels: patchField(initial.Labels, []string{})}), nil)
 	addr, path := "https://example.test/api", "/responses"
-	selector := NativeEndpoint{NativeVersionV1, OperationGenerate}
-	response := marks.Connections[NativeResponses]
+	selector := NativeEndpoint{NativeVersionV1, OperationResponses}
+	response := marks.Connections[NativeOpenAI]
 	requireMaintenanceError(t, store.UpdateUpstream(ctx, id, UpstreamEdit{Connections: map[NativeInterface]UpstreamConnectionEdit{
-		NativeResponses: {Endpoints: map[NativeEndpoint]FieldEdit[*string]{selector: *patchField(response.Endpoints[selector], &path)}},
+		NativeOpenAI: {Endpoints: map[NativeEndpoint]FieldEdit[*string]{selector: *patchField(response.Endpoints[selector], &path)}},
 	}}), ErrInvalidUpstream)
 	requireMaintenanceError(t, store.UpdateUpstream(ctx, id, UpstreamEdit{Connections: map[NativeInterface]UpstreamConnectionEdit{
-		NativeResponses: {
+		NativeOpenAI: {
 			BaseURL:   patchField(response.BaseURL, &addr),
 			Endpoints: map[NativeEndpoint]FieldEdit[*string]{selector: *patchField(response.Endpoints[selector], &path)},
 		},
 	}}), nil)
 	current, marks, err = store.GetUpstreamForEdit(ctx, id)
 	requireMaintenanceError(t, err, nil)
-	if conn := current.Connections[NativeResponses]; conn.BaseURL != addr || conn.Endpoints[selector] != path || len(current.Labels) != 0 {
+	if conn := current.Connections[NativeOpenAI]; conn.BaseURL != addr || conn.Endpoints[selector] != path || len(current.Labels) != 0 {
 		t.Fatalf("upstream interface or labels = %+v", current)
 	}
 	requireMaintenanceError(t, store.UpdateUpstream(ctx, id, UpstreamEdit{Connections: map[NativeInterface]UpstreamConnectionEdit{
-		NativeResponses: {
-			BaseURL:   patchField(marks.Connections[NativeResponses].BaseURL, (*string)(nil)),
-			Endpoints: map[NativeEndpoint]FieldEdit[*string]{selector: *patchField(marks.Connections[NativeResponses].Endpoints[selector], (*string)(nil))},
+		NativeOpenAI: {
+			BaseURL:   patchField(marks.Connections[NativeOpenAI].BaseURL, (*string)(nil)),
+			Endpoints: map[NativeEndpoint]FieldEdit[*string]{selector: *patchField(marks.Connections[NativeOpenAI].Endpoints[selector], (*string)(nil))},
 		},
 	}}), nil)
 
@@ -135,7 +135,7 @@ func testMaintenanceFields(t *testing.T, ctx context.Context, store *Store, conf
 	requireMaintenanceError(t, store.UpdateUpstreamCredential(ctx, credentialID, UpstreamCredentialEdit{
 		DisplayName: patchField(secret.DisplayName, &other),
 		Authentication: map[NativeInterface]FieldEdit[*UpstreamAuth]{
-			NativeResponses: *patchField(secret.Authentication[NativeResponses], &UpstreamAuth{Mode: UpstreamAuthBearer}),
+			NativeOpenAI: *patchField(secret.Authentication[NativeOpenAI], &UpstreamAuth{Mode: UpstreamAuthBearer}),
 		},
 	}), nil)
 	_, currentSecret, err := store.GetUpstreamCredentialForEdit(ctx, credentialID)

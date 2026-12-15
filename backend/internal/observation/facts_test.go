@@ -81,7 +81,7 @@ func TestPercentileAndLatencySummary(t *testing.T) {
 
 func TestCaptureFirstEventAt(t *testing.T) {
 	t.Run("live_sse_records_first_event", func(t *testing.T) {
-		c := NewCapture("chat_completions", "generate", "text/event-stream; charset=utf-8", "")
+		c := NewCapture("openai", "chat_completions", "text/event-stream; charset=utf-8", "")
 		if !c.FirstEventAt().IsZero() {
 			t.Fatal("expected zero FirstEventAt before any write")
 		}
@@ -107,7 +107,7 @@ func TestCaptureFirstEventAt(t *testing.T) {
 		if err := zw.Close(); err != nil {
 			t.Fatal(err)
 		}
-		c := NewCapture("chat_completions", "generate", "text/event-stream", "gzip")
+		c := NewCapture("openai", "chat_completions", "text/event-stream", "gzip")
 		_, _ = c.Write(compressed.Bytes())
 		if !c.FirstEventAt().IsZero() {
 			t.Fatalf("expected zero FirstEventAt during gzip write, got %v", c.FirstEventAt())
@@ -119,7 +119,7 @@ func TestCaptureFirstEventAt(t *testing.T) {
 	})
 
 	t.Run("non_stream_omits_first_event", func(t *testing.T) {
-		c := NewCapture("chat_completions", "generate", "application/json", "")
+		c := NewCapture("openai", "chat_completions", "application/json", "")
 		_, _ = c.Write([]byte(`{"model":"m"}`))
 		_ = c.Finish(true)
 		if !c.FirstEventAt().IsZero() {

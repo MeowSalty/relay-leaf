@@ -156,13 +156,13 @@ func testBatchCPoliciesAndModelDelete(t *testing.T, config database.Config) {
 	accessCreated := adminCall(admin, http.MethodPost, "/minimal-access", `{
 		"upstream":{
 			"policy_bindings":[{"policy_id":"`+hookPolicyID+`","enabled":true,"recovery_memory":false}],
-			"connections":{"messages":{"base_url":"`+upstream.URL+`/vendor","endpoints":{"v1/generate":"/messages"}}}
+			"connections":{"anthropic":{"base_url":"`+upstream.URL+`/vendor","endpoints":{"v1/messages":"/messages"}}}
 		},
 		"credential":{
 			"policy_bindings":[{"policy_id":"`+hookPolicyID+`","enabled":true,"recovery_memory":false}],
-			"authentication":{"messages":{"mode":"bearer"}},
+			"authentication":{"anthropic":{"mode":"bearer"}},
 			"material":"upstream-secret",
-			"model_access":{"messages":{"mode":"discovery","models":["wire-v1","wire-v2"]}}
+			"model_access":{"anthropic":{"mode":"discovery","models":["wire-v1","wire-v2"]}}
 		},
 		"allow_native_passthrough":false
 	}`, cookie)
@@ -185,7 +185,7 @@ func testBatchCPoliciesAndModelDelete(t *testing.T, config database.Config) {
 		"upstream_id":"`+accessIDs.UpstreamID+`",
 		"policy_bindings":[{"policy_id":"`+hookPolicyID+`","enabled":true,"recovery_memory":false}],
 		"material":"upstream-secret-2",
-		"authentication":{"messages":{"mode":"bearer"}}
+		"authentication":{"anthropic":{"mode":"bearer"}}
 	}`, cookie)
 	if extraCredRes.Code != http.StatusCreated {
 		t.Fatalf("create second credential returned %d: %s", extraCredRes.Code, extraCredRes.Body)

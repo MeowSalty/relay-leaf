@@ -52,18 +52,18 @@ func TestUpstreamCatalogInFlight(t *testing.T) {
 	auth := database.UpstreamAuth{Mode: database.UpstreamAuthBearer}
 	ids, err := store.CreateUpstreamAccess(ctx, database.UpstreamConfig{
 		DefaultBaseURL: &upstream.URL,
-		Connections:    map[database.NativeInterface]database.UpstreamConnection{database.NativeResponses: {}},
+		Connections:    map[database.NativeInterface]database.UpstreamConnection{database.NativeOpenAI: {}},
 	}, database.NewUpstreamCredential{
 		Material:       "fixture-token",
-		Authentication: map[database.NativeInterface]database.UpstreamAuth{database.NativeResponses: auth},
+		Authentication: map[database.NativeInterface]database.UpstreamAuth{database.NativeOpenAI: auth},
 		ModelAccess: map[database.NativeInterface]database.ModelAccess{
-			database.NativeResponses: {Mode: database.ModelAccessDiscovery, CatalogFilter: &database.CatalogFilter{Mode: "all"}},
+			database.NativeOpenAI: {Mode: database.ModelAccessDiscovery, CatalogFilter: &database.CatalogFilter{Mode: "all"}},
 		},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	source, err := store.UpstreamCatalogSource(ctx, ids.CredentialID, database.NativeResponses)
+	source, err := store.UpstreamCatalogSource(ctx, ids.CredentialID, database.NativeOpenAI)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -94,7 +94,7 @@ func TestUpstreamCatalogInFlight(t *testing.T) {
 	path := "/credentials/" + strconv.FormatInt(ids.CredentialID, 10)
 	refreshed := make(chan *httptest.ResponseRecorder, 1)
 	go func() {
-		refreshed <- adminCall(admin, http.MethodPost, path+"/refresh-models", `{"native_interface":"responses","adopt_catalog":true}`, cookie)
+		refreshed <- adminCall(admin, http.MethodPost, path+"/refresh-models", `{"native_interface":"openai","adopt_catalog":true}`, cookie)
 	}()
 	releaseRefresh := awaitOutbound()
 	_, marks, err := store.GetUpstreamForEdit(ctx, ids.UpstreamID)
@@ -111,14 +111,14 @@ func TestUpstreamCatalogInFlight(t *testing.T) {
 	if result := awaitResponse(refreshed); result.Code != http.StatusConflict || strings.Contains(result.Body.String(), `"late"`) {
 		t.Fatalf("incompatible result was accepted: %d %s", result.Code, result.Body)
 	}
-	catalog := adminCall(admin, http.MethodGet, path+"/catalog-models?native_interface=responses", "", cookie)
+	catalog := adminCall(admin, http.MethodGet, path+"/catalog-models?native_interface=openai", "", cookie)
 	if catalog.Code != http.StatusOK || !strings.Contains(catalog.Body.String(), `"models":["prior"]`) {
 		t.Fatalf("prior snapshot was lost: %d %s", catalog.Code, catalog.Body)
 	}
 
 	previewed := make(chan *httptest.ResponseRecorder, 1)
 	go func() {
-		input := `{"native_interface":"responses","base_url":"` + upstream.URL + `","authentication":{"mode":"bearer"},"material":"fixture-token"}`
+		input := `{"native_interface":"openai","base_url":"` + upstream.URL + `","authentication":{"mode":"bearer"},"material":"fixture-token"}`
 		previewed <- adminCall(admin, http.MethodPost, "/upstream-models/preview", input, cookie)
 	}()
 	releasePreview := awaitOutbound()
@@ -130,7 +130,7 @@ func TestUpstreamCatalogInFlight(t *testing.T) {
 		t.Fatalf("revoked preview was delivered: %d %s", result.Code, result.Body)
 	}
 	result := adminCall(admin, http.MethodPost, "/upstream-models/preview",
-		`{"native_interface":"responses","base_url":"`+upstream.URL+`","authentication":{"mode":"bearer"},"material":"fixture-token"}`, cookie)
+		`{"native_interface":"openai","base_url":"`+upstream.URL+`","authentication":{"mode":"bearer"},"material":"fixture-token"}`, cookie)
 	if result.Code != http.StatusUnauthorized || len(pending) != 0 {
 		t.Fatalf("revoked preview started outbound work: %d %s", result.Code, result.Body)
 	}

@@ -11,8 +11,8 @@ func TestEvidenceAndScope(t *testing.T) {
 	a := Attachment{"upstream", 1, 2}
 	stage := s.Activate(map[Attachment]string{a: "same"})[a]
 	now := time.Now()
-	scope := Scope{CallerID: 1, Source: "client_header", Session: "x", Operation: "responses/v1/generate"}
-	target := Target{UpstreamID: 1, CredentialID: 2, Native: "responses", Version: "v1", Model: "M", ModelState: "known", Context: "not-provided"}
+	scope := Scope{CallerID: 1, Source: "client_header", Session: "x", Operation: "openai/responses"}
+	target := Target{UpstreamID: 1, CredentialID: 2, Native: "openai", Version: "v1", Model: "M", ModelState: "known", Context: "not-provided"}
 	scope.Target = &target
 	current := s.Read(stage, scope, now)
 	if current.Data != nil || !current.Compatible(scope) {
@@ -62,7 +62,7 @@ func TestMemoryCASExpiryAndEffectiveStage(t *testing.T) {
 	a := Attachment{"request_profile", 1, 2}
 	stage := s.Activate(map[Attachment]string{a: "A"})[a]
 	now := time.Now()
-	scope := Scope{CallerID: 1, Source: "src", Session: "sid", Operation: "chat/v1/generate"}
+	scope := Scope{CallerID: 1, Source: "src", Session: "sid", Operation: "openai/chat_completions"}
 	makeProposal := func(snapshot Snapshot, data string) Proposal {
 		return Proposal{Snapshot: snapshot, Attempt: "a", Evidence: "written", Data: json.RawMessage(data)}
 	}
@@ -106,7 +106,7 @@ func TestForgetInvalidatesBaselinesWithoutEvidence(t *testing.T) {
 	a := Attachment{"upstream", 1, 2}
 	stage := s.Activate(map[Attachment]string{a: "A"})[a]
 	now := time.Now()
-	scope := Scope{CallerID: 1, Source: "src", Session: "sid", Operation: "messages/v1/generate"}
+	scope := Scope{CallerID: 1, Source: "src", Session: "sid", Operation: "anthropic/messages"}
 	empty := s.Read(stage, scope, now)
 	proposal := Proposal{Snapshot: empty, Attempt: "a", Evidence: "written", Data: json.RawMessage("1")}
 	evidence := Evidence{Attempt: "a", Written: true}

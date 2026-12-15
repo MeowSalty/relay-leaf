@@ -23,7 +23,7 @@ func TestResponseSourcesUseCurrentLegalCandidates(t *testing.T) {
 		t.Fatal(err)
 	}
 	calls := [2]atomic.Int32{}
-	native := database.NativeResponses
+	native := database.NativeOpenAI
 	start := func(index int, model string) database.MinimalAccessIDs {
 		t.Helper()
 		source := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
@@ -34,7 +34,7 @@ func TestResponseSourcesUseCurrentLegalCandidates(t *testing.T) {
 		t.Cleanup(source.Close)
 		ids, _, err := store.CreateMinimalAccess(ctx, database.NewMinimalAccess{
 			Upstream: database.UpstreamConfig{Connections: map[database.NativeInterface]database.UpstreamConnection{
-				native: {BaseURL: source.URL, Endpoints: map[database.NativeEndpoint]string{{Version: "v1", Operation: database.OperationGenerate}: "/responses"}},
+				native: {BaseURL: source.URL, Endpoints: map[database.NativeEndpoint]string{{Version: "v1", Operation: database.OperationResponses}: "/responses"}},
 			}},
 			Credential: database.NewMinimalAccessCredential{Material: "upstream-token",
 				Authentication: map[database.NativeInterface]database.UpstreamAuth{native: {Mode: database.UpstreamAuthBearer}},

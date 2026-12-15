@@ -40,15 +40,24 @@ func TestNativeProtocolMatrix(t *testing.T) {
 		op                       database.NativeOperation
 		version, ingress, egress string
 	}{
-		{database.NativeResponses, database.OperationGenerate, "v1", "/v1/responses", "/responses"},
-		{database.NativeResponses, database.OperationCompact, "v1", "/v1/responses/compact", "/compact"},
-		{database.NativeChatCompletions, database.OperationGenerate, "v1", "/v1/chat/completions", "/chat"},
-		{database.NativeMessages, database.OperationGenerate, "v1", "/v1/messages", "/messages"},
-		{database.NativeMessages, database.OperationCountTokens, "v1", "/v1/messages/count_tokens", "/count"},
+		{database.NativeOpenAI, database.OperationResponses, "v1", "/v1/responses", "/responses"},
+		{database.NativeOpenAI, database.OperationResponsesCompact, "v1", "/v1/responses/compact", "/compact"},
+		{database.NativeOpenAI, database.OperationResponsesInputTokens, "v1", "/v1/responses/input_tokens", "/responses/input_tokens"},
+		{database.NativeOpenAI, database.OperationChatCompletions, "v1", "/v1/chat/completions", "/chat"},
+		{database.NativeOpenAI, database.OperationEmbeddings, "v1", "/v1/embeddings", "/embeddings"},
+		{database.NativeOpenAI, database.OperationImagesGenerations, "v1", "/v1/images/generations", "/images/generations"},
+		{database.NativeOpenAI, database.OperationAudioSpeech, "v1", "/v1/audio/speech", "/audio/speech"},
+		{database.NativeOpenAI, database.OperationModerations, "v1", "/v1/moderations", "/moderations"},
+		{database.NativeAnthropic, database.OperationMessages, "v1", "/v1/messages", "/messages"},
+		{database.NativeAnthropic, database.OperationCountTokens, "v1", "/v1/messages/count_tokens", "/count"},
 	}
 	for _, version := range []string{"v1", "v1beta"} {
 		for verb, op := range map[string]database.NativeOperation{
-			"generateContent": database.OperationGenerate, "streamGenerateContent": database.OperationStreamGenerateContent, "countTokens": database.OperationCountTokens,
+			"generateContent":       database.OperationGenerate,
+			"streamGenerateContent": database.OperationStreamGenerateContent,
+			"countTokens":           database.OperationCountTokens,
+			"embedContent":          database.OperationEmbedContent,
+			"batchEmbedContents":    database.OperationBatchEmbedContents,
 		} {
 			matrix = append(matrix, struct {
 				native                   database.NativeInterface

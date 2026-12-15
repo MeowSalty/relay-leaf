@@ -46,19 +46,19 @@ func setupMultiPolicyFixture(t *testing.T, store *database.Store, upstreamURL st
 ) (database.MinimalAccessIDs, string, *Runtime) {
 	t.Helper()
 	ctx := t.Context()
-	ep := database.NativeEndpoint{Version: "v1", Operation: database.OperationGenerate}
+	ep := database.NativeEndpoint{Version: "v1", Operation: database.OperationMessages}
 	ids, secret, err := store.CreateMinimalAccess(ctx, database.NewMinimalAccess{
 		Upstream: database.UpstreamConfig{
 			PolicyBindings: up,
 			Connections: map[database.NativeInterface]database.UpstreamConnection{
-				database.NativeMessages: {BaseURL: upstreamURL, Endpoints: map[database.NativeEndpoint]string{ep: "/messages"}},
+				database.NativeAnthropic: {BaseURL: upstreamURL, Endpoints: map[database.NativeEndpoint]string{ep: "/messages"}},
 			},
 		},
 		Credential: database.NewMinimalAccessCredential{
 			PolicyBindings: cred,
 			Material:       "upstream-secret",
-			Authentication: map[database.NativeInterface]database.UpstreamAuth{database.NativeMessages: {Mode: database.UpstreamAuthBearer}},
-			ModelAccess:    map[database.NativeInterface]database.ModelAccess{database.NativeMessages: {Mode: database.ModelAccessDiscovery}},
+			Authentication: map[database.NativeInterface]database.UpstreamAuth{database.NativeAnthropic: {Mode: database.UpstreamAuthBearer}},
+			ModelAccess:    map[database.NativeInterface]database.ModelAccess{database.NativeAnthropic: {Mode: database.ModelAccessDiscovery}},
 		},
 		AllowNativePassthrough: true,
 	})

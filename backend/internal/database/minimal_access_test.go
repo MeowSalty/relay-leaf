@@ -36,15 +36,15 @@ func testMinimalAccess(t *testing.T, config Config) {
 		Upstream: UpstreamConfig{
 			Labels: []string{"fixture-upstream"},
 			Connections: map[NativeInterface]UpstreamConnection{
-				NativeResponses: {BaseURL: "https://unreachable.test", Endpoints: map[NativeEndpoint]string{
-					{Version: NativeVersionV1, Operation: OperationGenerate}: "/v1/responses",
+				NativeOpenAI: {BaseURL: "https://unreachable.test", Endpoints: map[NativeEndpoint]string{
+					{Version: NativeVersionV1, Operation: OperationResponses}: "/v1/responses",
 				}},
-				NativeMessages: {BaseURL: "https://unreachable.test"},
+				NativeAnthropic: {BaseURL: "https://unreachable.test"},
 			},
 		},
 		Credential: NewMinimalAccessCredential{
 			Labels:         []string{"fixture-credential"},
-			Authentication: map[NativeInterface]UpstreamAuth{NativeResponses: {Mode: UpstreamAuthBearer}},
+			Authentication: map[NativeInterface]UpstreamAuth{NativeOpenAI: {Mode: UpstreamAuthBearer}},
 			Material:       "minimal-upstream-fixture-token",
 		},
 		GatewayKeyDisplayName: &keyName,
@@ -64,13 +64,13 @@ func testMinimalAccess(t *testing.T, config Config) {
 	upstream, err := reader.GetUpstream(ctx, ids.UpstreamID)
 	if err != nil || upstream.ID != ids.UpstreamID ||
 		!slices.Equal(upstream.Labels, input.Upstream.Labels) ||
-		upstream.Connections[NativeResponses].Endpoints[NativeEndpoint{Version: NativeVersionV1, Operation: OperationGenerate}] != "/v1/responses" {
+		upstream.Connections[NativeOpenAI].Endpoints[NativeEndpoint{Version: NativeVersionV1, Operation: OperationResponses}] != "/v1/responses" {
 		t.Fatalf("read minimal access upstream = %v", err)
 	}
 	credential, err := reader.GetUpstreamCredential(ctx, ids.UpstreamCredentialID)
 	if err != nil || credential.ID != ids.UpstreamCredentialID || credential.UpstreamID != ids.UpstreamID ||
 		!slices.Equal(credential.Labels, input.Credential.Labels) ||
-		credential.Authentication[NativeResponses].Mode != UpstreamAuthBearer {
+		credential.Authentication[NativeOpenAI].Mode != UpstreamAuthBearer {
 		t.Fatalf("read minimal access credential = %v", err)
 	}
 	profile, err := reader.GetRequestProfile(ctx, ids.RequestProfileID)
@@ -97,7 +97,7 @@ func testMinimalAccess(t *testing.T, config Config) {
 		}
 	}
 	unmatched := input
-	unmatched.Credential.Authentication = map[NativeInterface]UpstreamAuth{NativeMessages: {Mode: UpstreamAuthBearer}}
+	unmatched.Credential.Authentication = map[NativeInterface]UpstreamAuth{NativeAnthropic: {Mode: UpstreamAuthBearer}}
 	assertFailure(unmatched, ErrMinimalAccessMissingEndpoint)
 
 	engine := store.driver.Dialect()

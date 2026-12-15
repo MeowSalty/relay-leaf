@@ -62,8 +62,8 @@ func TestRuntimeHealthCooldownClearAndGroupedAttemptStats(t *testing.T) {
 	cookie := login.Result().Cookies()[0]
 
 	created := adminCall(admin, http.MethodPost, "/minimal-access", `{
-"upstream":{"connections":{"messages":{"base_url":"`+upstream.URL+`/vendor","endpoints":{"v1/generate":"/messages"}}},"runtime_settings":{"cooldown_ms":60000,"cooldown_statuses":[429]}},
-"credential":{"authentication":{"messages":{"mode":"bearer"}},"material":"secret","model_access":{"messages":{"mode":"discovery","models":["wire"]}}},
+"upstream":{"connections":{"anthropic":{"base_url":"`+upstream.URL+`/vendor","endpoints":{"v1/messages":"/messages"}}},"runtime_settings":{"cooldown_ms":60000,"cooldown_statuses":[429]}},
+"credential":{"authentication":{"anthropic":{"mode":"bearer"}},"material":"secret","model_access":{"anthropic":{"mode":"discovery","models":["wire"]}}},
 "allow_native_passthrough":true}`, cookie)
 	if created.Code != http.StatusCreated {
 		t.Fatalf("minimal-access failed: %d %s", created.Code, created.Body)
@@ -136,7 +136,7 @@ func TestRuntimeHealthCooldownClearAndGroupedAttemptStats(t *testing.T) {
 	}
 
 	// Exact clear -> cleared: 1, repeat -> cleared: 0.
-	exactBody := `{"credential_id":"` + cfg.CredentialID + `","native_interface":"messages","version":"v1","operation":"generate","wire_model":"wire"}`
+	exactBody := `{"credential_id":"` + cfg.CredentialID + `","native_interface":"anthropic","version":"v1","operation":"messages","wire_model":"wire"}`
 	clearedResp := adminCall(admin, http.MethodPost, "/runtime/cooldowns/clear", exactBody, cookie)
 	if clearedResp.Code != http.StatusOK || !strings.Contains(clearedResp.Body.String(), `"cleared":1`) {
 		t.Fatalf("exact clear failed: %d %s", clearedResp.Code, clearedResp.Body)
@@ -279,8 +279,8 @@ func TestRuntimeInFlightEndpointLifecycle(t *testing.T) {
 	cookie := login.Result().Cookies()[0]
 
 	created := adminCall(admin, http.MethodPost, "/minimal-access", `{
-"upstream":{"connections":{"messages":{"base_url":"`+upstream.URL+`/vendor","endpoints":{"v1/generate":"/messages"}}}},
-"credential":{"authentication":{"messages":{"mode":"bearer"}},"material":"secret","model_access":{"messages":{"mode":"discovery","models":["wire"]}}},
+"upstream":{"connections":{"anthropic":{"base_url":"`+upstream.URL+`/vendor","endpoints":{"v1/messages":"/messages"}}}},
+"credential":{"authentication":{"anthropic":{"mode":"bearer"}},"material":"secret","model_access":{"anthropic":{"mode":"discovery","models":["wire"]}}},
 "allow_native_passthrough":true}`, cookie)
 	if created.Code != http.StatusCreated {
 		t.Fatalf("minimal-access failed: %d %s", created.Code, created.Body)

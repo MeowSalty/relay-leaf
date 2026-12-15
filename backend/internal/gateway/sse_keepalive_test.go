@@ -196,7 +196,7 @@ func TestFormatPrecommitSSEError(t *testing.T) {
 	})
 
 	t.Run("anthropic local error", func(t *testing.T) {
-		op := operation{native: database.NativeMessages, endpoint: database.NativeEndpoint{Version: "v1", Operation: database.OperationGenerate}}
+		op := operation{native: database.NativeAnthropic, endpoint: database.NativeEndpoint{Version: "v1", Operation: database.OperationMessages}}
 		got := string(formatPrecommitSSEError(op, 502, "upstream_failure", "upstream transport failed", nil))
 		if !strings.HasPrefix(got, "event: error\ndata: ") || !strings.Contains(got, `"type":"error"`) || !strings.Contains(got, `"upstream_failure"`) {
 			t.Fatalf("unexpected anthropic SSE error frame: %q", got)
@@ -204,15 +204,25 @@ func TestFormatPrecommitSSEError(t *testing.T) {
 	})
 
 	t.Run("responses local error", func(t *testing.T) {
-		op := operation{native: database.NativeResponses, endpoint: database.NativeEndpoint{Version: "v1", Operation: database.OperationGenerate}}
+		op := operation{native: database.NativeOpenAI, endpoint: database.NativeEndpoint{Version: "v1", Operation: database.OperationResponses}}
 		got := string(formatPrecommitSSEError(op, 503, "no_target", "no target", nil))
 		if !strings.HasPrefix(got, "event: error\ndata: ") || !strings.Contains(got, `"type":"error"`) || !strings.Contains(got, `"code":"no_target"`) {
 			t.Fatalf("unexpected responses SSE error frame: %q", got)
 		}
 	})
 
+	t.Run("images and audio speech local error", func(t *testing.T) {
+		for _, opType := range []database.NativeOperation{database.OperationImagesGenerations, database.OperationAudioSpeech} {
+			op := operation{native: database.NativeOpenAI, endpoint: database.NativeEndpoint{Version: "v1", Operation: opType}}
+			got := string(formatPrecommitSSEError(op, 503, "no_target", "no target", nil))
+			if !strings.HasPrefix(got, "event: error\ndata: ") || !strings.Contains(got, `"type":"error"`) || !strings.Contains(got, `"code":"no_target"`) {
+				t.Fatalf("unexpected %s SSE error frame: %q", opType, got)
+			}
+		}
+	})
+
 	t.Run("chat completions error without DONE", func(t *testing.T) {
-		op := operation{native: database.NativeChatCompletions, endpoint: database.NativeEndpoint{Version: "v1", Operation: database.OperationGenerate}}
+		op := operation{native: database.NativeOpenAI, endpoint: database.NativeEndpoint{Version: "v1", Operation: database.OperationChatCompletions}}
 		got := string(formatPrecommitSSEError(op, 500, "upstream_error", "Internal Server Error", nil))
 		if !strings.HasPrefix(got, "data: ") || !strings.Contains(got, `"error"`) || strings.Contains(got, "[DONE]") {
 			t.Fatalf("unexpected chat SSE error frame: %q", got)
@@ -292,22 +302,22 @@ func TestPrecommitSSEEndToEnd(t *testing.T) {
 						{Version: database.NativeVersionV1Beta, Operation: database.OperationStreamGenerateContent}: "/v1beta/models/{model}:streamGenerateContent",
 					},
 				},
-				database.NativeChatCompletions: {
+				database.NativeOpenAI: {
 					BaseURL: address,
 					Endpoints: map[database.NativeEndpoint]string{
-						{Version: database.NativeVersionV1, Operation: database.OperationGenerate}: "/v1/chat/completions",
+						{Version: database.NativeVersionV1, Operation: database.OperationChatCompletions}: "/v1/chat/completions",
 					},
 				},
 			}},
 			Credential: database.NewMinimalAccessCredential{
 				Material: "fixture-token",
 				Authentication: map[database.NativeInterface]database.UpstreamAuth{
-					database.NativeGemini:          {Mode: database.UpstreamAuthHeader, HeaderName: "x-goog-api-key"},
-					database.NativeChatCompletions: {Mode: database.UpstreamAuthBearer},
+					database.NativeGemini: {Mode: database.UpstreamAuthHeader, HeaderName: "x-goog-api-key"},
+					database.NativeOpenAI: {Mode: database.UpstreamAuthBearer},
 				},
 				ModelAccess: map[database.NativeInterface]database.ModelAccess{
-					database.NativeGemini:          {Mode: database.ModelAccessDiscovery},
-					database.NativeChatCompletions: {Mode: database.ModelAccessDiscovery},
+					database.NativeGemini: {Mode: database.ModelAccessDiscovery},
+					database.NativeOpenAI: {Mode: database.ModelAccessDiscovery},
 				},
 			},
 		})

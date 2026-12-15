@@ -43,11 +43,11 @@ def response_headers(ctx):
 	policyName := strconv.FormatInt(policyID, 10)
 	ids, secret, err := store.CreateMinimalAccess(ctx, database.NewMinimalAccess{
 		Upstream: database.UpstreamConfig{PolicyBindings: []database.PolicyBinding{{PolicyID: policyName, Enabled: true, RecoveryMemory: true}}, Connections: map[database.NativeInterface]database.UpstreamConnection{
-			database.NativeMessages: {BaseURL: upstream.URL, Endpoints: map[database.NativeEndpoint]string{{Version: "v1", Operation: database.OperationGenerate}: "/messages"}},
+			database.NativeAnthropic: {BaseURL: upstream.URL, Endpoints: map[database.NativeEndpoint]string{{Version: "v1", Operation: database.OperationMessages}: "/messages"}},
 		}},
 		Credential: database.NewMinimalAccessCredential{Material: "test token",
-			Authentication: map[database.NativeInterface]database.UpstreamAuth{database.NativeMessages: {Mode: database.UpstreamAuthHeader, HeaderName: "X-Api-Key"}},
-			ModelAccess:    map[database.NativeInterface]database.ModelAccess{database.NativeMessages: {Mode: database.ModelAccessDiscovery}},
+			Authentication: map[database.NativeInterface]database.UpstreamAuth{database.NativeAnthropic: {Mode: database.UpstreamAuthHeader, HeaderName: "X-Api-Key"}},
+			ModelAccess:    map[database.NativeInterface]database.ModelAccess{database.NativeAnthropic: {Mode: database.ModelAccessDiscovery}},
 		}, AllowNativePassthrough: true,
 	})
 	if err != nil {
@@ -81,7 +81,7 @@ func TestResponseMemoryReadPreservesProposalBaseline(t *testing.T) {
 	storage := recovery.New()
 	active := attachment("upstream", 1, "2", "version", true, 1)
 	active.stage = storage.Activate(map[recovery.Attachment]string{active.owner: active.content})[active.owner]
-	scope := recovery.Scope{CallerID: 1, Source: "source", Session: "session", Operation: "responses/generate"}
+	scope := recovery.Scope{CallerID: 1, Source: "source", Session: "session", Operation: "openai/responses"}
 	memory := &policyMemory{store: storage, scope: scope, attachments: []policyAttachment{active}, slots: make([]memorySlot, 1)}
 	var input policy.Input
 	slot := memory.input(0, &input)

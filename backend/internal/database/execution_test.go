@@ -14,10 +14,10 @@ func TestExecutionIsolationOfInvalidTargetRows(t *testing.T) {
 		createPair := func(label string) MinimalAccessIDs {
 			ids, _, err := store.CreateMinimalAccess(ctx, NewMinimalAccess{
 				Upstream: UpstreamConfig{Labels: []string{label}, Connections: map[NativeInterface]UpstreamConnection{
-					NativeMessages: {BaseURL: "https://fixture.test", Endpoints: map[NativeEndpoint]string{{Version: NativeVersionV1, Operation: OperationGenerate}: "/messages"}},
+					NativeAnthropic: {BaseURL: "https://fixture.test", Endpoints: map[NativeEndpoint]string{{Version: NativeVersionV1, Operation: OperationMessages}: "/messages"}},
 				}},
 				Credential: NewMinimalAccessCredential{Labels: []string{label}, Material: "fixture-token", Authentication: map[NativeInterface]UpstreamAuth{
-					NativeMessages: {Mode: UpstreamAuthBearer},
+					NativeAnthropic: {Mode: UpstreamAuthBearer},
 				}},
 			})
 			if err != nil {

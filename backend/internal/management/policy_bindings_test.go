@@ -58,10 +58,10 @@ func testManagementPolicyBindings(t *testing.T, config database.Config) {
 
 	// 1. /upstream-access with policy_bindings roundtrip & rollback
 	badAccessBody := fmt.Sprintf(`{
-		"upstream":{"display_name":"Up1","connections":{"messages":{"base_url":"https://api.test","endpoints":{"v1/generate":"/messages"}}},"policy_bindings":[{"policy_id":%q,"enabled":true,"recovery_memory":false}]},
+		"upstream":{"display_name":"Up1","connections":{"anthropic":{"base_url":"https://api.test","endpoints":{"v1/messages":"/messages"}}},"policy_bindings":[{"policy_id":%q,"enabled":true,"recovery_memory":false}]},
 		"credentials":[
-			{"display_name":"C1","material":"m1","authentication":{"messages":{"mode":"bearer"}},"policy_bindings":[{"policy_id":%q,"enabled":true,"recovery_memory":false}]},
-			{"display_name":"C2","material":"m2","authentication":{"messages":{"mode":"bearer"}},"policy_bindings":[{"policy_id":%q,"enabled":true,"recovery_memory":false},{"policy_id":%q,"enabled":false,"recovery_memory":false}]}
+			{"display_name":"C1","material":"m1","authentication":{"anthropic":{"mode":"bearer"}},"policy_bindings":[{"policy_id":%q,"enabled":true,"recovery_memory":false}]},
+			{"display_name":"C2","material":"m2","authentication":{"anthropic":{"mode":"bearer"}},"policy_bindings":[{"policy_id":%q,"enabled":true,"recovery_memory":false},{"policy_id":%q,"enabled":false,"recovery_memory":false}]}
 		]
 	}`, p1, p1, p1, p1)
 	res := adminCall(admin, http.MethodPost, "/upstream-access", badAccessBody, cookie)
@@ -84,10 +84,10 @@ func testManagementPolicyBindings(t *testing.T, config database.Config) {
 
 	// Valid /upstream-access
 	goodAccessBody := fmt.Sprintf(`{
-		"upstream":{"display_name":"Up1","connections":{"messages":{"base_url":"https://api.test","endpoints":{"v1/generate":"/messages"}}},"policy_bindings":[{"policy_id":%q,"enabled":true,"recovery_memory":true},{"policy_id":%q,"enabled":false,"recovery_memory":true}]},
+		"upstream":{"display_name":"Up1","connections":{"anthropic":{"base_url":"https://api.test","endpoints":{"v1/messages":"/messages"}}},"policy_bindings":[{"policy_id":%q,"enabled":true,"recovery_memory":true},{"policy_id":%q,"enabled":false,"recovery_memory":true}]},
 		"credentials":[
-			{"display_name":"C1","material":"m1","authentication":{"messages":{"mode":"bearer"}},"policy_bindings":[{"policy_id":%q,"enabled":true,"recovery_memory":false}]},
-			{"display_name":"C2","material":"m2","authentication":{"messages":{"mode":"bearer"}}}
+			{"display_name":"C1","material":"m1","authentication":{"anthropic":{"mode":"bearer"}},"policy_bindings":[{"policy_id":%q,"enabled":true,"recovery_memory":false}]},
+			{"display_name":"C2","material":"m2","authentication":{"anthropic":{"mode":"bearer"}}}
 		]
 	}`, p1, p2, p1)
 	res = adminCall(admin, http.MethodPost, "/upstream-access", goodAccessBody, cookie)
@@ -240,7 +240,7 @@ func testManagementPolicyBindings(t *testing.T, config database.Config) {
 	condID := profDetail.Item.TargetSelection.Credential.Allow[0].ID
 	objMark := profDetail.Marks.Conditions[condID].Objects
 	badReplace := fmt.Sprintf(`{
-		"credential":{"upstream_id":%q,"material":"m-rep-bad","authentication":{"messages":{"mode":"bearer"}},"policy_bindings":[{"policy_id":"777777","enabled":true,"recovery_memory":false}]},
+		"credential":{"upstream_id":%q,"material":"m-rep-bad","authentication":{"anthropic":{"mode":"bearer"}},"policy_bindings":[{"policy_id":"777777","enabled":true,"recovery_memory":false}]},
 		"references":[{"request_profile_id":%q,"condition_id":%q,"objects_baseline":%q}]
 	}`, accessOut.UpstreamID, profOut.ID, condID, objMark)
 	repBadRes := adminCall(admin, http.MethodPost, "/credentials/"+accessOut.CredentialIDs[0]+"/replace", badReplace, cookie)
@@ -249,7 +249,7 @@ func testManagementPolicyBindings(t *testing.T, config database.Config) {
 	}
 
 	goodReplace := fmt.Sprintf(`{
-		"credential":{"upstream_id":%q,"display_name":"C1-New","material":"m-rep-ok","authentication":{"messages":{"mode":"bearer"}},"policy_bindings":[{"policy_id":%q,"enabled":true,"recovery_memory":true}]},
+		"credential":{"upstream_id":%q,"display_name":"C1-New","material":"m-rep-ok","authentication":{"anthropic":{"mode":"bearer"}},"policy_bindings":[{"policy_id":%q,"enabled":true,"recovery_memory":true}]},
 		"references":[{"request_profile_id":%q,"condition_id":%q,"objects_baseline":%q}]
 	}`, accessOut.UpstreamID, p2, profOut.ID, condID, objMark)
 	repGoodRes := adminCall(admin, http.MethodPost, "/credentials/"+accessOut.CredentialIDs[0]+"/replace", goodReplace, cookie)
@@ -267,8 +267,8 @@ func testManagementPolicyBindings(t *testing.T, config database.Config) {
 
 	// 6. POST /minimal-access error field prefix & rollback
 	badMin := `{
-		"upstream":{"connections":{"messages":{"base_url":"https://min.test","endpoints":{"v1/generate":"/messages"}}}},
-		"credential":{"material":"m-min","authentication":{"messages":{"mode":"bearer"}},"policy_bindings":[{"policy_id":"555555","enabled":true,"recovery_memory":false}]}
+		"upstream":{"connections":{"anthropic":{"base_url":"https://min.test","endpoints":{"v1/messages":"/messages"}}}},
+		"credential":{"material":"m-min","authentication":{"anthropic":{"mode":"bearer"}},"policy_bindings":[{"policy_id":"555555","enabled":true,"recovery_memory":false}]}
 	}`
 	minBadRes := adminCall(admin, http.MethodPost, "/minimal-access", badMin, cookie)
 	if minBadRes.Code != http.StatusBadRequest || !strings.Contains(minBadRes.Body.String(), `"field":"credential.policy_bindings.0.policy_id"`) {

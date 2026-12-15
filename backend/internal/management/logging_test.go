@@ -135,8 +135,8 @@ func TestManagementStructuredLoggingAndRedaction(t *testing.T) {
 
 	// 4. Create minimal access (generates Gateway Key + saves upstream credential material)
 	minimalRes := adminCall(admin, http.MethodPost, "/minimal-access?leak="+querySecret, `{
-"upstream":{"connections":{"messages":{"base_url":"https://api.example.com/v1","endpoints":{"v1/generate":"/messages"}}}},
-"credential":{"authentication":{"messages":{"mode":"bearer"}},"material":"`+upstreamMaterial1+`","model_access":{"messages":{"mode":"discovery","models":["claude-test"]}}},
+"upstream":{"connections":{"anthropic":{"base_url":"https://api.example.com/v1","endpoints":{"v1/messages":"/messages"}}}},
+"credential":{"authentication":{"anthropic":{"mode":"bearer"}},"material":"`+upstreamMaterial1+`","model_access":{"anthropic":{"mode":"discovery","models":["claude-test"]}}},
 "allow_native_passthrough":true}`, session)
 	if minimalRes.Code != http.StatusCreated {
 		t.Fatalf("minimal-access status = %d: %s", minimalRes.Code, minimalRes.Body)
@@ -171,8 +171,8 @@ func TestManagementStructuredLoggingAndRedaction(t *testing.T) {
 
 	// 5. Create upstream via POST /upstream-access
 	upstreamRes := adminCall(admin, http.MethodPost, "/upstream-access", `{
-"upstream":{"default_base_url":"https://upstream2.example.com","connections":{"responses":{"endpoints":{"v1/generate":"/v1/responses"}}}},
-"credentials":[{"material":"`+upstreamMaterial2+`","authentication":{"responses":{"mode":"bearer"}}}]}`, session)
+"upstream":{"default_base_url":"https://upstream2.example.com","connections":{"openai":{"endpoints":{"v1/responses":"/v1/responses"}}}},
+"credentials":[{"material":"`+upstreamMaterial2+`","authentication":{"openai":{"mode":"bearer"}}}]}`, session)
 	if upstreamRes.Code != http.StatusCreated {
 		t.Fatalf("upstream-access status = %d: %s", upstreamRes.Code, upstreamRes.Body)
 	}

@@ -30,7 +30,7 @@ func TestUpstreamAndCredentialDefaultWeightPriority(t *testing.T) {
 			_, err := store.CreateUpstream(ctx, UpstreamConfig{
 				RuntimeSettings: tc.runtime,
 				Connections: map[NativeInterface]UpstreamConnection{
-					NativeResponses: {BaseURL: "https://upstream.test"},
+					NativeOpenAI: {BaseURL: "https://upstream.test"},
 				},
 			})
 			if !errors.Is(err, ErrInvalidUpstream) {
@@ -42,8 +42,8 @@ func TestUpstreamAndCredentialDefaultWeightPriority(t *testing.T) {
 	upstreamID, err := store.CreateUpstream(ctx, UpstreamConfig{
 		RuntimeSettings: UpstreamRuntime{Weight: 3, Priority: 10},
 		Connections: map[NativeInterface]UpstreamConnection{
-			NativeResponses: {BaseURL: "https://upstream.test", Endpoints: map[NativeEndpoint]string{
-				{Version: NativeVersionV1, Operation: OperationGenerate}: "/v1/responses",
+			NativeOpenAI: {BaseURL: "https://upstream.test", Endpoints: map[NativeEndpoint]string{
+				{Version: NativeVersionV1, Operation: OperationResponses}: "/v1/responses",
 			}},
 		},
 	})
@@ -83,7 +83,7 @@ func TestUpstreamAndCredentialDefaultWeightPriority(t *testing.T) {
 				Material:       "sk-invalid",
 				Weight:         tc.weight,
 				Priority:       tc.priority,
-				Authentication: map[NativeInterface]UpstreamAuth{NativeResponses: {Mode: UpstreamAuthBearer}},
+				Authentication: map[NativeInterface]UpstreamAuth{NativeOpenAI: {Mode: UpstreamAuthBearer}},
 			})
 			if !errors.Is(err, ErrInvalidUpstreamCredential) {
 				t.Fatalf("expected ErrInvalidUpstreamCredential, got %v", err)
@@ -96,7 +96,7 @@ func TestUpstreamAndCredentialDefaultWeightPriority(t *testing.T) {
 		Material:       "sk-valid-1",
 		Weight:         4,
 		Priority:       10,
-		Authentication: map[NativeInterface]UpstreamAuth{NativeResponses: {Mode: UpstreamAuthBearer}},
+		Authentication: map[NativeInterface]UpstreamAuth{NativeOpenAI: {Mode: UpstreamAuthBearer}},
 	})
 	if err != nil {
 		t.Fatalf("CreateUpstreamCredential failed: %v", err)
@@ -146,15 +146,15 @@ func TestUpstreamAndCredentialDefaultWeightPriority(t *testing.T) {
 	group, err := store.CreateUpstreamAccessGroup(ctx, UpstreamConfig{
 		RuntimeSettings: UpstreamRuntime{Weight: 2, Priority: 5},
 		Connections: map[NativeInterface]UpstreamConnection{
-			NativeResponses: {BaseURL: "https://group.test", Endpoints: map[NativeEndpoint]string{
-				{Version: NativeVersionV1, Operation: OperationGenerate}: "/v1/responses",
+			NativeOpenAI: {BaseURL: "https://group.test", Endpoints: map[NativeEndpoint]string{
+				{Version: NativeVersionV1, Operation: OperationResponses}: "/v1/responses",
 			}},
 		},
 	}, []NewUpstreamCredential{{
 		Material:       "sk-group",
 		Weight:         8,
 		Priority:       20,
-		Authentication: map[NativeInterface]UpstreamAuth{NativeResponses: {Mode: UpstreamAuthBearer}},
+		Authentication: map[NativeInterface]UpstreamAuth{NativeOpenAI: {Mode: UpstreamAuthBearer}},
 	}})
 	if err != nil {
 		t.Fatalf("CreateUpstreamAccessGroup failed: %v", err)
@@ -171,8 +171,8 @@ func TestUpstreamAndCredentialDefaultWeightPriority(t *testing.T) {
 		Upstream: UpstreamConfig{
 			RuntimeSettings: UpstreamRuntime{Weight: 6, Priority: 3},
 			Connections: map[NativeInterface]UpstreamConnection{
-				NativeResponses: {BaseURL: "https://minimal.test", Endpoints: map[NativeEndpoint]string{
-					{Version: NativeVersionV1, Operation: OperationGenerate}: "/v1/responses",
+				NativeOpenAI: {BaseURL: "https://minimal.test", Endpoints: map[NativeEndpoint]string{
+					{Version: NativeVersionV1, Operation: OperationResponses}: "/v1/responses",
 				}},
 			},
 		},
@@ -180,7 +180,7 @@ func TestUpstreamAndCredentialDefaultWeightPriority(t *testing.T) {
 			Material:       "sk-minimal",
 			Weight:         9,
 			Priority:       15,
-			Authentication: map[NativeInterface]UpstreamAuth{NativeResponses: {Mode: UpstreamAuthBearer}},
+			Authentication: map[NativeInterface]UpstreamAuth{NativeOpenAI: {Mode: UpstreamAuthBearer}},
 		},
 	})
 	if err != nil {
@@ -205,7 +205,7 @@ func TestUpstreamAndCredentialDefaultWeightPriority(t *testing.T) {
 		Material:       "sk-replaced",
 		Weight:         12,
 		Priority:       30,
-		Authentication: map[NativeInterface]UpstreamAuth{NativeResponses: {Mode: UpstreamAuthBearer}},
+		Authentication: map[NativeInterface]UpstreamAuth{NativeOpenAI: {Mode: UpstreamAuthBearer}},
 	}, []CredentialReference{{
 		ProfileID:   minIDs.RequestProfileID,
 		ConditionID: condID,

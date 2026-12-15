@@ -78,16 +78,16 @@ func newTimeoutFixture(t *testing.T, firstURL, secondURL string, cooldownMs int6
 					CooldownTransportFailure: cooldownMs > 0,
 				},
 				Connections: map[database.NativeInterface]database.UpstreamConnection{
-					database.NativeChatCompletions: {
+					database.NativeOpenAI: {
 						BaseURL: address,
 						Endpoints: map[database.NativeEndpoint]string{
-							{Version: database.NativeVersionV1, Operation: database.OperationGenerate}: "/v1/chat/completions",
+							{Version: database.NativeVersionV1, Operation: database.OperationChatCompletions}: "/v1/chat/completions",
 						},
 					},
-					database.NativeMessages: {
+					database.NativeAnthropic: {
 						BaseURL: address,
 						Endpoints: map[database.NativeEndpoint]string{
-							{Version: database.NativeVersionV1, Operation: database.OperationGenerate}:    "/v1/messages",
+							{Version: database.NativeVersionV1, Operation: database.OperationMessages}:    "/v1/messages",
 							{Version: database.NativeVersionV1, Operation: database.OperationCountTokens}: "/v1/messages/count_tokens",
 						},
 					},
@@ -96,12 +96,12 @@ func newTimeoutFixture(t *testing.T, firstURL, secondURL string, cooldownMs int6
 			Credential: database.NewMinimalAccessCredential{
 				Material: "fixture-token",
 				Authentication: map[database.NativeInterface]database.UpstreamAuth{
-					database.NativeChatCompletions: {Mode: database.UpstreamAuthBearer},
-					database.NativeMessages:        {Mode: database.UpstreamAuthHeader, HeaderName: "x-api-key"},
+					database.NativeOpenAI:    {Mode: database.UpstreamAuthBearer},
+					database.NativeAnthropic: {Mode: database.UpstreamAuthHeader, HeaderName: "x-api-key"},
 				},
 				ModelAccess: map[database.NativeInterface]database.ModelAccess{
-					database.NativeChatCompletions: {Mode: database.ModelAccessDiscovery},
-					database.NativeMessages:        {Mode: database.ModelAccessDiscovery},
+					database.NativeOpenAI:    {Mode: database.ModelAccessDiscovery},
+					database.NativeAnthropic: {Mode: database.ModelAccessDiscovery},
 				},
 			},
 		})

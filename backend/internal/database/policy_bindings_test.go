@@ -259,9 +259,9 @@ func TestPolicyBindingsCombinedCreationAndRollback(t *testing.T) {
 		p1Str, p2Str := strconv.FormatInt(p1, 10), strconv.FormatInt(p2, 10)
 
 		conn := map[NativeInterface]UpstreamConnection{
-			NativeMessages: {BaseURL: "https://api.test", Endpoints: map[NativeEndpoint]string{{Version: NativeVersionV1, Operation: OperationGenerate}: "/messages"}},
+			NativeAnthropic: {BaseURL: "https://api.test", Endpoints: map[NativeEndpoint]string{{Version: NativeVersionV1, Operation: OperationMessages}: "/messages"}},
 		}
-		auth := map[NativeInterface]UpstreamAuth{NativeMessages: {Mode: UpstreamAuthBearer}}
+		auth := map[NativeInterface]UpstreamAuth{NativeAnthropic: {Mode: UpstreamAuthBearer}}
 
 		// UpstreamAccessGroup rollback on second credential duplicate binding
 		_, err = store.CreateUpstreamAccessGroup(ctx,

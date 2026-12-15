@@ -40,13 +40,13 @@ func TestManagementWeightPriorityAPIs(t *testing.T) {
 	minResp := call(http.MethodPost, "/minimal-access", `{
 		"upstream": {
 			"runtime_settings": {"weight": 3, "priority": 10},
-			"connections": {"responses": {"base_url": "https://min.test", "endpoints": {"v1/generate": "/v1/responses"}}}
+			"connections": {"openai": {"base_url": "https://min.test", "endpoints": {"v1/responses": "/v1/responses"}}}
 		},
 		"credential": {
 			"material": "sk-min",
 			"weight": 4,
 			"priority": 8,
-			"authentication": {"responses": {"mode": "bearer"}}
+			"authentication": {"openai": {"mode": "bearer"}}
 		}
 	}`, http.StatusCreated)
 	var minIDs struct {
@@ -94,13 +94,13 @@ func TestManagementWeightPriorityAPIs(t *testing.T) {
 	accessResp := call(http.MethodPost, "/upstream-access", `{
 		"upstream": {
 			"runtime_settings": {"weight": 2, "priority": 5},
-			"connections": {"responses": {"base_url": "https://grp.test", "endpoints": {"v1/generate": "/v1/responses"}}}
+			"connections": {"openai": {"base_url": "https://grp.test", "endpoints": {"v1/responses": "/v1/responses"}}}
 		},
 		"credentials": [{
 			"material": "sk-grp",
 			"weight": 6,
 			"priority": 12,
-			"authentication": {"responses": {"mode": "bearer"}}
+			"authentication": {"openai": {"mode": "bearer"}}
 		}]
 	}`, http.StatusCreated)
 	var accessIDs struct {
@@ -142,9 +142,9 @@ func TestManagementWeightPriorityAPIs(t *testing.T) {
 	for _, tc := range []struct {
 		name, path, body string
 	}{
-		{"upstream negative weight", "/upstreams", `{"runtime_settings":{"weight":-1},"connections":{"responses":{"base_url":"https://bad.test"}}}`},
-		{"upstream weight too large", "/upstreams", `{"runtime_settings":{"weight":1000001},"connections":{"responses":{"base_url":"https://bad.test"}}}`},
-		{"upstream negative priority", "/upstreams", `{"runtime_settings":{"priority":-1},"connections":{"responses":{"base_url":"https://bad.test"}}}`},
+		{"upstream negative weight", "/upstreams", `{"runtime_settings":{"weight":-1},"connections":{"openai":{"base_url":"https://bad.test"}}}`},
+		{"upstream weight too large", "/upstreams", `{"runtime_settings":{"weight":1000001},"connections":{"openai":{"base_url":"https://bad.test"}}}`},
+		{"upstream negative priority", "/upstreams", `{"runtime_settings":{"priority":-1},"connections":{"openai":{"base_url":"https://bad.test"}}}`},
 		{"credential negative weight", "/credentials", `{"upstream_id":"` + minIDs.UpstreamID + `","material":"sk-x","weight":-1}`},
 		{"credential weight too large", "/credentials", `{"upstream_id":"` + minIDs.UpstreamID + `","material":"sk-x","weight":1000001}`},
 		{"credential negative priority", "/credentials", `{"upstream_id":"` + minIDs.UpstreamID + `","material":"sk-x","priority":-1}`},

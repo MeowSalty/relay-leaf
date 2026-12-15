@@ -10,7 +10,7 @@ import (
 func TestPausedCatalogRejectsEarlierResult(t *testing.T) {
 	testMaintenanceDatabases(t, func(t *testing.T, config Config) {
 		ctx, store := maintenanceStore(t, config)
-		native := NativeResponses
+		native := NativeOpenAI
 		base := "https://fixture.test"
 		up, err := store.CreateUpstream(ctx, UpstreamConfig{DefaultBaseURL: &base, Connections: map[NativeInterface]UpstreamConnection{native: {}}})
 		requireMaintenanceError(t, err, nil)
@@ -63,13 +63,13 @@ func TestCatalogCandidatesExactRanges(t *testing.T) {
 		up, err := store.CreateUpstream(ctx, UpstreamConfig{})
 		requireMaintenanceError(t, err, nil)
 		cred, err := store.CreateUpstreamCredential(ctx, NewUpstreamCredential{UpstreamID: up, Material: "fixture", ModelAccess: map[NativeInterface]ModelAccess{
-			NativeMessages:  {Mode: ModelAccessDiscovery, Models: []string{"Vendor/M"}},
-			NativeResponses: {Mode: ModelAccessDiscovery, Models: []string{"m"}},
+			NativeAnthropic: {Mode: ModelAccessDiscovery, Models: []string{"Vendor/M"}},
+			NativeOpenAI:    {Mode: ModelAccessDiscovery, Models: []string{"m"}},
 		}})
 		requireMaintenanceError(t, err, nil)
 		rows, err := store.CatalogCandidates(ctx, []string{"Vendor/M", "vendor/m", "m"})
 		requireMaintenanceError(t, err, nil)
-		if len(rows) != 3 || len(rows[0].Matches) != 1 || rows[0].Matches[0].CredentialID != cred || rows[0].Matches[0].Native != NativeMessages || len(rows[1].Matches) != 0 || len(rows[2].Matches) != 1 || rows[2].Matches[0].Native != NativeResponses {
+		if len(rows) != 3 || len(rows[0].Matches) != 1 || rows[0].Matches[0].CredentialID != cred || rows[0].Matches[0].Native != NativeAnthropic || len(rows[1].Matches) != 0 || len(rows[2].Matches) != 1 || rows[2].Matches[0].Native != NativeOpenAI {
 			t.Fatalf("unexpected exact matches: %+v", rows)
 		}
 	})
@@ -78,7 +78,7 @@ func TestCatalogCandidatesExactRanges(t *testing.T) {
 func TestCatalogCandidatesLongFilteredSnapshot(t *testing.T) {
 	testMaintenanceDatabases(t, func(t *testing.T, config Config) {
 		ctx, store := maintenanceStore(t, config)
-		native := NativeResponses
+		native := NativeOpenAI
 		base := "https://fixture.test"
 		up, err := store.CreateUpstream(ctx, UpstreamConfig{DefaultBaseURL: &base, Connections: map[NativeInterface]UpstreamConnection{native: {}}})
 		requireMaintenanceError(t, err, nil)

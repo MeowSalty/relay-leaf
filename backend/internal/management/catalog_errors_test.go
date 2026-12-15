@@ -46,12 +46,12 @@ func TestUpstreamCatalogProblems(t *testing.T) {
 	admin := New(store, gateway.NewRuntime(store))
 	cookie := managementTestSession(t, admin)
 	ctx := t.Context()
-	const native = database.NativeResponses
+	const native = database.NativeOpenAI
 	const material = "fixture-catalog-material"
 	const privateBody = "upstream-private-response"
 	const previewPath = "/upstream-models/preview"
-	const readBody = `{"native_interface":"responses"}`
-	const adoptBody = `{"native_interface":"responses","adopt_catalog":true}`
+	const readBody = `{"native_interface":"openai"}`
+	const adoptBody = `{"native_interface":"openai","adopt_catalog":true}`
 
 	type details struct {
 		Kind           string `json:"kind"`
@@ -104,7 +104,7 @@ func TestUpstreamCatalogProblems(t *testing.T) {
 	}))
 	t.Cleanup(upstream.Close)
 	previewBody := func(base, path string) string {
-		return fmt.Sprintf(`{"native_interface":"responses","base_url":%q,"catalog_path":%q,"authentication":{"mode":"bearer"},"material":%q}`, base, path, material)
+		return fmt.Sprintf(`{"native_interface":"openai","base_url":%q,"catalog_path":%q,"authentication":{"mode":"bearer"},"material":%q}`, base, path, material)
 	}
 	createSaved := func(t *testing.T, base string, connected, authenticated, filtered bool) database.UpstreamAccessIDs {
 		t.Helper()
@@ -153,7 +153,7 @@ func TestUpstreamCatalogProblems(t *testing.T) {
 			check(t, preview(upstream.URL, ""), 502, "catalog_fetch_failed", "", want)
 			check(t, refresh(id, readBody), 502, "catalog_fetch_failed", "", want)
 			check(t, refresh(id, adoptBody), 502, "catalog_fetch_failed", "", want)
-			current := adminCall(admin, http.MethodGet, credentialPath(id)+"/catalog-models?native_interface=responses", "", cookie)
+			current := adminCall(admin, http.MethodGet, credentialPath(id)+"/catalog-models?native_interface=openai", "", cookie)
 			if current.Code != 200 || !strings.Contains(current.Body.String(), `"models":["prior"]`) {
 				t.Fatalf("last complete snapshot lost: %d %s", current.Code, current.Body)
 			}
@@ -201,9 +201,9 @@ func TestUpstreamCatalogProblems(t *testing.T) {
 			id            int64
 			field, reason string
 		}{
-			{missingConnection.CredentialID, "connections.responses", "missing_connection"},
-			{missingAuthentication.CredentialID, "authentication.responses", "missing_authentication"},
-			{missingFilter.CredentialID, "model_access.responses.catalog_filter", "missing_catalog_filter"},
+			{missingConnection.CredentialID, "connections.openai", "missing_connection"},
+			{missingAuthentication.CredentialID, "authentication.openai", "missing_authentication"},
+			{missingFilter.CredentialID, "model_access.openai.catalog_filter", "missing_catalog_filter"},
 			{disabledUpstream.CredentialID, "upstream.enabled", "upstream_disabled"},
 			{disabledCredential.CredentialID, "enabled", "credential_disabled"},
 		} {

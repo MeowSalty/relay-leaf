@@ -77,14 +77,14 @@ func testDailyUpstreamAccess(t *testing.T, config database.Config) {
 	}))
 	t.Cleanup(upstream.Close)
 
-	preview := `{"native_interface":"messages","base_url":"` + upstream.URL + `/tenant","catalog_path":"catalog","authentication":{"mode":"bearer"},"material":"fixture-token"}`
+	preview := `{"native_interface":"anthropic","base_url":"` + upstream.URL + `/tenant","catalog_path":"catalog","authentication":{"mode":"bearer"},"material":"fixture-token"}`
 	requireText(call(http.MethodPost, "/upstream-models/preview", preview, http.StatusOK), `"models":["first","second"]`)
 	requireText(call(http.MethodGet, "/upstreams", "", http.StatusOK), `"items":[]`)
 	requireText(call(http.MethodGet, "/publication", "", http.StatusOK), `"items":[]`)
 
-	upstreamInput := `"upstream":{"default_base_url":"` + upstream.URL + `/tenant","connections":{"messages":{"endpoints":{"v1/generate":"/messages","v1/count_tokens":""}},"gemini":{"base_url":"https://gemini.test","endpoints":{"v1beta/generate":"v1beta/models/{model}:generateContent"}}}}`
-	primary := `{"material":"fixture-token","authentication":{"messages":{"mode":"bearer"}},"model_access":{"messages":{"mode":"discovery","catalog_path":"catalog"}}}`
-	bad := `{` + upstreamInput + `,"credentials":[` + primary + `,{"material":"bad material","authentication":{"messages":{"mode":"bearer"}}}]}`
+	upstreamInput := `"upstream":{"default_base_url":"` + upstream.URL + `/tenant","connections":{"anthropic":{"endpoints":{"v1/messages":"/messages","v1/count_tokens":""}},"gemini":{"base_url":"https://gemini.test","endpoints":{"v1beta/generate":"v1beta/models/{model}:generateContent"}}}}`
+	primary := `{"material":"fixture-token","authentication":{"anthropic":{"mode":"bearer"}},"model_access":{"anthropic":{"mode":"discovery","catalog_path":"catalog"}}}`
+	bad := `{` + upstreamInput + `,"credentials":[` + primary + `,{"material":"bad material","authentication":{"anthropic":{"mode":"bearer"}}}]}`
 	requireText(call(http.MethodPost, "/upstream-access", bad, http.StatusBadRequest), `"field":"credentials.1"`)
 	requireText(call(http.MethodGet, "/upstreams", "", http.StatusOK), `"items":[]`)
 	requireText(call(http.MethodGet, "/credentials", "", http.StatusOK), `"items":[]`)
@@ -110,11 +110,11 @@ func testDailyUpstreamAccess(t *testing.T, config database.Config) {
 		t.Fatal("ordinary credential list returned material")
 	}
 
-	catalogPath := credentialPath + "/catalog-models?native_interface=messages"
+	catalogPath := credentialPath + "/catalog-models?native_interface=anthropic"
 	requireText(call(http.MethodGet, catalogPath, "", http.StatusOK), `"state":"absent"`, `"models":[]`)
 	refreshPath := credentialPath + "/refresh-models"
-	const fetch = `{"native_interface":"messages"}`
-	const refresh = `{"native_interface":"messages","adopt_catalog":true}`
+	const fetch = `{"native_interface":"anthropic"}`
+	const refresh = `{"native_interface":"anthropic","adopt_catalog":true}`
 	editAccess := func(access database.ModelAccess, status int) database.EditMark {
 		t.Helper()
 		var detail struct {
@@ -127,7 +127,7 @@ func testDailyUpstreamAccess(t *testing.T, config database.Config) {
 			ModelAccess: &database.FieldEdit[map[database.NativeInterface]database.ModelAccess]{
 				Baseline: detail.Marks.ModelAccess,
 				Value: map[database.NativeInterface]database.ModelAccess{
-					database.NativeMessages: access,
+					database.NativeAnthropic: access,
 				},
 			},
 		})
@@ -153,7 +153,7 @@ func testDailyUpstreamAccess(t *testing.T, config database.Config) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return call(http.MethodPost, "/upstream-models/filter-preview", `{"native_interface":"messages","include_models":true,"model_access":`+string(value)+source+`}`, status)
+		return call(http.MethodPost, "/upstream-models/filter-preview", `{"native_interface":"anthropic","include_models":true,"model_access":`+string(value)+source+`}`, status)
 	}
 	storedSource := `,"credential_id":"` + ids.CredentialIDs[0] + `"`
 	if result := previewFilter(storedSource, http.StatusOK); strings.TrimSpace(result) != `{"state":"absent"}` {
@@ -248,7 +248,7 @@ func testDailyUpstreamAccess(t *testing.T, config database.Config) {
 	requireText(call(http.MethodGet, upstreamPath, "", http.StatusOK), upstream.URL+"/next/messages", "https://gemini.test/v1beta/models/{model}:generateContent")
 	changed := readMarks()
 	if changed.DefaultBaseURL == before.DefaultBaseURL || changed.RuntimeSettings != before.RuntimeSettings ||
-		changed.Connections[database.NativeMessages].BaseURL != before.Connections[database.NativeMessages].BaseURL {
+		changed.Connections[database.NativeAnthropic].BaseURL != before.Connections[database.NativeAnthropic].BaseURL {
 		t.Fatal("derived address changed logical field baselines")
 	}
 	defaultA := upstream.URL + "/tenant"

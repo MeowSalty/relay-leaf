@@ -33,8 +33,8 @@ func testLabelRenamePreviewIncludesRequestProfileID(t *testing.T, config databas
 	cookie := login.Result().Cookies()[0]
 
 	created := adminCall(admin, http.MethodPost, "/upstream-access", `{
-		"upstream":{"display_name":"Primary Upstream","labels":["legacy","occupied"],"default_base_url":"https://api.example.com","connections":{"chat_completions":{"endpoints":{"v1/generate":"/v1/chat/completions"}}}},
-		"credentials":[{"display_name":"Primary Credential","labels":["legacy"],"material":"secret-token","authentication":{"chat_completions":{"mode":"bearer"}}}]
+		"upstream":{"display_name":"Primary Upstream","labels":["legacy","occupied"],"default_base_url":"https://api.example.com","connections":{"openai":{"endpoints":{"v1/chat_completions":"/v1/chat/completions"}}}},
+		"credentials":[{"display_name":"Primary Credential","labels":["legacy"],"material":"secret-token","authentication":{"openai":{"mode":"bearer"}}}]
 	}`, cookie)
 	if created.Code != http.StatusCreated {
 		t.Fatalf("create upstream access: %d %s", created.Code, created.Body)

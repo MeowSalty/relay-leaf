@@ -147,11 +147,11 @@ func TestStrictResponsesRechecksPolicyContextAndReference(t *testing.T) {
 	}
 	selected := candidateModel{target: target{upstream: database.Upstream{ID: 1}, credential: database.ExecutionCredential{
 		UpstreamCredential: database.UpstreamCredential{ID: 2, Authentication: map[database.NativeInterface]database.UpstreamAuth{
-			database.NativeResponses: {Mode: database.UpstreamAuthBearer},
+			database.NativeOpenAI: {Mode: database.UpstreamAuthBearer},
 		}}, Material: "fixture-token",
 	}, policies: []*policy.Program{program}}, wire: "wire"}
-	selected.upstream.Connections = map[database.NativeInterface]database.UpstreamConnection{database.NativeResponses: {BaseURL: upstream.URL,
-		Endpoints: map[database.NativeEndpoint]string{{Version: "v1", Operation: database.OperationGenerate}: "/responses"}}}
+	selected.upstream.Connections = map[database.NativeInterface]database.UpstreamConnection{database.NativeOpenAI: {BaseURL: upstream.URL,
+		Endpoints: map[database.NativeEndpoint]string{{Version: "v1", Operation: database.OperationResponses}: "/responses"}}}
 	req := httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
 	req.Header.Set("OpenAI-Project", "old-project")
 	op, _ := identifyOperation(req)
@@ -226,11 +226,11 @@ def response_frame(ctx):
 	policyName := strconv.FormatInt(policyID, 10)
 	ids, secret, err := store.CreateMinimalAccess(ctx, database.NewMinimalAccess{
 		Upstream: database.UpstreamConfig{PolicyBindings: []database.PolicyBinding{{PolicyID: policyName, Enabled: true}}, Connections: map[database.NativeInterface]database.UpstreamConnection{
-			database.NativeMessages: {BaseURL: upstream.URL, Endpoints: map[database.NativeEndpoint]string{{Version: "v1", Operation: database.OperationGenerate}: "/messages"}},
+			database.NativeAnthropic: {BaseURL: upstream.URL, Endpoints: map[database.NativeEndpoint]string{{Version: "v1", Operation: database.OperationMessages}: "/messages"}},
 		}},
 		Credential: database.NewMinimalAccessCredential{Material: "test-token", Authentication: map[database.NativeInterface]database.UpstreamAuth{
-			database.NativeMessages: {Mode: database.UpstreamAuthBearer}}, ModelAccess: map[database.NativeInterface]database.ModelAccess{
-			database.NativeMessages: {Mode: database.ModelAccessDiscovery}}},
+			database.NativeAnthropic: {Mode: database.UpstreamAuthBearer}}, ModelAccess: map[database.NativeInterface]database.ModelAccess{
+			database.NativeAnthropic: {Mode: database.ModelAccessDiscovery}}},
 		AllowNativePassthrough: true,
 	})
 	if err != nil {
