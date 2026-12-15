@@ -14,6 +14,7 @@ import (
 	"relay-leaf/backend/internal/database/ent/initialization"
 	"relay-leaf/backend/internal/database/ent/modelrule"
 	"relay-leaf/backend/internal/database/ent/observationretention"
+	"relay-leaf/backend/internal/database/ent/outboundproxy"
 	"relay-leaf/backend/internal/database/ent/policysource"
 	"relay-leaf/backend/internal/database/ent/predicate"
 	"relay-leaf/backend/internal/database/ent/publicmodel"
@@ -53,6 +54,7 @@ const (
 	TypeInitialization                  = "Initialization"
 	TypeModelRule                       = "ModelRule"
 	TypeObservationRetention            = "ObservationRetention"
+	TypeOutboundProxy                   = "OutboundProxy"
 	TypePolicySource                    = "PolicySource"
 	TypePublicModel                     = "PublicModel"
 	TypeRequestObservation              = "RequestObservation"
@@ -3846,6 +3848,653 @@ func (m *ObservationRetentionMutation) ClearEdge(name string) error {
 // It returns an error if the edge is not defined in the schema.
 func (m *ObservationRetentionMutation) ResetEdge(name string) error {
 	return fmt.Errorf("unknown ObservationRetention edge %s", name)
+}
+
+// OutboundProxyMutation represents an operation that mutates the OutboundProxy nodes in the graph.
+type OutboundProxyMutation struct {
+	config
+	op               Op
+	typ              string
+	id               *int64
+	display_name     *string
+	url              *string
+	username         *string
+	password         *string
+	clearedFields    map[string]struct{}
+	upstreams        map[int64]struct{}
+	removedupstreams map[int64]struct{}
+	clearedupstreams bool
+	done             bool
+	oldValue         func(context.Context) (*OutboundProxy, error)
+	predicates       []predicate.OutboundProxy
+}
+
+var _ ent.Mutation = (*OutboundProxyMutation)(nil)
+
+// outboundproxyOption allows management of the mutation configuration using functional options.
+type outboundproxyOption func(*OutboundProxyMutation)
+
+// newOutboundProxyMutation creates new mutation for the OutboundProxy entity.
+func newOutboundProxyMutation(c config, op Op, opts ...outboundproxyOption) *OutboundProxyMutation {
+	m := &OutboundProxyMutation{
+		config:        c,
+		op:            op,
+		typ:           TypeOutboundProxy,
+		clearedFields: make(map[string]struct{}),
+	}
+	for _, opt := range opts {
+		opt(m)
+	}
+	return m
+}
+
+// withOutboundProxyID sets the ID field of the mutation.
+func withOutboundProxyID(id int64) outboundproxyOption {
+	return func(m *OutboundProxyMutation) {
+		var (
+			err   error
+			once  sync.Once
+			value *OutboundProxy
+		)
+		m.oldValue = func(ctx context.Context) (*OutboundProxy, error) {
+			once.Do(func() {
+				if m.done {
+					err = errors.New("querying old values post mutation is not allowed")
+				} else {
+					value, err = m.Client().OutboundProxy.Get(ctx, id)
+				}
+			})
+			return value, err
+		}
+		m.id = &id
+	}
+}
+
+// withOutboundProxy sets the old OutboundProxy of the mutation.
+func withOutboundProxy(node *OutboundProxy) outboundproxyOption {
+	return func(m *OutboundProxyMutation) {
+		m.oldValue = func(context.Context) (*OutboundProxy, error) {
+			return node, nil
+		}
+		m.id = &node.ID
+	}
+}
+
+// Client returns a new `ent.Client` from the mutation. If the mutation was
+// executed in a transaction (ent.Tx), a transactional client is returned.
+func (m OutboundProxyMutation) Client() *Client {
+	client := &Client{config: m.config}
+	client.init()
+	return client
+}
+
+// Tx returns an `ent.Tx` for mutations that were executed in transactions;
+// it returns an error otherwise.
+func (m OutboundProxyMutation) Tx() (*Tx, error) {
+	if _, ok := m.driver.(*txDriver); !ok {
+		return nil, errors.New("ent: mutation is not running in a transaction")
+	}
+	tx := &Tx{config: m.config}
+	tx.init()
+	return tx, nil
+}
+
+// SetID sets the value of the id field. Note that this
+// operation is only accepted on creation of OutboundProxy entities.
+func (m *OutboundProxyMutation) SetID(id int64) {
+	m.id = &id
+}
+
+// ID returns the ID value in the mutation. Note that the ID is only available
+// if it was provided to the builder or after it was returned from the database.
+func (m *OutboundProxyMutation) ID() (id int64, exists bool) {
+	if m.id == nil {
+		return
+	}
+	return *m.id, true
+}
+
+// IDs queries the database and returns the entity ids that match the mutation's predicate.
+// That means, if the mutation is applied within a transaction with an isolation level such
+// as sql.LevelSerializable, the returned ids match the ids of the rows that will be updated
+// or updated by the mutation.
+func (m *OutboundProxyMutation) IDs(ctx context.Context) ([]int64, error) {
+	switch {
+	case m.op.Is(OpUpdateOne | OpDeleteOne):
+		id, exists := m.ID()
+		if exists {
+			return []int64{id}, nil
+		}
+		fallthrough
+	case m.op.Is(OpUpdate | OpDelete):
+		return m.Client().OutboundProxy.Query().Where(m.predicates...).IDs(ctx)
+	default:
+		return nil, fmt.Errorf("IDs is not allowed on %s operations", m.op)
+	}
+}
+
+// SetDisplayName sets the "display_name" field.
+func (m *OutboundProxyMutation) SetDisplayName(s string) {
+	m.display_name = &s
+}
+
+// DisplayName returns the value of the "display_name" field in the mutation.
+func (m *OutboundProxyMutation) DisplayName() (r string, exists bool) {
+	v := m.display_name
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldDisplayName returns the old "display_name" field's value of the OutboundProxy entity.
+// If the OutboundProxy object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *OutboundProxyMutation) OldDisplayName(ctx context.Context) (v *string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldDisplayName is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldDisplayName requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldDisplayName: %w", err)
+	}
+	return oldValue.DisplayName, nil
+}
+
+// ClearDisplayName clears the value of the "display_name" field.
+func (m *OutboundProxyMutation) ClearDisplayName() {
+	m.display_name = nil
+	m.clearedFields[outboundproxy.FieldDisplayName] = struct{}{}
+}
+
+// DisplayNameCleared returns if the "display_name" field was cleared in this mutation.
+func (m *OutboundProxyMutation) DisplayNameCleared() bool {
+	_, ok := m.clearedFields[outboundproxy.FieldDisplayName]
+	return ok
+}
+
+// ResetDisplayName resets all changes to the "display_name" field.
+func (m *OutboundProxyMutation) ResetDisplayName() {
+	m.display_name = nil
+	delete(m.clearedFields, outboundproxy.FieldDisplayName)
+}
+
+// SetURL sets the "url" field.
+func (m *OutboundProxyMutation) SetURL(s string) {
+	m.url = &s
+}
+
+// URL returns the value of the "url" field in the mutation.
+func (m *OutboundProxyMutation) URL() (r string, exists bool) {
+	v := m.url
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldURL returns the old "url" field's value of the OutboundProxy entity.
+// If the OutboundProxy object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *OutboundProxyMutation) OldURL(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldURL is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldURL requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldURL: %w", err)
+	}
+	return oldValue.URL, nil
+}
+
+// ResetURL resets all changes to the "url" field.
+func (m *OutboundProxyMutation) ResetURL() {
+	m.url = nil
+}
+
+// SetUsername sets the "username" field.
+func (m *OutboundProxyMutation) SetUsername(s string) {
+	m.username = &s
+}
+
+// Username returns the value of the "username" field in the mutation.
+func (m *OutboundProxyMutation) Username() (r string, exists bool) {
+	v := m.username
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldUsername returns the old "username" field's value of the OutboundProxy entity.
+// If the OutboundProxy object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *OutboundProxyMutation) OldUsername(ctx context.Context) (v *string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldUsername is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldUsername requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldUsername: %w", err)
+	}
+	return oldValue.Username, nil
+}
+
+// ClearUsername clears the value of the "username" field.
+func (m *OutboundProxyMutation) ClearUsername() {
+	m.username = nil
+	m.clearedFields[outboundproxy.FieldUsername] = struct{}{}
+}
+
+// UsernameCleared returns if the "username" field was cleared in this mutation.
+func (m *OutboundProxyMutation) UsernameCleared() bool {
+	_, ok := m.clearedFields[outboundproxy.FieldUsername]
+	return ok
+}
+
+// ResetUsername resets all changes to the "username" field.
+func (m *OutboundProxyMutation) ResetUsername() {
+	m.username = nil
+	delete(m.clearedFields, outboundproxy.FieldUsername)
+}
+
+// SetPassword sets the "password" field.
+func (m *OutboundProxyMutation) SetPassword(s string) {
+	m.password = &s
+}
+
+// Password returns the value of the "password" field in the mutation.
+func (m *OutboundProxyMutation) Password() (r string, exists bool) {
+	v := m.password
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldPassword returns the old "password" field's value of the OutboundProxy entity.
+// If the OutboundProxy object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *OutboundProxyMutation) OldPassword(ctx context.Context) (v *string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldPassword is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldPassword requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldPassword: %w", err)
+	}
+	return oldValue.Password, nil
+}
+
+// ClearPassword clears the value of the "password" field.
+func (m *OutboundProxyMutation) ClearPassword() {
+	m.password = nil
+	m.clearedFields[outboundproxy.FieldPassword] = struct{}{}
+}
+
+// PasswordCleared returns if the "password" field was cleared in this mutation.
+func (m *OutboundProxyMutation) PasswordCleared() bool {
+	_, ok := m.clearedFields[outboundproxy.FieldPassword]
+	return ok
+}
+
+// ResetPassword resets all changes to the "password" field.
+func (m *OutboundProxyMutation) ResetPassword() {
+	m.password = nil
+	delete(m.clearedFields, outboundproxy.FieldPassword)
+}
+
+// AddUpstreamIDs adds the "upstreams" edge to the Upstream entity by ids.
+func (m *OutboundProxyMutation) AddUpstreamIDs(ids ...int64) {
+	if m.upstreams == nil {
+		m.upstreams = make(map[int64]struct{})
+	}
+	for i := range ids {
+		m.upstreams[ids[i]] = struct{}{}
+	}
+}
+
+// ClearUpstreams clears the "upstreams" edge to the Upstream entity.
+func (m *OutboundProxyMutation) ClearUpstreams() {
+	m.clearedupstreams = true
+}
+
+// UpstreamsCleared reports if the "upstreams" edge to the Upstream entity was cleared.
+func (m *OutboundProxyMutation) UpstreamsCleared() bool {
+	return m.clearedupstreams
+}
+
+// RemoveUpstreamIDs removes the "upstreams" edge to the Upstream entity by IDs.
+func (m *OutboundProxyMutation) RemoveUpstreamIDs(ids ...int64) {
+	if m.removedupstreams == nil {
+		m.removedupstreams = make(map[int64]struct{})
+	}
+	for i := range ids {
+		delete(m.upstreams, ids[i])
+		m.removedupstreams[ids[i]] = struct{}{}
+	}
+}
+
+// RemovedUpstreams returns the removed IDs of the "upstreams" edge to the Upstream entity.
+func (m *OutboundProxyMutation) RemovedUpstreamsIDs() (ids []int64) {
+	for id := range m.removedupstreams {
+		ids = append(ids, id)
+	}
+	return
+}
+
+// UpstreamsIDs returns the "upstreams" edge IDs in the mutation.
+func (m *OutboundProxyMutation) UpstreamsIDs() (ids []int64) {
+	for id := range m.upstreams {
+		ids = append(ids, id)
+	}
+	return
+}
+
+// ResetUpstreams resets all changes to the "upstreams" edge.
+func (m *OutboundProxyMutation) ResetUpstreams() {
+	m.upstreams = nil
+	m.clearedupstreams = false
+	m.removedupstreams = nil
+}
+
+// Where appends a list predicates to the OutboundProxyMutation builder.
+func (m *OutboundProxyMutation) Where(ps ...predicate.OutboundProxy) {
+	m.predicates = append(m.predicates, ps...)
+}
+
+// WhereP appends storage-level predicates to the OutboundProxyMutation builder. Using this method,
+// users can use type-assertion to append predicates that do not depend on any generated package.
+func (m *OutboundProxyMutation) WhereP(ps ...func(*sql.Selector)) {
+	p := make([]predicate.OutboundProxy, len(ps))
+	for i := range ps {
+		p[i] = ps[i]
+	}
+	m.Where(p...)
+}
+
+// Op returns the operation name.
+func (m *OutboundProxyMutation) Op() Op {
+	return m.op
+}
+
+// SetOp allows setting the mutation operation.
+func (m *OutboundProxyMutation) SetOp(op Op) {
+	m.op = op
+}
+
+// Type returns the node type of this mutation (OutboundProxy).
+func (m *OutboundProxyMutation) Type() string {
+	return m.typ
+}
+
+// Fields returns all fields that were changed during this mutation. Note that in
+// order to get all numeric fields that were incremented/decremented, call
+// AddedFields().
+func (m *OutboundProxyMutation) Fields() []string {
+	fields := make([]string, 0, 4)
+	if m.display_name != nil {
+		fields = append(fields, outboundproxy.FieldDisplayName)
+	}
+	if m.url != nil {
+		fields = append(fields, outboundproxy.FieldURL)
+	}
+	if m.username != nil {
+		fields = append(fields, outboundproxy.FieldUsername)
+	}
+	if m.password != nil {
+		fields = append(fields, outboundproxy.FieldPassword)
+	}
+	return fields
+}
+
+// Field returns the value of a field with the given name. The second boolean
+// return value indicates that this field was not set, or was not defined in the
+// schema.
+func (m *OutboundProxyMutation) Field(name string) (ent.Value, bool) {
+	switch name {
+	case outboundproxy.FieldDisplayName:
+		return m.DisplayName()
+	case outboundproxy.FieldURL:
+		return m.URL()
+	case outboundproxy.FieldUsername:
+		return m.Username()
+	case outboundproxy.FieldPassword:
+		return m.Password()
+	}
+	return nil, false
+}
+
+// OldField returns the old value of the field from the database. An error is
+// returned if the mutation operation is not UpdateOne, or the query to the
+// database failed.
+func (m *OutboundProxyMutation) OldField(ctx context.Context, name string) (ent.Value, error) {
+	switch name {
+	case outboundproxy.FieldDisplayName:
+		return m.OldDisplayName(ctx)
+	case outboundproxy.FieldURL:
+		return m.OldURL(ctx)
+	case outboundproxy.FieldUsername:
+		return m.OldUsername(ctx)
+	case outboundproxy.FieldPassword:
+		return m.OldPassword(ctx)
+	}
+	return nil, fmt.Errorf("unknown OutboundProxy field %s", name)
+}
+
+// SetField sets the value of a field with the given name. It returns an error if
+// the field is not defined in the schema, or if the type mismatched the field
+// type.
+func (m *OutboundProxyMutation) SetField(name string, value ent.Value) error {
+	switch name {
+	case outboundproxy.FieldDisplayName:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetDisplayName(v)
+		return nil
+	case outboundproxy.FieldURL:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetURL(v)
+		return nil
+	case outboundproxy.FieldUsername:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetUsername(v)
+		return nil
+	case outboundproxy.FieldPassword:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetPassword(v)
+		return nil
+	}
+	return fmt.Errorf("unknown OutboundProxy field %s", name)
+}
+
+// AddedFields returns all numeric fields that were incremented/decremented during
+// this mutation.
+func (m *OutboundProxyMutation) AddedFields() []string {
+	return nil
+}
+
+// AddedField returns the numeric value that was incremented/decremented on a field
+// with the given name. The second boolean return value indicates that this field
+// was not set, or was not defined in the schema.
+func (m *OutboundProxyMutation) AddedField(name string) (ent.Value, bool) {
+	return nil, false
+}
+
+// AddField adds the value to the field with the given name. It returns an error if
+// the field is not defined in the schema, or if the type mismatched the field
+// type.
+func (m *OutboundProxyMutation) AddField(name string, value ent.Value) error {
+	switch name {
+	}
+	return fmt.Errorf("unknown OutboundProxy numeric field %s", name)
+}
+
+// ClearedFields returns all nullable fields that were cleared during this
+// mutation.
+func (m *OutboundProxyMutation) ClearedFields() []string {
+	var fields []string
+	if m.FieldCleared(outboundproxy.FieldDisplayName) {
+		fields = append(fields, outboundproxy.FieldDisplayName)
+	}
+	if m.FieldCleared(outboundproxy.FieldUsername) {
+		fields = append(fields, outboundproxy.FieldUsername)
+	}
+	if m.FieldCleared(outboundproxy.FieldPassword) {
+		fields = append(fields, outboundproxy.FieldPassword)
+	}
+	return fields
+}
+
+// FieldCleared returns a boolean indicating if a field with the given name was
+// cleared in this mutation.
+func (m *OutboundProxyMutation) FieldCleared(name string) bool {
+	_, ok := m.clearedFields[name]
+	return ok
+}
+
+// ClearField clears the value of the field with the given name. It returns an
+// error if the field is not defined in the schema.
+func (m *OutboundProxyMutation) ClearField(name string) error {
+	switch name {
+	case outboundproxy.FieldDisplayName:
+		m.ClearDisplayName()
+		return nil
+	case outboundproxy.FieldUsername:
+		m.ClearUsername()
+		return nil
+	case outboundproxy.FieldPassword:
+		m.ClearPassword()
+		return nil
+	}
+	return fmt.Errorf("unknown OutboundProxy nullable field %s", name)
+}
+
+// ResetField resets all changes in the mutation for the field with the given name.
+// It returns an error if the field is not defined in the schema.
+func (m *OutboundProxyMutation) ResetField(name string) error {
+	switch name {
+	case outboundproxy.FieldDisplayName:
+		m.ResetDisplayName()
+		return nil
+	case outboundproxy.FieldURL:
+		m.ResetURL()
+		return nil
+	case outboundproxy.FieldUsername:
+		m.ResetUsername()
+		return nil
+	case outboundproxy.FieldPassword:
+		m.ResetPassword()
+		return nil
+	}
+	return fmt.Errorf("unknown OutboundProxy field %s", name)
+}
+
+// AddedEdges returns all edge names that were set/added in this mutation.
+func (m *OutboundProxyMutation) AddedEdges() []string {
+	edges := make([]string, 0, 1)
+	if m.upstreams != nil {
+		edges = append(edges, outboundproxy.EdgeUpstreams)
+	}
+	return edges
+}
+
+// AddedIDs returns all IDs (to other nodes) that were added for the given edge
+// name in this mutation.
+func (m *OutboundProxyMutation) AddedIDs(name string) []ent.Value {
+	switch name {
+	case outboundproxy.EdgeUpstreams:
+		ids := make([]ent.Value, 0, len(m.upstreams))
+		for id := range m.upstreams {
+			ids = append(ids, id)
+		}
+		return ids
+	}
+	return nil
+}
+
+// RemovedEdges returns all edge names that were removed in this mutation.
+func (m *OutboundProxyMutation) RemovedEdges() []string {
+	edges := make([]string, 0, 1)
+	if m.removedupstreams != nil {
+		edges = append(edges, outboundproxy.EdgeUpstreams)
+	}
+	return edges
+}
+
+// RemovedIDs returns all IDs (to other nodes) that were removed for the edge with
+// the given name in this mutation.
+func (m *OutboundProxyMutation) RemovedIDs(name string) []ent.Value {
+	switch name {
+	case outboundproxy.EdgeUpstreams:
+		ids := make([]ent.Value, 0, len(m.removedupstreams))
+		for id := range m.removedupstreams {
+			ids = append(ids, id)
+		}
+		return ids
+	}
+	return nil
+}
+
+// ClearedEdges returns all edge names that were cleared in this mutation.
+func (m *OutboundProxyMutation) ClearedEdges() []string {
+	edges := make([]string, 0, 1)
+	if m.clearedupstreams {
+		edges = append(edges, outboundproxy.EdgeUpstreams)
+	}
+	return edges
+}
+
+// EdgeCleared returns a boolean which indicates if the edge with the given name
+// was cleared in this mutation.
+func (m *OutboundProxyMutation) EdgeCleared(name string) bool {
+	switch name {
+	case outboundproxy.EdgeUpstreams:
+		return m.clearedupstreams
+	}
+	return false
+}
+
+// ClearEdge clears the value of the edge with the given name. It returns an error
+// if that edge is not defined in the schema.
+func (m *OutboundProxyMutation) ClearEdge(name string) error {
+	switch name {
+	}
+	return fmt.Errorf("unknown OutboundProxy unique edge %s", name)
+}
+
+// ResetEdge resets all changes to the edge with the given name in this mutation.
+// It returns an error if the edge is not defined in the schema.
+func (m *OutboundProxyMutation) ResetEdge(name string) error {
+	switch name {
+	case outboundproxy.EdgeUpstreams:
+		m.ResetUpstreams()
+		return nil
+	}
+	return fmt.Errorf("unknown OutboundProxy edge %s", name)
 }
 
 // PolicySourceMutation represents an operation that mutates the PolicySource nodes in the graph.
@@ -8803,6 +9452,8 @@ type UpstreamMutation struct {
 	connections               map[int64]struct{}
 	removedconnections        map[int64]struct{}
 	clearedconnections        bool
+	outbound_proxy            *int64
+	clearedoutbound_proxy     bool
 	done                      bool
 	oldValue                  func(context.Context) (*Upstream, error)
 	predicates                []predicate.Upstream
@@ -9183,6 +9834,55 @@ func (m *UpstreamMutation) ResetRuntimeSettings() {
 	delete(m.clearedFields, upstream.FieldRuntimeSettings)
 }
 
+// SetOutboundProxyID sets the "outbound_proxy_id" field.
+func (m *UpstreamMutation) SetOutboundProxyID(i int64) {
+	m.outbound_proxy = &i
+}
+
+// OutboundProxyID returns the value of the "outbound_proxy_id" field in the mutation.
+func (m *UpstreamMutation) OutboundProxyID() (r int64, exists bool) {
+	v := m.outbound_proxy
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldOutboundProxyID returns the old "outbound_proxy_id" field's value of the Upstream entity.
+// If the Upstream object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *UpstreamMutation) OldOutboundProxyID(ctx context.Context) (v *int64, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldOutboundProxyID is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldOutboundProxyID requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldOutboundProxyID: %w", err)
+	}
+	return oldValue.OutboundProxyID, nil
+}
+
+// ClearOutboundProxyID clears the value of the "outbound_proxy_id" field.
+func (m *UpstreamMutation) ClearOutboundProxyID() {
+	m.outbound_proxy = nil
+	m.clearedFields[upstream.FieldOutboundProxyID] = struct{}{}
+}
+
+// OutboundProxyIDCleared returns if the "outbound_proxy_id" field was cleared in this mutation.
+func (m *UpstreamMutation) OutboundProxyIDCleared() bool {
+	_, ok := m.clearedFields[upstream.FieldOutboundProxyID]
+	return ok
+}
+
+// ResetOutboundProxyID resets all changes to the "outbound_proxy_id" field.
+func (m *UpstreamMutation) ResetOutboundProxyID() {
+	m.outbound_proxy = nil
+	delete(m.clearedFields, upstream.FieldOutboundProxyID)
+}
+
 // AddConnectionIDs adds the "connections" edge to the UpstreamConnection entity by ids.
 func (m *UpstreamMutation) AddConnectionIDs(ids ...int64) {
 	if m.connections == nil {
@@ -9237,6 +9937,33 @@ func (m *UpstreamMutation) ResetConnections() {
 	m.removedconnections = nil
 }
 
+// ClearOutboundProxy clears the "outbound_proxy" edge to the OutboundProxy entity.
+func (m *UpstreamMutation) ClearOutboundProxy() {
+	m.clearedoutbound_proxy = true
+	m.clearedFields[upstream.FieldOutboundProxyID] = struct{}{}
+}
+
+// OutboundProxyCleared reports if the "outbound_proxy" edge to the OutboundProxy entity was cleared.
+func (m *UpstreamMutation) OutboundProxyCleared() bool {
+	return m.OutboundProxyIDCleared() || m.clearedoutbound_proxy
+}
+
+// OutboundProxyIDs returns the "outbound_proxy" edge IDs in the mutation.
+// Note that IDs always returns len(IDs) <= 1 for unique edges, and you should use
+// OutboundProxyID instead. It exists only for internal usage by the builders.
+func (m *UpstreamMutation) OutboundProxyIDs() (ids []int64) {
+	if id := m.outbound_proxy; id != nil {
+		ids = append(ids, *id)
+	}
+	return
+}
+
+// ResetOutboundProxy resets all changes to the "outbound_proxy" edge.
+func (m *UpstreamMutation) ResetOutboundProxy() {
+	m.outbound_proxy = nil
+	m.clearedoutbound_proxy = false
+}
+
 // Where appends a list predicates to the UpstreamMutation builder.
 func (m *UpstreamMutation) Where(ps ...predicate.Upstream) {
 	m.predicates = append(m.predicates, ps...)
@@ -9271,7 +9998,7 @@ func (m *UpstreamMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *UpstreamMutation) Fields() []string {
-	fields := make([]string, 0, 5)
+	fields := make([]string, 0, 6)
 	if m.display_name != nil {
 		fields = append(fields, upstream.FieldDisplayName)
 	}
@@ -9286,6 +10013,9 @@ func (m *UpstreamMutation) Fields() []string {
 	}
 	if m.runtime_settings != nil {
 		fields = append(fields, upstream.FieldRuntimeSettings)
+	}
+	if m.outbound_proxy != nil {
+		fields = append(fields, upstream.FieldOutboundProxyID)
 	}
 	return fields
 }
@@ -9305,6 +10035,8 @@ func (m *UpstreamMutation) Field(name string) (ent.Value, bool) {
 		return m.RestrictionGeneration()
 	case upstream.FieldRuntimeSettings:
 		return m.RuntimeSettings()
+	case upstream.FieldOutboundProxyID:
+		return m.OutboundProxyID()
 	}
 	return nil, false
 }
@@ -9324,6 +10056,8 @@ func (m *UpstreamMutation) OldField(ctx context.Context, name string) (ent.Value
 		return m.OldRestrictionGeneration(ctx)
 	case upstream.FieldRuntimeSettings:
 		return m.OldRuntimeSettings(ctx)
+	case upstream.FieldOutboundProxyID:
+		return m.OldOutboundProxyID(ctx)
 	}
 	return nil, fmt.Errorf("unknown Upstream field %s", name)
 }
@@ -9367,6 +10101,13 @@ func (m *UpstreamMutation) SetField(name string, value ent.Value) error {
 			return fmt.Errorf("unexpected type %T for field %s", value, name)
 		}
 		m.SetRuntimeSettings(v)
+		return nil
+	case upstream.FieldOutboundProxyID:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetOutboundProxyID(v)
 		return nil
 	}
 	return fmt.Errorf("unknown Upstream field %s", name)
@@ -9422,6 +10163,9 @@ func (m *UpstreamMutation) ClearedFields() []string {
 	if m.FieldCleared(upstream.FieldRuntimeSettings) {
 		fields = append(fields, upstream.FieldRuntimeSettings)
 	}
+	if m.FieldCleared(upstream.FieldOutboundProxyID) {
+		fields = append(fields, upstream.FieldOutboundProxyID)
+	}
 	return fields
 }
 
@@ -9444,6 +10188,9 @@ func (m *UpstreamMutation) ClearField(name string) error {
 		return nil
 	case upstream.FieldRuntimeSettings:
 		m.ClearRuntimeSettings()
+		return nil
+	case upstream.FieldOutboundProxyID:
+		m.ClearOutboundProxyID()
 		return nil
 	}
 	return fmt.Errorf("unknown Upstream nullable field %s", name)
@@ -9468,15 +10215,21 @@ func (m *UpstreamMutation) ResetField(name string) error {
 	case upstream.FieldRuntimeSettings:
 		m.ResetRuntimeSettings()
 		return nil
+	case upstream.FieldOutboundProxyID:
+		m.ResetOutboundProxyID()
+		return nil
 	}
 	return fmt.Errorf("unknown Upstream field %s", name)
 }
 
 // AddedEdges returns all edge names that were set/added in this mutation.
 func (m *UpstreamMutation) AddedEdges() []string {
-	edges := make([]string, 0, 1)
+	edges := make([]string, 0, 2)
 	if m.connections != nil {
 		edges = append(edges, upstream.EdgeConnections)
+	}
+	if m.outbound_proxy != nil {
+		edges = append(edges, upstream.EdgeOutboundProxy)
 	}
 	return edges
 }
@@ -9491,13 +10244,17 @@ func (m *UpstreamMutation) AddedIDs(name string) []ent.Value {
 			ids = append(ids, id)
 		}
 		return ids
+	case upstream.EdgeOutboundProxy:
+		if id := m.outbound_proxy; id != nil {
+			return []ent.Value{*id}
+		}
 	}
 	return nil
 }
 
 // RemovedEdges returns all edge names that were removed in this mutation.
 func (m *UpstreamMutation) RemovedEdges() []string {
-	edges := make([]string, 0, 1)
+	edges := make([]string, 0, 2)
 	if m.removedconnections != nil {
 		edges = append(edges, upstream.EdgeConnections)
 	}
@@ -9520,9 +10277,12 @@ func (m *UpstreamMutation) RemovedIDs(name string) []ent.Value {
 
 // ClearedEdges returns all edge names that were cleared in this mutation.
 func (m *UpstreamMutation) ClearedEdges() []string {
-	edges := make([]string, 0, 1)
+	edges := make([]string, 0, 2)
 	if m.clearedconnections {
 		edges = append(edges, upstream.EdgeConnections)
+	}
+	if m.clearedoutbound_proxy {
+		edges = append(edges, upstream.EdgeOutboundProxy)
 	}
 	return edges
 }
@@ -9533,6 +10293,8 @@ func (m *UpstreamMutation) EdgeCleared(name string) bool {
 	switch name {
 	case upstream.EdgeConnections:
 		return m.clearedconnections
+	case upstream.EdgeOutboundProxy:
+		return m.clearedoutbound_proxy
 	}
 	return false
 }
@@ -9541,6 +10303,9 @@ func (m *UpstreamMutation) EdgeCleared(name string) bool {
 // if that edge is not defined in the schema.
 func (m *UpstreamMutation) ClearEdge(name string) error {
 	switch name {
+	case upstream.EdgeOutboundProxy:
+		m.ClearOutboundProxy()
+		return nil
 	}
 	return fmt.Errorf("unknown Upstream unique edge %s", name)
 }
@@ -9551,6 +10316,9 @@ func (m *UpstreamMutation) ResetEdge(name string) error {
 	switch name {
 	case upstream.EdgeConnections:
 		m.ResetConnections()
+		return nil
+	case upstream.EdgeOutboundProxy:
+		m.ResetOutboundProxy()
 		return nil
 	}
 	return fmt.Errorf("unknown Upstream edge %s", name)

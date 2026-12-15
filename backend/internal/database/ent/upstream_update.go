@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"relay-leaf/backend/internal/database/ent/internal"
+	"relay-leaf/backend/internal/database/ent/outboundproxy"
 	"relay-leaf/backend/internal/database/ent/predicate"
 	"relay-leaf/backend/internal/database/ent/upstream"
 	"relay-leaf/backend/internal/database/ent/upstreamconnection"
@@ -123,6 +124,26 @@ func (_u *UpstreamUpdate) ClearRuntimeSettings() *UpstreamUpdate {
 	return _u
 }
 
+// SetOutboundProxyID sets the "outbound_proxy_id" field.
+func (_u *UpstreamUpdate) SetOutboundProxyID(v int64) *UpstreamUpdate {
+	_u.mutation.SetOutboundProxyID(v)
+	return _u
+}
+
+// SetNillableOutboundProxyID sets the "outbound_proxy_id" field if the given value is not nil.
+func (_u *UpstreamUpdate) SetNillableOutboundProxyID(v *int64) *UpstreamUpdate {
+	if v != nil {
+		_u.SetOutboundProxyID(*v)
+	}
+	return _u
+}
+
+// ClearOutboundProxyID clears the value of the "outbound_proxy_id" field.
+func (_u *UpstreamUpdate) ClearOutboundProxyID() *UpstreamUpdate {
+	_u.mutation.ClearOutboundProxyID()
+	return _u
+}
+
 // AddConnectionIDs adds the "connections" edge to the UpstreamConnection entity by IDs.
 func (_u *UpstreamUpdate) AddConnectionIDs(ids ...int64) *UpstreamUpdate {
 	_u.mutation.AddConnectionIDs(ids...)
@@ -136,6 +157,11 @@ func (_u *UpstreamUpdate) AddConnections(v ...*UpstreamConnection) *UpstreamUpda
 		ids[i] = v[i].ID
 	}
 	return _u.AddConnectionIDs(ids...)
+}
+
+// SetOutboundProxy sets the "outbound_proxy" edge to the OutboundProxy entity.
+func (_u *UpstreamUpdate) SetOutboundProxy(v *OutboundProxy) *UpstreamUpdate {
+	return _u.SetOutboundProxyID(v.ID)
 }
 
 // Mutation returns the UpstreamMutation object of the builder.
@@ -162,6 +188,12 @@ func (_u *UpstreamUpdate) RemoveConnections(v ...*UpstreamConnection) *UpstreamU
 		ids[i] = v[i].ID
 	}
 	return _u.RemoveConnectionIDs(ids...)
+}
+
+// ClearOutboundProxy clears the "outbound_proxy" edge to the OutboundProxy entity.
+func (_u *UpstreamUpdate) ClearOutboundProxy() *UpstreamUpdate {
+	_u.mutation.ClearOutboundProxy()
+	return _u
 }
 
 // Save executes the query and returns the number of nodes affected by the update operation.
@@ -291,6 +323,37 @@ func (_u *UpstreamUpdate) sqlSave(ctx context.Context) (_node int, err error) {
 		}
 		_spec.Edges.Add = append(_spec.Edges.Add, edge)
 	}
+	if _u.mutation.OutboundProxyCleared() {
+		edge := &sqlgraph.EdgeSpec{
+			Rel:     sqlgraph.M2O,
+			Inverse: true,
+			Table:   upstream.OutboundProxyTable,
+			Columns: []string{upstream.OutboundProxyColumn},
+			Bidi:    false,
+			Target: &sqlgraph.EdgeTarget{
+				IDSpec: sqlgraph.NewFieldSpec(outboundproxy.FieldID, field.TypeInt64),
+			},
+		}
+		edge.Schema = _u.schemaConfig.Upstream
+		_spec.Edges.Clear = append(_spec.Edges.Clear, edge)
+	}
+	if nodes := _u.mutation.OutboundProxyIDs(); len(nodes) > 0 {
+		edge := &sqlgraph.EdgeSpec{
+			Rel:     sqlgraph.M2O,
+			Inverse: true,
+			Table:   upstream.OutboundProxyTable,
+			Columns: []string{upstream.OutboundProxyColumn},
+			Bidi:    false,
+			Target: &sqlgraph.EdgeTarget{
+				IDSpec: sqlgraph.NewFieldSpec(outboundproxy.FieldID, field.TypeInt64),
+			},
+		}
+		edge.Schema = _u.schemaConfig.Upstream
+		for _, k := range nodes {
+			edge.Target.Nodes = append(edge.Target.Nodes, k)
+		}
+		_spec.Edges.Add = append(_spec.Edges.Add, edge)
+	}
 	_spec.Node.Schema = _u.schemaConfig.Upstream
 	ctx = internal.NewSchemaConfigContext(ctx, _u.schemaConfig)
 	_spec.AddModifiers(_u.modifiers...)
@@ -406,6 +469,26 @@ func (_u *UpstreamUpdateOne) ClearRuntimeSettings() *UpstreamUpdateOne {
 	return _u
 }
 
+// SetOutboundProxyID sets the "outbound_proxy_id" field.
+func (_u *UpstreamUpdateOne) SetOutboundProxyID(v int64) *UpstreamUpdateOne {
+	_u.mutation.SetOutboundProxyID(v)
+	return _u
+}
+
+// SetNillableOutboundProxyID sets the "outbound_proxy_id" field if the given value is not nil.
+func (_u *UpstreamUpdateOne) SetNillableOutboundProxyID(v *int64) *UpstreamUpdateOne {
+	if v != nil {
+		_u.SetOutboundProxyID(*v)
+	}
+	return _u
+}
+
+// ClearOutboundProxyID clears the value of the "outbound_proxy_id" field.
+func (_u *UpstreamUpdateOne) ClearOutboundProxyID() *UpstreamUpdateOne {
+	_u.mutation.ClearOutboundProxyID()
+	return _u
+}
+
 // AddConnectionIDs adds the "connections" edge to the UpstreamConnection entity by IDs.
 func (_u *UpstreamUpdateOne) AddConnectionIDs(ids ...int64) *UpstreamUpdateOne {
 	_u.mutation.AddConnectionIDs(ids...)
@@ -419,6 +502,11 @@ func (_u *UpstreamUpdateOne) AddConnections(v ...*UpstreamConnection) *UpstreamU
 		ids[i] = v[i].ID
 	}
 	return _u.AddConnectionIDs(ids...)
+}
+
+// SetOutboundProxy sets the "outbound_proxy" edge to the OutboundProxy entity.
+func (_u *UpstreamUpdateOne) SetOutboundProxy(v *OutboundProxy) *UpstreamUpdateOne {
+	return _u.SetOutboundProxyID(v.ID)
 }
 
 // Mutation returns the UpstreamMutation object of the builder.
@@ -445,6 +533,12 @@ func (_u *UpstreamUpdateOne) RemoveConnections(v ...*UpstreamConnection) *Upstre
 		ids[i] = v[i].ID
 	}
 	return _u.RemoveConnectionIDs(ids...)
+}
+
+// ClearOutboundProxy clears the "outbound_proxy" edge to the OutboundProxy entity.
+func (_u *UpstreamUpdateOne) ClearOutboundProxy() *UpstreamUpdateOne {
+	_u.mutation.ClearOutboundProxy()
+	return _u
 }
 
 // Where appends a list predicates to the UpstreamUpdate builder.
@@ -599,6 +693,37 @@ func (_u *UpstreamUpdateOne) sqlSave(ctx context.Context) (_node *Upstream, err 
 			},
 		}
 		edge.Schema = _u.schemaConfig.UpstreamConnection
+		for _, k := range nodes {
+			edge.Target.Nodes = append(edge.Target.Nodes, k)
+		}
+		_spec.Edges.Add = append(_spec.Edges.Add, edge)
+	}
+	if _u.mutation.OutboundProxyCleared() {
+		edge := &sqlgraph.EdgeSpec{
+			Rel:     sqlgraph.M2O,
+			Inverse: true,
+			Table:   upstream.OutboundProxyTable,
+			Columns: []string{upstream.OutboundProxyColumn},
+			Bidi:    false,
+			Target: &sqlgraph.EdgeTarget{
+				IDSpec: sqlgraph.NewFieldSpec(outboundproxy.FieldID, field.TypeInt64),
+			},
+		}
+		edge.Schema = _u.schemaConfig.Upstream
+		_spec.Edges.Clear = append(_spec.Edges.Clear, edge)
+	}
+	if nodes := _u.mutation.OutboundProxyIDs(); len(nodes) > 0 {
+		edge := &sqlgraph.EdgeSpec{
+			Rel:     sqlgraph.M2O,
+			Inverse: true,
+			Table:   upstream.OutboundProxyTable,
+			Columns: []string{upstream.OutboundProxyColumn},
+			Bidi:    false,
+			Target: &sqlgraph.EdgeTarget{
+				IDSpec: sqlgraph.NewFieldSpec(outboundproxy.FieldID, field.TypeInt64),
+			},
+		}
+		edge.Schema = _u.schemaConfig.Upstream
 		for _, k := range nodes {
 			edge.Target.Nodes = append(edge.Target.Nodes, k)
 		}

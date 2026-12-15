@@ -27,13 +27,19 @@ func (Upstream) Fields() []ent.Field {
 		field.Bool("enabled").Default(true),
 		field.Int64("restriction_generation").Default(0),
 		field.JSON("runtime_settings", json.RawMessage{}).Optional(),
+		field.Int64("outbound_proxy_id").Optional().Nillable(),
 	}
 }
 
 func (Upstream) Edges() []ent.Edge {
 	return []ent.Edge{
 		edge.To("connections", UpstreamConnection.Type).Annotations(entsql.OnDelete(entsql.NoAction)),
+		edge.From("outbound_proxy", OutboundProxy.Type).Ref("upstreams").Field("outbound_proxy_id").Unique(),
 	}
+}
+
+func (Upstream) Indexes() []ent.Index {
+	return []ent.Index{index.Fields("outbound_proxy_id")}
 }
 
 type UpstreamConnection struct{ ent.Schema }

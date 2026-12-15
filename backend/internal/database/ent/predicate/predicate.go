@@ -27,6 +27,9 @@ type ModelRule func(*sql.Selector)
 // ObservationRetention is the predicate function for observationretention builders.
 type ObservationRetention func(*sql.Selector)
 
+// OutboundProxy is the predicate function for outboundproxy builders.
+type OutboundProxy func(*sql.Selector)
+
 // PolicySource is the predicate function for policysource builders.
 type PolicySource func(*sql.Selector)
 

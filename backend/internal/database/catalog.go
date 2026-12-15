@@ -14,6 +14,7 @@ import (
 	"relay-leaf/backend/internal/catalog"
 	"relay-leaf/backend/internal/database/ent"
 	"relay-leaf/backend/internal/database/ent/directorysnapshot"
+	"relay-leaf/backend/internal/database/ent/outboundproxy"
 	"relay-leaf/backend/internal/database/ent/publicmodel"
 	"relay-leaf/backend/internal/database/ent/upstream"
 	"relay-leaf/backend/internal/database/ent/upstreamconnection"
@@ -105,12 +106,14 @@ type UpstreamCatalogSource struct {
 	Material       string
 	Authentication UpstreamAuth
 	Declaration    ModelAccess
+	Proxy          *ExecutionOutboundProxy
 }
 
 type UpstreamCatalogPreview struct {
 	Native         NativeInterface `json:"native_interface"`
 	BaseURL        string          `json:"base_url"`
 	CatalogPath    string          `json:"catalog_path"`
+	ProxyID        *string         `json:"proxy_id"`
 	Authentication UpstreamAuth    `json:"authentication"`
 	Material       string          `json:"material"`
 }
@@ -148,6 +151,11 @@ func (input UpstreamCatalogPreview) Validate() error {
 	}
 	if err := validateCatalogAddress(input.BaseURL, input.CatalogPath, "base_url", "catalog_path"); err != nil {
 		return err
+	}
+	if input.ProxyID != nil {
+		if _, _, err := ParseOptionalProxyID(input.ProxyID); err != nil {
+			return &CatalogInputError{"proxy_id", "invalid_proxy_id", "invalid outbound proxy ID"}
+		}
 	}
 	if !validUpstreamAuth(input.Authentication) {
 		return &CatalogInputError{"authentication", "invalid_authentication", "invalid model list authentication"}
@@ -191,8 +199,44 @@ func readUpstreamCatalogSource(ctx context.Context, tx transaction, id int64, na
 	if err := validateCatalogAddress(connection.BaseURL, declaration.CatalogPath, baseField, "model_access."+string(native)+".catalog_path"); err != nil {
 		return UpstreamCatalogSource{}, err
 	}
+	var proxy *ExecutionOutboundProxy
+	if proxyID, ok, err := upstream.OutboundProxyID(); err != nil {
+		return UpstreamCatalogSource{}, ErrUnverifiedDatabase
+	} else if ok {
+		loaded, err := readExecutionOutboundProxy(ctx, tx, proxyID)
+		if errors.Is(err, ErrOutboundProxyNotFound) {
+			return UpstreamCatalogSource{}, ErrUnverifiedDatabase
+		}
+		if err != nil {
+			return UpstreamCatalogSource{}, err
+		}
+		proxy = &loaded
+	}
 	return UpstreamCatalogSource{ID: id, Native: native, BaseURL: connection.BaseURL, Material: material,
-		Authentication: auth, Declaration: declaration}, nil
+		Authentication: auth, Declaration: declaration, Proxy: proxy}, nil
+}
+
+func (s *Store) ResolvePreviewProxy(ctx context.Context, proxyID *string) (*ExecutionOutboundProxy, error) {
+	if proxyID == nil {
+		return nil, nil
+	}
+	id, _, err := ParseOptionalProxyID(proxyID)
+	if err != nil {
+		return nil, &CatalogInputError{Field: "proxy_id", Reason: "invalid_proxy_id", Message: "invalid outbound proxy ID"}
+	}
+	var resolved ExecutionOutboundProxy
+	err = s.readConfig(ctx, func(tx transaction) error {
+		var err error
+		resolved, err = readExecutionOutboundProxy(ctx, tx, id)
+		if errors.Is(err, ErrOutboundProxyNotFound) {
+			return &CatalogInputError{Field: "proxy_id", Reason: "proxy_not_found", Message: "outbound proxy does not exist"}
+		}
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &resolved, nil
 }
 
 func (s *Store) UpstreamCatalogSource(ctx context.Context, id int64, native NativeInterface) (UpstreamCatalogSource, error) {
@@ -295,7 +339,7 @@ func (s *Store) SaveUpstreamCatalog(ctx context.Context, source UpstreamCatalogS
 	if err != nil {
 		return err
 	}
-	return s.maintainConfig(ctx, "commit upstream directory snapshot", []string{upstream.Table, upstreamconnection.Table, upstreamcredential.Table, upstreamcredentialauth.Table}, func(tx transaction) error {
+	return s.maintainConfig(ctx, "commit upstream directory snapshot", []string{upstream.Table, outboundproxy.Table, upstreamconnection.Table, upstreamcredential.Table, upstreamcredentialauth.Table}, func(tx transaction) error {
 		current, err := readUpstreamCatalogSource(ctx, tx, source.ID, source.Native)
 		if err != nil {
 			return err

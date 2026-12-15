@@ -14,6 +14,7 @@ type SchemaConfig struct {
 	Initialization                  string // Initialization table.
 	ModelRule                       string // ModelRule table.
 	ObservationRetention            string // ObservationRetention table.
+	OutboundProxy                   string // OutboundProxy table.
 	PolicySource                    string // PolicySource table.
 	PublicModel                     string // PublicModel table.
 	RequestObservation              string // RequestObservation table.

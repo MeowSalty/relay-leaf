@@ -5,6 +5,7 @@ package ent
 import (
 	"encoding/json"
 	"fmt"
+	"relay-leaf/backend/internal/database/ent/outboundproxy"
 	"relay-leaf/backend/internal/database/ent/upstream"
 	"strings"
 
@@ -27,6 +28,8 @@ type Upstream struct {
 	RestrictionGeneration int64 `json:"restriction_generation,omitempty"`
 	// RuntimeSettings holds the value of the "runtime_settings" field.
 	RuntimeSettings json.RawMessage `json:"runtime_settings,omitempty"`
+	// OutboundProxyID holds the value of the "outbound_proxy_id" field.
+	OutboundProxyID *int64 `json:"outbound_proxy_id,omitempty"`
 	// Edges holds the relations/edges for other nodes in the graph.
 	// The values are being populated by the UpstreamQuery when eager-loading is set.
 	Edges        UpstreamEdges `json:"edges"`
@@ -37,9 +40,11 @@ type Upstream struct {
 type UpstreamEdges struct {
 	// Connections holds the value of the connections edge.
 	Connections []*UpstreamConnection `json:"connections,omitempty"`
+	// OutboundProxy holds the value of the outbound_proxy edge.
+	OutboundProxy *OutboundProxy `json:"outbound_proxy,omitempty"`
 	// loadedTypes holds the information for reporting if a
 	// type was loaded (or requested) in eager-loading or not.
-	loadedTypes [1]bool
+	loadedTypes [2]bool
 }
 
 // ConnectionsOrErr returns the Connections value or an error if the edge
@@ -51,6 +56,17 @@ func (e UpstreamEdges) ConnectionsOrErr() ([]*UpstreamConnection, error) {
 	return nil, &NotLoadedError{edge: "connections"}
 }
 
+// OutboundProxyOrErr returns the OutboundProxy value or an error if the edge
+// was not loaded in eager-loading, or loaded but was not found.
+func (e UpstreamEdges) OutboundProxyOrErr() (*OutboundProxy, error) {
+	if e.OutboundProxy != nil {
+		return e.OutboundProxy, nil
+	} else if e.loadedTypes[1] {
+		return nil, &NotFoundError{label: outboundproxy.Label}
+	}
+	return nil, &NotLoadedError{edge: "outbound_proxy"}
+}
+
 // scanValues returns the types for scanning values from sql.Rows.
 func (*Upstream) scanValues(columns []string) ([]any, error) {
 	values := make([]any, len(columns))
@@ -60,7 +76,7 @@ func (*Upstream) scanValues(columns []string) ([]any, error) {
 			values[i] = new([]byte)
 		case upstream.FieldEnabled:
 			values[i] = new(sql.NullBool)
-		case upstream.FieldID, upstream.FieldRestrictionGeneration:
+		case upstream.FieldID, upstream.FieldRestrictionGeneration, upstream.FieldOutboundProxyID:
 			values[i] = new(sql.NullInt64)
 		case upstream.FieldDisplayName:
 			values[i] = new(sql.NullString)
@@ -120,6 +136,13 @@ func (_m *Upstream) assignValues(columns []string, values []any) error {
 					return fmt.Errorf("unmarshal field runtime_settings: %w", err)
 				}
 			}
+		case upstream.FieldOutboundProxyID:
+			if value, ok := values[i].(*sql.NullInt64); !ok {
+				return fmt.Errorf("unexpected type %T for field outbound_proxy_id", values[i])
+			} else if value.Valid {
+				_m.OutboundProxyID = new(int64)
+				*_m.OutboundProxyID = value.Int64
+			}
 		default:
 			_m.selectValues.Set(columns[i], values[i])
 		}
@@ -136,6 +159,11 @@ func (_m *Upstream) Value(name string) (ent.Value, error) {
 // QueryConnections queries the "connections" edge of the Upstream entity.
 func (_m *Upstream) QueryConnections() *UpstreamConnectionQuery {
 	return NewUpstreamClient(_m.config).QueryConnections(_m)
+}
+
+// QueryOutboundProxy queries the "outbound_proxy" edge of the Upstream entity.
+func (_m *Upstream) QueryOutboundProxy() *OutboundProxyQuery {
+	return NewUpstreamClient(_m.config).QueryOutboundProxy(_m)
 }
 
 // Update returns a builder for updating this Upstream.
@@ -177,6 +205,11 @@ func (_m *Upstream) String() string {
 	builder.WriteString(", ")
 	builder.WriteString("runtime_settings=")
 	builder.WriteString(fmt.Sprintf("%v", _m.RuntimeSettings))
+	builder.WriteString(", ")
+	if v := _m.OutboundProxyID; v != nil {
+		builder.WriteString("outbound_proxy_id=")
+		builder.WriteString(fmt.Sprintf("%v", *v))
+	}
 	builder.WriteByte(')')
 	return builder.String()
 }

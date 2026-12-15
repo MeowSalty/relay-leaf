@@ -65,6 +65,7 @@ func (s *Store) transact(ctx context.Context, opts sql.TxOptions, commit string,
 	}
 	client := ent.NewClient(ent.Driver(driver), ent.AlternateSchema(ent.SchemaConfig{
 		AdminAccount: namespace, AdminCredential: namespace, Initialization: namespace,
+		OutboundProxy: namespace,
 		Upstream: namespace, UpstreamConnection: namespace, UpstreamEndpoint: namespace, UpstreamPolicyBinding: namespace,
 		UpstreamCredential: namespace, UpstreamCredentialAuth: namespace, UpstreamCredentialPolicyBinding: namespace,
 		RequestProfile: namespace, RequestProfileCondition: namespace, RequestProfileConditionObject: namespace, RequestProfilePolicyBinding: namespace,

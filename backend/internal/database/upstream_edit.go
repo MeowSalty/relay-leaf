@@ -6,6 +6,7 @@ import (
 	"maps"
 
 	"relay-leaf/backend/internal/database/ent"
+	"relay-leaf/backend/internal/database/ent/outboundproxy"
 	"relay-leaf/backend/internal/database/ent/policysource"
 	"relay-leaf/backend/internal/database/ent/upstream"
 	"relay-leaf/backend/internal/database/ent/upstreamconnection"
@@ -20,6 +21,7 @@ type UpstreamEditMarks struct {
 	DisplayName     EditMark                                    `json:"display_name"`
 	Labels          EditMark                                    `json:"labels"`
 	DefaultBaseURL  EditMark                                    `json:"default_base_url"`
+	ProxyID         EditMark                                    `json:"proxy_id"`
 	Connections     map[NativeInterface]UpstreamConnectionMarks `json:"connections"`
 }
 
@@ -34,6 +36,7 @@ type UpstreamEdit struct {
 	DisplayName     *FieldEdit[*string]                        `json:"display_name"`
 	Labels          *FieldEdit[[]string]                       `json:"labels"`
 	DefaultBaseURL  *FieldEdit[*string]                        `json:"default_base_url"`
+	ProxyID         *FieldEdit[*string]                        `json:"proxy_id"`
 	Connections     map[NativeInterface]UpstreamConnectionEdit `json:"connections"`
 }
 
@@ -67,6 +70,7 @@ func (s *Store) GetUpstreamForEdit(ctx context.Context, id int64) (Upstream, Ups
 		DisplayName:     editSigningKey.mark("upstream", id, "display_name", current.DisplayName),
 		Labels:          editSigningKey.mark("upstream", id, "labels", current.Labels),
 		DefaultBaseURL:  editSigningKey.mark("upstream", id, "default_base_url", current.DefaultBaseURL),
+		ProxyID:         editSigningKey.mark("upstream", id, "proxy_id", current.ProxyID),
 		Connections:     make(map[NativeInterface]UpstreamConnectionMarks, len(nativeInterfaces)),
 	}
 	for _, native := range nativeInterfaces {
@@ -85,7 +89,7 @@ func (s *Store) GetUpstreamForEdit(ctx context.Context, id int64) (Upstream, Ups
 }
 
 func (s *Store) UpdateUpstream(ctx context.Context, id int64, edit UpstreamEdit) error {
-	tables := []string{upstream.Table, upstreamconnection.Table, upstreamendpoint.Table, upstreampolicybinding.Table, policysource.Table}
+	tables := []string{upstream.Table, upstreamconnection.Table, upstreamendpoint.Table, upstreampolicybinding.Table, policysource.Table, outboundproxy.Table}
 	return s.maintainConfig(ctx, "commit upstream edit", tables, func(tx transaction) error {
 		current, err := readUpstream(ctx, tx, id)
 		if err != nil {
@@ -101,6 +105,27 @@ func (s *Store) UpdateUpstream(ctx context.Context, id int64, edit UpstreamEdit)
 		if err := checkEdit(edit.RuntimeSettings, "upstream", id, "runtime_settings", current.RuntimeSettings); err != nil {
 			return err
 		}
+		var newProxyID *int64
+		if edit.ProxyID != nil && after.ProxyID != nil {
+			proxyID, _, err := ParseOptionalProxyID(after.ProxyID)
+			if err != nil {
+				return &FieldInputError{
+					Field: "proxy_id",
+					Err:   fmt.Errorf("%w: invalid outbound proxy id", ErrInvalidUpstream),
+				}
+			}
+			exists, err := tx.OutboundProxy.Query().Where(outboundproxy.IDEQ(proxyID)).Exist(ctx)
+			if err != nil {
+				return dbError("check outbound proxy", err)
+			}
+			if !exists {
+				return &FieldInputError{
+					Field: "proxy_id",
+					Err:   fmt.Errorf("%w: outbound proxy does not exist", ErrInvalidUpstream),
+				}
+			}
+			newProxyID = &proxyID
+		}
 		if edit.PolicyBindings != nil {
 			if edit.PolicyBindings.Value == nil {
 				return &FieldInputError{Field: "policy_bindings", Err: fmt.Errorf("%w: policy_bindings cannot be null", ErrInvalidPolicy)}
@@ -113,7 +138,7 @@ func (s *Store) UpdateUpstream(ctx context.Context, id int64, edit UpstreamEdit)
 				return err
 			}
 		}
-		if edit.DisplayName != nil || edit.Labels != nil || edit.RuntimeSettings != nil || edit.DefaultBaseURL != nil {
+		if edit.DisplayName != nil || edit.Labels != nil || edit.RuntimeSettings != nil || edit.DefaultBaseURL != nil || edit.ProxyID != nil {
 			update := tx.Upstream.UpdateOneID(id)
 			if edit.RuntimeSettings != nil || edit.DefaultBaseURL != nil {
 				runtime := current.RuntimeSettings
@@ -135,6 +160,13 @@ func (s *Store) UpdateUpstream(ctx context.Context, id int64, edit UpstreamEdit)
 			}
 			if edit.Labels != nil {
 				update.SetLabels(after.Labels)
+			}
+			if edit.ProxyID != nil {
+				if newProxyID == nil {
+					update.ClearOutboundProxyID()
+				} else {
+					update.SetOutboundProxyID(*newProxyID)
+				}
 			}
 			if err := update.Exec(ctx); err != nil {
 				return dbError("edit upstream metadata", err)
@@ -162,8 +194,14 @@ func applyUpstreamEdit(current Upstream, edit UpstreamEdit) (UpstreamConfig, err
 	if err := checkEdit(edit.DefaultBaseURL, "upstream", id, "default_base_url", current.DefaultBaseURL); err != nil {
 		return UpstreamConfig{}, err
 	}
+	if err := checkEdit(edit.ProxyID, "upstream", id, "proxy_id", current.ProxyID); err != nil {
+		return UpstreamConfig{}, err
+	}
 	if edit.DefaultBaseURL != nil {
 		after.DefaultBaseURL = edit.DefaultBaseURL.Value
+	}
+	if edit.ProxyID != nil {
+		after.ProxyID = cloneStringPtr(edit.ProxyID.Value)
 	}
 	if edit.DisplayName != nil {
 		after.DisplayName = edit.DisplayName.Value

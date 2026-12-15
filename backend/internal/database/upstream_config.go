@@ -68,6 +68,14 @@ func validateUpstream(input UpstreamConfig) error {
 	if input.DefaultBaseURL != nil && !validUpstreamBaseURL(*input.DefaultBaseURL) {
 		return fmt.Errorf("%w: default base URL must be an HTTP(S) URL with a host and optional path prefix", ErrInvalidUpstream)
 	}
+	if input.ProxyID != nil {
+		if _, _, err := ParseOptionalProxyID(input.ProxyID); err != nil {
+			return &FieldInputError{
+				Field: "proxy_id",
+				Err:   fmt.Errorf("%w: invalid outbound proxy id", ErrInvalidUpstream),
+			}
+		}
+	}
 	for native := range input.Connections {
 		if !supportsNativeInterface(native) {
 			return fmt.Errorf("%w: unsupported native interface", ErrInvalidUpstream)

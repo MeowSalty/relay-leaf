@@ -18,6 +18,7 @@ import (
 	"relay-leaf/backend/internal/database/ent/initialization"
 	"relay-leaf/backend/internal/database/ent/modelrule"
 	"relay-leaf/backend/internal/database/ent/observationretention"
+	"relay-leaf/backend/internal/database/ent/outboundproxy"
 	"relay-leaf/backend/internal/database/ent/policysource"
 	"relay-leaf/backend/internal/database/ent/publicmodel"
 	"relay-leaf/backend/internal/database/ent/requestobservation"
@@ -61,6 +62,8 @@ type Client struct {
 	ModelRule *ModelRuleClient
 	// ObservationRetention is the client for interacting with the ObservationRetention builders.
 	ObservationRetention *ObservationRetentionClient
+	// OutboundProxy is the client for interacting with the OutboundProxy builders.
+	OutboundProxy *OutboundProxyClient
 	// PolicySource is the client for interacting with the PolicySource builders.
 	PolicySource *PolicySourceClient
 	// PublicModel is the client for interacting with the PublicModel builders.
@@ -109,6 +112,7 @@ func (c *Client) init() {
 	c.Initialization = NewInitializationClient(c.config)
 	c.ModelRule = NewModelRuleClient(c.config)
 	c.ObservationRetention = NewObservationRetentionClient(c.config)
+	c.OutboundProxy = NewOutboundProxyClient(c.config)
 	c.PolicySource = NewPolicySourceClient(c.config)
 	c.PublicModel = NewPublicModelClient(c.config)
 	c.RequestObservation = NewRequestObservationClient(c.config)
@@ -225,6 +229,7 @@ func (c *Client) Tx(ctx context.Context) (*Tx, error) {
 		Initialization:                  NewInitializationClient(cfg),
 		ModelRule:                       NewModelRuleClient(cfg),
 		ObservationRetention:            NewObservationRetentionClient(cfg),
+		OutboundProxy:                   NewOutboundProxyClient(cfg),
 		PolicySource:                    NewPolicySourceClient(cfg),
 		PublicModel:                     NewPublicModelClient(cfg),
 		RequestObservation:              NewRequestObservationClient(cfg),
@@ -266,6 +271,7 @@ func (c *Client) BeginTx(ctx context.Context, opts *sql.TxOptions) (*Tx, error) 
 		Initialization:                  NewInitializationClient(cfg),
 		ModelRule:                       NewModelRuleClient(cfg),
 		ObservationRetention:            NewObservationRetentionClient(cfg),
+		OutboundProxy:                   NewOutboundProxyClient(cfg),
 		PolicySource:                    NewPolicySourceClient(cfg),
 		PublicModel:                     NewPublicModelClient(cfg),
 		RequestObservation:              NewRequestObservationClient(cfg),
@@ -311,8 +317,8 @@ func (c *Client) Close() error {
 func (c *Client) Use(hooks ...Hook) {
 	for _, n := range []interface{ Use(...Hook) }{
 		c.AdminAccount, c.AdminCredential, c.DirectorySnapshot, c.GatewayKey,
-		c.Initialization, c.ModelRule, c.ObservationRetention, c.PolicySource,
-		c.PublicModel, c.RequestObservation, c.RequestProfile,
+		c.Initialization, c.ModelRule, c.ObservationRetention, c.OutboundProxy,
+		c.PolicySource, c.PublicModel, c.RequestObservation, c.RequestProfile,
 		c.RequestProfileCondition, c.RequestProfileConditionObject,
 		c.RequestProfilePolicyBinding, c.ResponseBinding, c.Upstream,
 		c.UpstreamConnection, c.UpstreamCredential, c.UpstreamCredentialAuth,
@@ -327,8 +333,8 @@ func (c *Client) Use(hooks ...Hook) {
 func (c *Client) Intercept(interceptors ...Interceptor) {
 	for _, n := range []interface{ Intercept(...Interceptor) }{
 		c.AdminAccount, c.AdminCredential, c.DirectorySnapshot, c.GatewayKey,
-		c.Initialization, c.ModelRule, c.ObservationRetention, c.PolicySource,
-		c.PublicModel, c.RequestObservation, c.RequestProfile,
+		c.Initialization, c.ModelRule, c.ObservationRetention, c.OutboundProxy,
+		c.PolicySource, c.PublicModel, c.RequestObservation, c.RequestProfile,
 		c.RequestProfileCondition, c.RequestProfileConditionObject,
 		c.RequestProfilePolicyBinding, c.ResponseBinding, c.Upstream,
 		c.UpstreamConnection, c.UpstreamCredential, c.UpstreamCredentialAuth,
@@ -355,6 +361,8 @@ func (c *Client) Mutate(ctx context.Context, m Mutation) (Value, error) {
 		return c.ModelRule.mutate(ctx, m)
 	case *ObservationRetentionMutation:
 		return c.ObservationRetention.mutate(ctx, m)
+	case *OutboundProxyMutation:
+		return c.OutboundProxy.mutate(ctx, m)
 	case *PolicySourceMutation:
 		return c.PolicySource.mutate(ctx, m)
 	case *PublicModelMutation:
@@ -1413,6 +1421,158 @@ func (c *ObservationRetentionClient) mutate(ctx context.Context, m *ObservationR
 		return (&ObservationRetentionDelete{config: c.config, hooks: c.Hooks(), mutation: m}).Exec(ctx)
 	default:
 		return nil, fmt.Errorf("ent: unknown ObservationRetention mutation op: %q", m.Op())
+	}
+}
+
+// OutboundProxyClient is a client for the OutboundProxy schema.
+type OutboundProxyClient struct {
+	config
+}
+
+// NewOutboundProxyClient returns a client for the OutboundProxy from the given config.
+func NewOutboundProxyClient(c config) *OutboundProxyClient {
+	return &OutboundProxyClient{config: c}
+}
+
+// Use adds a list of mutation hooks to the hooks stack.
+// A call to `Use(f, g, h)` equals to `outboundproxy.Hooks(f(g(h())))`.
+func (c *OutboundProxyClient) Use(hooks ...Hook) {
+	c.hooks.OutboundProxy = append(c.hooks.OutboundProxy, hooks...)
+}
+
+// Intercept adds a list of query interceptors to the interceptors stack.
+// A call to `Intercept(f, g, h)` equals to `outboundproxy.Intercept(f(g(h())))`.
+func (c *OutboundProxyClient) Intercept(interceptors ...Interceptor) {
+	c.inters.OutboundProxy = append(c.inters.OutboundProxy, interceptors...)
+}
+
+// Create returns a builder for creating a OutboundProxy entity.
+func (c *OutboundProxyClient) Create() *OutboundProxyCreate {
+	mutation := newOutboundProxyMutation(c.config, OpCreate)
+	return &OutboundProxyCreate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// CreateBulk returns a builder for creating a bulk of OutboundProxy entities.
+func (c *OutboundProxyClient) CreateBulk(builders ...*OutboundProxyCreate) *OutboundProxyCreateBulk {
+	return &OutboundProxyCreateBulk{config: c.config, builders: builders}
+}
+
+// MapCreateBulk creates a bulk creation builder from the given slice. For each item in the slice, the function creates
+// a builder and applies setFunc on it.
+func (c *OutboundProxyClient) MapCreateBulk(slice any, setFunc func(*OutboundProxyCreate, int)) *OutboundProxyCreateBulk {
+	rv := reflect.ValueOf(slice)
+	if rv.Kind() != reflect.Slice {
+		return &OutboundProxyCreateBulk{err: fmt.Errorf("calling to OutboundProxyClient.MapCreateBulk with wrong type %T, need slice", slice)}
+	}
+	builders := make([]*OutboundProxyCreate, rv.Len())
+	for i := 0; i < rv.Len(); i++ {
+		builders[i] = c.Create()
+		setFunc(builders[i], i)
+	}
+	return &OutboundProxyCreateBulk{config: c.config, builders: builders}
+}
+
+// Update returns an update builder for OutboundProxy.
+func (c *OutboundProxyClient) Update() *OutboundProxyUpdate {
+	mutation := newOutboundProxyMutation(c.config, OpUpdate)
+	return &OutboundProxyUpdate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOne returns an update builder for the given entity.
+func (c *OutboundProxyClient) UpdateOne(_m *OutboundProxy) *OutboundProxyUpdateOne {
+	mutation := newOutboundProxyMutation(c.config, OpUpdateOne, withOutboundProxy(_m))
+	return &OutboundProxyUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOneID returns an update builder for the given id.
+func (c *OutboundProxyClient) UpdateOneID(id int64) *OutboundProxyUpdateOne {
+	mutation := newOutboundProxyMutation(c.config, OpUpdateOne, withOutboundProxyID(id))
+	return &OutboundProxyUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// Delete returns a delete builder for OutboundProxy.
+func (c *OutboundProxyClient) Delete() *OutboundProxyDelete {
+	mutation := newOutboundProxyMutation(c.config, OpDelete)
+	return &OutboundProxyDelete{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// DeleteOne returns a builder for deleting the given entity.
+func (c *OutboundProxyClient) DeleteOne(_m *OutboundProxy) *OutboundProxyDeleteOne {
+	return c.DeleteOneID(_m.ID)
+}
+
+// DeleteOneID returns a builder for deleting the given entity by its id.
+func (c *OutboundProxyClient) DeleteOneID(id int64) *OutboundProxyDeleteOne {
+	builder := c.Delete().Where(outboundproxy.ID(id))
+	builder.mutation.id = &id
+	builder.mutation.op = OpDeleteOne
+	return &OutboundProxyDeleteOne{builder}
+}
+
+// Query returns a query builder for OutboundProxy.
+func (c *OutboundProxyClient) Query() *OutboundProxyQuery {
+	return &OutboundProxyQuery{
+		config: c.config,
+		ctx:    &QueryContext{Type: TypeOutboundProxy},
+		inters: c.Interceptors(),
+	}
+}
+
+// Get returns a OutboundProxy entity by its id.
+func (c *OutboundProxyClient) Get(ctx context.Context, id int64) (*OutboundProxy, error) {
+	return c.Query().Where(outboundproxy.ID(id)).Only(ctx)
+}
+
+// GetX is like Get, but panics if an error occurs.
+func (c *OutboundProxyClient) GetX(ctx context.Context, id int64) *OutboundProxy {
+	obj, err := c.Get(ctx, id)
+	if err != nil {
+		panic(err)
+	}
+	return obj
+}
+
+// QueryUpstreams queries the upstreams edge of a OutboundProxy.
+func (c *OutboundProxyClient) QueryUpstreams(_m *OutboundProxy) *UpstreamQuery {
+	query := (&UpstreamClient{config: c.config}).Query()
+	query.path = func(context.Context) (fromV *sql.Selector, _ error) {
+		id := _m.ID
+		step := sqlgraph.NewStep(
+			sqlgraph.From(outboundproxy.Table, outboundproxy.FieldID, id),
+			sqlgraph.To(upstream.Table, upstream.FieldID),
+			sqlgraph.Edge(sqlgraph.O2M, false, outboundproxy.UpstreamsTable, outboundproxy.UpstreamsColumn),
+		)
+		schemaConfig := _m.schemaConfig
+		step.To.Schema = schemaConfig.Upstream
+		step.Edge.Schema = schemaConfig.Upstream
+		fromV = sqlgraph.Neighbors(_m.driver.Dialect(), step)
+		return fromV, nil
+	}
+	return query
+}
+
+// Hooks returns the client hooks.
+func (c *OutboundProxyClient) Hooks() []Hook {
+	return c.hooks.OutboundProxy
+}
+
+// Interceptors returns the client interceptors.
+func (c *OutboundProxyClient) Interceptors() []Interceptor {
+	return c.inters.OutboundProxy
+}
+
+func (c *OutboundProxyClient) mutate(ctx context.Context, m *OutboundProxyMutation) (Value, error) {
+	switch m.Op() {
+	case OpCreate:
+		return (&OutboundProxyCreate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdate:
+		return (&OutboundProxyUpdate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdateOne:
+		return (&OutboundProxyUpdateOne{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpDelete, OpDeleteOne:
+		return (&OutboundProxyDelete{config: c.config, hooks: c.Hooks(), mutation: m}).Exec(ctx)
+	default:
+		return nil, fmt.Errorf("ent: unknown OutboundProxy mutation op: %q", m.Op())
 	}
 }
 
@@ -2721,6 +2881,25 @@ func (c *UpstreamClient) QueryConnections(_m *Upstream) *UpstreamConnectionQuery
 	return query
 }
 
+// QueryOutboundProxy queries the outbound_proxy edge of a Upstream.
+func (c *UpstreamClient) QueryOutboundProxy(_m *Upstream) *OutboundProxyQuery {
+	query := (&OutboundProxyClient{config: c.config}).Query()
+	query.path = func(context.Context) (fromV *sql.Selector, _ error) {
+		id := _m.ID
+		step := sqlgraph.NewStep(
+			sqlgraph.From(upstream.Table, upstream.FieldID, id),
+			sqlgraph.To(outboundproxy.Table, outboundproxy.FieldID),
+			sqlgraph.Edge(sqlgraph.M2O, true, upstream.OutboundProxyTable, upstream.OutboundProxyColumn),
+		)
+		schemaConfig := _m.schemaConfig
+		step.To.Schema = schemaConfig.OutboundProxy
+		step.Edge.Schema = schemaConfig.Upstream
+		fromV = sqlgraph.Neighbors(_m.driver.Dialect(), step)
+		return fromV, nil
+	}
+	return query
+}
+
 // Hooks returns the client hooks.
 func (c *UpstreamClient) Hooks() []Hook {
 	return c.hooks.Upstream
@@ -3719,19 +3898,21 @@ func (c *UpstreamPolicyBindingClient) mutate(ctx context.Context, m *UpstreamPol
 type (
 	hooks struct {
 		AdminAccount, AdminCredential, DirectorySnapshot, GatewayKey, Initialization,
-		ModelRule, ObservationRetention, PolicySource, PublicModel, RequestObservation,
-		RequestProfile, RequestProfileCondition, RequestProfileConditionObject,
-		RequestProfilePolicyBinding, ResponseBinding, Upstream, UpstreamConnection,
-		UpstreamCredential, UpstreamCredentialAuth, UpstreamCredentialPolicyBinding,
-		UpstreamEndpoint, UpstreamPolicyBinding []ent.Hook
+		ModelRule, ObservationRetention, OutboundProxy, PolicySource, PublicModel,
+		RequestObservation, RequestProfile, RequestProfileCondition,
+		RequestProfileConditionObject, RequestProfilePolicyBinding, ResponseBinding,
+		Upstream, UpstreamConnection, UpstreamCredential, UpstreamCredentialAuth,
+		UpstreamCredentialPolicyBinding, UpstreamEndpoint,
+		UpstreamPolicyBinding []ent.Hook
 	}
 	inters struct {
 		AdminAccount, AdminCredential, DirectorySnapshot, GatewayKey, Initialization,
-		ModelRule, ObservationRetention, PolicySource, PublicModel, RequestObservation,
-		RequestProfile, RequestProfileCondition, RequestProfileConditionObject,
-		RequestProfilePolicyBinding, ResponseBinding, Upstream, UpstreamConnection,
-		UpstreamCredential, UpstreamCredentialAuth, UpstreamCredentialPolicyBinding,
-		UpstreamEndpoint, UpstreamPolicyBinding []ent.Interceptor
+		ModelRule, ObservationRetention, OutboundProxy, PolicySource, PublicModel,
+		RequestObservation, RequestProfile, RequestProfileCondition,
+		RequestProfileConditionObject, RequestProfilePolicyBinding, ResponseBinding,
+		Upstream, UpstreamConnection, UpstreamCredential, UpstreamCredentialAuth,
+		UpstreamCredentialPolicyBinding, UpstreamEndpoint,
+		UpstreamPolicyBinding []ent.Interceptor
 	}
 )
 

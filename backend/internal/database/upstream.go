@@ -6,9 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"strconv"
 	"strings"
 
 	entsql "entgo.io/ent/dialect/sql"
+	"relay-leaf/backend/internal/database/ent/outboundproxy"
 	entupstream "relay-leaf/backend/internal/database/ent/upstream"
 	"relay-leaf/backend/internal/database/ent/upstreamconnection"
 	"relay-leaf/backend/internal/database/ent/upstreamendpoint"
@@ -29,7 +31,12 @@ type UpstreamConfig struct {
 	DisplayName     *string                                `json:"display_name"`
 	Labels          []string                               `json:"labels"`
 	DefaultBaseURL  *string                                `json:"default_base_url"`
+	ProxyID         *string                                `json:"proxy_id"`
 	Connections     map[NativeInterface]UpstreamConnection `json:"connections"`
+}
+
+func (config UpstreamConfig) OutboundProxyID() (int64, bool, error) {
+	return ParseOptionalProxyID(config.ProxyID)
 }
 
 // This sentinel fits existing databases' nonempty address constraint and
@@ -110,11 +117,33 @@ func createUpstream(ctx context.Context, tx transaction, input UpstreamConfig) (
 	if err != nil {
 		return 0, err
 	}
+	proxyID, hasProxy, err := ParseOptionalProxyID(input.ProxyID)
+	if err != nil {
+		return 0, &FieldInputError{
+			Field: "proxy_id",
+			Err:   fmt.Errorf("%w: invalid outbound proxy id", ErrInvalidUpstream),
+		}
+	}
+	if hasProxy {
+		exists, err := tx.OutboundProxy.Query().Where(outboundproxy.IDEQ(proxyID)).Exist(ctx)
+		if err != nil {
+			return 0, dbError("check outbound proxy", err)
+		}
+		if !exists {
+			return 0, &FieldInputError{
+				Field: "proxy_id",
+				Err:   fmt.Errorf("%w: outbound proxy does not exist", ErrInvalidUpstream),
+			}
+		}
+	}
 	settings, err := encodeUpstreamSettings(storedUpstreamSettings{input.RuntimeSettings, input.DefaultBaseURL})
 	if err != nil {
 		return 0, err
 	}
 	builder := tx.Upstream.Create().SetNillableDisplayName(input.DisplayName).SetRuntimeSettings(settings)
+	if hasProxy {
+		builder.SetOutboundProxyID(proxyID)
+	}
 	if len(labels) > 0 {
 		builder.SetLabels(labels)
 	}
@@ -164,6 +193,7 @@ func readUpstream(ctx context.Context, tx transaction, id int64) (Upstream, erro
 			Enabled         bool    `sql:"enabled"`
 			Generation      int64   `sql:"restriction_generation"`
 			RuntimeSettings []byte  `sql:"runtime_settings"`
+			OutboundProxyID *int64  `sql:"outbound_proxy_id"`
 			NativeInterface *string `sql:"native_interface"`
 			BaseURL         *string `sql:"base_url"`
 			Version         *string `sql:"native_version"`
@@ -178,9 +208,9 @@ func readUpstream(ctx context.Context, tx transaction, id int64) (Upstream, erro
 			root.LeftJoin(conn).On(conn.C(upstreamconnection.FieldUpstreamID), root.C(entupstream.FieldID)).
 				LeftJoin(endpoint).On(endpoint.C(upstreamendpoint.FieldConnectionID), conn.C(upstreamconnection.FieldID)).
 				Select(root.C(entupstream.FieldDisplayName), root.C(entupstream.FieldLabels), root.C(entupstream.FieldEnabled),
-					root.C(entupstream.FieldRestrictionGeneration), root.C(entupstream.FieldRuntimeSettings), conn.C(upstreamconnection.FieldNativeInterface),
-					conn.C(upstreamconnection.FieldBaseURL), endpoint.C(upstreamendpoint.FieldNativeVersion),
-					endpoint.C(upstreamendpoint.FieldOperation), endpoint.C(upstreamendpoint.FieldPath))
+					root.C(entupstream.FieldRestrictionGeneration), root.C(entupstream.FieldRuntimeSettings), root.C(entupstream.FieldOutboundProxyID),
+					conn.C(upstreamconnection.FieldNativeInterface), conn.C(upstreamconnection.FieldBaseURL),
+					endpoint.C(upstreamendpoint.FieldNativeVersion), endpoint.C(upstreamendpoint.FieldOperation), endpoint.C(upstreamendpoint.FieldPath))
 		}).Scan(ctx, &rows)
 		if err != nil {
 			return dbError("read upstream configuration", err)
@@ -200,9 +230,18 @@ func readUpstream(ctx context.Context, tx transaction, id int64) (Upstream, erro
 		if err != nil {
 			return err
 		}
+		var proxyID *string
+		if rows[0].OutboundProxyID != nil {
+			if *rows[0].OutboundProxyID <= 0 {
+				return fmt.Errorf("%w: stored upstream outbound proxy ID is invalid", ErrUnverifiedDatabase)
+			}
+			formatted := strconv.FormatInt(*rows[0].OutboundProxyID, 10)
+			proxyID = &formatted
+		}
 		result = Upstream{ID: id, Enabled: rows[0].Enabled, Generation: rows[0].Generation, UpstreamConfig: UpstreamConfig{
 			RuntimeSettings: settings.UpstreamRuntime,
 			DefaultBaseURL:  settings.DefaultBaseURL,
+			ProxyID:         proxyID,
 			PolicyBindings:  bindings,
 			DisplayName:     rows[0].DisplayName,
 			Labels:          labels,

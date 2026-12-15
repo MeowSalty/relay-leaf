@@ -150,6 +150,20 @@ var (
 		Columns:    RelayObservationRetentionColumns,
 		PrimaryKey: []*schema.Column{RelayObservationRetentionColumns[0]},
 	}
+	// RelayOutboundProxiesColumns holds the columns for the "relay_outbound_proxies" table.
+	RelayOutboundProxiesColumns = []*schema.Column{
+		{Name: "id", Type: field.TypeInt64, Increment: true},
+		{Name: "display_name", Type: field.TypeString, Nullable: true, Size: 2147483647},
+		{Name: "url", Type: field.TypeString, Size: 2147483647},
+		{Name: "username", Type: field.TypeString, Nullable: true, Size: 2147483647},
+		{Name: "password", Type: field.TypeString, Nullable: true, Size: 2147483647},
+	}
+	// RelayOutboundProxiesTable holds the schema information for the "relay_outbound_proxies" table.
+	RelayOutboundProxiesTable = &schema.Table{
+		Name:       "relay_outbound_proxies",
+		Columns:    RelayOutboundProxiesColumns,
+		PrimaryKey: []*schema.Column{RelayOutboundProxiesColumns[0]},
+	}
 	// RelayPolicySourcesColumns holds the columns for the "relay_policy_sources" table.
 	RelayPolicySourcesColumns = []*schema.Column{
 		{Name: "id", Type: field.TypeInt64, Increment: true},
@@ -386,12 +400,28 @@ var (
 		{Name: "enabled", Type: field.TypeBool, Default: true},
 		{Name: "restriction_generation", Type: field.TypeInt64, Default: 0},
 		{Name: "runtime_settings", Type: field.TypeJSON, Nullable: true},
+		{Name: "outbound_proxy_id", Type: field.TypeInt64, Nullable: true},
 	}
 	// RelayUpstreamsTable holds the schema information for the "relay_upstreams" table.
 	RelayUpstreamsTable = &schema.Table{
 		Name:       "relay_upstreams",
 		Columns:    RelayUpstreamsColumns,
 		PrimaryKey: []*schema.Column{RelayUpstreamsColumns[0]},
+		ForeignKeys: []*schema.ForeignKey{
+			{
+				Symbol:     "relay_upstreams_relay_outbound_proxies_upstreams",
+				Columns:    []*schema.Column{RelayUpstreamsColumns[6]},
+				RefColumns: []*schema.Column{RelayOutboundProxiesColumns[0]},
+				OnDelete:   schema.NoAction,
+			},
+		},
+		Indexes: []*schema.Index{
+			{
+				Name:    "upstream_outbound_proxy_id",
+				Unique:  false,
+				Columns: []*schema.Column{RelayUpstreamsColumns[6]},
+			},
+		},
 	}
 	// RelayUpstreamConnectionsColumns holds the columns for the "relay_upstream_connections" table.
 	RelayUpstreamConnectionsColumns = []*schema.Column{
@@ -617,6 +647,7 @@ var (
 		RelayInitializationTable,
 		RelayModelRulesTable,
 		RelayObservationRetentionTable,
+		RelayOutboundProxiesTable,
 		RelayPolicySourcesTable,
 		RelayPublicModelsTable,
 		RelayRequestObservationsTable,
@@ -677,6 +708,13 @@ func init() {
 	RelayObservationRetentionTable.Annotation = &entsql.Annotation{
 		Table: "relay_observation_retention",
 	}
+	RelayOutboundProxiesTable.Annotation = &entsql.Annotation{
+		Table: "relay_outbound_proxies",
+	}
+	RelayOutboundProxiesTable.Annotation.Checks = map[string]string{
+		"relay_outbound_proxy_id_positive": "id > 0",
+		"relay_outbound_proxy_url_present": "url <> ''",
+	}
 	RelayPolicySourcesTable.Annotation = &entsql.Annotation{
 		Table: "relay_policy_sources",
 	}
@@ -721,6 +759,7 @@ func init() {
 	RelayResponseBindingsTable.Annotation = &entsql.Annotation{
 		Table: "relay_response_bindings",
 	}
+	RelayUpstreamsTable.ForeignKeys[0].RefTable = RelayOutboundProxiesTable
 	RelayUpstreamsTable.Annotation = &entsql.Annotation{
 		Table: "relay_upstreams",
 	}

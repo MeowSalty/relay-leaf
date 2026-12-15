@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"relay-leaf/backend/internal/database/ent/outboundproxy"
 	"relay-leaf/backend/internal/database/ent/upstream"
 	"relay-leaf/backend/internal/database/ent/upstreamconnection"
 
@@ -75,6 +76,20 @@ func (_c *UpstreamCreate) SetRuntimeSettings(v json.RawMessage) *UpstreamCreate 
 	return _c
 }
 
+// SetOutboundProxyID sets the "outbound_proxy_id" field.
+func (_c *UpstreamCreate) SetOutboundProxyID(v int64) *UpstreamCreate {
+	_c.mutation.SetOutboundProxyID(v)
+	return _c
+}
+
+// SetNillableOutboundProxyID sets the "outbound_proxy_id" field if the given value is not nil.
+func (_c *UpstreamCreate) SetNillableOutboundProxyID(v *int64) *UpstreamCreate {
+	if v != nil {
+		_c.SetOutboundProxyID(*v)
+	}
+	return _c
+}
+
 // SetID sets the "id" field.
 func (_c *UpstreamCreate) SetID(v int64) *UpstreamCreate {
 	_c.mutation.SetID(v)
@@ -94,6 +109,11 @@ func (_c *UpstreamCreate) AddConnections(v ...*UpstreamConnection) *UpstreamCrea
 		ids[i] = v[i].ID
 	}
 	return _c.AddConnectionIDs(ids...)
+}
+
+// SetOutboundProxy sets the "outbound_proxy" edge to the OutboundProxy entity.
+func (_c *UpstreamCreate) SetOutboundProxy(v *OutboundProxy) *UpstreamCreate {
+	return _c.SetOutboundProxyID(v.ID)
 }
 
 // Mutation returns the UpstreamMutation object of the builder.
@@ -217,6 +237,24 @@ func (_c *UpstreamCreate) createSpec() (*Upstream, *sqlgraph.CreateSpec) {
 		for _, k := range nodes {
 			edge.Target.Nodes = append(edge.Target.Nodes, k)
 		}
+		_spec.Edges = append(_spec.Edges, edge)
+	}
+	if nodes := _c.mutation.OutboundProxyIDs(); len(nodes) > 0 {
+		edge := &sqlgraph.EdgeSpec{
+			Rel:     sqlgraph.M2O,
+			Inverse: true,
+			Table:   upstream.OutboundProxyTable,
+			Columns: []string{upstream.OutboundProxyColumn},
+			Bidi:    false,
+			Target: &sqlgraph.EdgeTarget{
+				IDSpec: sqlgraph.NewFieldSpec(outboundproxy.FieldID, field.TypeInt64),
+			},
+		}
+		edge.Schema = _c.schemaConfig.Upstream
+		for _, k := range nodes {
+			edge.Target.Nodes = append(edge.Target.Nodes, k)
+		}
+		_node.OutboundProxyID = &nodes[0]
 		_spec.Edges = append(_spec.Edges, edge)
 	}
 	return _node, _spec

@@ -9,11 +9,13 @@ import (
 	"fmt"
 
 	"relay-leaf/backend/internal/database/ent/gatewaykey"
+	"relay-leaf/backend/internal/database/ent/outboundproxy"
 	"relay-leaf/backend/internal/database/ent/upstream"
 	"relay-leaf/backend/internal/database/ent/upstreamcredential"
 )
 
 type ExecutionConfig struct {
+	Proxies        []ExecutionOutboundProxy
 	Upstreams      []Upstream
 	Credentials    []ExecutionCredential
 	Profiles       []RequestProfile
@@ -73,6 +75,22 @@ func (s *Store) ReadExecutionConfig(ctx context.Context) (ExecutionConfig, error
 		for _, row := range policies {
 			result.Policies = append(result.Policies, policyView(row))
 		}
+		proxyRows, err := tx.OutboundProxy.Query().Order(outboundproxy.ByID()).All(ctx)
+		if err != nil {
+			return dbError("read execution outbound proxies", err)
+		}
+		validProxies := make(map[int64]struct{}, len(proxyRows))
+		for _, row := range proxyRows {
+			proxy, err := executionOutboundProxyFromRow(row)
+			if errors.Is(err, ErrUnverifiedDatabase) {
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			validProxies[proxy.ID] = struct{}{}
+			result.Proxies = append(result.Proxies, proxy)
+		}
 		var upstreamRoots []executionTargetRoot
 		err = tx.Upstream.Query().Order(upstream.ByID()).Select(upstream.FieldID, upstream.FieldLabels, upstream.FieldEnabled,
 			upstream.FieldRestrictionGeneration).Scan(ctx, &upstreamRoots)
@@ -89,6 +107,15 @@ func (s *Store) ReadExecutionConfig(ctx context.Context) (ExecutionConfig, error
 			}
 			if err != nil {
 				return err
+			}
+			if proxyID, ok, err := upstream.OutboundProxyID(); err != nil {
+				result.TargetErrors[id] = ErrUnverifiedDatabase
+				continue
+			} else if ok {
+				if _, exists := validProxies[proxyID]; !exists {
+					result.TargetErrors[id] = ErrUnverifiedDatabase
+					continue
+				}
 			}
 			result.Upstreams = append(result.Upstreams, upstream)
 		}

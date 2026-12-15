@@ -70,6 +70,11 @@ func RestrictionGeneration(v int64) predicate.Upstream {
 	return predicate.Upstream(sql.FieldEQ(FieldRestrictionGeneration, v))
 }
 
+// OutboundProxyID applies equality check predicate on the "outbound_proxy_id" field. It's identical to OutboundProxyIDEQ.
+func OutboundProxyID(v int64) predicate.Upstream {
+	return predicate.Upstream(sql.FieldEQ(FieldOutboundProxyID, v))
+}
+
 // DisplayNameEQ applies the EQ predicate on the "display_name" field.
 func DisplayNameEQ(v string) predicate.Upstream {
 	return predicate.Upstream(sql.FieldEQ(FieldDisplayName, v))
@@ -215,6 +220,36 @@ func RuntimeSettingsNotNil() predicate.Upstream {
 	return predicate.Upstream(sql.FieldNotNull(FieldRuntimeSettings))
 }
 
+// OutboundProxyIDEQ applies the EQ predicate on the "outbound_proxy_id" field.
+func OutboundProxyIDEQ(v int64) predicate.Upstream {
+	return predicate.Upstream(sql.FieldEQ(FieldOutboundProxyID, v))
+}
+
+// OutboundProxyIDNEQ applies the NEQ predicate on the "outbound_proxy_id" field.
+func OutboundProxyIDNEQ(v int64) predicate.Upstream {
+	return predicate.Upstream(sql.FieldNEQ(FieldOutboundProxyID, v))
+}
+
+// OutboundProxyIDIn applies the In predicate on the "outbound_proxy_id" field.
+func OutboundProxyIDIn(vs ...int64) predicate.Upstream {
+	return predicate.Upstream(sql.FieldIn(FieldOutboundProxyID, vs...))
+}
+
+// OutboundProxyIDNotIn applies the NotIn predicate on the "outbound_proxy_id" field.
+func OutboundProxyIDNotIn(vs ...int64) predicate.Upstream {
+	return predicate.Upstream(sql.FieldNotIn(FieldOutboundProxyID, vs...))
+}
+
+// OutboundProxyIDIsNil applies the IsNil predicate on the "outbound_proxy_id" field.
+func OutboundProxyIDIsNil() predicate.Upstream {
+	return predicate.Upstream(sql.FieldIsNull(FieldOutboundProxyID))
+}
+
+// OutboundProxyIDNotNil applies the NotNil predicate on the "outbound_proxy_id" field.
+func OutboundProxyIDNotNil() predicate.Upstream {
+	return predicate.Upstream(sql.FieldNotNull(FieldOutboundProxyID))
+}
+
 // HasConnections applies the HasEdge predicate on the "connections" edge.
 func HasConnections() predicate.Upstream {
 	return predicate.Upstream(func(s *sql.Selector) {
@@ -236,6 +271,35 @@ func HasConnectionsWith(preds ...predicate.UpstreamConnection) predicate.Upstrea
 		schemaConfig := internal.SchemaConfigFromContext(s.Context())
 		step.To.Schema = schemaConfig.UpstreamConnection
 		step.Edge.Schema = schemaConfig.UpstreamConnection
+		sqlgraph.HasNeighborsWith(s, step, func(s *sql.Selector) {
+			for _, p := range preds {
+				p(s)
+			}
+		})
+	})
+}
+
+// HasOutboundProxy applies the HasEdge predicate on the "outbound_proxy" edge.
+func HasOutboundProxy() predicate.Upstream {
+	return predicate.Upstream(func(s *sql.Selector) {
+		step := sqlgraph.NewStep(
+			sqlgraph.From(Table, FieldID),
+			sqlgraph.Edge(sqlgraph.M2O, true, OutboundProxyTable, OutboundProxyColumn),
+		)
+		schemaConfig := internal.SchemaConfigFromContext(s.Context())
+		step.To.Schema = schemaConfig.OutboundProxy
+		step.Edge.Schema = schemaConfig.Upstream
+		sqlgraph.HasNeighbors(s, step)
+	})
+}
+
+// HasOutboundProxyWith applies the HasEdge predicate on the "outbound_proxy" edge with a given conditions (other predicates).
+func HasOutboundProxyWith(preds ...predicate.OutboundProxy) predicate.Upstream {
+	return predicate.Upstream(func(s *sql.Selector) {
+		step := newOutboundProxyStep()
+		schemaConfig := internal.SchemaConfigFromContext(s.Context())
+		step.To.Schema = schemaConfig.OutboundProxy
+		step.Edge.Schema = schemaConfig.Upstream
 		sqlgraph.HasNeighborsWith(s, step, func(s *sql.Selector) {
 			for _, p := range preds {
 				p(s)

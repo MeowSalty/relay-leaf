@@ -38,7 +38,7 @@ func (s *Store) CreateUpstreamAccess(ctx context.Context, upstream UpstreamConfi
 
 func (s *Store) CreateUpstreamAccessGroup(ctx context.Context, upstream UpstreamConfig, credentials []NewUpstreamCredential) (UpstreamAccessGroup, error) {
 	if err := validateUpstream(upstream); err != nil {
-		return UpstreamAccessGroup{}, &UpstreamAccessInputError{Field: "upstream", Err: err}
+		return UpstreamAccessGroup{}, wrapUpstreamAccessError("upstream", err)
 	}
 	var group UpstreamAccessGroup
 	err := s.transact(ctx, sql.TxOptions{}, "commit upstream access creation", func(tx transaction) error {

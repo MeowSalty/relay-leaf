@@ -92,6 +92,18 @@ func (f ObservationRetentionFunc) Mutate(ctx context.Context, m ent.Mutation) (e
 	return nil, fmt.Errorf("unexpected mutation type %T. expect *ent.ObservationRetentionMutation", m)
 }
 
+// The OutboundProxyFunc type is an adapter to allow the use of ordinary
+// function as OutboundProxy mutator.
+type OutboundProxyFunc func(context.Context, *ent.OutboundProxyMutation) (ent.Value, error)
+
+// Mutate calls f(ctx, m).
+func (f OutboundProxyFunc) Mutate(ctx context.Context, m ent.Mutation) (ent.Value, error) {
+	if mv, ok := m.(*ent.OutboundProxyMutation); ok {
+		return f(ctx, mv)
+	}
+	return nil, fmt.Errorf("unexpected mutation type %T. expect *ent.OutboundProxyMutation", m)
+}
+
 // The PolicySourceFunc type is an adapter to allow the use of ordinary
 // function as PolicySource mutator.
 type PolicySourceFunc func(context.Context, *ent.PolicySourceMutation) (ent.Value, error)

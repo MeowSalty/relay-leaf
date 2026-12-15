@@ -26,6 +26,8 @@ type Tx struct {
 	ModelRule *ModelRuleClient
 	// ObservationRetention is the client for interacting with the ObservationRetention builders.
 	ObservationRetention *ObservationRetentionClient
+	// OutboundProxy is the client for interacting with the OutboundProxy builders.
+	OutboundProxy *OutboundProxyClient
 	// PolicySource is the client for interacting with the PolicySource builders.
 	PolicySource *PolicySourceClient
 	// PublicModel is the client for interacting with the PublicModel builders.
@@ -194,6 +196,7 @@ func (tx *Tx) init() {
 	tx.Initialization = NewInitializationClient(tx.config)
 	tx.ModelRule = NewModelRuleClient(tx.config)
 	tx.ObservationRetention = NewObservationRetentionClient(tx.config)
+	tx.OutboundProxy = NewOutboundProxyClient(tx.config)
 	tx.PolicySource = NewPolicySourceClient(tx.config)
 	tx.PublicModel = NewPublicModelClient(tx.config)
 	tx.RequestObservation = NewRequestObservationClient(tx.config)

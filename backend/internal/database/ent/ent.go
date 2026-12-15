@@ -14,6 +14,7 @@ import (
 	"relay-leaf/backend/internal/database/ent/initialization"
 	"relay-leaf/backend/internal/database/ent/modelrule"
 	"relay-leaf/backend/internal/database/ent/observationretention"
+	"relay-leaf/backend/internal/database/ent/outboundproxy"
 	"relay-leaf/backend/internal/database/ent/policysource"
 	"relay-leaf/backend/internal/database/ent/publicmodel"
 	"relay-leaf/backend/internal/database/ent/requestobservation"
@@ -101,6 +102,7 @@ func checkColumn(t, c string) error {
 			initialization.Table:                  initialization.ValidColumn,
 			modelrule.Table:                       modelrule.ValidColumn,
 			observationretention.Table:            observationretention.ValidColumn,
+			outboundproxy.Table:                   outboundproxy.ValidColumn,
 			policysource.Table:                    policysource.ValidColumn,
 			publicmodel.Table:                     publicmodel.ValidColumn,
 			requestobservation.Table:              requestobservation.ValidColumn,

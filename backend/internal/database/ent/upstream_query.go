@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"math"
 	"relay-leaf/backend/internal/database/ent/internal"
+	"relay-leaf/backend/internal/database/ent/outboundproxy"
 	"relay-leaf/backend/internal/database/ent/predicate"
 	"relay-leaf/backend/internal/database/ent/upstream"
 	"relay-leaf/backend/internal/database/ent/upstreamconnection"
@@ -21,12 +22,13 @@ import (
 // UpstreamQuery is the builder for querying Upstream entities.
 type UpstreamQuery struct {
 	config
-	ctx             *QueryContext
-	order           []upstream.OrderOption
-	inters          []Interceptor
-	predicates      []predicate.Upstream
-	withConnections *UpstreamConnectionQuery
-	modifiers       []func(*sql.Selector)
+	ctx               *QueryContext
+	order             []upstream.OrderOption
+	inters            []Interceptor
+	predicates        []predicate.Upstream
+	withConnections   *UpstreamConnectionQuery
+	withOutboundProxy *OutboundProxyQuery
+	modifiers         []func(*sql.Selector)
 	// intermediate query (i.e. traversal path).
 	sql  *sql.Selector
 	path func(context.Context) (*sql.Selector, error)
@@ -82,6 +84,31 @@ func (_q *UpstreamQuery) QueryConnections() *UpstreamConnectionQuery {
 		schemaConfig := _q.schemaConfig
 		step.To.Schema = schemaConfig.UpstreamConnection
 		step.Edge.Schema = schemaConfig.UpstreamConnection
+		fromU = sqlgraph.SetNeighbors(_q.driver.Dialect(), step)
+		return fromU, nil
+	}
+	return query
+}
+
+// QueryOutboundProxy chains the current query on the "outbound_proxy" edge.
+func (_q *UpstreamQuery) QueryOutboundProxy() *OutboundProxyQuery {
+	query := (&OutboundProxyClient{config: _q.config}).Query()
+	query.path = func(ctx context.Context) (fromU *sql.Selector, err error) {
+		if err := _q.prepareQuery(ctx); err != nil {
+			return nil, err
+		}
+		selector := _q.sqlQuery(ctx)
+		if err := selector.Err(); err != nil {
+			return nil, err
+		}
+		step := sqlgraph.NewStep(
+			sqlgraph.From(upstream.Table, upstream.FieldID, selector),
+			sqlgraph.To(outboundproxy.Table, outboundproxy.FieldID),
+			sqlgraph.Edge(sqlgraph.M2O, true, upstream.OutboundProxyTable, upstream.OutboundProxyColumn),
+		)
+		schemaConfig := _q.schemaConfig
+		step.To.Schema = schemaConfig.OutboundProxy
+		step.Edge.Schema = schemaConfig.Upstream
 		fromU = sqlgraph.SetNeighbors(_q.driver.Dialect(), step)
 		return fromU, nil
 	}
@@ -275,12 +302,13 @@ func (_q *UpstreamQuery) Clone() *UpstreamQuery {
 		return nil
 	}
 	return &UpstreamQuery{
-		config:          _q.config,
-		ctx:             _q.ctx.Clone(),
-		order:           append([]upstream.OrderOption{}, _q.order...),
-		inters:          append([]Interceptor{}, _q.inters...),
-		predicates:      append([]predicate.Upstream{}, _q.predicates...),
-		withConnections: _q.withConnections.Clone(),
+		config:            _q.config,
+		ctx:               _q.ctx.Clone(),
+		order:             append([]upstream.OrderOption{}, _q.order...),
+		inters:            append([]Interceptor{}, _q.inters...),
+		predicates:        append([]predicate.Upstream{}, _q.predicates...),
+		withConnections:   _q.withConnections.Clone(),
+		withOutboundProxy: _q.withOutboundProxy.Clone(),
 		// clone intermediate query.
 		sql:       _q.sql.Clone(),
 		path:      _q.path,
@@ -296,6 +324,17 @@ func (_q *UpstreamQuery) WithConnections(opts ...func(*UpstreamConnectionQuery))
 		opt(query)
 	}
 	_q.withConnections = query
+	return _q
+}
+
+// WithOutboundProxy tells the query-builder to eager-load the nodes that are connected to
+// the "outbound_proxy" edge. The optional arguments are used to configure the query builder of the edge.
+func (_q *UpstreamQuery) WithOutboundProxy(opts ...func(*OutboundProxyQuery)) *UpstreamQuery {
+	query := (&OutboundProxyClient{config: _q.config}).Query()
+	for _, opt := range opts {
+		opt(query)
+	}
+	_q.withOutboundProxy = query
 	return _q
 }
 
@@ -377,8 +416,9 @@ func (_q *UpstreamQuery) sqlAll(ctx context.Context, hooks ...queryHook) ([]*Ups
 	var (
 		nodes       = []*Upstream{}
 		_spec       = _q.querySpec()
-		loadedTypes = [1]bool{
+		loadedTypes = [2]bool{
 			_q.withConnections != nil,
+			_q.withOutboundProxy != nil,
 		}
 	)
 	_spec.ScanValues = func(columns []string) ([]any, error) {
@@ -408,6 +448,12 @@ func (_q *UpstreamQuery) sqlAll(ctx context.Context, hooks ...queryHook) ([]*Ups
 		if err := _q.loadConnections(ctx, query, nodes,
 			func(n *Upstream) { n.Edges.Connections = []*UpstreamConnection{} },
 			func(n *Upstream, e *UpstreamConnection) { n.Edges.Connections = append(n.Edges.Connections, e) }); err != nil {
+			return nil, err
+		}
+	}
+	if query := _q.withOutboundProxy; query != nil {
+		if err := _q.loadOutboundProxy(ctx, query, nodes, nil,
+			func(n *Upstream, e *OutboundProxy) { n.Edges.OutboundProxy = e }); err != nil {
 			return nil, err
 		}
 	}
@@ -444,6 +490,38 @@ func (_q *UpstreamQuery) loadConnections(ctx context.Context, query *UpstreamCon
 	}
 	return nil
 }
+func (_q *UpstreamQuery) loadOutboundProxy(ctx context.Context, query *OutboundProxyQuery, nodes []*Upstream, init func(*Upstream), assign func(*Upstream, *OutboundProxy)) error {
+	ids := make([]int64, 0, len(nodes))
+	nodeids := make(map[int64][]*Upstream)
+	for i := range nodes {
+		if nodes[i].OutboundProxyID == nil {
+			continue
+		}
+		fk := *nodes[i].OutboundProxyID
+		if _, ok := nodeids[fk]; !ok {
+			ids = append(ids, fk)
+		}
+		nodeids[fk] = append(nodeids[fk], nodes[i])
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	query.Where(outboundproxy.IDIn(ids...))
+	neighbors, err := query.All(ctx)
+	if err != nil {
+		return err
+	}
+	for _, n := range neighbors {
+		nodes, ok := nodeids[n.ID]
+		if !ok {
+			return fmt.Errorf(`unexpected foreign-key "outbound_proxy_id" returned %v`, n.ID)
+		}
+		for i := range nodes {
+			assign(nodes[i], n)
+		}
+	}
+	return nil
+}
 
 func (_q *UpstreamQuery) sqlCount(ctx context.Context) (int, error) {
 	_spec := _q.querySpec()
@@ -474,6 +552,9 @@ func (_q *UpstreamQuery) querySpec() *sqlgraph.QuerySpec {
 			if fields[i] != upstream.FieldID {
 				_spec.Node.Columns = append(_spec.Node.Columns, fields[i])
 			}
+		}
+		if _q.withOutboundProxy != nil {
+			_spec.Node.AddColumnOnce(upstream.FieldOutboundProxyID)
 		}
 	}
 	if ps := _q.predicates; len(ps) > 0 {

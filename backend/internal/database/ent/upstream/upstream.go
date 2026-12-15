@@ -22,8 +22,12 @@ const (
 	FieldRestrictionGeneration = "restriction_generation"
 	// FieldRuntimeSettings holds the string denoting the runtime_settings field in the database.
 	FieldRuntimeSettings = "runtime_settings"
+	// FieldOutboundProxyID holds the string denoting the outbound_proxy_id field in the database.
+	FieldOutboundProxyID = "outbound_proxy_id"
 	// EdgeConnections holds the string denoting the connections edge name in mutations.
 	EdgeConnections = "connections"
+	// EdgeOutboundProxy holds the string denoting the outbound_proxy edge name in mutations.
+	EdgeOutboundProxy = "outbound_proxy"
 	// Table holds the table name of the upstream in the database.
 	Table = "relay_upstreams"
 	// ConnectionsTable is the table that holds the connections relation/edge.
@@ -33,6 +37,13 @@ const (
 	ConnectionsInverseTable = "relay_upstream_connections"
 	// ConnectionsColumn is the table column denoting the connections relation/edge.
 	ConnectionsColumn = "upstream_id"
+	// OutboundProxyTable is the table that holds the outbound_proxy relation/edge.
+	OutboundProxyTable = "relay_upstreams"
+	// OutboundProxyInverseTable is the table name for the OutboundProxy entity.
+	// It exists in this package in order to avoid circular dependency with the "outboundproxy" package.
+	OutboundProxyInverseTable = "relay_outbound_proxies"
+	// OutboundProxyColumn is the table column denoting the outbound_proxy relation/edge.
+	OutboundProxyColumn = "outbound_proxy_id"
 )
 
 // Columns holds all SQL columns for upstream fields.
@@ -43,6 +54,7 @@ var Columns = []string{
 	FieldEnabled,
 	FieldRestrictionGeneration,
 	FieldRuntimeSettings,
+	FieldOutboundProxyID,
 }
 
 // ValidColumn reports if the column name is valid (part of the table columns).
@@ -85,6 +97,11 @@ func ByRestrictionGeneration(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldRestrictionGeneration, opts...).ToFunc()
 }
 
+// ByOutboundProxyID orders the results by the outbound_proxy_id field.
+func ByOutboundProxyID(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldOutboundProxyID, opts...).ToFunc()
+}
+
 // ByConnectionsCount orders the results by connections count.
 func ByConnectionsCount(opts ...sql.OrderTermOption) OrderOption {
 	return func(s *sql.Selector) {
@@ -98,10 +115,24 @@ func ByConnections(term sql.OrderTerm, terms ...sql.OrderTerm) OrderOption {
 		sqlgraph.OrderByNeighborTerms(s, newConnectionsStep(), append([]sql.OrderTerm{term}, terms...)...)
 	}
 }
+
+// ByOutboundProxyField orders the results by outbound_proxy field.
+func ByOutboundProxyField(field string, opts ...sql.OrderTermOption) OrderOption {
+	return func(s *sql.Selector) {
+		sqlgraph.OrderByNeighborTerms(s, newOutboundProxyStep(), sql.OrderByField(field, opts...))
+	}
+}
 func newConnectionsStep() *sqlgraph.Step {
 	return sqlgraph.NewStep(
 		sqlgraph.From(Table, FieldID),
 		sqlgraph.To(ConnectionsInverseTable, FieldID),
 		sqlgraph.Edge(sqlgraph.O2M, false, ConnectionsTable, ConnectionsColumn),
+	)
+}
+func newOutboundProxyStep() *sqlgraph.Step {
+	return sqlgraph.NewStep(
+		sqlgraph.From(Table, FieldID),
+		sqlgraph.To(OutboundProxyInverseTable, FieldID),
+		sqlgraph.Edge(sqlgraph.M2O, true, OutboundProxyTable, OutboundProxyColumn),
 	)
 }

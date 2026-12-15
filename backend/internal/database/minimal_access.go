@@ -40,7 +40,7 @@ type MinimalAccessIDs struct {
 // The identifiers and generated key material are returned after commit.
 func (s *Store) CreateMinimalAccess(ctx context.Context, input NewMinimalAccess) (MinimalAccessIDs, string, error) {
 	if err := validateUpstream(input.Upstream); err != nil {
-		return MinimalAccessIDs{}, "", err
+		return MinimalAccessIDs{}, "", prefixFieldError("upstream", err)
 	}
 	if !hasAuthenticatedEndpoint(input.Upstream, input.Credential) {
 		return MinimalAccessIDs{}, "", ErrMinimalAccessMissingEndpoint
