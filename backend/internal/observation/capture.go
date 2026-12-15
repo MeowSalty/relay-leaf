@@ -21,6 +21,7 @@ type Capture struct {
 	native, operation string
 	encoding          string
 	stream            bool
+	skipBody          bool
 	prefix            []byte
 	overLimit         bool
 	line, data        []byte
@@ -38,17 +39,43 @@ func (c *Capture) FirstEventAt() time.Time {
 	return c.firstEventAt
 }
 
+func supportsStreamOperation(native, operation string) bool {
+	switch native {
+	case "openai":
+		switch operation {
+		case "responses", "chat_completions", "images_generations", "audio_speech":
+			return true
+		}
+	case "anthropic":
+		return operation == "messages"
+	case "gemini":
+		return operation == "stream_generate_content"
+	}
+	return false
+}
+
+func isBinaryMediaType(kind string) bool {
+	kind = strings.ToLower(kind)
+	return strings.HasPrefix(kind, "audio/") ||
+		strings.HasPrefix(kind, "image/") ||
+		strings.HasPrefix(kind, "video/") ||
+		kind == "application/octet-stream"
+}
+
 func NewCapture(native, operation, contentType, encoding string) *Capture {
 	kind, _, _ := mime.ParseMediaType(contentType)
+	stream := strings.EqualFold(kind, "text/event-stream") && supportsStreamOperation(native, operation)
+	skipBody := !stream && (isBinaryMediaType(kind) || (native == "gemini" && (operation == "embed_content" || operation == "batch_embed_contents")))
 	return &Capture{
 		native: native, operation: operation, encoding: strings.ToLower(strings.TrimSpace(encoding)),
-		stream: strings.EqualFold(kind, "text/event-stream") && operation != "count_tokens" && operation != "compact",
-		report: Report{Native: native, Operation: operation, Observation: "observed"},
+		stream:   stream,
+		skipBody: skipBody,
+		report:   Report{Native: native, Operation: operation, Observation: "observed"},
 	}
 }
 
 func (c *Capture) Write(p []byte) (int, error) {
-	if c.finished || len(p) == 0 {
+	if c.finished || c.skipBody || len(p) == 0 {
 		return len(p), nil
 	}
 	switch c.encoding {
@@ -139,6 +166,16 @@ func (c *Capture) Finish(complete bool) Report {
 		return c.report
 	}
 	c.finished = true
+	if c.skipBody {
+		if !complete {
+			c.note("transport_incomplete")
+			c.report.Observation = "partial"
+		} else {
+			c.report.Observation = "not_applicable"
+		}
+		c.prefix, c.line, c.data = nil, nil, nil
+		return c.report
+	}
 	if c.encoding == "gzip" {
 		c.finishGzip()
 	}

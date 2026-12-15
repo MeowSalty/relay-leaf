@@ -258,25 +258,42 @@ func (r Request) UsageViews() UsageViews {
 }
 
 func semantics(native, operation string) string {
-	if operation == "count_tokens" || operation == "compact" {
-		if len(countFields[native]) > 0 && operation == "count_tokens" || native == "responses" && operation == "compact" {
-			return native + "/" + operation
-		}
-		return ""
-	}
-	if operation != "generate" && operation != "stream_generate_content" {
-		return ""
-	}
 	switch native {
-	case "chat_completions", "responses":
-		return "openai_generation"
-	case "messages":
-		return "anthropic_generation"
+	case "openai":
+		switch operation {
+		case "responses", "chat_completions":
+			return "openai_generation"
+		case "responses_compact":
+			return "openai/responses_compact"
+		case "responses_input_tokens":
+			return "openai/responses_input_tokens"
+		case "embeddings":
+			return "openai/embeddings"
+		case "images_generations":
+			return "openai/images_generations"
+		case "audio_speech":
+			return "openai/audio_speech"
+		case "moderations":
+			return "openai/moderations"
+		}
+	case "anthropic":
+		switch operation {
+		case "messages":
+			return "anthropic_generation"
+		case "count_tokens":
+			return "anthropic/count_tokens"
+		}
 	case "gemini":
-		return "gemini_generation"
-	default:
-		return ""
+		switch operation {
+		case "generate", "stream_generate_content":
+			return "gemini_generation"
+		case "count_tokens":
+			return "gemini/count_tokens"
+		case "embed_content", "batch_embed_contents":
+			return "gemini/embeddings"
+		}
 	}
+	return ""
 }
 
 func attemptUsage(a Attempt) *Usage {
@@ -351,16 +368,28 @@ func summarize(key string, usages []*Usage) UsageGroup {
 
 func summaryFields(key string) []countField {
 	switch key {
-	case "openai_generation", "responses/compact":
-		return ordinaryFields["responses"]
+	case "openai_generation":
+		return operationFields["openai/responses"]
+	case "openai/responses_compact":
+		return operationFields["openai/responses_compact"]
+	case "openai/responses_input_tokens":
+		return operationFields["openai/responses_input_tokens"]
+	case "openai/embeddings":
+		return operationFields["openai/embeddings"]
+	case "openai/images_generations":
+		return operationFields["openai/images_generations"]
+	case "openai/audio_speech":
+		return operationFields["openai/audio_speech"]
 	case "anthropic_generation":
-		return ordinaryFields["messages"]
+		return operationFields["anthropic/messages"]
+	case "anthropic/count_tokens":
+		return operationFields["anthropic/count_tokens"]
 	case "gemini_generation":
-		return ordinaryFields["gemini"]
-	case "messages/count_tokens":
-		return countFields["messages"]
+		return operationFields["gemini/generate"]
 	case "gemini/count_tokens":
-		return countFields["gemini"]
+		return operationFields["gemini/count_tokens"]
+	case "openai/moderations", "gemini/embeddings":
+		return nil
 	default:
 		return nil
 	}

@@ -14,30 +14,56 @@ type countField struct {
 	required   bool
 }
 
-var ordinaryFields = map[string][]countField{
-	"responses": {
+var operationFields = map[string][]countField{
+	"openai/responses": {
 		{"input", "input_tokens", true}, {"output", "output_tokens", true}, {"total", "total_tokens", true},
 		{"cached_input", "input_tokens_details.cached_tokens", false}, {"reasoning", "output_tokens_details.reasoning_tokens", false},
 	},
-	"chat_completions": {
+	"openai/responses_compact": {
+		{"input", "input_tokens", true}, {"output", "output_tokens", true}, {"total", "total_tokens", true},
+		{"cached_input", "input_tokens_details.cached_tokens", false}, {"reasoning", "output_tokens_details.reasoning_tokens", false},
+	},
+	"openai/responses_input_tokens": {
+		{"input_count", "input_tokens", true},
+	},
+	"openai/chat_completions": {
 		{"input", "prompt_tokens", true}, {"output", "completion_tokens", true}, {"total", "total_tokens", true},
 		{"cached_input", "prompt_tokens_details.cached_tokens", false}, {"reasoning", "completion_tokens_details.reasoning_tokens", false},
 	},
-	"messages": {
+	"openai/embeddings": {
+		{"input", "prompt_tokens", true}, {"total", "total_tokens", true},
+	},
+	"openai/images_generations": {
+		{"input", "input_tokens", false}, {"output", "output_tokens", false}, {"total", "total_tokens", false},
+	},
+	"openai/audio_speech": {
+		{"input", "input_tokens", false}, {"output", "output_tokens", false}, {"total", "total_tokens", false},
+	},
+	"anthropic/messages": {
 		{"input", "input_tokens", true}, {"output", "output_tokens", true},
 		{"cache_creation_input", "cache_creation_input_tokens", false}, {"cache_read_input", "cache_read_input_tokens", false},
 		{"thinking_output", "output_tokens_details.thinking_tokens", false},
 	},
-	"gemini": {
+	"anthropic/count_tokens": {
+		{"input_count", "input_tokens", true},
+	},
+	"gemini/generate": {
 		{"input", "promptTokenCount", true}, {"output", "candidatesTokenCount", true}, {"total", "totalTokenCount", true},
 		{"cached_input", "cachedContentTokenCount", false}, {"thoughts", "thoughtsTokenCount", false},
 		{"tool_use_prompt", "toolUsePromptTokenCount", false},
 	},
+	"gemini/stream_generate_content": {
+		{"input", "promptTokenCount", true}, {"output", "candidatesTokenCount", true}, {"total", "totalTokenCount", true},
+		{"cached_input", "cachedContentTokenCount", false}, {"thoughts", "thoughtsTokenCount", false},
+		{"tool_use_prompt", "toolUsePromptTokenCount", false},
+	},
+	"gemini/count_tokens": {
+		{"total_count", "totalTokens", true}, {"cached_input_count", "cachedContentTokenCount", false},
+	},
 }
 
-var countFields = map[string][]countField{
-	"messages": {{"input_count", "input_tokens", true}},
-	"gemini":   {{"total_count", "totalTokens", true}, {"cached_input_count", "cachedContentTokenCount", false}},
+func (c *Capture) opKey() string {
+	return c.native + "/" + c.operation
 }
 
 func (c *Capture) readJSON(data []byte) {
@@ -46,16 +72,33 @@ func (c *Capture) readJSON(data []byte) {
 		c.note("malformed_json")
 		return
 	}
-	switch c.operation {
-	case "count_tokens":
-		c.recordUsage(root, "count", c.native+".count_tokens", countFields[c.native], false, true)
-	case "compact":
-		c.readUsage(root, "usage", "compact", "responses.compact.usage", false)
-	default:
+	switch c.opKey() {
+	case "openai/responses":
 		c.readTypical(root, "", false)
-		if c.native == "responses" {
-			c.report.Terminal = responseStatus(root)
-		}
+		c.report.Terminal = responseStatus(root)
+	case "openai/responses_compact":
+		c.readUsage(root, "usage", "compact", "openai.responses_compact.usage", false)
+	case "openai/responses_input_tokens":
+		c.recordUsage(root, "count", "openai.responses_input_tokens", operationFields["openai/responses_input_tokens"], false, true)
+	case "openai/chat_completions":
+		c.readTypical(root, "", false)
+	case "openai/embeddings":
+		c.observeModel(root, "model", "model")
+		c.readUsage(root, "usage", "embedding", "usage", false)
+	case "openai/images_generations":
+		c.readUsage(root, "usage", "image", "usage", false)
+	case "openai/audio_speech":
+		c.readUsage(root, "usage", "audio", "usage", false)
+	case "openai/moderations":
+		c.observeModel(root, "model", "model")
+	case "anthropic/messages":
+		c.readTypical(root, "", false)
+	case "anthropic/count_tokens":
+		c.recordUsage(root, "count", "anthropic.count_tokens", operationFields["anthropic/count_tokens"], false, true)
+	case "gemini/generate", "gemini/stream_generate_content":
+		c.readTypical(root, "", false)
+	case "gemini/count_tokens":
+		c.recordUsage(root, "count", "gemini.count_tokens", operationFields["gemini/count_tokens"], false, true)
 	}
 }
 
@@ -63,7 +106,8 @@ func (c *Capture) readFrame(event string, data []byte) {
 	if len(data) == 0 {
 		return
 	}
-	if c.native == "chat_completions" && bytes.Equal(data, []byte("[DONE]")) {
+	opKey := c.opKey()
+	if opKey == "openai/chat_completions" && bytes.Equal(data, []byte("[DONE]")) {
 		c.report.Terminal = "done"
 		return
 	}
@@ -71,7 +115,7 @@ func (c *Capture) readFrame(event string, data []byte) {
 	if !ok {
 		// Unknown extension events and non-JSON SSE data may still be
 		// forwarded. They establish no observation facts.
-		if event == "" || c.native == "chat_completions" || c.native == "gemini" || knownEvent(event) {
+		if event == "" || opKey == "openai/chat_completions" || c.native == "gemini" || knownEvent(opKey, event) {
 			c.note("unrecognized_frame")
 		}
 		return
@@ -79,8 +123,8 @@ func (c *Capture) readFrame(event string, data []byte) {
 	if event == "" {
 		event, _ = root.string("type")
 	}
-	switch c.native {
-	case "responses":
+	switch opKey {
+	case "openai/responses":
 		switch event {
 		case "response.completed", "response.failed", "response.incomplete":
 			c.report.Terminal = strings.TrimPrefix(event, "response.")
@@ -93,9 +137,25 @@ func (c *Capture) readFrame(event string, data []byte) {
 		case "error":
 			c.report.Terminal = "error"
 		}
-	case "chat_completions", "gemini":
+	case "openai/chat_completions", "gemini/stream_generate_content":
 		c.readTypical(root, "chunk.", false)
-	case "messages":
+	case "openai/images_generations":
+		switch event {
+		case "image_generation.completed":
+			c.report.Terminal = "completed"
+			c.readUsage(root, "usage", "image", event+".usage", false)
+		case "error":
+			c.report.Terminal = "error"
+		}
+	case "openai/audio_speech":
+		switch event {
+		case "speech.audio.done":
+			c.report.Terminal = "done"
+			c.readUsage(root, "usage", "audio", event+".usage", false)
+		case "error":
+			c.report.Terminal = "error"
+		}
+	case "anthropic/messages":
 		switch event {
 		case "message_start":
 			message, ok := root.object("message")
@@ -115,11 +175,28 @@ func (c *Capture) readFrame(event string, data []byte) {
 	}
 }
 
-func knownEvent(event string) bool {
-	switch event {
-	case "response.completed", "response.failed", "response.incomplete",
-		"message_start", "message_delta", "message_stop", "error":
-		return true
+func knownEvent(opKey, event string) bool {
+	switch opKey {
+	case "openai/responses":
+		switch event {
+		case "response.completed", "response.failed", "response.incomplete", "error":
+			return true
+		}
+	case "openai/images_generations":
+		switch event {
+		case "image_generation.completed", "error":
+			return true
+		}
+	case "openai/audio_speech":
+		switch event {
+		case "speech.audio.done", "error":
+			return true
+		}
+	case "anthropic/messages":
+		switch event {
+		case "message_start", "message_delta", "message_stop", "error":
+			return true
+		}
 	}
 	return false
 }
@@ -140,7 +217,7 @@ func (c *Capture) readTypical(root object, source string, cumulative bool) {
 		c.readUsage(root, "usageMetadata", "generation", source+"usageMetadata", cumulative)
 		return
 	}
-	if len(ordinaryFields[c.native]) > 0 {
+	if len(operationFields[c.opKey()]) > 0 {
 		c.observeModel(root, "model", source+"model")
 		c.readUsage(root, "usage", "generation", source+"usage", cumulative)
 	}
@@ -174,7 +251,7 @@ func (c *Capture) readUsage(root object, field, role, source string, cumulative 
 		}
 		return
 	}
-	c.recordUsage(payload, role, source, ordinaryFields[c.native], cumulative, !c.stream)
+	c.recordUsage(payload, role, source, operationFields[c.opKey()], cumulative, !c.stream)
 }
 
 func (c *Capture) recordUsage(payload object, role, source string, fields []countField, cumulative, final bool) {
@@ -230,7 +307,7 @@ func (c *Capture) recordUsage(payload object, role, source string, fields []coun
 	current.Completeness = "partial"
 	if valid == 0 && len(current.Counters) == 0 {
 		current.Completeness = "unknown"
-	} else if (final || c.native == "chat_completions" || c.native == "responses" || cumulative) && len(current.Unknown) == 0 {
+	} else if (final || c.native == "openai" || cumulative) && len(current.Unknown) == 0 {
 		current.Completeness = "complete"
 	}
 	c.report.Usage = current
@@ -255,18 +332,23 @@ func (c *Capture) finalizeUsage(complete bool) {
 		return
 	}
 	final := complete && !c.coverageGap
-	if c.native == "responses" && c.operation != "compact" {
+	opKey := c.opKey()
+	if opKey == "openai/responses" {
 		final = final && c.report.Terminal != "in_progress" && c.report.Terminal != "queued"
 	}
 	if c.stream {
-		switch c.native {
-		case "responses":
+		switch opKey {
+		case "openai/responses":
 			final = final && c.report.Terminal == "completed"
-		case "chat_completions":
+		case "openai/chat_completions":
 			final = final && c.report.Terminal == "done"
-		case "messages":
+		case "openai/images_generations":
+			final = final && c.report.Terminal == "completed"
+		case "openai/audio_speech":
+			final = final && c.report.Terminal == "done"
+		case "anthropic/messages":
 			final = final && c.report.Terminal == "stopped"
-		case "gemini":
+		case "gemini/stream_generate_content":
 			final = false
 		}
 	}
