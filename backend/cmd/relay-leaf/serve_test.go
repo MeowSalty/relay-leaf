@@ -4,6 +4,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -11,6 +14,10 @@ import (
 	"time"
 
 	"relay-leaf/backend/internal/database"
+	"relay-leaf/backend/internal/gateway"
+	"relay-leaf/backend/internal/logging"
+	"relay-leaf/backend/internal/management"
+	"relay-leaf/backend/internal/observation"
 )
 
 type syncBuffer struct {
@@ -113,5 +120,187 @@ func TestServeJSONLifecycleAndAdminSilence(t *testing.T) {
 		if !seen[want] {
 			t.Errorf("missing lifecycle event %q in stderr:\n%s", want, stderr.String())
 		}
+	}
+}
+
+func TestServerHandlerDataPlaneDispatch(t *testing.T) {
+	ctx := t.Context()
+	store, err := database.Open(ctx, database.Config{SQLitePath: filepath.Join(t.TempDir(), "dispatch.db")}, database.ReadWriteCreate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	if err := store.Initialize(ctx, "admin", []byte("dispatch-test-password")); err != nil {
+		t.Fatal(err)
+	}
+
+	var logBuf syncBuffer
+	logger := logging.New(logging.Config{Level: slog.LevelInfo, Format: logging.FormatJSON}, &logBuf)
+
+	runtime := gateway.NewRuntime(store)
+	runtime.SetLogger(logger)
+	if err := runtime.Refresh(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	obsCtx, stopObs := context.WithCancel(ctx)
+	obsDone := make(chan struct{})
+	go func() {
+		defer close(obsDone)
+		runtime.Observe(obsCtx)
+	}()
+	t.Cleanup(func() {
+		stopObs()
+		<-obsDone
+	})
+
+	mgmt := management.New(store, runtime)
+	mgmt.SetLogger(logger)
+	handler := newServerHandler(logger, mgmt, runtime)
+
+	parseLogs := func() []map[string]any {
+		t.Helper()
+		raw := strings.TrimSpace(logBuf.String())
+		if raw == "" {
+			return nil
+		}
+		lines := strings.Split(raw, "\n")
+		entries := make([]map[string]any, 0, len(lines))
+		for _, line := range lines {
+			line = strings.TrimSpace(line)
+			if line == "" {
+				continue
+			}
+			var entry map[string]any
+			if err := json.Unmarshal([]byte(line), &entry); err != nil {
+				t.Fatalf("invalid JSON log line %q: %v", line, err)
+			}
+			entries = append(entries, entry)
+		}
+		return entries
+	}
+
+	filterLogs := func(entries []map[string]any, msg string) []map[string]any {
+		var matched []map[string]any
+		for _, entry := range entries {
+			if entry["msg"] == msg {
+				matched = append(matched, entry)
+			}
+		}
+		return matched
+	}
+
+	// 1. Non-data-plane paths must return plain 404 without entering gateway logging or observation persistence.
+	nonDataPlane := []struct {
+		method string
+		path   string
+	}{
+		{http.MethodGet, "/"},
+		{http.MethodGet, "/favicon.ico"},
+		{http.MethodGet, "/robots.txt"},
+		{http.MethodGet, "/.well-known/appspecific/com.chrome.devtools.json"},
+		{http.MethodGet, "/.env"},
+		{http.MethodPost, "/wp-login.php"},
+		{http.MethodGet, "/vendor/phpunit"},
+	}
+	for _, tc := range nonDataPlane {
+		req := httptest.NewRequest(tc.method, tc.path, nil)
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if rec.Code != http.StatusNotFound {
+			t.Fatalf("%s %s: status = %d, want 404 (body=%q)", tc.method, tc.path, rec.Code, rec.Body.String())
+		}
+		if strings.Contains(rec.Body.String(), "operation_not_supported") || json.Valid(rec.Body.Bytes()) {
+			t.Fatalf("%s %s: expected plain HTTP 404, got content-type=%q body=%q", tc.method, tc.path, rec.Header().Get("Content-Type"), rec.Body.String())
+		}
+	}
+
+	if got := filterLogs(parseLogs(), "gateway.request.completed"); len(got) != 0 {
+		t.Fatalf("expected 0 gateway.request.completed logs for non-data-plane paths, got %d:\n%s", len(got), logBuf.String())
+	}
+	saved, err := store.Observations(ctx, database.ObservationQuery{Limit: 50})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(saved) != 0 {
+		t.Fatalf("expected 0 saved observations for non-data-plane paths, got %d", len(saved))
+	}
+
+	// 2. Data-plane paths with unsupported operations/versions must still reach gateway.Runtime and observation storage.
+	unsupportedDataPlane := []struct {
+		method string
+		path   string
+	}{
+		{http.MethodGet, "/v1/models"},
+		{http.MethodPost, "/v1/audio/transcriptions"},
+		{http.MethodPost, "/v1alpha/models/gemini-2.5-flash:generateContent"},
+		{http.MethodPost, "/v2/chat/completions"},
+	}
+	for _, tc := range unsupportedDataPlane {
+		req := httptest.NewRequest(tc.method, tc.path, nil)
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if rec.Code != http.StatusNotFound {
+			t.Fatalf("%s %s: status = %d, want 404 (body=%q)", tc.method, tc.path, rec.Code, rec.Body.String())
+		}
+		if !strings.Contains(rec.Body.String(), `"operation_not_supported"`) {
+			t.Fatalf("%s %s: body = %q, want operation_not_supported", tc.method, tc.path, rec.Body.String())
+		}
+	}
+
+	gatewayLogs := filterLogs(parseLogs(), "gateway.request.completed")
+	if len(gatewayLogs) != len(unsupportedDataPlane) {
+		t.Fatalf("gateway.request.completed count = %d, want %d:\n%s", len(gatewayLogs), len(unsupportedDataPlane), logBuf.String())
+	}
+	for i, entry := range gatewayLogs {
+		if entry["component"] != "gateway" || entry["stage"] != "operation" || entry["error_code"] != "operation_not_supported" {
+			t.Fatalf("gateway log[%d] = %v, want component=gateway stage=operation error_code=operation_not_supported", i, entry)
+		}
+	}
+
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		saved, err = store.Observations(ctx, database.ObservationQuery{Limit: 50})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(saved) >= len(unsupportedDataPlane) || !time.Now().Before(deadline) {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if len(saved) != len(unsupportedDataPlane) {
+		t.Fatalf("saved observations count = %d, want %d", len(saved), len(unsupportedDataPlane))
+	}
+	for i, raw := range saved {
+		var record observation.Request
+		if err := json.Unmarshal(raw, &record); err != nil {
+			t.Fatalf("saved observation[%d] unmarshal: %v", i, err)
+		}
+		if record.Stage != "operation" {
+			t.Fatalf("saved observation[%d].stage = %q, want %q", i, record.Stage, "operation")
+		}
+	}
+
+	// 3. Management API route remains intact and attributed to management.
+	statusReq := httptest.NewRequest(http.MethodGet, "/api/admin/v1/status", nil)
+	statusRec := httptest.NewRecorder()
+	handler.ServeHTTP(statusRec, statusReq)
+	if statusRec.Code != http.StatusOK {
+		t.Fatalf("GET /api/admin/v1/status: status = %d, want 200 (body=%q)", statusRec.Code, statusRec.Body.String())
+	}
+	if !strings.Contains(statusRec.Body.String(), `"initialized"`) {
+		t.Fatalf("GET /api/admin/v1/status: body = %q, want initialized", statusRec.Body.String())
+	}
+	entries := parseLogs()
+	mgmtLogs := filterLogs(entries, "management.request.completed")
+	if len(mgmtLogs) != 1 {
+		t.Fatalf("management.request.completed count = %d, want 1:\n%s", len(mgmtLogs), logBuf.String())
+	}
+	if mgmtLogs[0]["component"] != "management" || mgmtLogs[0]["path"] != "/api/admin/v1/status" || mgmtLogs[0]["status"] != float64(http.StatusOK) {
+		t.Fatalf("unexpected management log entry: %v", mgmtLogs[0])
+	}
+	if got := filterLogs(entries, "gateway.request.completed"); len(got) != len(unsupportedDataPlane) {
+		t.Fatalf("gateway.request.completed count after management call = %d, want %d", len(got), len(unsupportedDataPlane))
 	}
 }

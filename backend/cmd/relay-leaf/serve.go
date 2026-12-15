@@ -113,12 +113,8 @@ func serve(ctx context.Context, config database.Config, address string, output i
 
 	mgmt := management.New(store, runtime)
 	mgmt.SetLogger(logger)
-	mux := http.NewServeMux()
-	mux.Handle(management.Prefix+"/", logging.HTTPMiddleware(logger, "management", mgmt))
-	mux.Handle("/admin/", logging.HTTPMiddleware(logger, "adminweb", adminweb.Handler()))
-	mux.Handle("/", logging.HTTPMiddleware(logger, "gateway", runtime))
 	server := &http.Server{
-		Handler:           mux,
+		Handler:           newServerHandler(logger, mgmt, runtime),
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       90 * time.Second,
 		ErrorLog:          slog.NewLogLogger(logger.With("component", "http_server").Handler(), slog.LevelWarn),
@@ -146,6 +142,21 @@ func serve(ctx context.Context, config database.Config, address string, output i
 	waitBackground()
 	serverLog.Info("server.stopped")
 	return nil
+}
+
+func newServerHandler(logger *slog.Logger, mgmt http.Handler, runtime *gateway.Runtime) http.Handler {
+	mux := http.NewServeMux()
+	mux.Handle(management.Prefix+"/", logging.HTTPMiddleware(logger, "management", mgmt))
+	mux.Handle("/admin/", logging.HTTPMiddleware(logger, "adminweb", adminweb.Handler()))
+	gatewayHandler := logging.HTTPMiddleware(logger, "gateway", runtime)
+	mux.HandleFunc("/", func(w http.ResponseWriter, req *http.Request) {
+		if !gateway.IsDataPlanePath(req.URL.EscapedPath()) {
+			http.NotFound(w, req)
+			return
+		}
+		gatewayHandler.ServeHTTP(w, req)
+	})
+	return mux
 }
 
 func sanitizedDBTarget(config database.Config) string {

@@ -26,6 +26,31 @@ type operation struct {
 	pathModel string
 }
 
+// IsDataPlanePath reports whether an escaped HTTP request path belongs to the
+// AI data plane (prefixed by a version segment such as /v1/, /v1beta/,
+// /v1alpha/, or /v2/) rather than ordinary site or scanner paths. If a future
+// native protocol introduces a non-/v<digits>.../ prefix, update this function
+// alongside identifyOperation.
+func IsDataPlanePath(path string) bool {
+	if !strings.HasPrefix(path, "/") {
+		return false
+	}
+	segment, _, hasSlash := strings.Cut(path[1:], "/")
+	if !hasSlash || len(segment) < 2 || segment[0] != 'v' {
+		return false
+	}
+	if segment[1] < '0' || segment[1] > '9' {
+		return false
+	}
+	for i := 2; i < len(segment); i++ {
+		c := segment[i]
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'z')) {
+			return false
+		}
+	}
+	return true
+}
+
 func identifyOperation(req *http.Request) (operation, bool) {
 	if req.Method != http.MethodPost {
 		return operation{}, false
