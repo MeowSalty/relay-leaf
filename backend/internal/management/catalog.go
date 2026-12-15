@@ -109,7 +109,7 @@ func (s *Server) previewUpstreamModels(w http.ResponseWriter, req *http.Request,
 	if err := s.store.DeliverAdmin(ctx, auth, func(database.AdminAccount) error { return nil }); err != nil {
 		return response{err: err}
 	}
-	models, err := gateway.PreviewUpstreamModels(ctx, input)
+	models, err := s.runtime.PreviewUpstreamModels(ctx, input)
 	return readResult(map[string]any{"models": models}, err)
 }
 

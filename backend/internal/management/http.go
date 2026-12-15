@@ -444,6 +444,7 @@ func respond(w http.ResponseWriter, req *http.Request, result response) (int, st
 	var details any
 	var inUse *database.RequestProfileInUseError
 	var policyInUse *database.PolicyInUse
+	var proxyInUse *database.OutboundProxyInUseError
 	var policyFailure *policy.Error
 	var catalogInput *database.CatalogInputError
 	var catalogFailure *catalog.UpstreamFailure
@@ -484,6 +485,9 @@ func respond(w http.ResponseWriter, req *http.Request, result response) (int, st
 		status, code, message = 409, "conflict", policyInUse.Error()
 		details = map[string]any{"upstream_ids": stringsOfIDs(policyInUse.Upstreams), "credential_ids": stringsOfIDs(policyInUse.Credentials),
 			"request_profile_ids": stringsOfIDs(policyInUse.RequestProfiles)}
+	case errors.As(err, &proxyInUse):
+		status, code, message = 409, "conflict", proxyInUse.Error()
+		details = map[string]any{"upstream_ids": stringsOfIDs(proxyInUse.UpstreamIDs)}
 	case errors.As(err, &policyFailure):
 		field = inputErrorField(result.err)
 		writeJSON(w, http.StatusBadRequest, problemBody{Error: problem{Code: "invalid_input", Message: policyFailure.Message,
@@ -491,11 +495,11 @@ func respond(w http.ResponseWriter, req *http.Request, result response) (int, st
 		return http.StatusBadRequest, "invalid_input"
 	case errors.Is(err, database.ErrAdminUsernameTaken), errors.Is(err, database.ErrLastAdminAccount), errors.Is(err, database.ErrCommitRejected), errors.Is(err, database.ErrModelNameTaken), errors.Is(err, database.ErrLabelRenameTargetInUse):
 		status, code, message = 409, "conflict", err.Error()
-	case errors.Is(err, errJSON), errors.Is(err, errInvalidInput), errors.Is(err, database.ErrInvalidUpstream), errors.Is(err, database.ErrInvalidUpstreamCredential),
+	case errors.Is(err, errJSON), errors.Is(err, errInvalidInput), errors.Is(err, database.ErrInvalidUpstream), errors.Is(err, database.ErrInvalidOutboundProxy), errors.Is(err, database.ErrInvalidUpstreamCredential),
 		errors.Is(err, database.ErrInvalidRequestProfile), errors.Is(err, database.ErrInvalidGatewayKey), errors.Is(err, database.ErrAdminInvalidInput),
 		errors.Is(err, database.ErrInvalidLabelRename), errors.Is(err, database.ErrInvalidRestriction), errors.Is(err, database.ErrMinimalAccessMissingEndpoint), errors.Is(err, database.ErrModelInvalid), errors.Is(err, database.ErrInvalidPolicy), errors.Is(err, database.ErrInvalidObservationRange):
 		status, code, message = 400, "invalid_input", err.Error()
-	case errors.Is(err, errUnknownRoute), errors.Is(err, database.ErrUpstreamNotFound), errors.Is(err, database.ErrUpstreamCredentialNotFound),
+	case errors.Is(err, errUnknownRoute), errors.Is(err, database.ErrUpstreamNotFound), errors.Is(err, database.ErrOutboundProxyNotFound), errors.Is(err, database.ErrUpstreamCredentialNotFound),
 		errors.Is(err, database.ErrGatewayKeyNotFound), errors.Is(err, database.ErrRequestProfileNotFound), errors.Is(err, database.ErrAdminAccountMissing), errors.Is(err, database.ErrTargetConditionNotFound), errors.Is(err, database.ErrModelMissing), errors.Is(err, database.ErrPolicyNotFound):
 		status, code, message = 404, "not_found", err.Error()
 	default:

@@ -152,6 +152,8 @@ func (s *Server) dispatch(w http.ResponseWriter, req *http.Request, path string,
 	switch parts[0] {
 	case "upstreams", "credentials", "request-profiles", "gateway-keys":
 		return s.serveConfig(w, req, parts)
+	case "proxies":
+		return s.serveProxies(w, req, parts)
 	case "models":
 		return s.serveModels(w, req, parts)
 	case "policies":
