@@ -39,6 +39,11 @@
   --brand: #156c50;
   --brand-fg: #ffffff;
   --brand-soft: #e4f3ec;
+  --brand-mark-bg: #fcfbf9;
+  --brand-mark-border: #d1cec4;
+  --brand-mark-ring: #292524;
+  --brand-mark-ring-opacity: 0.48;
+  --brand-mark-leaf: #156c50;
   --primary: #156c50;
   --primary-fg: #ffffff;
   --ring: #156c50;
@@ -83,6 +88,11 @@
   --brand: #44c093;
   --brand-fg: #08261b;
   --brand-soft: rgba(68, 192, 147, 0.14);
+  --brand-mark-bg: #22211e;
+  --brand-mark-border: #3f3c37;
+  --brand-mark-ring: #f6f5f1;
+  --brand-mark-ring-opacity: 0.55;
+  --brand-mark-leaf: #44c093;
   --primary: #44c093;
   --primary-fg: #08261b;
   --ring: #44c093;
@@ -163,10 +173,34 @@
   .brand { @apply flex min-w-0 items-center gap-2.5 font-semibold text-foreground; }
   .brand:hover { color: var(--foreground); text-decoration: none; }
   .brand-mark {
-    @apply grid size-8 shrink-0 place-items-center rounded-lg shadow-xs;
-    background: var(--brand);
-    color: var(--brand-fg);
+    @apply grid size-8 shrink-0 place-items-center overflow-hidden border;
+    border-radius: 25%;
+    background: var(--brand-mark-bg);
+    border-color: var(--brand-mark-border);
+    box-shadow: 0 1px 2px rgba(24, 24, 22, 0.05);
   }
+  .brand-mark svg {
+    @apply block size-full;
+  }
+  .brand-portal-ring {
+    transform-origin: 16px 16px;
+    stroke: var(--brand-mark-ring);
+    stroke-opacity: var(--brand-mark-ring-opacity);
+  }
+  .brand-portal-leaf {
+    fill: var(--brand-mark-leaf);
+  }
+  .brand-mark[data-motion="relay"] .brand-portal-leaf {
+    animation: brand-portal-pass 740ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  }
+  .brand-mark[data-motion="relay"] .brand-portal-ring {
+    animation: brand-portal-kick 740ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  }
+  .brand-mark[data-motion="busy"] .brand-portal-ring {
+    animation: brand-portal-orbit 1.75s cubic-bezier(0.65, 0, 0.35, 1) infinite;
+  }
+  .boot-screen { @apply grid min-h-dvh place-items-center px-4; }
+  .boot-status { @apply flex flex-col items-center gap-3 text-xs text-muted-foreground; }
   .brand-name { @apply block font-mono text-sm font-semibold tracking-tight; }
   .brand-label { @apply block text-[11.5px] font-normal text-muted-foreground; }
   .rail-brand { @apply px-4 pt-5 pb-4; }
@@ -658,6 +692,24 @@
   .editor .cm-scroller { @apply min-h-64 max-h-[65vh] overflow-auto; }
 }
 
+@keyframes brand-portal-pass {
+  0% { transform: translate(0, 0); opacity: 1; }
+  44% { transform: translate(26px, -26px); opacity: 1; }
+  45% { transform: translate(-26px, 26px); opacity: 0; }
+  49% { transform: translate(-23px, 23px); opacity: 1; }
+  100% { transform: translate(0, 0); opacity: 1; }
+}
+
+@keyframes brand-portal-kick {
+  0%, 100% { transform: scale(1); }
+  34% { transform: scale(1.06); }
+}
+
+@keyframes brand-portal-orbit {
+  0% { transform: rotate(0deg); }
+  68%, 100% { transform: rotate(180deg); }
+}
+
 @keyframes toast-in {
   from { opacity: 0; transform: translateY(8px); }
   to { opacity: 1; transform: translateY(0); }
@@ -711,4 +763,6 @@
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }
+  .brand-mark[data-motion] .brand-portal-ring,
+  .brand-mark[data-motion] .brand-portal-leaf { animation: none !important; }
 }

@@ -462,6 +462,47 @@ export function UnsavedChangesGuard({ dirty }: { dirty: boolean }) {
   </AlertDialog.Root>;
 }
 
+export function BrandMark({
+  size = 32,
+  busy = false,
+  relayKey = 0,
+}: {
+  size?: number;
+  busy?: boolean;
+  relayKey?: number;
+}) {
+  const [relaying, setRelaying] = useState(false);
+  const seenKey = useRef(relayKey);
+
+  useEffect(() => {
+    if (busy) setRelaying(false);
+  }, [busy]);
+
+  useEffect(() => {
+    if (relayKey === seenKey.current) return;
+    seenKey.current = relayKey;
+    if (busy) return;
+    setRelaying(false);
+    const frame = requestAnimationFrame(() => setRelaying(true));
+    const timer = window.setTimeout(() => setRelaying(false), 780);
+    return () => {
+      cancelAnimationFrame(frame);
+      window.clearTimeout(timer);
+    };
+  }, [relayKey, busy]);
+
+  const motion = busy ? "busy" : relaying ? "relay" : undefined;
+  return <span className="brand-mark" data-motion={motion} style={size === 32 ? undefined : { width: size, height: size }} aria-hidden>
+    <svg viewBox="0 0 32 32" width={size} height={size} focusable="false">
+      <g className="brand-portal-ring" fill="none" strokeWidth="2.1" strokeLinecap="round">
+        <path d="M8.1 18.9 A8.4 8.4 0 0 1 18.9 8.1" />
+        <path d="M13.1 23.9 A8.4 8.4 0 0 0 23.9 13.1" />
+      </g>
+      <path className="brand-portal-leaf" d="M7.2 24.8 C9.4 16.0 16.0 9.4 24.8 7.2 C22.6 16.0 16.0 22.6 7.2 24.8 Z" />
+    </svg>
+  </span>;
+}
+
 export function Loading() {
   return <div role="status" className="empty"><RefreshCw className="animate-spin" size={16} />正在读取…</div>;
 }
