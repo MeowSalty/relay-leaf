@@ -11,3 +11,4 @@ design/
 /backend/relay-leaf.exe
 relay-leaf.db
 relay-leaf.db-*
+relay-leaf.db.bak
