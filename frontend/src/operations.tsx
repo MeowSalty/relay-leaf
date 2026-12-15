@@ -60,7 +60,7 @@ function AccessQualification({ upstreamId, credentialId, initial }: {
         </div>}
         {!!current.gaps?.length && <ul className="grid gap-2 text-xs">
           {current.gaps.map(({ native_interface, kind }) => <li key={native_interface + kind} className="flex flex-wrap items-center gap-2">
-            <Badge tone="warn">{protocols[native_interface]} · {qualificationGaps[kind]}</Badge>
+            <Badge tone="warn">{Object.hasOwn(protocols, native_interface) ? protocols[native_interface] : native_interface} · {qualificationGaps[kind]}</Badge>
             <Link className="font-medium" to="/$category/$id" params={kind === "endpoint"
               ? { category: "upstreams", id: upstreamId }
               : { category: "credentials", id: credentialId }}>
@@ -101,8 +101,8 @@ function validateSetup(upstream: Upstream, credentials: Credential[]): SetupProb
         : { tab: "connections", field: "upstream.connections." + family + ".base_url", message: "请为该原生接口填写有效的覆盖 Base URL。" };
     }
     for (const [operation, edited] of Object.entries(item.endpoints ?? {})) {
-      const path = edited || endpointPaths[family as Protocol][operation];
-      if (/[\s?#\\]/.test(path) || path.startsWith("//") || (!path.includes("/") && path.includes(":")) ||
+      const path = edited || endpointPaths[family as Protocol]?.[operation] || "";
+      if (!path || /[\s?#\\]/.test(path) || path.startsWith("//") || (!path.includes("/") && path.includes(":")) ||
           (family === "gemini" && (path.match(/\{model\}/g)?.length ?? 0) !== 1)) {
         return { tab: "connections", field: "upstream.connections." + family + ".endpoints." + operation, message: "请检查接口操作端点路径格式（Gemini 端点须包含一个 {model} 占位符）。" };
       }

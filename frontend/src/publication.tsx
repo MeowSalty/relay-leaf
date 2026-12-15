@@ -5,7 +5,7 @@ import {
   clearCooldowns, cooldownTriggerLabel, formatDurationMs, listQuery, runtimeHealthQuery, statusQuery,
   type ActiveCooldown, type Application,
 } from "./api";
-import { nameOf, protocols, type Credential, type GatewayKey, type Profile, type Protocol, type Upstream } from "./configuration";
+import { nameOf, operationNames, protocols, type Credential, type GatewayKey, type Profile, type Protocol, type Upstream } from "./configuration";
 import { notifyError, toast } from "./feedback";
 import { useOperation } from "./resources";
 import {
@@ -283,6 +283,7 @@ export function PublicationPage() {
                   const ifaceLabel = Object.hasOwn(protocols, item.native_interface)
                     ? protocols[item.native_interface as Protocol]
                     : item.native_interface;
+                  const opLabel = operationNames[item.operation] ?? item.operation;
                   const triggerTone = item.trigger === "status_429" || item.trigger === "status_4xx" ? "warn" : "danger";
                   return (
                     <tr key={rowKey}>
@@ -295,8 +296,8 @@ export function PublicationPage() {
                       </td>
                       <td>
                         <div className="grid gap-0.5">
-                          <span className="text-xs text-muted-foreground">
-                            {ifaceLabel} · {item.version}/{item.operation}
+                          <span className="text-xs text-muted-foreground" title={`${item.native_interface}/${item.version}/${item.operation}`}>
+                            {ifaceLabel} · {opLabel} ({item.version})
                           </span>
                           <code className="text-xs font-medium text-foreground">{item.wire_model || "—"}</code>
                         </div>
@@ -314,7 +315,7 @@ export function PublicationPage() {
                           dangerous={false}
                           label="解除冷却"
                           title="解除该目标被动冷却"
-                          description={`将立即解除 ${item.wire_model || item.operation} 在凭据 #${item.credential_id} 上的被动冷却状态，不修改持久配置，也不中断在途请求。`}
+                          description={`将立即解除 ${item.wire_model || opLabel} 在凭据 #${item.credential_id} 上的被动冷却状态，不修改持久配置，也不中断在途请求。`}
                           disabled={clearOp.busy}
                           onConfirm={() => handleClearCooldown(item)}
                         />

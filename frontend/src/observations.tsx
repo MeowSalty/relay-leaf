@@ -28,7 +28,7 @@ type Counter = {
 
 type UsageGroup = {
   semantics: string;
-  counters: Record<string, Counter>;
+  counters?: Record<string, Counter>;
 };
 
 type UsageViews = {
@@ -42,6 +42,18 @@ type UsageViews = {
 type DeliveryFact = {
   attempt?: number;
   state: string;
+};
+
+type AttemptReport = {
+  native?: string;
+  operation?: string;
+  model?: string;
+  model_source?: string;
+  model_event?: number;
+  usage?: unknown;
+  terminal?: string;
+  observation?: string;
+  issue?: string;
 };
 
 type Attempt = {
@@ -65,6 +77,7 @@ type Attempt = {
   ttft_ms?: number;
   canceled?: boolean;
   usage?: unknown;
+  report?: AttemptReport;
 };
 
 type Observation = {
@@ -444,14 +457,20 @@ function AttemptStatusBadges({ status, state, transportError }: {
 }
 
 const shortOperationLabels: Record<string, string> = {
+  responses: "Responses 生成",
+  responses_compact: "Responses 压缩",
+  responses_input_tokens: "Responses 输入计数",
+  chat_completions: "Chat Completions 生成",
+  embeddings: "向量嵌入",
+  images_generations: "文本生图",
+  audio_speech: "语音合成",
+  moderations: "内容审核",
+  messages: "Messages 生成",
+  generate: "内容生成",
   stream_generate_content: "流式生成",
-  generate_content: "生成",
-  count_tokens: "预计数",
-  responses: "Responses",
-  "responses/compact": "Responses 压缩",
-  "chat/completions": "Chat",
-  messages: "Messages",
-  "messages/count_tokens": "Messages 预计数",
+  count_tokens: "Token 计数",
+  embed_content: "单条嵌入",
+  batch_embed_contents: "批量嵌入",
 };
 
 function parseOperationParts(operation?: string): { protocolLabel?: string; shortOp: string; fullLabel: string } {
@@ -463,9 +482,10 @@ function parseOperationParts(operation?: string): { protocolLabel?: string; shor
     const op = parts.slice(2).join("/");
     const protocolLabel = Object.hasOwn(protocols, family) ? protocols[family as Protocol] : family;
     const shortOp = shortOperationLabels[op] ?? op;
-    return { protocolLabel, shortOp, fullLabel: `${protocolLabel} · ${version}/${op}` };
+    return { protocolLabel, shortOp, fullLabel: `${protocolLabel} · ${shortOp} (${version})` };
   }
-  return { shortOp: shortOperationLabels[operation] ?? operation, fullLabel: operation };
+  const shortOp = shortOperationLabels[operation] ?? operation;
+  return { shortOp, fullLabel: shortOp };
 }
 
 function formatOperationLabel(operation?: string): string {
@@ -582,8 +602,11 @@ function aggregateGenerationStats(groups?: UsageGroup[]): {
 function resolveRequestUsageSummary(item: Observation): ParsedUsageSummary | undefined {
   const fromDelivery = extractUsageSummary(item.usage_views?.delivery?.counters);
   if (fromDelivery) return fromDelivery;
-  const firstGroup = item.usage_views?.groups?.[0]?.counters;
-  return extractUsageSummary(firstGroup);
+  for (const group of item.usage_views?.groups ?? []) {
+    const summary = extractUsageSummary(group.counters);
+    if (summary) return summary;
+  }
+  return undefined;
 }
 
 function resolveReportedModelMismatch(item: Observation): string | undefined {
@@ -598,8 +621,20 @@ function resolveReportedModelMismatch(item: Observation): string | undefined {
   return reported;
 }
 
-function UsageRingCell({ summary }: { summary?: ParsedUsageSummary }) {
-  if (!summary) return <span className="text-muted-foreground">—</span>;
+function UsageRingCell({ summary, observationState }: { summary?: ParsedUsageSummary; observationState?: string }) {
+  if (!summary) {
+    if (observationState === "not_applicable") {
+      return (
+        <span
+          className="text-xs text-muted-foreground"
+          title="二进制媒体流或无标准 Token 报告的操作，正文观测不适用"
+        >
+          {observationStateLabels.not_applicable}
+        </span>
+      );
+    }
+    return <span className="text-muted-foreground">—</span>;
+  }
   const circ = 2 * Math.PI * 11;
   const denom = Math.max(1, summary.cacheRead + summary.freshInput + summary.output);
   const cacheLen = (summary.cacheRead / denom) * circ;
@@ -1136,6 +1171,14 @@ export function ObservationsPage() {
                   className="inline-flex items-center rounded-full border border-border bg-muted/40 px-2 py-0.5 text-[11.5px] text-foreground"
                 >
                   参考合计 · 含 {aggregatedSemantics.length} 种计量语义
+                </span>
+              )}
+              {aggregatedSemantics.length === 0 && !!stats.data?.stats.groups.length && (
+                <span
+                  title="当前筛选范围仅包含非文本生成操作分组，不并入文本生成 Tokens 合计；可点击右侧「计量明细」查看各语义组。"
+                  className="inline-flex items-center rounded-full border border-border bg-muted/40 px-2 py-0.5 text-[11.5px] text-muted-foreground"
+                >
+                  含 {stats.data.stats.groups.length} 组非文本生成计量 · 见右侧明细
                 </span>
               )}
               {!!stats.data?.stats.unknown_start && (
@@ -1823,7 +1866,10 @@ export function ObservationsPage() {
                           </div>
                         </td>
                         <td className="whitespace-nowrap">
-                          <UsageRingCell summary={usageSummary} />
+                          <UsageRingCell
+                            summary={usageSummary}
+                            observationState={primaryAttempt?.report?.observation}
+                          />
                         </td>
                         <td className="mono-num whitespace-nowrap text-xs text-muted-foreground">
                           {totalMs != null || primaryFirstLabel || tpsLabel ? (
@@ -2143,7 +2189,11 @@ export function ObservationsPage() {
                   aria-labelledby={tabsBaseId + "-tab-usage"}
                 >
                   {selected.usage_views ? (
-                    <RequestUsage value={selected.usage_views} delivery={selected.delivery} />
+                    <RequestUsage
+                      value={selected.usage_views}
+                      delivery={selected.delivery}
+                      deliveredObservation={resolvePrimaryAttempt(selected)?.report?.observation}
+                    />
                   ) : (
                     <Empty>该请求暂无双视图用量数据</Empty>
                   )}
@@ -2180,6 +2230,13 @@ export function ObservationsPage() {
                               const modeInfo = responseModeLabel(attempt.response_mode);
                               return modeInfo ? <Badge tone={modeInfo.tone} dot={false}>{modeInfo.label}</Badge> : null;
                             })()}
+                            {attempt.report?.observation === "not_applicable" && (
+                              <span title="二进制媒体流或无标准用量报告的操作已跳过正文缓冲">
+                                <Badge tone="neutral" dot={false}>
+                                  观测：{observationStateLabels.not_applicable}
+                                </Badge>
+                              </span>
+                            )}
                             {attempt.canceled && <Badge tone="warn" dot={false}>客户端取消</Badge>}
                             {attempt.started_at && (
                               <span className="text-xs text-muted-foreground">
@@ -2248,6 +2305,12 @@ export function ObservationsPage() {
                               <span>—</span>
                             )}
                           </div>
+                          {attempt.native && attempt.version && attempt.operation && (
+                            <div className="flex flex-wrap items-center gap-1.5 sm:col-span-2">
+                              <span className="text-muted-foreground">原生接口：</span>
+                              <span>{formatOperationLabel(`${attempt.native}/${attempt.version}/${attempt.operation}`)}</span>
+                            </div>
+                          )}
                         </div>
 
                         {attempt.usage != null && (
@@ -2628,6 +2691,10 @@ export function ObservationsPage() {
                             <summary className="text-xs font-medium text-primary">查看报告</summary>
                             <pre className="json-view mt-1.5">{JSON.stringify(item.usage, null, 2)}</pre>
                           </details>
+                        ) : item.report?.observation === "not_applicable" ? (
+                          <span title="二进制媒体流或无标准用量报告的操作，正文观测不适用">
+                            <Badge tone="neutral" dot={false}>{observationStateLabels.not_applicable}</Badge>
+                          </span>
                         ) : (
                           <span className="text-muted-foreground">—</span>
                         )}
@@ -2905,18 +2972,41 @@ const completenessLabels: Record<string, string> = {
   partial: "部分",
   unknown: "未知",
   null: "无报告",
+  not_applicable: "不适用",
+};
+
+const observationStateLabels: Record<string, string> = {
+  observed: "已观测",
+  partial: "部分观测",
+  unknown: "未知",
+  missing: "无观测",
+  not_applicable: "不适用",
 };
 
 const groupLabels: Record<string, string> = {
   openai_generation: "OpenAI 生成",
   anthropic_generation: "Anthropic 生成",
   gemini_generation: "Gemini 生成",
-  "responses/compact": "Responses 压缩",
-  "messages/count_tokens": "Messages 预计数",
-  "gemini/count_tokens": "Gemini 预计数",
+  "openai/responses_compact": "Responses 压缩",
+  "openai/responses_input_tokens": "Responses 输入计数",
+  "openai/embeddings": "OpenAI 向量嵌入",
+  "openai/images_generations": "OpenAI 文本生图",
+  "openai/audio_speech": "OpenAI 语音合成",
+  "openai/moderations": "OpenAI 内容审核",
+  "anthropic/count_tokens": "Anthropic 计数",
+  "gemini/count_tokens": "Gemini 计数",
+  "gemini/embeddings": "Gemini 向量嵌入",
 };
 
-function CountTable({ counts }: { counts: Record<string, Counter> }) {
+function CountTable({ counts }: { counts?: Record<string, Counter> }) {
+  const entries = Object.entries(counts ?? {});
+  if (entries.length === 0) {
+    return (
+      <p className="rounded-[7px] border border-border bg-muted/35 px-3 py-2 text-xs text-muted-foreground">
+        无 Token 计量字段（此类操作不产生或未报告标准 Token 计数）。
+      </p>
+    );
+  }
   return <div className="table-scroll rounded-[7px] border border-border">
     <table className="data-table">
       <thead>
@@ -2927,7 +3017,7 @@ function CountTable({ counts }: { counts: Record<string, Counter> }) {
         </tr>
       </thead>
       <tbody>
-        {Object.entries(counts).map(([key, item]) => (
+        {entries.map(([key, item]) => (
           <tr key={key}>
             <td>{countLabels[key] ?? key}</td>
             <td className="mono-num text-right font-semibold">{item.value ?? "—"}</td>
@@ -2941,7 +3031,11 @@ function CountTable({ counts }: { counts: Record<string, Counter> }) {
   </div>;
 }
 
-function RequestUsage({ value, delivery }: { value: UsageViews; delivery?: DeliveryFact }) {
+function RequestUsage({ value, delivery, deliveredObservation }: {
+  value: UsageViews;
+  delivery?: DeliveryFact;
+  deliveredObservation?: string;
+}) {
   const reports = value.delivery?.counters;
   const hasDeliveryCounters = !!reports && Object.keys(reports).length > 0;
   const deliveryCompleteness = value.delivery?.completeness;
@@ -2959,13 +3053,22 @@ function RequestUsage({ value, delivery }: { value: UsageViews; delivery?: Deliv
               {completenessLabels[deliveryCompleteness] ?? deliveryCompleteness}
             </Badge>
           )}
+          {!hasDeliveryCounters && deliveredObservation === "not_applicable" && (
+            <Badge tone="neutral" dot={false}>
+              观测：{observationStateLabels.not_applicable}
+            </Badge>
+          )}
         </div>
       </div>
       {hasDeliveryCounters ? (
         <CountTable counts={reports} />
       ) : (
         <p className="rounded-[7px] border border-border bg-muted/35 px-3 py-2.5 text-xs text-muted-foreground">
-          {value.delivery_state === "unknown" ? "交付来源待核实，无法归属具体尝试用量。" : "暂无该次实际交付的用量报告。"}
+          {value.delivery_state === "unknown"
+            ? "交付来源待核实，无法归属具体尝试用量。"
+            : deliveredObservation === "not_applicable"
+              ? "正文观测不适用（二进制媒体流或无标准 Token 用量报告，已直接透传响应）。"
+              : "暂无该次实际交付的用量报告。"}
         </p>
       )}
     </div>

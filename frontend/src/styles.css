@@ -460,7 +460,10 @@
     border-color: var(--good-border);
   }
   .operation-fields { @apply grid gap-3 border-t border-border pt-3; }
-  .operation-field { @apply grid min-w-0 items-start gap-x-3 gap-y-1 sm:grid-cols-[minmax(8rem,.65fr)_minmax(0,1.35fr)]; }
+  .operation-group { @apply grid min-w-0 gap-2.5 rounded-[8px] border border-border p-3; background: var(--subtle); }
+  .operation-group-head { @apply flex flex-wrap items-center justify-between gap-2 border-b border-border/70 pb-2 text-xs; }
+  .operation-field { @apply grid min-w-0 items-start gap-x-3 gap-y-1 md:grid-cols-[minmax(12rem,.68fr)_minmax(0,1.32fr)]; }
+  .operation-field input:disabled { @apply bg-muted/60 text-muted-foreground opacity-70; }
   .catalog-list { @apply gap-3; }
   .catalog-list legend { @apply mb-2; }
   .catalog-rows { @apply divide-y divide-border border-y border-border; }

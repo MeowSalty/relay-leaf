@@ -289,7 +289,7 @@ export interface AttemptBreakdownItem {
   latency: LatencySummary;
   groups: {
     semantics: string;
-    counters: Record<string, { value?: string; completeness?: string; source?: string; event?: number; incomplete?: boolean }>;
+    counters?: Record<string, { value?: string; completeness?: string; source?: string; event?: number; incomplete?: boolean }>;
   }[];
   unclassified: number;
 }

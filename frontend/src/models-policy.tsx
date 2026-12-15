@@ -1942,8 +1942,9 @@ function CatalogCandidates({
                           {candidate.matches.length ? (
                             <div className="grid gap-1.5">
                               {candidate.matches.map((match) => {
-                                const protocolLabel =
-                                  protocols[match.native_interface as Protocol] ?? match.native_interface;
+                                const protocolLabel = Object.hasOwn(protocols, match.native_interface)
+                                  ? protocols[match.native_interface as Protocol]
+                                  : match.native_interface;
                                 return (
                                   <div
                                     key={match.credential_id + "-" + match.native_interface}

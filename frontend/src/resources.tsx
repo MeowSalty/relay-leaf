@@ -9,7 +9,7 @@ import {
 } from "./api";
 import {
   CredentialFields, GatewayKeyFields, ProfileFields, UpstreamFields, credentialAuthenticationCount, credentialPayload,
-  keyPayload, nameOf, newCredential, newKey, newProfile, newUpstream, patchCredential, patchKey,
+  keyPayload, nameOf, newCredential, newKey, newProfile, newUpstream, operationNames, patchCredential, patchKey,
   patchProfile, patchUpstream, profilePayload, protocols, upstreamPayload,
   type Credential, type Item, type Protocol, type Upstream,
 } from "./configuration";
@@ -210,9 +210,10 @@ function UpstreamRuntimePanel({ id }: { id: string }) {
         wire_model: item.wire_model,
       }),
       async (res) => {
+        const opLabel = operationNames[item.operation] ?? item.operation;
         toast.success(
           res.cleared > 0
-            ? `已解除 ${item.wire_model || item.operation} 的被动冷却`
+            ? `已解除 ${item.wire_model || opLabel} 的被动冷却`
             : "该目标已不在冷却中",
           { dedupeKey: "cooldown-clear" },
         );
@@ -373,12 +374,15 @@ function UpstreamRuntimePanel({ id }: { id: string }) {
                         const ifaceLabel = Object.hasOwn(protocols, item.native_interface)
                           ? protocols[item.native_interface as Protocol]
                           : item.native_interface;
+                        const opLabel = operationNames[item.operation] ?? item.operation;
                         const triggerTone = item.trigger === "status_429" || item.trigger === "status_4xx" ? "warn" : "danger";
                         return (
                           <tr key={rowKey}>
                             <td><ResourceReference category="credentials" id={item.credential_id} /></td>
                             <td>
-                              <span className="text-xs text-muted-foreground">{ifaceLabel} · {item.version}/{item.operation}</span>{" "}
+                              <span className="text-xs text-muted-foreground" title={`${item.native_interface}/${item.version}/${item.operation}`}>
+                                {ifaceLabel} · {opLabel} ({item.version})
+                              </span>{" "}
                               <code className="text-xs font-medium">{item.wire_model || "—"}</code>
                             </td>
                             <td>
@@ -390,7 +394,7 @@ function UpstreamRuntimePanel({ id }: { id: string }) {
                                 dangerous={false}
                                 label="解除"
                                 title="解除该目标被动冷却"
-                                description={`将立即解除 ${item.wire_model || item.operation} 在凭据 #${item.credential_id} 上的被动冷却状态。`}
+                                description={`将立即解除 ${item.wire_model || opLabel} 在凭据 #${item.credential_id} 上的被动冷却状态。`}
                                 disabled={clearOp.busy}
                                 onConfirm={() => handleClearOne(item)}
                               />
@@ -418,7 +422,8 @@ const upstreams: Resource<typeof newUpstream> = {
     {
       title: "原生接口",
       display: (item) => {
-        const configured = Object.keys(item.connections ?? {}).map((key) => protocols[key as keyof typeof protocols]);
+        const configured = Object.keys(item.connections ?? {}).map((key) =>
+          Object.hasOwn(protocols, key) ? protocols[key as Protocol] : key);
         return configured.length ? configured.join(" · ") : <span className="text-muted-foreground">未配置</span>;
       },
     },

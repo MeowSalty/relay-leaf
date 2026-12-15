@@ -7,28 +7,55 @@ import { Badge, Button, Checkbox, Confirm, Field, IdPill, StringRows, translateE
 import { CredentialCatalogFields } from "./credential-catalog";
 
 export const protocols = {
-  responses: "OpenAI Responses",
-  chat_completions: "OpenAI Chat Completions",
-  messages: "Anthropic Messages",
+  openai: "OpenAI",
+  anthropic: "Anthropic",
   gemini: "Gemini",
 } as const;
 export type Protocol = keyof typeof protocols;
 const families = Object.keys(protocols) as Protocol[];
 export const endpointPaths: Record<Protocol, Record<string, string>> = {
-  responses: { "v1/generate": "/v1/responses", "v1/compact": "/v1/responses/compact" },
-  chat_completions: { "v1/generate": "/v1/chat/completions" },
-  messages: { "v1/generate": "/v1/messages", "v1/count_tokens": "/v1/messages/count_tokens" },
-  gemini: Object.fromEntries(["v1", "v1beta"].flatMap((version) => {
-    const model = "/" + version + "/models/{model}";
-    return [
-      [version + "/generate", model + ":generateContent"],
-      [version + "/stream_generate_content", model + ":streamGenerateContent"],
-      [version + "/count_tokens", model + ":countTokens"],
-    ];
-  })),
+  openai: {
+    "v1/responses": "/v1/responses",
+    "v1/responses_compact": "/v1/responses/compact",
+    "v1/responses_input_tokens": "/v1/responses/input_tokens",
+    "v1/chat_completions": "/v1/chat/completions",
+    "v1/embeddings": "/v1/embeddings",
+    "v1/images_generations": "/v1/images/generations",
+    "v1/audio_speech": "/v1/audio/speech",
+    "v1/moderations": "/v1/moderations",
+  },
+  anthropic: {
+    "v1/messages": "/v1/messages",
+    "v1/count_tokens": "/v1/messages/count_tokens",
+  },
+  gemini: {
+    "v1/generate": "/v1/models/{model}:generateContent",
+    "v1/stream_generate_content": "/v1/models/{model}:streamGenerateContent",
+    "v1/count_tokens": "/v1/models/{model}:countTokens",
+    "v1/embed_content": "/v1/models/{model}:embedContent",
+    "v1/batch_embed_contents": "/v1/models/{model}:batchEmbedContents",
+    "v1beta/generate": "/v1beta/models/{model}:generateContent",
+    "v1beta/stream_generate_content": "/v1beta/models/{model}:streamGenerateContent",
+    "v1beta/count_tokens": "/v1beta/models/{model}:countTokens",
+    "v1beta/embed_content": "/v1beta/models/{model}:embedContent",
+    "v1beta/batch_embed_contents": "/v1beta/models/{model}:batchEmbedContents",
+  },
 };
-const operationNames: Record<string, string> = {
-  generate: "生成", compact: "压缩上下文", count_tokens: "计算 token", stream_generate_content: "流式生成",
+export const operationNames: Record<string, string> = {
+  responses: "Responses 生成",
+  responses_compact: "Responses 压缩",
+  responses_input_tokens: "Responses 输入计数",
+  chat_completions: "Chat Completions 生成",
+  embeddings: "向量嵌入",
+  images_generations: "文本生图",
+  audio_speech: "语音合成",
+  moderations: "内容审核",
+  messages: "Messages 生成",
+  generate: "内容生成",
+  stream_generate_content: "流式生成",
+  count_tokens: "Token 计数",
+  embed_content: "单条嵌入",
+  batch_embed_contents: "批量嵌入",
 };
 type PerProtocol<T> = Partial<Record<Protocol, T>>;
 
@@ -219,7 +246,7 @@ export function upstreamPayload(value: Upstream) {
       const item = value.connections[family];
       if (!item) return [family, undefined];
       const endpoints = Object.fromEntries(Object.entries(item.endpoints ?? {}).map(([operation, path]) =>
-        [operation, path || endpointPaths[family][operation]]));
+        [operation, path || endpointPaths[family]?.[operation] || ""]));
       return [family, { base_url: item.base_url, endpoints }];
     }))),
   };
@@ -640,10 +667,21 @@ export function UpstreamFields({ value, onChange, interfaceCredentials, section,
         const item = value.connections?.[family];
         if (!item) return null;
         const mode = item.base_url === "" ? "inherit" : "override";
+        const allEndpoints = Object.entries(endpointPaths[family]);
+        const versionGroups: { version: string; entries: [string, string][] }[] = [];
+        for (const entry of allEndpoints) {
+          const [version] = entry[0].split("/");
+          let group = versionGroups.find((candidate) => candidate.version === version);
+          if (!group) {
+            group = { version, entries: [] };
+            versionGroups.push(group);
+          }
+          group.entries.push(entry);
+        }
         const endpointCount = Object.keys(item.endpoints ?? {}).length;
         const baseURL = effectiveBaseURL(value, family);
         const hasConfiguredDetails = endpointCount > 0 || !!item.base_url;
-        return <ProtocolDetails key={family} name={protocols[family]} summary={endpointCount + " 个操作端点"} initialOpen={open === family}>
+        return <ProtocolDetails key={family} name={protocols[family]} summary={`已启 ${endpointCount} / ${allEndpoints.length} 个操作端点`} initialOpen={open === family}>
           <Field label="地址来源">
             <select className="max-w-xs" value={mode} onChange={(event) => {
               const next = event.target.value;
@@ -657,20 +695,67 @@ export function UpstreamFields({ value, onChange, interfaceCredentials, section,
           {mode === "override" && <Field label="接口覆盖 Base URL"><input data-field={"upstream.connections." + family + ".base_url"} type="url" placeholder="https://"
             value={item.base_url ?? ""} onChange={(event) => update(family, { ...item, base_url: event.target.value || null })} /></Field>}
           <div className="operation-fields">
-            {Object.entries(endpointPaths[family]).map(([operation, standardPath]) => {
-              const [version, name] = operation.split("/");
-              const path = item.endpoints?.[operation];
-              const saved = original.effective_connections?.[family];
-              const savedURL = saved?.base_url === baseURL && original.connections?.[family]?.endpoints?.[operation] === path
-                ? saved?.urls[operation] : undefined;
-              return <EndpointPathField key={operation} label={operationNames[name] + " · " + version} value={path}
-                field={"upstream.connections." + family + ".endpoints." + operation} baseURL={baseURL} standardPath={standardPath}
-                savedURL={savedURL} onChange={(next) => {
-                  const endpoints = { ...item.endpoints };
-                  if (next === undefined) delete endpoints[operation];
-                  else endpoints[operation] = next;
-                  update(family, { ...item, endpoints });
-                }} />;
+            {versionGroups.map((group) => {
+              const groupEnabledCount = group.entries.filter(([operation]) => item.endpoints && Object.hasOwn(item.endpoints, operation)).length;
+              return (
+                <div key={group.version} className="operation-group">
+                  <div className="operation-group-head">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-semibold text-foreground">操作端点</span>
+                      <span className="id-pill">{group.version}</span>
+                      <span className="mono-num text-muted-foreground">已启 {groupEnabledCount} / {group.entries.length}</span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1">
+                      {groupEnabledCount < group.entries.length && (
+                        <Button
+                          variant="quiet"
+                          className="!min-h-6.5 !px-2 !py-0.5 !text-xs"
+                          onClick={() => {
+                            const endpoints = { ...item.endpoints };
+                            for (const [operation] of group.entries) {
+                              if (!Object.hasOwn(endpoints, operation)) endpoints[operation] = "";
+                            }
+                            update(family, { ...item, endpoints });
+                          }}
+                        >
+                          全选 {group.version}
+                        </Button>
+                      )}
+                      {groupEnabledCount > 0 && (
+                        <Button
+                          variant="quiet"
+                          className="!min-h-6.5 !px-2 !py-0.5 !text-xs"
+                          onClick={() => {
+                            const endpoints = { ...item.endpoints };
+                            for (const [operation] of group.entries) delete endpoints[operation];
+                            update(family, { ...item, endpoints });
+                          }}
+                        >
+                          清空
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+                  <div className="grid gap-2.5">
+                    {group.entries.map(([operation, standardPath]) => {
+                      const [version, name] = operation.split("/");
+                      const opLabel = operationNames[name] ?? name;
+                      const path = item.endpoints?.[operation];
+                      const saved = original.effective_connections?.[family];
+                      const savedURL = saved?.base_url === baseURL && original.connections?.[family]?.endpoints?.[operation] === path
+                        ? saved?.urls[operation] : undefined;
+                      return <EndpointPathField key={operation} label={opLabel} version={version} value={path}
+                        field={"upstream.connections." + family + ".endpoints." + operation} baseURL={baseURL} standardPath={standardPath}
+                        savedURL={savedURL} onChange={(next) => {
+                          const endpoints = { ...item.endpoints };
+                          if (next === undefined) delete endpoints[operation];
+                          else endpoints[operation] = next;
+                          update(family, { ...item, endpoints });
+                        }} />;
+                    })}
+                  </div>
+                </div>
+              );
             })}
           </div>
           {interfaceCredentials?.(family)}
@@ -693,19 +778,19 @@ export function UpstreamFields({ value, onChange, interfaceCredentials, section,
   </>;
 }
 
-function EndpointPathField({ label, field, value, onChange, baseURL, standardPath, savedURL }: EditorProps<string | undefined> & {
-  label: string; field: string; baseURL: string; standardPath: string; savedURL?: string;
+function EndpointPathField({ label, version, field, value, onChange, baseURL, standardPath, savedURL }: EditorProps<string | undefined> & {
+  label: string; version: string; field: string; baseURL: string; standardPath: string; savedURL?: string;
 }) {
   const enabled = value !== undefined;
   const [previousPath, setPreviousPath] = useState(value ?? "");
   const resolved = value || standardPath;
   return <div className="operation-field">
-    <Checkbox label={label} checked={enabled} onChange={(checked) => {
+    <Checkbox label={<span className="min-w-0 leading-snug">{label}</span>} checked={enabled} onChange={(checked) => {
       if (!checked) setPreviousPath(value ?? "");
       onChange(checked ? previousPath : undefined);
     }} />
     <div className="grid min-w-0 gap-1">
-      <input data-field={field} aria-label={label + "端点路径"} className="font-mono" value={value ?? previousPath} disabled={!enabled}
+      <input data-field={field} aria-label={`${label} (${version}) 端点路径`} className="font-mono" value={value ?? previousPath} disabled={!enabled}
         placeholder={standardPath} onChange={(event) => onChange(event.target.value)} />
       {enabled && baseURL && <p className="text-xs text-muted-foreground">
         出站地址 <code className="break-all">{savedURL ?? baseURL.replace(/\/$/, "") + "/" + resolved.replace(/^\//, "")}</code>
@@ -1182,9 +1267,9 @@ export function CredentialFields({ value, saved, onChange, hideUpstream = false,
           {auth && access && <CredentialCatalogFields key={value.upstream_id} id={value.id} family={family} access={access} onChange={updateAccess}
             savedAccess={saved?.model_access?.[family]} problem={problem}
             authentication={auth} material={value.material} baseURL={connectionSource ? effectiveBaseURL(connectionSource, family) : ""} />}
-          {family === "responses" && access && <Field label="Responses 续接共享作用域"
-            hint="同一上游中填写相同非空作用域的有效凭据可共享严格续接绑定；留空则按单凭据隔离。">
-            <input value={access.response_scope ?? ""} placeholder="可选作用域名称" onChange={(event) => updateAccess({ ...access, response_scope: event.target.value || undefined })} />
+          {family === "openai" && access && <Field label="Responses 续接共享作用域"
+            hint="仅对 OpenAI Responses 生成生效；同一上游中填写相同非空作用域的有效凭据可共享严格续接绑定，留空则按单凭据隔离。">
+            <input data-field={"model_access." + family + ".response_scope"} value={access.response_scope ?? ""} placeholder="可选作用域名称" onChange={(event) => updateAccess({ ...access, response_scope: event.target.value || undefined })} />
           </Field>}
         </div>;
       })}
@@ -1289,7 +1374,8 @@ function ResourceMultiPicker({ target, label, value, onChange }: {
       return `${base}（所属上游：${ownerText}）`;
     }
     if (target === "upstreams" && "connections" in item) {
-      const protos = Object.keys(item.connections ?? {}).map((k) => protocols[k as Protocol]);
+      const protos = Object.keys(item.connections ?? {}).map((k) =>
+        Object.hasOwn(protocols, k) ? protocols[k as Protocol] : k);
       if (protos.length) return `${base}（${protos.join(" / ")}）`;
     }
     return base;
@@ -1995,7 +2081,7 @@ function RoutingFields({ value, onChange }: EditorProps<Routing>) {
               })}
             />
           </Field>
-          <Field label="非流式请求超时（秒）" hint="非流式请求（含 compact 与 count_tokens）单次尝试从发起到响应读取完成的总上限。">
+          <Field label="非流式请求超时（秒）" hint="适用于非流式请求（含压缩、计数、嵌入、生图、审核及非 SSE 语音合成等二进制流），限制单次尝试从发起到响应读取完成的总上限。">
             <input
               data-field="routing.non_stream_timeout_sec"
               type="number"
