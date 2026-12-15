@@ -249,7 +249,7 @@
   .heading-actions { @apply flex flex-wrap items-center gap-2; }
 
   .surface {
-    @apply min-w-0 max-w-full overflow-hidden rounded-[9px] border border-border bg-card;
+    @apply relative min-w-0 max-w-full overflow-hidden rounded-[9px] border border-border bg-card;
     box-shadow: var(--card-shadow);
   }
   .surface-heading { @apply flex flex-wrap items-center justify-between gap-2 border-b border-border px-4.5 py-3; }
@@ -257,7 +257,7 @@
   .surface-heading p { @apply mt-0.5 text-xs leading-5 text-muted-foreground; }
   .section-stack { @apply grid min-w-0 grid-cols-[minmax(0,1fr)] gap-4; }
 
-  .table-scroll { @apply w-full max-w-full overflow-x-auto; }
+  .table-scroll { @apply relative w-full max-w-full overflow-x-auto; }
   .table-toolbar {
     @apply flex min-h-12 flex-wrap items-center justify-between gap-2 border-b border-border px-4.5 py-2 text-xs text-muted-foreground;
   }
@@ -759,6 +759,10 @@
   .credential-interface-tab { flex-flow: row wrap; align-items: center; justify-content: space-between; min-height: 44px; column-gap: .75rem; }
   .credential-interface-tab strong { width: auto; min-width: 0; }
   .data-table th, .data-table td { padding-left: 12px; padding-right: 12px; }
+}
+
+@media (max-width: 480px) {
+  .top-crumb-root, .top-crumb-sep { display: none; }
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -50,6 +50,8 @@ const catalogInputMessages = new Map([
   ["invalid_native_interface", "请选择支持模型列举的原生接口。"],
   ["invalid_base_url", "请填写有效的接口 Base URL。"],
   ["invalid_catalog_path", "请检查模型列举路径，或留空使用默认路径。"],
+  ["invalid_proxy_id", "所选出站代理编号格式无效，请在上游接入中重新选择网络出口。"],
+  ["proxy_not_found", "所选出站代理不存在或已被删除，请在上游接入中重新选择网络出口。"],
   ["invalid_authentication", "请检查接口认证方式。使用自定义 Header 时，请填写有效的名称和前缀。"],
   ["invalid_material", "请填写有效的认证材料。Bearer 材料应为单个 token。"],
   ["missing_connection", "请在所属上游配置此接口的连接地址。"],
@@ -73,7 +75,7 @@ function catalogFetchMessage(details: Record<string, unknown> | undefined, fallb
       if (status === 404) return "上游找不到模型列举地址（HTTP 404）。请检查接口地址和列举路径。";
       return "上游目录返回 HTTP " + status + "。请检查上游服务和列举地址，稍后可重试。";
     }
-    case "upstream_unreachable": return "无法连接上游目录。请检查接口地址、网络和 TLS 证书。";
+    case "upstream_unreachable": return "无法连接上游目录。请检查接口地址、所选出站代理、网络和 TLS 证书。";
     case "timeout": return "等待上游目录响应超时。请检查上游服务或稍后重试。";
     case "invalid_response": return "上游返回的模型列表无效或不完整。请检查列举接口和响应格式。";
     case "response_too_large": return "上游模型列表超过读取限额。请检查列举地址或使用返回较小目录的接口。";
@@ -153,9 +155,9 @@ type Range = typeof ranges[number][0];
 
 type WorkbenchSubset = "all" | "manual" | "selected" | "excluded";
 
-export function CredentialCatalogFields({ id, family, access, savedAccess, onChange, authentication, material, baseURL, problem }: {
+export function CredentialCatalogFields({ id, family, access, savedAccess, onChange, authentication, material, baseURL, proxyId, problem }: {
   id: string; family: Protocol; access: ModelAccess; savedAccess?: ModelAccess; onChange: (access: ModelAccess) => void;
-  authentication?: Authentication; material?: string; baseURL: string; problem?: { field?: string };
+  authentication?: Authentication; material?: string; baseURL: string; proxyId?: string | null; problem?: { field?: string };
 }) {
   const client = useQueryClient();
   const uid = useId();
@@ -187,8 +189,15 @@ export function CredentialCatalogFields({ id, family, access, savedAccess, onCha
   const manualIDs = useMemo(() => new Set(manual), [manual]);
 
   const path = "/credentials/" + encodeURIComponent(id);
-  const draftRequest = useMemo(() => ({ native_interface: family, base_url: baseURL, catalog_path: access.catalog_path, authentication, material }),
-    [family, baseURL, access.catalog_path, authentication, material]);
+  const effectiveProxyId = proxyId || null;
+  const draftRequest = useMemo(() => ({
+    native_interface: family,
+    base_url: baseURL,
+    catalog_path: access.catalog_path,
+    proxy_id: effectiveProxyId,
+    authentication,
+    material,
+  }), [family, baseURL, access.catalog_path, effectiveProxyId, authentication, material]);
   const storedRequest = useMemo(() => ({ native_interface: family }), [family]);
   const storedSource = useMemo(() => ({ id, draftRequest }), [id, draftRequest]);
   const draft = useReadPreview<typeof draftRequest, DraftCatalog>("/upstream-models/preview", draftRequest);

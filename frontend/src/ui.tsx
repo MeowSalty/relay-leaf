@@ -119,15 +119,15 @@ export function IdPill({ id }: { id: string }) {
   return <span className="id-pill">#{id}</span>;
 }
 
-type RefCategory = "upstreams" | "credentials" | "request-profiles" | "gateway-keys" | "models" | "policies";
-type NamedRecord = { id: string; display_name?: string | null; request_name?: string };
+type RefCategory = "upstreams" | "proxies" | "credentials" | "request-profiles" | "gateway-keys" | "models" | "policies";
+type NamedRecord = { id: string; display_name?: string | null; request_name?: string; url?: string };
 
 export function ResourceReference({ category, id, prefix, fallbackName, chip = false, onClick }: {
   category: RefCategory; id: string; prefix?: string; fallbackName?: string; chip?: boolean; onClick?: () => void;
 }) {
   const query = useQuery(listQuery<NamedRecord>("/" + category));
   const match = query.data?.find((entry) => entry.id === id);
-  const name = match?.display_name?.trim() || match?.request_name?.trim() || fallbackName?.trim();
+  const name = match?.display_name?.trim() || match?.request_name?.trim() || match?.url?.trim() || fallbackName?.trim();
   return <Link className={chip ? "ref-chip" : "ref-link"} to="/$category/$id" params={{ category, id }} onClick={onClick}>
     {prefix && <span className="text-muted-foreground">{prefix}</span>}
     {name && <span>{name}</span>}
@@ -210,18 +210,20 @@ export function CreationActions({ openCategory, openId, openLabel, onCreateAnoth
   </div>;
 }
 
-export function SecretValue({ value }: { value: string }) {
+export function SecretValue({ value, label = "秘密材料", copiedMessage = "密钥材料已复制到剪贴板" }: {
+  value: string; label?: string; copiedMessage?: string;
+}) {
   const [copyStatus, setCopyStatus] = useState<"idle" | "copied" | "failed">("idle");
   const timerRef = useRef<number | undefined>(undefined);
   useEffect(() => () => { if (timerRef.current !== undefined) window.clearTimeout(timerRef.current); }, []);
   return <div className="secret-value">
-    <input aria-label="秘密材料" type="text" readOnly value={value} autoComplete="off" spellCheck={false} />
+    <input aria-label={label} type="text" readOnly value={value} autoComplete="off" spellCheck={false} />
     {navigator.clipboard && <Button variant="outline" onClick={async () => {
       if (timerRef.current !== undefined) window.clearTimeout(timerRef.current);
       try {
         await navigator.clipboard.writeText(value);
         setCopyStatus("copied");
-        toast.success("密钥材料已复制到剪贴板", { dedupeKey: "clipboard-copy" });
+        toast.success(copiedMessage, { dedupeKey: "clipboard-copy" });
         timerRef.current = window.setTimeout(() => setCopyStatus("idle"), 2000);
       } catch {
         setCopyStatus("failed");
@@ -263,6 +265,8 @@ const inputReasonLabels: Record<string, string> = {
   invalid_native_interface: "所选原生接口无效。",
   invalid_base_url: "Base URL 格式无效，请使用完整 http:// 或 https:// 地址且不含查询串与凭据信息。",
   invalid_catalog_path: "模型目录路径格式无效。",
+  invalid_proxy_id: "所选出站代理编号格式无效。",
+  proxy_not_found: "所选出站代理不存在或已被删除，请重新选择网络出口。",
   invalid_authentication: "接口认证配置不完整或格式无效。",
   invalid_material: "认证密钥材料为空或包含非法字符。",
   missing_connection: "该原生接口尚未在上游接入中配置连接地址。",
@@ -274,7 +278,7 @@ const inputReasonLabels: Record<string, string> = {
 
 const catalogFailureLabels: Record<string, (status?: number) => string> = {
   upstream_http_status: (status) => "上游模型目录接口返回异常 HTTP 状态码" + (status ? "（HTTP " + status + "）" : "") + "，请核对 Base URL、目录路径与认证密钥。",
-  upstream_unreachable: () => "无法连接到上游模型目录地址，请核实上游网络可达性与端口。",
+  upstream_unreachable: () => "无法连接到上游模型目录地址，请核实上游网络可达性、出站代理与端口。",
   timeout: () => "请求上游模型目录超时，请稍后重试或检查上游响应速度。",
   invalid_response: () => "上游返回的模型目录响应格式不符合协议规范，或分页内容不完整。",
   response_too_large: () => "上游返回的模型目录体积或条目数量超出网关安全限制。",
@@ -296,7 +300,7 @@ const exactMessageTranslations: Record<string, string> = {
   "model catalog source changed during refresh": "目录快照在浏览期间已发生变化，请重新读取最新目录。",
   "invalid JSON request": "请求数据格式无效，请检查输入内容后重试。",
   "invalid management input": "提交的配置字段取值无效，请检查表单输入。",
-  "invalid upstream configuration": "上游连接配置无效，请检查默认地址、接口地址与操作路径。",
+  "invalid upstream configuration": "上游连接配置无效，请检查默认地址、出站代理、接口地址与操作路径。",
   "invalid upstream credential configuration": "凭据配置无效，请检查认证方式、Header 名称、材料及模型名单规则。",
   "invalid request profile configuration": "请求配置无效，请检查准入条件、权重优先级、重试状态码（400–599）与超时/保活范围。",
   "invalid gateway key": "网关 Key 配置无效，请选择有效的请求配置。",
@@ -308,6 +312,22 @@ const exactMessageTranslations: Record<string, string> = {
   "invalid policy configuration: duplicate policy_id": "同一列表不能重复挂接相同策略。",
   "invalid policy configuration: referenced policy does not exist": "引用的策略不存在或已被删除。",
   "invalid policy configuration: policy_bindings cannot be null": "策略挂接列表不能为空值。",
+  "invalid outbound proxy configuration": "出站代理配置无效，请检查代理地址、协议与认证凭据。",
+  "invalid proxy configuration": "出站代理配置无效，请检查代理地址、协议与认证凭据。",
+  "invalid outbound proxy url": "代理地址格式无效：仅支持 http://、https://、socks5://，须含有效主机名与端口且禁止内嵌账号密码、路径或查询串。",
+  "invalid proxy url": "代理地址格式无效：仅支持 http://、https://、socks5://，须含有效主机名与端口且禁止内嵌账号密码、路径或查询串。",
+  "invalid outbound proxy authentication": "代理认证配置无效：清除字段请使用留空/清除；HTTP/HTTPS 用户名不可含冒号（:）；SOCKS5 设置密码时必须同时填写用户名且字节长度均不超过 255。",
+  "invalid proxy authentication": "代理认证配置无效：清除字段请使用留空/清除；HTTP/HTTPS 用户名不可含冒号（:）；SOCKS5 设置密码时必须同时填写用户名且字节长度均不超过 255。",
+  "invalid proxy_id": "出站代理编号格式无效。",
+  "referenced outbound proxy does not exist": "所选出站代理不存在或已被删除。",
+  "referenced proxy does not exist": "所选出站代理不存在或已被删除。",
+  "outbound proxy does not exist": "所请求的出站代理不存在或已被删除。",
+  "proxy does not exist": "所请求的出站代理不存在或已被删除。",
+  "outbound proxy password is not set": "当前出站代理未设置密码。",
+  "proxy password is not set": "当前出站代理未设置密码。",
+  "outbound proxy is still referenced": "无法删除此出站代理：当前仍有上游接入引用该代理。",
+  "proxy is still referenced": "无法删除此出站代理：当前仍有上游接入引用该代理。",
+  "outbound proxy is referenced by upstreams": "无法删除此出站代理：当前仍有上游接入引用该代理。",
   "upstream does not exist": "所请求的上游接入不存在或已被删除。",
   "upstream credential does not exist": "所请求的上游凭据不存在或已被删除。",
   "request profile does not exist": "所请求的请求配置不存在或已被删除。",
@@ -322,7 +342,36 @@ const exactMessageTranslations: Record<string, string> = {
 
 export function translateErrorMessage(message?: string): string {
   if (!message) return "";
-  return exactMessageTranslations[message] ?? message;
+  const exact = exactMessageTranslations[message];
+  if (exact) return exact;
+  if (/proxy_id/i.test(message) && /not exist|not found/i.test(message)) {
+    return "所选出站代理不存在或已被删除。";
+  }
+  if (/invalid.*proxy_id/i.test(message)) {
+    return "出站代理编号格式无效。";
+  }
+  if (/referenced.*proxy.*(not exist|not found)|outbound proxy.*(not exist|not found)|^proxy.*(not exist|not found)/i.test(message)) {
+    return "所选出站代理不存在或已被删除。";
+  }
+  if (/proxy.*(still referenced|in use|referenced by)/i.test(message)) {
+    return "无法删除此出站代理：当前仍有上游接入引用该代理。";
+  }
+  if (/socks5.*(user|pass|auth|255)|password.*requires.*username|username.*required.*password/i.test(message)) {
+    return "SOCKS5 认证配置无效：设置密码时必须同时填写用户名，且用户名和密码字节长度均不超过 255。";
+  }
+  if (/username.*colon|username.*:|http.*username/i.test(message)) {
+    return "HTTP/HTTPS 代理用户名不能包含冒号（:）。";
+  }
+  if (/proxy.*(url|scheme|userinfo|host|port|path|query|fragment)|userinfo.*not allowed/i.test(message)) {
+    return "代理地址格式无效：仅支持 http://、https://、socks5://，须含非空主机名与合法端口，禁止内嵌账号密码、路径、查询串与片段。";
+  }
+  if (/proxy.*(username|password|auth)/i.test(message)) {
+    return "代理认证配置无效：用户名与密码不可为空字符串；HTTP/HTTPS 用户名不可含冒号（:）；SOCKS5 设置密码时须提供用户名且字节长度均不超过 255。";
+  }
+  if (/invalid.*(outbound )?proxy/i.test(message)) {
+    return "出站代理配置无效，请检查代理地址、协议与认证凭据。";
+  }
+  return message;
 }
 
 export function translateProblem(error: Error, problem?: Problem, overrideMessage?: string): { title: string; hint?: string } {
@@ -358,7 +407,7 @@ export function translateProblem(error: Error, problem?: Problem, overrideMessag
   const hasRefs = hasConflictRefs(parsed);
   if (problem.code === "conflict" && hasRefs) {
     return {
-      title: "无法删除：当前对象仍被其他配置挂接引用",
+      title: "无法删除：当前对象仍被其他配置引用",
       hint: "请先点击下方关联对象前往解除绑定或改绑后，再回来执行删除：",
     };
   }
@@ -369,9 +418,9 @@ export function translateProblem(error: Error, problem?: Problem, overrideMessag
     };
   }
 
-  const mapped = exactMessageTranslations[problem.message];
-  if (mapped) return { title: mapped };
-  if (/policy.*in use|referenced by/i.test(problem.message)) {
+  const mapped = translateErrorMessage(problem.message);
+  if (mapped && mapped !== problem.message) return { title: mapped };
+  if (/(policy|proxy).*in use|referenced by|still referenced/i.test(problem.message)) {
     return { title: "无法删除：当前对象仍被其他配置引用。" };
   }
   if (/request_name.*taken|already exists|already used/i.test(problem.message)) {

@@ -4,7 +4,7 @@ import {
 } from "@tanstack/react-router";
 import {
   Activity, ArrowUpRight, Cable, CircleUserRound, CodeXml, Database, GitFork,
-  LogOut, Menu, Moon, ScanLine, Settings2, Shuffle, Sun, Users,
+  LogOut, Menu, Moon, ScanLine, Settings2, Shuffle, Sun, Users, Waypoints,
 } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { createRoot } from "react-dom/client";
@@ -25,6 +25,7 @@ const groups = [
   ] },
   { label: "网关配置", links: [
     { path: "upstreams", title: "上游接入", icon: Cable },
+    { path: "proxies", title: "出站代理", icon: Waypoints },
     { path: "request-profiles", title: "请求配置", icon: Settings2 },
     { path: "gateway-keys", title: "网关 Key", icon: ScanLine },
     { path: "models", title: "公开模型", icon: GitFork },

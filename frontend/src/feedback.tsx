@@ -247,10 +247,12 @@ export function SecretRevealDialog({
   fetchSecret,
   disabled,
   triggerLabel = "查看密钥原文",
+  subjectLabel = "密钥材料",
 }: {
   fetchSecret: () => Promise<{ material: string }>;
   disabled?: boolean;
   triggerLabel?: string;
+  subjectLabel?: string;
 }) {
   const client = useQueryClient();
   const [open, setOpen] = useState(false);
@@ -311,26 +313,26 @@ export function SecretRevealDialog({
               </span>
               <div className="min-w-0 flex-1">
                 <AlertDialog.Title className="text-base font-semibold text-foreground">
-                  {stage === "confirm" ? "查看密钥材料"
-                    : stage === "loading" ? "正在读取密钥材料"
-                    : stage === "error" ? "未能读取密钥材料"
-                    : "密钥材料原文"}
+                  {stage === "confirm" ? `查看${subjectLabel}`
+                    : stage === "loading" ? `正在读取${subjectLabel}`
+                    : stage === "error" ? `未能读取${subjectLabel}`
+                    : `${subjectLabel}原文`}
                 </AlertDialog.Title>
                 <AlertDialog.Description className="mt-1.5 text-[13px] leading-relaxed text-muted-foreground">
                   {stage === "confirm"
-                    ? "完整密钥材料将临时显示在当前弹窗中，请确认周围环境可安全查看。关闭弹窗后材料将立即从页面清除。"
+                    ? `完整${subjectLabel}将临时显示在当前弹窗中，请确认周围环境可安全查看。关闭弹窗后将立即从页面清除。`
                     : stage === "loading"
-                    ? "正在向服务端请求当前已保存的密钥原文…"
+                    ? `正在向服务端请求当前已保存的${subjectLabel}原文…`
                     : stage === "error"
                     ? "本次读取未能完成，可重试或关闭弹窗。"
-                    : "请及时复制妥善保存；关闭此弹窗后，密钥材料将立即从当前页面清除。"}
+                    : `请及时复制妥善保存；关闭此弹窗后，${subjectLabel}将立即从当前页面清除。`}
                 </AlertDialog.Description>
               </div>
             </div>
 
             {stage === "loading" && (
               <div role="status" className="mt-4 flex items-center gap-2 rounded-[8px] border border-border bg-muted/40 px-3.5 py-3 text-xs text-muted-foreground">
-                <RefreshCw size={14} className="animate-spin" />正在读取密钥材料…
+                <RefreshCw size={14} className="animate-spin" />正在读取{subjectLabel}…
               </div>
             )}
 
@@ -342,7 +344,11 @@ export function SecretRevealDialog({
 
             {stage === "revealed" && material !== undefined && (
               <div className="mt-3">
-                <SecretValue value={material} />
+                <SecretValue
+                  value={material}
+                  label={subjectLabel}
+                  copiedMessage={`${subjectLabel}已复制到剪贴板`}
+                />
               </div>
             )}
 

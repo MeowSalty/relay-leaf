@@ -13,6 +13,7 @@ import { refreshResources, useOperation } from "./resources";
 import {
   Badge, Button, Checkbox, Confirm, CreationActions, CredentialLayout, Empty, ErrorNotice, Field, IdPill,
   Loading, MutationNotice, PageHeader, Panel, ResourceReference, UnsavedChangesGuard, translateErrorMessage,
+  translateProblem,
 } from "./ui";
 
 type Qualification = {
@@ -79,7 +80,7 @@ function AccessQualification({ upstreamId, credentialId, initial }: {
 
 const setupTabs = { basics: "基本信息", connections: "接口连接", credentials: "凭据与模型" };
 type SetupTab = keyof typeof setupTabs;
-type SetupProblem = { tab: SetupTab; field?: string; credential?: number; message?: string; line?: number; column?: number };
+type SetupProblem = { tab: SetupTab; field?: string; credential?: number; message?: string; line?: number; column?: number; code?: string; details?: unknown };
 
 function validateSetup(upstream: Upstream, credentials: Credential[]): SetupProblem | undefined {
   function validBase(raw: string) {
@@ -150,11 +151,13 @@ export function UpstreamAccessPage() {
   useEffect(() => {
     if (!(operation.error instanceof APIError)) return;
     const field = operation.error.problem.field ?? "";
-    const { line, column } = operation.error.problem;
-    const message = translateErrorMessage(operation.error.problem.message) || operation.error.message;
+    const { line, column, code, details } = operation.error.problem;
+    const message = line
+      ? (translateErrorMessage(operation.error.problem.message) || operation.error.message)
+      : translateProblem(operation.error, operation.error.problem).title;
     const credential = /^credentials\.(\d+)(?:\.(.+))?$/.exec(field);
-    if (credential) reveal({ tab: "credentials", credential: Number(credential[1]), field: credential[2], message, line, column });
-    else if (field.startsWith("upstream")) reveal({ tab: field.includes(".connections") ? "connections" : "basics", field, message, line, column });
+    if (credential) reveal({ tab: "credentials", credential: Number(credential[1]), field: credential[2], message, line, column, code, details });
+    else if (field.startsWith("upstream")) reveal({ tab: field.includes(".connections") ? "connections" : "basics", field, message, line, column, code, details });
   // Follow the result of a single submission, including the credential order it used.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [operation.error]);
@@ -289,7 +292,15 @@ export function UpstreamAccessPage() {
           </div></Panel>
         </div>
         <div role="tabpanel" hidden={tab !== "connections"} id="upstream-setup-connections" aria-labelledby="upstream-setup-tab-connections">
-          <Panel><div className="form"><UpstreamFields section="connections" value={upstream} onChange={setUpstream} /></div></Panel>
+          <Panel><div className="form">
+            <UpstreamFields
+              section="connections"
+              value={upstream}
+              onChange={setUpstream}
+              fieldPrefix="upstream."
+              problem={problem?.credential === undefined ? problem : undefined}
+            />
+          </div></Panel>
         </div>
         <div role="tabpanel" hidden={tab !== "credentials"} id="upstream-setup-credentials" aria-labelledby="upstream-setup-tab-credentials">
           <CredentialLayout items={credentials.map(({ key, value }, index) => ({

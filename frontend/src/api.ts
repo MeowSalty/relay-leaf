@@ -62,10 +62,25 @@ export interface PolicyReference {
   recovery_memory: boolean;
   runtime_active: boolean;
 }
-export interface Detail<T> {
+export interface OutboundProxy {
+  id: string;
+  display_name: string | null;
+  url: string;
+  username: string | null;
+  password_set: boolean;
+}
+export interface OutboundProxySummary extends OutboundProxy {
+  upstream_count: number;
+}
+export interface OutboundProxyReference {
+  upstream_id: string;
+  display_name?: string | null;
+  enabled: boolean;
+}
+export interface Detail<T, R = PolicyReference> {
   item: T;
   marks: Marks;
-  references?: PolicyReference[];
+  references?: R[];
 }
 
 export async function api<T>(path: string, init: {
@@ -137,10 +152,10 @@ export function listQuery<T>(path: string) {
   });
 }
 
-export function detailQuery<T>(path: string) {
+export function detailQuery<T, R = PolicyReference>(path: string) {
   return queryOptions({
     queryKey: ["resources", path],
-    queryFn: ({ signal }) => api<Detail<T>>(path, { signal }),
+    queryFn: ({ signal }) => api<Detail<T, R>>(path, { signal }),
   });
 }
 

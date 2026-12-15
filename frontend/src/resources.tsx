@@ -5,7 +5,7 @@ import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } fro
 import {
   APIError, api, clearCooldowns, cooldownTriggerLabel, detailQuery, formatDurationMs, formatSuccessRate,
   listQuery, runtimeHealthQuery, type ActiveCooldown, type Detail, type Marks, type MutationResult,
-  type OutcomeCounts, type PolicyReference, type Problem, type RuntimeBucket,
+  type OutcomeCounts, type OutboundProxySummary, type PolicyReference, type Problem, type RuntimeBucket,
 } from "./api";
 import {
   CredentialFields, GatewayKeyFields, ProfileFields, UpstreamFields, credentialAuthenticationCount, credentialPayload,
@@ -22,10 +22,12 @@ import {
   PageHeader, Panel, RefreshButton, ResourceReference, UnsavedChangesGuard, applicationLabels, revealInvalid,
 } from "./ui";
 import { modelResource, NewModelsPage, policyResource } from "./models-policy";
+import { proxyResource } from "./proxies";
 
-export type ResourceCategory = "upstreams" | "credentials" | "request-profiles" | "gateway-keys" | "models" | "policies";
+export type ResourceCategory = "upstreams" | "proxies" | "credentials" | "request-profiles" | "gateway-keys" | "models" | "policies";
 export const resourceNames: Record<ResourceCategory, { title: string; noun: string; description: string; idColumnTitle?: string }> = {
   upstreams: { title: "上游接入", noun: "上游接入", description: "按原生接口管理出站连接地址、运行限制及所属凭据。" },
+  proxies: { title: "出站代理", noun: "出站代理", description: "维护可复用的 HTTP/HTTPS/SOCKS5 出站代理节点及独立认证密码，供上游接入按需引用。" },
   credentials: { title: "上游凭据", noun: "凭据", description: "维护所属上游的认证密钥材料、模型目录采纳范围和标签。" },
   "request-profiles": { title: "请求配置", noun: "请求配置", description: "为调用方设定上游与凭据的准入条件、多候选调度与故障转移规则。" },
   "gateway-keys": {
@@ -38,8 +40,17 @@ export const resourceNames: Record<ResourceCategory, { title: string; noun: stri
   policies: { title: "策略源码", noun: "策略", description: "维护可挂接到请求配置、上游与凭据的 Starlark 请求/响应策略脚本。" },
 };
 
+export interface SecretRevealConfig<T> {
+  canReveal?: (item: T) => boolean;
+  panelTitle?: string;
+  panelDescription?: string;
+  triggerLabel?: string;
+  subjectLabel?: string;
+  fetchSecret: (path: string) => Promise<{ material: string }>;
+}
+
 type Editor<T> = (props: { value: T; saved?: T; onChange: (value: T) => void; error?: Error; fixedUpstream?: string; problem?: Problem }) => ReactNode;
-export interface Resource<T extends Item> {
+export interface Resource<T extends Item, R = PolicyReference> {
   category: ResourceCategory;
   initial: T;
   Columns: { title: string; display: (item: T) => ReactNode }[];
@@ -47,12 +58,13 @@ export interface Resource<T extends Item> {
   create: (value: T) => unknown;
   patch: (before: T, after: T, marks: Marks) => object;
   getEnabled?: (item: T) => boolean | undefined;
-  secret?: boolean;
+  secret?: boolean | SecretRevealConfig<T>;
   canDelete?: boolean;
   BeforeForm?: (props: { id: string }) => ReactNode;
-  Additional?: (props: { item: T; marks: Marks; references?: PolicyReference[]; reload: () => Promise<void> }) => ReactNode;
+  Additional?: (props: { item: T; marks: Marks; references?: R[]; reload: () => Promise<void> }) => ReactNode;
   BeforeList?: () => ReactNode;
   label?: (item: T) => string;
+  searchText?: (item: T) => string[];
 }
 
 let activeOperations = 0;
@@ -119,9 +131,12 @@ export function useOperation<T>() {
   return { busy, error, data, run, blocked, cannotRead, clearError: () => { setError(undefined); setCannotRead(false); }, clearData: () => setData(undefined) };
 }
 
-export async function refreshResources(client: ReturnType<typeof useQueryClient>) {
+export async function refreshResources(client: ReturnType<typeof useQueryClient>, excludePath?: string) {
   await Promise.all([
-    client.invalidateQueries({ queryKey: ["resources"] }),
+    client.invalidateQueries({
+      queryKey: ["resources"],
+      predicate: excludePath ? (query) => query.queryKey[1] !== excludePath : undefined,
+    }),
     client.invalidateQueries({ queryKey: ["status"] }),
     client.invalidateQueries({ queryKey: ["publication"] }),
   ]);
@@ -433,6 +448,22 @@ function UpstreamRuntimePanel({ id }: { id: string }) {
   </Panel>;
 }
 
+function UpstreamEgressCell({ proxyId }: { proxyId?: string | null }) {
+  const query = useQuery({
+    ...listQuery<OutboundProxySummary>("/proxies"),
+    enabled: !!proxyId,
+  });
+  if (!proxyId) return <Badge tone="neutral" dot={false}>直连</Badge>;
+  const match = query.data?.find((item) => item.id === proxyId);
+  const display = match?.display_name?.trim();
+  return (
+    <Link className="ref-link text-xs" to="/$category/$id" params={{ category: "proxies", id: proxyId }} title={match?.url}>
+      <span className="max-w-32 truncate">{display || "代理"}</span>
+      <IdPill id={proxyId} />
+    </Link>
+  );
+}
+
 const upstreams: Resource<typeof newUpstream> = {
   category: "upstreams", initial: newUpstream, Editor: UpstreamEditor, create: upstreamPayload, patch: patchUpstream,
   getEnabled: (item) => item.enabled,
@@ -445,6 +476,10 @@ const upstreams: Resource<typeof newUpstream> = {
           Object.hasOwn(protocols, key) ? protocols[key as Protocol] : key);
         return configured.length ? configured.join(" · ") : <span className="text-muted-foreground">未配置</span>;
       },
+    },
+    {
+      title: "网络出口",
+      display: (item) => <UpstreamEgressCell proxyId={item.proxy_id} />,
     },
     {
       title: "标签",
@@ -494,6 +529,7 @@ const keys: Resource<typeof newKey> = {
 export function ResourcePage({ category, id }: { category: ResourceCategory; id?: string }) {
   switch (category) {
     case "upstreams": return <ResourceView key={category} resource={upstreams} id={id} />;
+    case "proxies": return <ResourceView key={category} resource={proxyResource} id={id} />;
     case "credentials": return id && id !== "new" ? <CredentialDetail key={id} id={id} />
       : <ResourceView key={category} resource={credentials} id={id} />;
     case "request-profiles": return <ResourceView key={category} resource={profiles} id={id} />;
@@ -610,7 +646,7 @@ function CredentialLinks({ items, family }: { items: Credential[]; family?: Prot
   </ul>;
 }
 
-function ResourceView<T extends Item>({ resource, id }: { resource: Resource<T>; id?: string }) {
+function ResourceView<T extends Item, R = PolicyReference>({ resource, id }: { resource: Resource<T, R>; id?: string }) {
   if (!id) return <ResourceList resource={resource} />;
   if (id === "new") {
     return <ResourceForm key={id} resource={resource} original={resource.initial} />;
@@ -625,14 +661,15 @@ function UpstreamCredentialSwitcher({ active }: { active: "upstreams" | "credent
   </div>;
 }
 
-function ResourceList<T extends Item>({ resource }: { resource: Resource<T> }) {
+function ResourceList<T extends Item, R = PolicyReference>({ resource }: { resource: Resource<T, R> }) {
   const category = resource.category;
   const names = resourceNames[category];
   const query = useQuery(listQuery<T>("/" + category));
   const [filter, setFilter] = useState("");
   const needle = filter.trim().toLocaleLowerCase();
   const label = resource.label ?? nameOf;
-  const items = query.data?.filter((item) => [item.id, label(item)].some((value) => value.toLocaleLowerCase().includes(needle)));
+  const items = query.data?.filter((item) => [item.id, label(item), ...(resource.searchText?.(item) ?? [])]
+    .some((value) => value.toLocaleLowerCase().includes(needle)));
   const showUpstreamCredentialSwitch = category === "upstreams" || category === "credentials";
 
   return <>
@@ -664,8 +701,8 @@ function ResourceList<T extends Item>({ resource }: { resource: Resource<T> }) {
             </tr>
           </thead>
           <tbody>{items.map((item) => <tr key={item.id}>
-            <td><Link className="font-medium" to="/$category/$id" params={{ category, id: item.id }}>{label(item)}</Link></td>
-            <td className="table-id"><IdPill id={item.id} /></td>
+            <td className="whitespace-nowrap"><Link className="font-medium" to="/$category/$id" params={{ category, id: item.id }}>{label(item)}</Link></td>
+            <td className="table-id whitespace-nowrap"><IdPill id={item.id} /></td>
             {resource.Columns.map(({ title, display }) => <td key={title}>{display(item)}</td>)}
             <td className="text-right"><Link className="button button-quiet" to="/$category/$id" params={{ category, id: item.id }} aria-label={"编辑 " + label(item)}><ChevronRight size={16} /></Link></td>
           </tr>)}</tbody>
@@ -675,14 +712,22 @@ function ResourceList<T extends Item>({ resource }: { resource: Resource<T> }) {
   </>;
 }
 
-function ResourceDetail<T extends Item>({ resource, id, embeddedCredential = false, onDraftChange }: {
-  resource: Resource<T>; id: string; embeddedCredential?: boolean; onDraftChange?: (draft: T, dirty: boolean) => void;
+function ResourceDetail<T extends Item, R = PolicyReference>({ resource, id, embeddedCredential = false, onDraftChange }: {
+  resource: Resource<T, R>; id: string; embeddedCredential?: boolean; onDraftChange?: (draft: T, dirty: boolean) => void;
 }) {
+  const client = useQueryClient();
+  const detailPath = "/" + resource.category + "/" + encodeURIComponent(id);
   const [deleted, setDeleted] = useState(false);
+  const deletedRef = useRef(false);
   const query = useQuery({
-    ...detailQuery<T>("/" + resource.category + "/" + encodeURIComponent(id)),
+    ...detailQuery<T, R>(detailPath),
     enabled: !deleted,
   });
+  useEffect(() => () => {
+    if (deletedRef.current) {
+      client.removeQueries({ queryKey: ["resources", detailPath], exact: true });
+    }
+  }, [client, detailPath]);
   if (query.isLoading && !deleted) return <Loading />;
   if (!query.data) return !deleted && query.error ? <ErrorNotice error={query.error} reload={() => void query.refetch()} /> : null;
   async function reload() {
@@ -694,16 +739,16 @@ function ResourceDetail<T extends Item>({ resource, id, embeddedCredential = fal
     {!deleted && query.error && <div className="mb-4"><ErrorNotice error={query.error} reload={() => void query.refetch()} /></div>}
     <ResourceForm resource={resource} original={query.data.item} marks={query.data.marks}
       references={query.data.references} reload={reload} embeddedCredential={embeddedCredential} onDraftChange={onDraftChange}
-      onDeleted={() => setDeleted(true)} />
+      onDeleted={() => { deletedRef.current = true; setDeleted(true); }} />
   </>;
 }
 
-function ResourceForm<T extends Item>({ resource, original, marks, references, reload, fixedUpstream, embeddedCredential = false, onDraftChange, onDeleted }: {
-  resource: Resource<T>;
+function ResourceForm<T extends Item, R = PolicyReference>({ resource, original, marks, references, reload, fixedUpstream, embeddedCredential = false, onDraftChange, onDeleted }: {
+  resource: Resource<T, R>;
   original: T;
   marks?: Marks;
-  references?: PolicyReference[];
-  reload?: () => Promise<Detail<T> | undefined>;
+  references?: R[];
+  reload?: () => Promise<Detail<T, R> | undefined>;
   fixedUpstream?: string;
   embeddedCredential?: boolean;
   onDraftChange?: (draft: T, dirty: boolean) => void;
@@ -715,7 +760,7 @@ function ResourceForm<T extends Item>({ resource, original, marks, references, r
   const [inputVersion, setInputVersion] = useState(0);
   const [deleted, setDeleted] = useState(false);
   const [section, setSection] = useState<"settings" | "credentials">("settings");
-  const [observed, setObserved] = useState<Detail<T>>();
+  const [observed, setObserved] = useState<Detail<T, R>>();
   const [reading, setReading] = useState(false);
   const operation = useOperation<MutationResult>();
   const errorNoticeRef = useRef<HTMLDivElement>(null);
@@ -755,7 +800,7 @@ function ResourceForm<T extends Item>({ resource, original, marks, references, r
     }
   }, [operation.error, isFieldError]);
 
-  function installCurrent(current: Detail<T>) {
+  function installCurrent(current: Detail<T, R>) {
     setBaseline({ item: current.item, marks: current.marks, references: current.references });
     setDraft(current.item);
     setObserved(undefined);
@@ -846,7 +891,7 @@ function ResourceForm<T extends Item>({ resource, original, marks, references, r
   }
 
   async function updateBaseline(keepDraft: boolean) {
-    const current = await client.fetchQuery(detailQuery<T>(path));
+    const current = await client.fetchQuery(detailQuery<T, R>(path));
     if (keepDraft && dirty) {
       const enabledMark = current.marks.enabled;
       const currentEnabled = resource.getEnabled?.(current.item);
@@ -1044,18 +1089,31 @@ function ResourceForm<T extends Item>({ resource, original, marks, references, r
         return credential ? form : <Panel title={id ? "配置详情" : "基本设置"}>{form}</Panel>;
       })()}
       {id && !deleted && resource.Additional && baseline.marks && <resource.Additional item={baseline.item} marks={baseline.marks} references={baseline.references} reload={() => updateBaseline(true)} />}
-      {id && !deleted && resource.secret && (
-        <Panel title="密钥材料查看" description="默认不回显完整原文；确认安全环境后将在临时弹窗中展示，关闭弹窗即清除。">
-          <div className="form">
-            <div className="form-actions">
-              <SecretRevealDialog
-                fetchSecret={() => api<{ material: string }>(path + "/secret")}
-                disabled={operation.busy || reading}
-              />
+      {(() => {
+        const secretConfig: SecretRevealConfig<T> | undefined =
+          resource.secret === true
+            ? { fetchSecret: (p) => api<{ material: string }>(p + "/secret") }
+            : resource.secret || undefined;
+        if (!id || deleted || !secretConfig) return null;
+        if (secretConfig.canReveal && !secretConfig.canReveal(baseline.item)) return null;
+        return (
+          <Panel
+            title={secretConfig.panelTitle ?? "密钥材料查看"}
+            description={secretConfig.panelDescription ?? "默认不回显完整原文；确认安全环境后将在临时弹窗中展示，关闭弹窗即清除。"}
+          >
+            <div className="form">
+              <div className="form-actions">
+                <SecretRevealDialog
+                  fetchSecret={() => secretConfig.fetchSecret(path)}
+                  disabled={operation.busy || reading}
+                  triggerLabel={secretConfig.triggerLabel}
+                  subjectLabel={secretConfig.subjectLabel}
+                />
+              </div>
             </div>
-          </div>
-        </Panel>
-      )}
+          </Panel>
+        );
+      })()}
       {id && !deleted && (resource.getEnabled || resource.canDelete !== false) && <Panel title={resource.getEnabled ? "日常启停与危险操作" : "危险操作"}>
         <div className="lifecycle-bar">
           {resource.getEnabled ? <div className="lifecycle-group">
@@ -1093,7 +1151,7 @@ function ResourceForm<T extends Item>({ resource, original, marks, references, r
                   setDeleted(true);
                   onDeleted?.();
                   toast.success("已删除" + names.noun, { dedupeKey: `delete-${category}-${id}` });
-                  await refreshResources(client);
+                  await refreshResources(client, path);
                 },
                 (err, meta) => handleOperationError(err, meta, "删除" + names.noun + "失败"),
               )}

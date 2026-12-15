@@ -1,9 +1,9 @@
 import { useQuery } from "@tanstack/react-query";
-import { useLocation } from "@tanstack/react-router";
+import { Link, useLocation } from "@tanstack/react-router";
 import { ArrowDown, ArrowUp, Minus, Plus, Search, X } from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { change, detailQuery, listQuery, type Marks } from "./api";
-import { Badge, Button, Checkbox, Confirm, Field, IdPill, StringRows, translateErrorMessage } from "./ui";
+import { change, detailQuery, listQuery, type Marks, type OutboundProxySummary } from "./api";
+import { Badge, Button, Checkbox, Confirm, Field, IdPill, StringRows, parseConflictDetails, translateErrorMessage } from "./ui";
 import { CredentialCatalogFields } from "./credential-catalog";
 
 export const protocols = {
@@ -74,6 +74,7 @@ export type Connection = { base_url: string | null; endpoints: Record<string, st
 type UpstreamRuntime = { concurrency_limit?: number; weight?: number; priority?: number; cooldown_ms?: number; cooldown_statuses?: number[]; cooldown_transport_failure?: boolean };
 export type Upstream = ConfigItem & PolicyBound & {
   default_base_url?: string | null;
+  proxy_id?: string | null;
   connections: PerProtocol<Connection>;
   effective_connections?: PerProtocol<{ base_url: string; urls: Record<string, string> }>;
   runtime_settings?: UpstreamRuntime;
@@ -193,7 +194,7 @@ export function nameOf(item: Item) {
   return item.display_name?.trim() || "#" + item.id;
 }
 
-export const newUpstream: Upstream = { id: "", display_name: "", labels: [], policy_bindings: [], connections: {} };
+export const newUpstream: Upstream = { id: "", display_name: "", labels: [], policy_bindings: [], proxy_id: null, connections: {} };
 export const newCredential: Credential = { id: "", upstream_id: "", display_name: "", labels: [], policy_bindings: [], authentication: {}, model_access: {} };
 export const newProfile: Profile = {
   id: "",
@@ -241,6 +242,7 @@ export function upstreamPayload(value: Upstream) {
     labels: value.labels ?? [],
     policy_bindings: normalizePolicyBindings(value.policy_bindings),
     default_base_url: value.default_base_url || undefined,
+    proxy_id: value.proxy_id || null,
     runtime_settings: value.runtime_settings,
     connections: entries(Object.fromEntries(families.map((family) => {
       const item = value.connections[family];
@@ -254,6 +256,7 @@ export function upstreamPayload(value: Upstream) {
 
 export function patchUpstream(original: Upstream, edited: Upstream, marks: Marks) {
   const defaultAddress = change(original.default_base_url || null, edited.default_base_url || null, marks.default_base_url);
+  const proxyId = change(original.proxy_id ?? null, edited.proxy_id ?? null, marks.proxy_id);
   const policyBindings = change(
     normalizePolicyBindings(original.policy_bindings),
     normalizePolicyBindings(edited.policy_bindings),
@@ -276,6 +279,7 @@ export function patchUpstream(original: Upstream, edited: Upstream, marks: Marks
     ...compare(original, edited, ["display_name", "labels", "runtime_settings"], marks),
     ...(policyBindings ? { policy_bindings: policyBindings } : {}),
     ...(defaultAddress ? { default_base_url: defaultAddress } : {}),
+    ...(proxyId ? { proxy_id: proxyId } : {}),
     ...(Object.keys(connectionChanges).length ? { connections: connectionChanges } : {}),
   };
 }
@@ -611,7 +615,7 @@ export function effectiveBaseURL(value: Upstream, family: Protocol) {
   return connection.base_url || value.default_base_url || "";
 }
 
-export type FieldProblem = { field?: string; message?: string; line?: number; column?: number };
+export type FieldProblem = { field?: string; message?: string; line?: number; column?: number; code?: string; details?: unknown };
 
 export function UpstreamFields({ value, onChange, interfaceCredentials, section, fieldPrefix = "", problem }: EditorProps<Upstream> & {
   interfaceCredentials?: (family: Protocol) => ReactNode;
@@ -623,6 +627,34 @@ export function UpstreamFields({ value, onChange, interfaceCredentials, section,
   const [adding, setAdding] = useState(false);
   const [familyToAdd, setFamilyToAdd] = useState<Protocol>();
   const [open, setOpen] = useState<Protocol>();
+  const [dismissedProblem, setDismissedProblem] = useState<FieldProblem>();
+  const proxySelectId = useId();
+  const proxySelectRef = useRef<HTMLSelectElement>(null);
+  const proxies = useQuery({
+    ...listQuery<OutboundProxySummary>("/proxies"),
+    enabled: section !== "connections",
+  });
+  const normalizedPrefix = fieldPrefix && !fieldPrefix.endsWith(".") ? fieldPrefix + "." : fieldPrefix;
+  const proxyFieldName = normalizedPrefix + "proxy_id";
+  const activeProblem = problem && problem !== dismissedProblem ? problem : undefined;
+  const proxyProblemMatch = activeProblem?.field === proxyFieldName;
+  const proxyReason = parseConflictDetails(activeProblem?.details)?.reason;
+  const proxyError = proxyProblemMatch
+    ? (proxyReason === "proxy_not_found"
+      ? "所选出站代理不存在或已被删除，请重新选择网络出口。"
+      : proxyReason === "invalid_proxy_id"
+        ? "所选出站代理编号格式无效。"
+        : (translateErrorMessage(activeProblem?.message) || "网络出口配置无效，请重新选择出站代理。"))
+    : undefined;
+  const currentProxyId = value.proxy_id ?? "";
+  const proxyList = proxies.data ?? [];
+
+  useEffect(() => {
+    const select = proxySelectRef.current;
+    if (!proxyError || !select || select.closest("[hidden]")) return;
+    select.focus();
+  }, [proxyError, activeProblem]);
+
   function update(family: Protocol, connection: Connection | undefined) {
     onChange({ ...value, connections: property(value.connections, family, connection) });
   }
@@ -635,15 +667,65 @@ export function UpstreamFields({ value, onChange, interfaceCredentials, section,
     <PolicyBindingsEditor
       value={value.policy_bindings ?? []}
       onChange={(policy_bindings) => onChange({ ...value, policy_bindings })}
-      fieldPrefix={fieldPrefix}
+      fieldPrefix={normalizedPrefix}
       problem={problem}
     />
-    <Field label="公共默认 Base URL" hint={inheriting.length
-      ? "修改此地址会影响 " + inheriting.map((family) => protocols[family]).join("、") + "。"
-      : "启用接口后，可选择继承此地址或填写接口自己的地址。"}>
-      <input data-field="upstream.default_base_url" type="url" placeholder="https://api.example.com" value={value.default_base_url ?? ""} onChange={(event) =>
-        onChange({ ...value, default_base_url: event.target.value })} />
-    </Field>
+    <div className="form-grid">
+      <Field label="公共默认 Base URL" hint={inheriting.length
+        ? "修改此地址会影响 " + inheriting.map((family) => protocols[family]).join("、") + "。"
+        : "启用接口后，可选择继承此地址或填写接口自己的地址。"}>
+        <input data-field={normalizedPrefix + "default_base_url"} type="url" placeholder="https://api.example.com" value={value.default_base_url ?? ""} onChange={(event) =>
+          onChange({ ...value, default_base_url: event.target.value })} />
+      </Field>
+      <div className="field">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <label htmlFor={proxySelectId}>网络出口</label>
+          <Link className="text-xs font-normal text-muted-foreground hover:text-foreground" to="/$category" params={{ category: "proxies" }}>
+            管理出站代理 ↗
+          </Link>
+        </div>
+        <select
+          id={proxySelectId}
+          ref={proxySelectRef}
+          data-field={proxyFieldName}
+          aria-invalid={!!proxyError || undefined}
+          value={currentProxyId}
+          onChange={(event) => {
+            if (problem) setDismissedProblem(problem);
+            const nextId = event.target.value;
+            if (nextId) {
+              onChange({ ...value, proxy_id: nextId });
+            } else if (Object.hasOwn(original, "proxy_id")) {
+              onChange({ ...value, proxy_id: null });
+            } else {
+              const { proxy_id: _omitted, ...rest } = value;
+              onChange(rest);
+            }
+          }}
+        >
+          <option value="">直连（忽略环境代理）</option>
+          {currentProxyId && !proxyList.some((item) => item.id === currentProxyId) && (
+            <option value={currentProxyId}>
+              #{currentProxyId}{proxies.isPending ? "（读取中…）" : "（当前已选代理）"}
+            </option>
+          )}
+          {proxyList.map((proxy) => (
+            <option key={proxy.id} value={proxy.id}>
+              {proxy.display_name?.trim()
+                ? `#${proxy.id} ${proxy.display_name.trim()} (${proxy.url})`
+                : `#${proxy.id} ${proxy.url}`}
+            </option>
+          ))}
+        </select>
+        {proxyError ? (
+          <span role="alert" className="field-error">{proxyError}</span>
+        ) : proxies.error ? (
+          <span role="alert" className="field-error">代理列表读取失败：{translateErrorMessage(proxies.error.message)}</span>
+        ) : (
+          <small>默认直连并忽略进程环境代理；绑定出站代理后，代理故障不会回退直连。</small>
+        )}
+      </div>
+    </div>
     <UpstreamRuntimeFields value={value.runtime_settings ?? {}}
       onChange={(runtime_settings) => onChange({ ...value, runtime_settings })} />
     </>}
@@ -692,7 +774,7 @@ export function UpstreamFields({ value, onChange, interfaceCredentials, section,
             </select>
           </Field>
           {mode === "inherit" && <p className="font-mono text-xs text-muted-foreground">{baseURL ? "继承自：" + baseURL : "请先在基本信息填写公共默认 Base URL。"}</p>}
-          {mode === "override" && <Field label="接口覆盖 Base URL"><input data-field={"upstream.connections." + family + ".base_url"} type="url" placeholder="https://"
+          {mode === "override" && <Field label="接口覆盖 Base URL"><input data-field={normalizedPrefix + "connections." + family + ".base_url"} type="url" placeholder="https://"
             value={item.base_url ?? ""} onChange={(event) => update(family, { ...item, base_url: event.target.value || null })} /></Field>}
           <div className="operation-fields">
             {versionGroups.map((group) => {
@@ -745,7 +827,7 @@ export function UpstreamFields({ value, onChange, interfaceCredentials, section,
                       const savedURL = saved?.base_url === baseURL && original.connections?.[family]?.endpoints?.[operation] === path
                         ? saved?.urls[operation] : undefined;
                       return <EndpointPathField key={operation} label={opLabel} version={version} value={path}
-                        field={"upstream.connections." + family + ".endpoints." + operation} baseURL={baseURL} standardPath={standardPath}
+                        field={normalizedPrefix + "connections." + family + ".endpoints." + operation} baseURL={baseURL} standardPath={standardPath}
                         savedURL={savedURL} onChange={(next) => {
                           const endpoints = { ...item.endpoints };
                           if (next === undefined) delete endpoints[operation];
@@ -1266,7 +1348,8 @@ export function CredentialFields({ value, saved, onChange, hideUpstream = false,
           <CredentialInterfaceAuthentication family={family} authentication={auth} hasModels={!!access} onChange={updateAuth} />
           {auth && access && <CredentialCatalogFields key={value.upstream_id} id={value.id} family={family} access={access} onChange={updateAccess}
             savedAccess={saved?.model_access?.[family]} problem={problem}
-            authentication={auth} material={value.material} baseURL={connectionSource ? effectiveBaseURL(connectionSource, family) : ""} />}
+            authentication={auth} material={value.material} baseURL={connectionSource ? effectiveBaseURL(connectionSource, family) : ""}
+            proxyId={connectionSource?.proxy_id ?? null} />}
           {family === "openai" && access && <Field label="Responses 续接共享作用域"
             hint="仅对 OpenAI Responses 生成生效；同一上游中填写相同非空作用域的有效凭据可共享严格续接绑定，留空则按单凭据隔离。">
             <input data-field={"model_access." + family + ".response_scope"} value={access.response_scope ?? ""} placeholder="可选作用域名称" onChange={(event) => updateAccess({ ...access, response_scope: event.target.value || undefined })} />
