@@ -56,7 +56,8 @@ func (r *Runtime) cooling(key cooldownKey) bool {
 
 func transportIdentity(selected target, native database.NativeInterface, endpoint database.NativeEndpoint) [sha256.Size]byte {
 	connection := selected.upstream.Connections[native]
-	encoded, _ := json.Marshal([]any{connection.BaseURL, connection.Endpoints[endpoint], selected.credential.Authentication[native], selected.credential.Material})
+	proxySig := proxySignature(selected.proxy)
+	encoded, _ := json.Marshal([]any{connection.BaseURL, connection.Endpoints[endpoint], selected.credential.Authentication[native], selected.credential.Material, proxySig[:]})
 	return sha256.Sum256(encoded)
 }
 

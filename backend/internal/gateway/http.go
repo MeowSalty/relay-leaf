@@ -491,7 +491,7 @@ func (r *Runtime) prepareSend(w http.ResponseWriter, req *http.Request, key data
 		if err != nil {
 			diag := diagnosticPolicy{
 				text:        profile.routing.SavePolicyErrorText,
-				secret:      []string{clientMaterial, selected.credential.Material},
+				secret:      targetSecrets(clientMaterial, selected.target),
 				attachments: selected.policyMemory,
 			}
 			if errors.Is(err, policy.ErrUnitBudget) {
@@ -587,7 +587,7 @@ func (r *Runtime) prepareSend(w http.ResponseWriter, req *http.Request, key data
 			logPolicyFailure(reqLogger, memory.attachments, failIndex, policy.PrepareRequest, policy.ErrOutput, attemptNum)
 			diagnosticPolicy{
 				text:        profile.routing.SavePolicyErrorText,
-				secret:      []string{clientMaterial, selected.credential.Material},
+				secret:      targetSecrets(clientMaterial, selected.target),
 				attachments: memory.attachments,
 			}.add(record, attemptNum, policy.PrepareRequest, policy.ErrOutput, failIndex)
 			gatewayError(w, 400, "policy_failure", "request no longer belongs to the selected recovery memory scope")
@@ -608,7 +608,7 @@ func (r *Runtime) prepareSend(w http.ResponseWriter, req *http.Request, key data
 		selectedModel: selectedModel, originalModel: originalModel, replay: replay, memory: memory, record: record,
 		responseCandidates: responseCandidates,
 		previous:           previous,
-		diagnostics:        diagnosticPolicy{text: profile.routing.SavePolicyErrorText, secret: []string{clientMaterial, selected.credential.Material}, attachments: attachments}}
+		diagnostics:        diagnosticPolicy{text: profile.routing.SavePolicyErrorText, secret: targetSecrets(clientMaterial, selected.target), attachments: attachments}}
 	selKey := securityKey(selected.target, op, selectedModel)
 	wireKey := securityKey(selected.target, op, wireModel)
 	contCtx := continuationContext{
@@ -759,11 +759,11 @@ func (r *Runtime) send(w http.ResponseWriter, request *http.Request, key databas
 			if timedOut {
 				failure = attemptFailure{category: "timeout", notSent: false}
 			} else {
-				failure = classifyTransportFailure(err, true, false)
+				failure = classifyTransportFailure(err, true, false, selected.proxy != nil)
 			}
 			attempt.Sending = "sent"
 		} else {
-			failure = classifyTransportFailure(err, connected.Load(), writeFailed.Load())
+			failure = classifyTransportFailure(err, connected.Load(), writeFailed.Load(), selected.proxy != nil)
 			if timedOut {
 				failure.category = "timeout"
 				if !connected.Load() && !written.Load() && !writeFailed.Load() {
@@ -771,6 +771,7 @@ func (r *Runtime) send(w http.ResponseWriter, request *http.Request, key databas
 				}
 			}
 			if failure.notSent {
+				written.Store(false)
 				attempt.Sending = "not_sent"
 			} else if written.Load() {
 				attempt.Sending = "sent"
@@ -785,7 +786,7 @@ func (r *Runtime) send(w http.ResponseWriter, request *http.Request, key databas
 			"sent", written.Load() || afterHeaders,
 			"sending", attempt.Sending,
 			"duration_ms", time.Since(attemptStart).Milliseconds(),
-			"err", sanitizeTargetError(err, selected.credential.Material),
+			"err", sanitizeTargetError(err, targetSecrets("", selected)...),
 		)
 		if parentCtx.Err() == nil {
 			transportCooldownNoted = true
@@ -821,7 +822,23 @@ func (r *Runtime) send(w http.ResponseWriter, request *http.Request, key databas
 	if policies.streamingRequest {
 		roundTripTimer = firstByteTimer
 	}
-	response, err := r.transport.RoundTrip(outbound.WithContext(transportCtx))
+	var response *http.Response
+	if selected.managed != nil {
+		selected.managed.acquire()
+		defer selected.managed.release()
+		response, err = selected.managed.roundTrip(outbound.WithContext(transportCtx))
+	} else if selected.proxy != nil {
+		transport, buildErr := r.newProxyTransport(*selected.proxy)
+		if buildErr != nil {
+			err = buildErr
+		} else {
+			defer transport.CloseIdleConnections()
+			transient := &managedTransport{sig: proxySignature(selected.proxy), transport: transport}
+			response, err = transient.roundTrip(outbound.WithContext(transportCtx))
+		}
+	} else {
+		response, err = r.transport.RoundTrip(outbound.WithContext(transportCtx))
+	}
 	policies.attemptFacts = map[string]any{"upstream_id": selected.upstream.ID, "credential_id": selected.credential.ID}
 	if err != nil {
 		return handlePrecommitTransportFailure(err, parentCtx.Err() == nil && roundTripTimer.Fired(), false)

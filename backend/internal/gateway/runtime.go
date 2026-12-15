@@ -47,6 +47,7 @@ type Runtime struct {
 	catalogWake                   chan struct{}
 	store                         *database.Store
 	transport                     *http.Transport
+	proxyTransports               map[[sha256.Size]byte]*managedTransport
 	update                        sync.Mutex
 	mu                            sync.Mutex
 	keys                          map[[sha256.Size]byte]database.ExecutionKey
@@ -95,6 +96,8 @@ type target struct {
 	upstream     database.Upstream
 	credential   database.ExecutionCredential
 	policies     []*policy.Program
+	proxy        *database.ExecutionOutboundProxy
+	managed      *managedTransport
 }
 
 type invocation struct {
@@ -119,8 +122,7 @@ const (
 )
 
 func NewRuntime(store *database.Store) *Runtime {
-	transport := http.DefaultTransport.(*http.Transport).Clone()
-	transport.DisableCompression = true
+	transport := newDirectTransport()
 	discard := logging.Discard()
 	runtime := &Runtime{
 		startedAt:          time.Now().UTC(),
@@ -130,6 +132,7 @@ func NewRuntime(store *database.Store) *Runtime {
 		throttler:          logging.NewThrottler(30 * time.Second),
 		store:              store,
 		transport:          transport,
+		proxyTransports:    make(map[[sha256.Size]byte]*managedTransport),
 		temporary:          make(map[database.Restriction]bool),
 		invocations:        make(map[*invocation]struct{}),
 		catalogStatuses:    make(map[catalogSource]catalogRefresh),
@@ -379,6 +382,11 @@ func (r *Runtime) refresh(ctx context.Context) error {
 	for target, current := range config.Restrictions {
 		permissions[target] = permission{current.Enabled, current.Generation}
 	}
+	proxiesByID := make(map[int64]database.ExecutionOutboundProxy, len(config.Proxies))
+	for _, proxy := range config.Proxies {
+		proxiesByID[proxy.ID] = proxy
+		dependencyVersions[dependencyName("proxy", proxy.ID)] = r.version(proxy.URL, proxy.Username, proxy.Password)
+	}
 	upstreams := make(map[int64]database.Upstream, len(config.Upstreams))
 	effectiveUpstreams := make(map[int64]database.Upstream, len(config.Upstreams))
 	limits := make(map[database.Restriction]int)
@@ -409,7 +417,14 @@ func (r *Runtime) refresh(ctx context.Context) error {
 		dependencyVersions[dependencyName("credential", credential.ID)] = r.version(credForVersion, credential.Material)
 		limits[database.Restriction{Kind: database.RestrictCredential, ID: credential.ID}] = credential.ConcurrencyLimit
 		if upstream, ok := effectiveUpstreams[credential.UpstreamID]; ok {
-			currentTargets[credential.ID] = target{upstream: upstream, credential: credential}
+			var boundProxy *database.ExecutionOutboundProxy
+			if proxyID, hasProxy, err := upstream.OutboundProxyID(); err == nil && hasProxy {
+				if p, exists := proxiesByID[proxyID]; exists {
+					copied := p
+					boundProxy = &copied
+				}
+			}
+			currentTargets[credential.ID] = target{upstream: upstream, credential: credential, proxy: boundProxy}
 		}
 	}
 	for _, profile := range config.Profiles {
@@ -529,6 +544,10 @@ func (r *Runtime) refresh(ctx context.Context) error {
 			if exists && matcher.Matches(upstream, credential.UpstreamCredential) {
 				for _, name := range []string{dependencyName("upstream", upstream.ID), dependencyName("credential", credential.ID)} {
 					candidate.dependencies[name] = dependencyVersions[name]
+				}
+				if proxyID, hasProxy, err := upstream.OutboundProxyID(); err == nil && hasProxy {
+					dep := dependencyName("proxy", proxyID)
+					candidate.dependencies[dep] = dependencyVersions[dep]
 				}
 				// The default is a shared dependency of the interfaces that can use it.
 				for native := range credential.Authentication {
@@ -672,6 +691,7 @@ func (r *Runtime) refresh(ctx context.Context) error {
 			delete(r.verifiedReferences, key)
 		}
 	}
+	retiredTransports := r.syncProxyTransportsLocked(profiles, oldProfiles, currentTargets)
 	r.limits = limits
 	r.queueNewCatalogSources(currentTargets)
 	r.currentTargets = currentTargets
@@ -702,6 +722,9 @@ func (r *Runtime) refresh(ctx context.Context) error {
 	keyCount := len(keys)
 	failedProfileCount := len(failed)
 	r.mu.Unlock()
+	for _, transport := range retiredTransports {
+		transport.CloseIdleConnections()
+	}
 
 	logger := r.runtimeLogger()
 	if len(blockedDeps) > 0 {
@@ -770,6 +793,7 @@ func samePlan(a, b *plan) bool {
 		if a.targets[i].upstream.ID != b.targets[i].upstream.ID ||
 			a.targets[i].credential.ID != b.targets[i].credential.ID ||
 			a.targets[i].credential.Material != b.targets[i].credential.Material ||
+			proxySignature(a.targets[i].proxy) != proxySignature(b.targets[i].proxy) ||
 			!samePolicyAttachments(a.targets[i].policyMemory, b.targets[i].policyMemory) {
 			return false
 		}

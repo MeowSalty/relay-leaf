@@ -55,13 +55,24 @@ type attemptFailure struct {
 	notSent  bool
 }
 
-func classifyTransportFailure(err error, connected, writeFailed bool) attemptFailure {
+func classifyTransportFailure(err error, connected, writeFailed, usesProxy bool) attemptFailure {
+	var proxyAuthErr *proxyAuthError
+	if errors.As(err, &proxyAuthErr) {
+		return attemptFailure{category: "connect", notSent: true}
+	}
+	var networkError net.Error
+	if usesProxy && !connected && !writeFailed {
+		category := "connect"
+		if errors.As(err, &networkError) && networkError.Timeout() {
+			category = "timeout"
+		}
+		return attemptFailure{category: category, notSent: true}
+	}
 	var opErr *net.OpError
 	var dnsErr *net.DNSError
 	notSent := !connected &&
 		((errors.As(err, &opErr) && opErr.Op == "dial") || errors.As(err, &dnsErr))
 	category := "other"
-	var networkError net.Error
 	switch {
 	case errors.As(err, &networkError) && networkError.Timeout():
 		category = "timeout"

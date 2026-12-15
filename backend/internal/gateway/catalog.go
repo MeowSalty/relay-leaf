@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"reflect"
+	"strings"
 	"time"
 
 	"relay-leaf/backend/internal/catalog"
@@ -103,10 +104,10 @@ func (r *Runtime) fetchUpstreamCatalog(ctx context.Context, id int64, native dat
 			Message: "save a directory filter before adopting the upstream model list",
 		}
 	}
-	models, err := fetchUpstreamModels(ctx, database.UpstreamCatalogPreview{
+	models, err := r.fetchUpstreamModelsWithProxy(ctx, database.UpstreamCatalogPreview{
 		Native: source.Native, BaseURL: source.BaseURL, CatalogPath: source.Declaration.CatalogPath,
 		Authentication: source.Authentication, Material: source.Material,
-	})
+	}, source.Proxy)
 	if err != nil {
 		if adopt {
 			current, readErr := r.store.UpstreamCatalogSource(ctx, id, native)
@@ -121,8 +122,8 @@ func (r *Runtime) fetchUpstreamCatalog(ctx context.Context, id int64, native dat
 		if err != nil {
 			return nil, "", err
 		}
-		identity := catalogIdentity(source.BaseURL, source.Material, source.Authentication, source.Declaration)
-		if identity != catalogIdentity(current.BaseURL, current.Material, current.Authentication, current.Declaration) {
+		identity := catalogIdentity(source.BaseURL, source.Material, source.Authentication, source.Declaration, source.Proxy)
+		if identity != catalogIdentity(current.BaseURL, current.Material, current.Authentication, current.Declaration, current.Proxy) {
 			return nil, "", database.ErrCatalogChanged
 		}
 		return models, NotApplicable, nil
@@ -135,14 +136,65 @@ func (r *Runtime) fetchUpstreamCatalog(ctx context.Context, id int64, native dat
 	return models, state, err
 }
 
+func (r *Runtime) PreviewUpstreamModels(ctx context.Context, input database.UpstreamCatalogPreview) ([]string, error) {
+	if err := input.Validate(); err != nil {
+		return nil, err
+	}
+	proxy, err := r.store.ResolvePreviewProxy(ctx, input.ProxyID)
+	if err != nil {
+		return nil, err
+	}
+	return r.fetchUpstreamModelsWithProxy(ctx, input, proxy)
+}
+
 func PreviewUpstreamModels(ctx context.Context, input database.UpstreamCatalogPreview) ([]string, error) {
 	if err := input.Validate(); err != nil {
 		return nil, err
 	}
-	return fetchUpstreamModels(ctx, input)
+	if input.ProxyID != nil {
+		return nil, &database.CatalogInputError{Field: "proxy_id", Reason: "proxy_not_found", Message: "outbound proxy does not exist"}
+	}
+	transport := newDirectTransport()
+	defer transport.CloseIdleConnections()
+	models, err := fetchUpstreamModelsWithClient(ctx, &http.Client{Transport: transport}, input)
+	if err != nil {
+		scrubCatalogFailure(err, input.Material)
+		return nil, err
+	}
+	return models, nil
 }
 
-func fetchUpstreamModels(ctx context.Context, input database.UpstreamCatalogPreview) ([]string, error) {
+func (r *Runtime) fetchUpstreamModelsWithProxy(ctx context.Context, input database.UpstreamCatalogPreview, proxy *database.ExecutionOutboundProxy) ([]string, error) {
+	secrets := append([]string{input.Material}, proxyPasswordSecrets(proxy)...)
+	client, cleanup, err := r.acquireCatalogClient(proxy)
+	if err != nil {
+		return nil, &catalog.UpstreamFailure{
+			Kind:   catalog.UpstreamUnreachable,
+			Detail: sanitizeTargetError(err, secrets...),
+		}
+	}
+	defer cleanup()
+	models, err := fetchUpstreamModelsWithClient(ctx, client, input)
+	if err != nil {
+		scrubCatalogFailure(err, secrets...)
+		return nil, err
+	}
+	return models, nil
+}
+
+func scrubCatalogFailure(err error, secrets ...string) {
+	var failure *catalog.UpstreamFailure
+	if !errors.As(err, &failure) || failure == nil || failure.Detail == "" {
+		return
+	}
+	for _, secret := range secrets {
+		if secret != "" {
+			failure.Detail = strings.ReplaceAll(failure.Detail, secret, "[redacted]")
+		}
+	}
+}
+
+func fetchUpstreamModelsWithClient(ctx context.Context, client *http.Client, input database.UpstreamCatalogPreview) ([]string, error) {
 	request := catalog.Request{BaseURL: input.BaseURL, Path: input.CatalogPath, Header: make(http.Header)}
 	switch input.Native {
 	case database.NativeOpenAI:
@@ -159,7 +211,7 @@ func fetchUpstreamModels(ctx context.Context, input database.UpstreamCatalogPrev
 	} else {
 		request.Header.Set(input.Authentication.HeaderName, input.Authentication.Prefix+input.Material)
 	}
-	return catalog.FetchUpstream(ctx, nil, request)
+	return catalog.FetchUpstream(ctx, client, request)
 }
 
 func (r *Runtime) syncCatalogs(ctx context.Context) {
@@ -269,8 +321,9 @@ type catalogRefresh struct {
 	status   CatalogStatus
 }
 
-func catalogIdentity(baseURL, material string, auth database.UpstreamAuth, declaration database.ModelAccess) [sha256.Size]byte {
-	data, _ := json.Marshal([]any{baseURL, material, auth, declaration.CatalogPath})
+func catalogIdentity(baseURL, material string, auth database.UpstreamAuth, declaration database.ModelAccess, proxy *database.ExecutionOutboundProxy) [sha256.Size]byte {
+	proxySig := proxySignature(proxy)
+	data, _ := json.Marshal([]any{baseURL, material, auth, declaration.CatalogPath, proxySig[:]})
 	return sha256.Sum256(data)
 }
 
@@ -285,12 +338,12 @@ func (r *Runtime) currentCatalogIdentity(key catalogSource) ([sha256.Size]byte, 
 	if !connected || !authenticated || !declaration.AdoptsCatalog() {
 		return [sha256.Size]byte{}, false
 	}
-	return catalogIdentity(connection.BaseURL, current.credential.Material, auth, declaration), true
+	return catalogIdentity(connection.BaseURL, current.credential.Material, auth, declaration, current.proxy), true
 }
 
 func (r *Runtime) noteCatalogRefresh(source database.UpstreamCatalogSource, succeeded bool) {
 	key := catalogSource{source.ID, source.Native}
-	identity := catalogIdentity(source.BaseURL, source.Material, source.Authentication, source.Declaration)
+	identity := catalogIdentity(source.BaseURL, source.Material, source.Authentication, source.Declaration, source.Proxy)
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if current, ok := r.currentCatalogIdentity(key); !ok || current != identity {
