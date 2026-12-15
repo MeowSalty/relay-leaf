@@ -3,6 +3,7 @@ package database
 import (
 	"fmt"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -12,19 +13,28 @@ import (
 type NativeInterface string
 
 const (
-	NativeResponses       NativeInterface = "responses"
-	NativeChatCompletions NativeInterface = "chat_completions"
-	NativeMessages        NativeInterface = "messages"
-	NativeGemini          NativeInterface = "gemini"
+	NativeOpenAI    NativeInterface = "openai"
+	NativeAnthropic NativeInterface = "anthropic"
+	NativeGemini    NativeInterface = "gemini"
 )
 
 type NativeOperation string
 
 const (
+	OperationResponses             NativeOperation = "responses"
+	OperationResponsesCompact      NativeOperation = "responses_compact"
+	OperationResponsesInputTokens  NativeOperation = "responses_input_tokens"
+	OperationChatCompletions       NativeOperation = "chat_completions"
+	OperationEmbeddings            NativeOperation = "embeddings"
+	OperationImagesGenerations     NativeOperation = "images_generations"
+	OperationAudioSpeech           NativeOperation = "audio_speech"
+	OperationModerations           NativeOperation = "moderations"
+	OperationMessages              NativeOperation = "messages"
 	OperationGenerate              NativeOperation = "generate"
-	OperationCompact               NativeOperation = "compact"
-	OperationCountTokens           NativeOperation = "count_tokens"
 	OperationStreamGenerateContent NativeOperation = "stream_generate_content"
+	OperationCountTokens           NativeOperation = "count_tokens"
+	OperationEmbedContent          NativeOperation = "embed_content"
+	OperationBatchEmbedContents    NativeOperation = "batch_embed_contents"
 )
 
 const (
@@ -84,29 +94,48 @@ func validDisplayName(name *string) bool {
 
 func supportsNativeInterface(native NativeInterface) bool {
 	switch native {
-	case NativeResponses, NativeChatCompletions, NativeMessages, NativeGemini:
+	case NativeOpenAI, NativeAnthropic, NativeGemini:
 		return true
 	default:
 		return false
 	}
 }
 
+var supportedNativeEndpoints = map[NativeInterface][]NativeEndpoint{
+	NativeOpenAI: {
+		{Version: NativeVersionV1, Operation: OperationResponses},
+		{Version: NativeVersionV1, Operation: OperationResponsesCompact},
+		{Version: NativeVersionV1, Operation: OperationResponsesInputTokens},
+		{Version: NativeVersionV1, Operation: OperationChatCompletions},
+		{Version: NativeVersionV1, Operation: OperationEmbeddings},
+		{Version: NativeVersionV1, Operation: OperationImagesGenerations},
+		{Version: NativeVersionV1, Operation: OperationAudioSpeech},
+		{Version: NativeVersionV1, Operation: OperationModerations},
+	},
+	NativeAnthropic: {
+		{Version: NativeVersionV1, Operation: OperationMessages},
+		{Version: NativeVersionV1, Operation: OperationCountTokens},
+	},
+	NativeGemini: {
+		{Version: NativeVersionV1, Operation: OperationGenerate},
+		{Version: NativeVersionV1, Operation: OperationStreamGenerateContent},
+		{Version: NativeVersionV1, Operation: OperationCountTokens},
+		{Version: NativeVersionV1, Operation: OperationEmbedContent},
+		{Version: NativeVersionV1, Operation: OperationBatchEmbedContents},
+		{Version: NativeVersionV1Beta, Operation: OperationGenerate},
+		{Version: NativeVersionV1Beta, Operation: OperationStreamGenerateContent},
+		{Version: NativeVersionV1Beta, Operation: OperationCountTokens},
+		{Version: NativeVersionV1Beta, Operation: OperationEmbedContent},
+		{Version: NativeVersionV1Beta, Operation: OperationBatchEmbedContents},
+	},
+}
+
+func supportedEndpoints(native NativeInterface) []NativeEndpoint {
+	return supportedNativeEndpoints[native]
+}
+
 func supportsNativeEndpoint(native NativeInterface, endpoint NativeEndpoint) bool {
-	if endpoint.Version != NativeVersionV1 && (native != NativeGemini || endpoint.Version != NativeVersionV1Beta) {
-		return false
-	}
-	switch native {
-	case NativeResponses:
-		return endpoint.Operation == OperationGenerate || endpoint.Operation == OperationCompact
-	case NativeChatCompletions:
-		return endpoint.Operation == OperationGenerate
-	case NativeMessages:
-		return endpoint.Operation == OperationGenerate || endpoint.Operation == OperationCountTokens
-	case NativeGemini:
-		return endpoint.Operation == OperationGenerate || endpoint.Operation == OperationStreamGenerateContent || endpoint.Operation == OperationCountTokens
-	default:
-		return false
-	}
+	return slices.Contains(supportedEndpoints(native), endpoint)
 }
 
 func validUpstreamBaseURL(raw string) bool {

@@ -44,7 +44,7 @@ type UpstreamConnectionEdit struct {
 	Endpoints map[NativeEndpoint]FieldEdit[*string] `json:"endpoints"`
 }
 
-var nativeInterfaces = [...]NativeInterface{NativeResponses, NativeChatCompletions, NativeMessages, NativeGemini}
+var nativeInterfaces = [...]NativeInterface{NativeOpenAI, NativeAnthropic, NativeGemini}
 
 func upstreamBaseField(native NativeInterface) string {
 	return string(native) + "/base_url"
@@ -75,14 +75,9 @@ func (s *Store) GetUpstreamForEdit(ctx context.Context, id int64) (Upstream, Ups
 			BaseURL:   editSigningKey.mark("upstream", id, upstreamBaseField(native), configuredValue(conn.BaseURL, present)),
 			Endpoints: make(map[NativeEndpoint]EditMark),
 		}
-		for _, version := range []string{NativeVersionV1, NativeVersionV1Beta} {
-			for _, operation := range []NativeOperation{OperationGenerate, OperationCompact, OperationCountTokens, OperationStreamGenerateContent} {
-				endpoint := NativeEndpoint{Version: version, Operation: operation}
-				if supportsNativeEndpoint(native, endpoint) {
-					path, set := conn.Endpoints[endpoint]
-					slot.Endpoints[endpoint] = editSigningKey.mark("upstream", id, upstreamEndpointField(native, endpoint), configuredValue(path, set))
-				}
-			}
+		for _, endpoint := range supportedEndpoints(native) {
+			path, set := conn.Endpoints[endpoint]
+			slot.Endpoints[endpoint] = editSigningKey.mark("upstream", id, upstreamEndpointField(native, endpoint), configuredValue(path, set))
 		}
 		marks.Connections[native] = slot
 	}

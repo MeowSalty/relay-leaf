@@ -59,7 +59,7 @@ func normalizeModelAccess(access map[NativeInterface]ModelAccess) (map[NativeInt
 }
 
 func normalizeModelDeclaration(native NativeInterface, declaration ModelAccess) (ModelAccess, error) {
-	if len(declaration.ResponseScope) > 128 || !utf8.ValidString(declaration.ResponseScope) || strings.TrimSpace(declaration.ResponseScope) != declaration.ResponseScope || (declaration.ResponseScope != "" && native != NativeResponses) {
+	if len(declaration.ResponseScope) > 128 || !utf8.ValidString(declaration.ResponseScope) || strings.TrimSpace(declaration.ResponseScope) != declaration.ResponseScope || (declaration.ResponseScope != "" && native != NativeOpenAI) {
 		return ModelAccess{}, fmt.Errorf("%w: invalid shared Responses scope", ErrInvalidUpstreamCredential)
 	}
 	if !supportsNativeInterface(native) || declaration.Mode != ModelAccessDiscovery {

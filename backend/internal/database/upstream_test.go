@@ -66,14 +66,18 @@ func testUpstream(t *testing.T, config Config) {
 	}
 
 	name := "  同名 upstream  "
+	responses := NativeEndpoint{NativeVersionV1, OperationResponses}
+	chat := NativeEndpoint{NativeVersionV1, OperationChatCompletions}
 	generate := NativeEndpoint{NativeVersionV1, OperationGenerate}
 	count := NativeEndpoint{NativeVersionV1, OperationCountTokens}
 	stream := NativeEndpoint{NativeVersionV1Beta, OperationStreamGenerateContent}
 	input := UpstreamConfig{DisplayName: &name, Labels: []string{" GPU ", "生产", "GPU"}, Connections: map[NativeInterface]UpstreamConnection{
-		NativeResponses: {BaseURL: "https://same.test/prefix/",
-			Endpoints: map[NativeEndpoint]string{generate: "/vendor%20one/v2/responses"}},
-		NativeChatCompletions: {BaseURL: "https://same.test/another"},
-		NativeMessages: {BaseURL: "http://messages.test:8080",
+		NativeOpenAI: {BaseURL: "https://same.test/prefix/",
+			Endpoints: map[NativeEndpoint]string{
+				responses: "/vendor%20one/v2/responses",
+				chat:      "/vendor%20one/v2/chat/completions",
+			}},
+		NativeAnthropic: {BaseURL: "http://messages.test:8080",
 			Endpoints: map[NativeEndpoint]string{count: "custom/count"}},
 		NativeGemini: {BaseURL: "https://gemini.test/v1/",
 			Endpoints: map[NativeEndpoint]string{
@@ -238,14 +242,19 @@ func TestUpstreamValidation(t *testing.T) {
 		path     string
 	}{
 		{"unsupported interface", "unsupported", NativeEndpoint{NativeVersionV1, OperationGenerate}, "/generate"},
-		{"wrong version", NativeMessages, NativeEndpoint{NativeVersionV1Beta, OperationGenerate}, "/generate"},
-		{"wrong operation", NativeMessages, NativeEndpoint{NativeVersionV1, OperationCompact}, "/compact"},
-		{"wrong Gemini operation", NativeGemini, NativeEndpoint{NativeVersionV1, OperationCompact}, "/models/{model}:compact"},
+		{"legacy responses interface", "responses", NativeEndpoint{NativeVersionV1, OperationGenerate}, "/responses"},
+		{"legacy chat_completions interface", "chat_completions", NativeEndpoint{NativeVersionV1, OperationGenerate}, "/chat/completions"},
+		{"legacy messages interface", "messages", NativeEndpoint{NativeVersionV1, OperationGenerate}, "/messages"},
+		{"wrong openai version", NativeOpenAI, NativeEndpoint{NativeVersionV1Beta, OperationResponses}, "/responses"},
+		{"wrong openai operation", NativeOpenAI, NativeEndpoint{NativeVersionV1, OperationGenerate}, "/generate"},
+		{"wrong anthropic version", NativeAnthropic, NativeEndpoint{NativeVersionV1Beta, OperationMessages}, "/messages"},
+		{"wrong anthropic operation", NativeAnthropic, NativeEndpoint{NativeVersionV1, OperationResponsesCompact}, "/compact"},
+		{"wrong Gemini operation", NativeGemini, NativeEndpoint{NativeVersionV1, OperationResponsesCompact}, "/models/{model}:compact"},
 		{"missing Gemini model", NativeGemini, NativeEndpoint{NativeVersionV1, OperationGenerate}, "/models/static:generateContent"},
 		{"extra Gemini variable", NativeGemini, NativeEndpoint{NativeVersionV1, OperationGenerate}, "/{scope}/models/{model}:generateContent"},
-		{"authority in path", NativeResponses, NativeEndpoint{NativeVersionV1, OperationGenerate}, "//other.test/generate"},
-		{"query in path", NativeResponses, NativeEndpoint{NativeVersionV1, OperationGenerate}, "/generate?token=value"},
-		{"encoded traversal", NativeResponses, NativeEndpoint{NativeVersionV1, OperationGenerate}, "/%2e%2e/generate"},
+		{"authority in path", NativeOpenAI, NativeEndpoint{NativeVersionV1, OperationResponses}, "//other.test/responses"},
+		{"query in path", NativeOpenAI, NativeEndpoint{NativeVersionV1, OperationResponses}, "/responses?token=value"},
+		{"encoded traversal", NativeOpenAI, NativeEndpoint{NativeVersionV1, OperationResponses}, "/%2e%2e/responses"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -256,5 +265,78 @@ func TestUpstreamValidation(t *testing.T) {
 				t.Fatalf("validate upstream = %v", err)
 			}
 		})
+	}
+}
+
+func TestAllTwentyEndpointsEditMarksAndResponseScope(t *testing.T) {
+	ctx, store := maintenanceStore(t, Config{SQLitePath: filepath.Join(t.TempDir(), "all20.db")})
+	base := "https://all20.test"
+	upID, err := store.CreateUpstream(ctx, UpstreamConfig{
+		DefaultBaseURL: &base,
+		Connections: map[NativeInterface]UpstreamConnection{
+			NativeOpenAI:    {},
+			NativeAnthropic: {},
+			NativeGemini:    {},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, marks, err := store.GetUpstreamForEdit(ctx, upID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(marks.Connections) != 3 {
+		t.Fatalf("expected 3 native interfaces in marks, got %d", len(marks.Connections))
+	}
+	totalMarks := 0
+	edit := UpstreamEdit{Connections: make(map[NativeInterface]UpstreamConnectionEdit, 3)}
+	for _, native := range []NativeInterface{NativeOpenAI, NativeAnthropic, NativeGemini} {
+		expected := supportedEndpoints(native)
+		slot := marks.Connections[native]
+		if len(slot.Endpoints) != len(expected) {
+			t.Fatalf("%s edit marks count = %d, want %d", native, len(slot.Endpoints), len(expected))
+		}
+		connEdit := UpstreamConnectionEdit{Endpoints: make(map[NativeEndpoint]FieldEdit[*string], len(expected))}
+		for _, ep := range expected {
+			mark, ok := slot.Endpoints[ep]
+			if !ok || mark == "" {
+				t.Fatalf("missing edit mark for %s %s/%s", native, ep.Version, ep.Operation)
+			}
+			totalMarks++
+			p := "/" + ep.Version + "/" + string(ep.Operation)
+			if native == NativeGemini {
+				p = "/" + ep.Version + "/models/{model}:" + string(ep.Operation)
+			}
+			pathVal := p
+			connEdit.Endpoints[ep] = FieldEdit[*string]{Baseline: mark, Value: &pathVal}
+		}
+		edit.Connections[native] = connEdit
+	}
+	if totalMarks != 20 {
+		t.Fatalf("total supported endpoint marks = %d, want 20", totalMarks)
+	}
+	if err := store.UpdateUpstream(ctx, upID, edit); err != nil {
+		t.Fatalf("UpdateUpstream with all 20 endpoints failed: %v", err)
+	}
+	saved, err := store.GetUpstream(ctx, upID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	savedCount := len(saved.Connections[NativeOpenAI].Endpoints) +
+		len(saved.Connections[NativeAnthropic].Endpoints) +
+		len(saved.Connections[NativeGemini].Endpoints)
+	if savedCount != 20 {
+		t.Fatalf("saved endpoint count = %d, want 20", savedCount)
+	}
+
+	// ResponseScope is valid only on NativeOpenAI.
+	if _, err := normalizeModelDeclaration(NativeOpenAI, ModelAccess{Mode: ModelAccessDiscovery, ResponseScope: "shared-org"}); err != nil {
+		t.Fatalf("ResponseScope on NativeOpenAI rejected: %v", err)
+	}
+	for _, invalidNative := range []NativeInterface{NativeAnthropic, NativeGemini} {
+		if _, err := normalizeModelDeclaration(invalidNative, ModelAccess{Mode: ModelAccessDiscovery, ResponseScope: "shared-org"}); !errors.Is(err, ErrInvalidUpstreamCredential) {
+			t.Fatalf("ResponseScope on %s = %v, want ErrInvalidUpstreamCredential", invalidNative, err)
+		}
 	}
 }
