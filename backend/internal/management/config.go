@@ -91,7 +91,7 @@ func (s *Server) serveConfig(w http.ResponseWriter, req *http.Request, path []st
 		if kind == "credentials" && req.Method == http.MethodGet {
 			native := database.NativeInterface(req.URL.Query().Get("native_interface"))
 			switch native {
-			case database.NativeMessages, database.NativeResponses, database.NativeChatCompletions, database.NativeGemini:
+			case database.NativeOpenAI, database.NativeAnthropic, database.NativeGemini:
 			default:
 				return response{err: errInvalidInput}
 			}

@@ -41,15 +41,49 @@ func isStreamingRequest(op operation, req *http.Request, body []byte) bool {
 	if op.native == database.NativeGemini {
 		return op.endpoint.Operation == database.OperationStreamGenerateContent
 	}
-	if op.endpoint.Operation != database.OperationGenerate || len(body) == 0 {
+	if len(body) == 0 {
 		return false
 	}
+	switch op.native {
+	case database.NativeOpenAI:
+		switch op.endpoint.Operation {
+		case database.OperationResponses, database.OperationChatCompletions, database.OperationImagesGenerations:
+			return jsonBoolTrue(req, body, "stream")
+		case database.OperationAudioSpeech:
+			return jsonStringEquals(req, body, "stream_format", "sse")
+		default:
+			return false
+		}
+	case database.NativeAnthropic:
+		if op.endpoint.Operation != database.OperationMessages {
+			return false
+		}
+		return jsonBoolTrue(req, body, "stream")
+	default:
+		return false
+	}
+}
+
+func jsonBoolTrue(req *http.Request, body []byte, field string) bool {
 	decoded, err := policyBody(req.Header, body)
 	if err != nil {
 		return false
 	}
-	value, present, valid := jsonMember(decoded, "stream")
+	value, present, valid := jsonMember(decoded, field)
 	return valid && present && bytes.Equal(value, []byte("true"))
+}
+
+func jsonStringEquals(req *http.Request, body []byte, field, want string) bool {
+	decoded, err := policyBody(req.Header, body)
+	if err != nil {
+		return false
+	}
+	value, present, valid := jsonMember(decoded, field)
+	if !valid || !present {
+		return false
+	}
+	got, ok := jsonModel(value)
+	return ok && got == want
 }
 
 // sseBoundaryTracker tracks whether the last written upstream SSE bytes end on
@@ -577,7 +611,7 @@ func formatPrecommitSSEError(op operation, status int, code, message string, ups
 			},
 		})
 		return append(append([]byte("data: "), payload...), '\n', '\n')
-	case database.NativeMessages:
+	case database.NativeAnthropic:
 		if compact != nil && bytes.Equal(bytes.TrimSpace(obj["type"]), []byte(`"error"`)) && obj["error"] != nil {
 			return append(append([]byte("event: error\ndata: "), compact...), '\n', '\n')
 		}
@@ -589,7 +623,22 @@ func formatPrecommitSSEError(op operation, status int, code, message string, ups
 			},
 		})
 		return append(append([]byte("event: error\ndata: "), payload...), '\n', '\n')
-	case database.NativeResponses:
+	case database.NativeOpenAI:
+		if op.endpoint.Operation == database.OperationChatCompletions {
+			// OpenAI Chat Completions: emit structured error chunk without [DONE].
+			if compact != nil && obj["error"] != nil {
+				return append(append([]byte("data: "), compact...), '\n', '\n')
+			}
+			payload, _ := json.Marshal(map[string]any{
+				"error": map[string]any{
+					"message": message,
+					"type":    code,
+					"code":    code,
+				},
+			})
+			return append(append([]byte("data: "), payload...), '\n', '\n')
+		}
+		// OpenAI Responses / Images Generations / Audio Speech SSE: event: error frame.
 		if compact != nil && bytes.Equal(bytes.TrimSpace(obj["type"]), []byte(`"error"`)) {
 			return append(append([]byte("event: error\ndata: "), compact...), '\n', '\n')
 		}
@@ -600,7 +649,6 @@ func formatPrecommitSSEError(op operation, status int, code, message string, ups
 		})
 		return append(append([]byte("event: error\ndata: "), payload...), '\n', '\n')
 	default:
-		// OpenAI Chat Completions (and fallback): emit structured error chunk without [DONE].
 		if compact != nil && obj["error"] != nil {
 			return append(append([]byte("data: "), compact...), '\n', '\n')
 		}

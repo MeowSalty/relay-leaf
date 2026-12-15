@@ -312,7 +312,7 @@ func preparePolicy(req *http.Request, op operation, body []byte, inspection *req
 			clearEntityHeaders(change.Header)
 		}
 	}
-	if op.native == database.NativeGemini && op.endpoint.Operation == database.OperationCountTokens && (result.Body != nil || result.Model != nil) {
+	if geminiNeedsBodyModelCheck(op) && (result.Body != nil || result.Model != nil) {
 		candidate := op
 		if result.Model != nil {
 			candidate.pathModel = *result.Model

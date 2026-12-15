@@ -145,9 +145,9 @@ func PreviewUpstreamModels(ctx context.Context, input database.UpstreamCatalogPr
 func fetchUpstreamModels(ctx context.Context, input database.UpstreamCatalogPreview) ([]string, error) {
 	request := catalog.Request{BaseURL: input.BaseURL, Path: input.CatalogPath, Header: make(http.Header)}
 	switch input.Native {
-	case database.NativeResponses, database.NativeChatCompletions:
+	case database.NativeOpenAI:
 		request.Format = catalog.OpenAI
-	case database.NativeMessages:
+	case database.NativeAnthropic:
 		request.Format = catalog.Anthropic
 		request.Header.Set("Anthropic-Version", "2023-06-01")
 	case database.NativeGemini:

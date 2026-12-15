@@ -107,7 +107,7 @@ func (r *Runtime) invalidateResponse(ctx context.Context, caller int64, ref stri
 }
 
 func responseBinding(req *http.Request, candidate target) database.ResponseBinding {
-	shared := candidate.credential.ModelAccess[database.NativeResponses].ResponseScope
+	shared := candidate.credential.ModelAccess[database.NativeOpenAI].ResponseScope
 	credential := candidate.credential.ID
 	if shared != "" {
 		credential = 0

@@ -158,7 +158,7 @@ func (r *Runtime) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	activeReq.setProfile(profile.id, "input")
 	var body []byte
 	var inspection *requestInspection
-	pathModelOnly := op.native == database.NativeGemini && op.endpoint.Operation != database.OperationCountTokens
+	pathModelOnly := op.native == database.NativeGemini && !geminiNeedsBodyModelCheck(op)
 	if pathModelOnly && req.Body != nil && req.Body != http.NoBody {
 		inspection = &requestInspection{writer: w, body: req.Body}
 		if profile.routing.AllowRetries && req.ContentLength >= 0 && req.ContentLength <= maxRequestBody {
@@ -194,7 +194,7 @@ func (r *Runtime) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	originalRequest := req
 	var entryMemory *policyMemory
 	var originalResponse responsesRequest
-	isResponse := op.native == database.NativeResponses && op.endpoint.Operation == database.OperationGenerate
+	isResponse := op.native == database.NativeOpenAI && op.endpoint.Operation == database.OperationResponses
 	if isResponse {
 		originalResponse = inspectResponsesRequest(req, body)
 	}
@@ -381,7 +381,7 @@ func (r *Runtime) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 				gatewayError(w, 503, "continuation_unavailable", "repair changed the fixed routing facts")
 				return
 			}
-			if op.native == database.NativeResponses && op.endpoint.Operation == database.OperationGenerate {
+			if op.native == database.NativeOpenAI && op.endpoint.Operation == database.OperationResponses {
 				before := inspectResponsesRequest(replayRequest, replayBody)
 				after := inspectResponsesRequest(modified, nextBody)
 				if before.invalid() || after.invalid() || before.reference != after.reference || before.background != after.background {
@@ -533,7 +533,7 @@ func (r *Runtime) prepareSend(w http.ResponseWriter, req *http.Request, key data
 		return true, nil
 	}
 	selected.wire = wireModel
-	if op.native == database.NativeResponses && op.endpoint.Operation == database.OperationGenerate && (len(selected.policies) > 0 || previous != nil) {
+	if op.native == database.NativeOpenAI && op.endpoint.Operation == database.OperationResponses && (len(selected.policies) > 0 || previous != nil) {
 		after := inspectResponsesRequest(req, body)
 		strict = profile.routing.TrackResponses && !after.background
 		if (strict && after.invalid()) || (after.reference != fixedReference && !r.canReplaceResponseReference(req.Context(), key.ID, fixedReference)) {
@@ -957,7 +957,7 @@ func (r *Runtime) send(w http.ResponseWriter, request *http.Request, key databas
 		}
 	}
 	var decisionBody []byte
-	if !stream && headersResult.Buffer != nil {
+	if !stream && headersResult.Buffer != nil && !isBinaryContentType(response.Header.Get("Content-Type")) {
 		decoded, available, err := readResponseWindow(response, headersResult.Buffer, streamDecisionTimeout)
 		if err != nil {
 			if parentCtx.Err() == nil && nonStreamTimer.Fired() {
@@ -1130,6 +1130,18 @@ type prefixedBody struct {
 }
 
 func (body *prefixedBody) Close() error { return body.closer.Close() }
+
+func isBinaryContentType(contentType string) bool {
+	kind, _, err := mime.ParseMediaType(contentType)
+	if err != nil {
+		return false
+	}
+	kind = strings.ToLower(kind)
+	return strings.HasPrefix(kind, "audio/") ||
+		strings.HasPrefix(kind, "image/") ||
+		strings.HasPrefix(kind, "video/") ||
+		kind == "application/octet-stream"
+}
 
 func createOutbound(in *http.Request, body []byte, op operation, query url.Values, selected target, model string) (*http.Request, error) {
 	connection := selected.upstream.Connections[op.native]

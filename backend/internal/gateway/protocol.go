@@ -30,20 +30,27 @@ func identifyOperation(req *http.Request) (operation, bool) {
 	if req.Method != http.MethodPost {
 		return operation{}, false
 	}
-	endpoint := database.NativeEndpoint{Version: database.NativeVersionV1, Operation: database.OperationGenerate}
 	switch req.URL.EscapedPath() {
 	case "/v1/responses":
-		return operation{database.NativeResponses, endpoint, ""}, true
+		return operation{database.NativeOpenAI, database.NativeEndpoint{Version: database.NativeVersionV1, Operation: database.OperationResponses}, ""}, true
 	case "/v1/responses/compact":
-		endpoint.Operation = database.OperationCompact
-		return operation{database.NativeResponses, endpoint, ""}, true
+		return operation{database.NativeOpenAI, database.NativeEndpoint{Version: database.NativeVersionV1, Operation: database.OperationResponsesCompact}, ""}, true
+	case "/v1/responses/input_tokens":
+		return operation{database.NativeOpenAI, database.NativeEndpoint{Version: database.NativeVersionV1, Operation: database.OperationResponsesInputTokens}, ""}, true
 	case "/v1/chat/completions":
-		return operation{database.NativeChatCompletions, endpoint, ""}, true
+		return operation{database.NativeOpenAI, database.NativeEndpoint{Version: database.NativeVersionV1, Operation: database.OperationChatCompletions}, ""}, true
+	case "/v1/embeddings":
+		return operation{database.NativeOpenAI, database.NativeEndpoint{Version: database.NativeVersionV1, Operation: database.OperationEmbeddings}, ""}, true
+	case "/v1/images/generations":
+		return operation{database.NativeOpenAI, database.NativeEndpoint{Version: database.NativeVersionV1, Operation: database.OperationImagesGenerations}, ""}, true
+	case "/v1/audio/speech":
+		return operation{database.NativeOpenAI, database.NativeEndpoint{Version: database.NativeVersionV1, Operation: database.OperationAudioSpeech}, ""}, true
+	case "/v1/moderations":
+		return operation{database.NativeOpenAI, database.NativeEndpoint{Version: database.NativeVersionV1, Operation: database.OperationModerations}, ""}, true
 	case "/v1/messages":
-		return operation{database.NativeMessages, endpoint, ""}, true
+		return operation{database.NativeAnthropic, database.NativeEndpoint{Version: database.NativeVersionV1, Operation: database.OperationMessages}, ""}, true
 	case "/v1/messages/count_tokens":
-		endpoint.Operation = database.OperationCountTokens
-		return operation{database.NativeMessages, endpoint, ""}, true
+		return operation{database.NativeAnthropic, database.NativeEndpoint{Version: database.NativeVersionV1, Operation: database.OperationCountTokens}, ""}, true
 	}
 	version, rest, found := strings.Cut(strings.TrimPrefix(req.URL.EscapedPath(), "/"), "/models/")
 	if !found || (version != database.NativeVersionV1 && version != database.NativeVersionV1Beta) {
@@ -57,17 +64,34 @@ func identifyOperation(req *http.Request) (operation, bool) {
 	if err != nil || !validGeminiModel(model) {
 		return operation{}, false
 	}
-	endpoint.Version = version
+	endpoint := database.NativeEndpoint{Version: version}
 	switch verb {
 	case "generateContent":
+		endpoint.Operation = database.OperationGenerate
 	case "streamGenerateContent":
 		endpoint.Operation = database.OperationStreamGenerateContent
 	case "countTokens":
 		endpoint.Operation = database.OperationCountTokens
+	case "embedContent":
+		endpoint.Operation = database.OperationEmbedContent
+	case "batchEmbedContents":
+		endpoint.Operation = database.OperationBatchEmbedContents
 	default:
 		return operation{}, false
 	}
 	return operation{database.NativeGemini, endpoint, model}, true
+}
+
+func geminiNeedsBodyModelCheck(op operation) bool {
+	if op.native != database.NativeGemini {
+		return false
+	}
+	switch op.endpoint.Operation {
+	case database.OperationCountTokens, database.OperationEmbedContent, database.OperationBatchEmbedContents:
+		return true
+	default:
+		return false
+	}
 }
 
 func validGeminiModel(model string) bool {
@@ -86,7 +110,7 @@ func inboundKey(req *http.Request, op operation, query url.Values) (string, erro
 	values := req.Header.Values("Authorization")
 	var other []string
 	switch op.native {
-	case database.NativeMessages:
+	case database.NativeAnthropic:
 		other = req.Header.Values("X-Api-Key")
 	case database.NativeGemini:
 		other = append(append([]string{}, req.Header.Values("X-Goog-Api-Key")...), query["key"]...)
@@ -188,7 +212,7 @@ func requestBodyError(w http.ResponseWriter, err error) {
 }
 
 func inspectModel(req *http.Request, op operation, encoded []byte) modelFact {
-	if op.native == database.NativeGemini && op.endpoint.Operation != database.OperationCountTokens {
+	if op.native == database.NativeGemini && !geminiNeedsBodyModelCheck(op) {
 		return availableModel(op.pathModel)
 	}
 	document, err := policyBody(req.Header, encoded)
@@ -211,23 +235,89 @@ func inspectModel(req *http.Request, op operation, encoded []byte) modelFact {
 		}
 		return availableModel(model)
 	}
-	fullRequest, present, valid := jsonMember(document, "generateContentRequest")
-	if !valid {
-		return modelFact{state: "unavailable"}
-	}
-	if present {
-		wireValue, found, valid := jsonMember(fullRequest, "model")
+	switch op.endpoint.Operation {
+	case database.OperationCountTokens:
+		fullRequest, present, valid := jsonMember(document, "generateContentRequest")
+		if !valid {
+			return modelFact{state: "unavailable"}
+		}
+		if present {
+			wireValue, found, valid := jsonMember(fullRequest, "model")
+			if !valid {
+				return modelFact{state: "unavailable"}
+			}
+			if found {
+				model, valid := jsonModel(wireValue)
+				if !valid || !matchesGeminiModel(model, op.pathModel) {
+					return modelFact{state: "invalid"}
+				}
+			}
+		}
+		return availableModel(op.pathModel)
+	case database.OperationEmbedContent:
+		wireValue, found, valid := jsonMember(document, "model")
 		if !valid {
 			return modelFact{state: "unavailable"}
 		}
 		if found {
 			model, valid := jsonModel(wireValue)
-			if !valid || (model != op.pathModel && strings.TrimPrefix(model, "models/") != op.pathModel) {
+			if !valid || !matchesGeminiModel(model, op.pathModel) {
 				return modelFact{state: "invalid"}
 			}
 		}
+		return availableModel(op.pathModel)
+	case database.OperationBatchEmbedContents:
+		requestsRaw, found, valid := jsonMember(document, "requests")
+		if !valid {
+			return modelFact{state: "unavailable"}
+		}
+		if found {
+			elements, ok := jsonArrayElements(requestsRaw)
+			if !ok {
+				return modelFact{state: "invalid"}
+			}
+			for _, elem := range elements {
+				wireValue, hasModel, valid := jsonMember(elem, "model")
+				if !valid {
+					return modelFact{state: "unavailable"}
+				}
+				if hasModel {
+					model, valid := jsonModel(wireValue)
+					if !valid || !matchesGeminiModel(model, op.pathModel) {
+						return modelFact{state: "invalid"}
+					}
+				}
+			}
+		}
+		return availableModel(op.pathModel)
+	default:
+		return availableModel(op.pathModel)
 	}
-	return availableModel(op.pathModel)
+}
+
+func matchesGeminiModel(model, pathModel string) bool {
+	return model == pathModel || strings.TrimPrefix(model, "models/") == pathModel
+}
+
+func jsonArrayElements(raw []byte) ([]json.RawMessage, bool) {
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	first, err := decoder.Token()
+	if err != nil || first != json.Delim('[') {
+		return nil, false
+	}
+	var elements []json.RawMessage
+	for decoder.More() {
+		var elem json.RawMessage
+		if err := decoder.Decode(&elem); err != nil {
+			return nil, false
+		}
+		elements = append(elements, elem)
+	}
+	if _, err := decoder.Token(); err != nil {
+		return nil, false
+	}
+	_, err = decoder.Token()
+	return elements, err == io.EOF
 }
 
 func readBounded(reader io.Reader) ([]byte, error) {
@@ -280,7 +370,7 @@ func mapRequestModel(req *http.Request, op operation, body []byte, wire string) 
 	if op.native == database.NativeGemini && !validGeminiModel(wire) {
 		return nil, false, errors.New("invalid mapped Gemini model resource")
 	}
-	if op.native == database.NativeGemini && op.endpoint.Operation != database.OperationCountTokens {
+	if op.native == database.NativeGemini && !geminiNeedsBodyModelCheck(op) {
 		return body, false, nil
 	}
 	decoded := body
@@ -315,34 +405,156 @@ func mapRequestModel(req *http.Request, op operation, body []byte, wire string) 
 		mapped, found, err := replaceJSONField(decoded, "model", func([]byte) ([]byte, bool) { return value, true })
 		return mapped, found, err
 	}
-	var nestedErr error
-	if _, _, valid := jsonMember(decoded, "generateContentRequest"); !valid {
-		return nil, false, errors.New("ambiguous Gemini countTokens body")
-	}
-	mapped, changed, err := replaceJSONField(decoded, "generateContentRequest", func(nested []byte) ([]byte, bool) {
-		if _, _, valid := jsonMember(nested, "model"); !valid {
-			nestedErr = errors.New("ambiguous Gemini nested model")
-			return nil, false
+	switch op.endpoint.Operation {
+	case database.OperationCountTokens:
+		var nestedErr error
+		if _, _, valid := jsonMember(decoded, "generateContentRequest"); !valid {
+			return nil, false, errors.New("ambiguous Gemini countTokens body")
 		}
-		var found bool
-		nested, found, nestedErr = replaceJSONField(nested, "model", func(old []byte) ([]byte, bool) {
-			oldModel, _ := jsonModel(old)
-			newModel := wire
-			if strings.HasPrefix(oldModel, "models/") && !strings.HasPrefix(wire, "models/") {
-				newModel = "models/" + wire
+		mapped, changed, err := replaceJSONField(decoded, "generateContentRequest", func(nested []byte) ([]byte, bool) {
+			if _, _, valid := jsonMember(nested, "model"); !valid {
+				nestedErr = errors.New("ambiguous Gemini nested model")
+				return nil, false
 			}
-			value, _ := json.Marshal(newModel)
-			return value, true
+			var found bool
+			nested, found, nestedErr = replaceJSONField(nested, "model", func(old []byte) ([]byte, bool) {
+				oldModel, _ := jsonModel(old)
+				return encodeMappedGeminiModel(oldModel, wire), true
+			})
+			return nested, found
 		})
-		return nested, found
-	})
-	if nestedErr != nil {
-		return nil, false, nestedErr
+		if nestedErr != nil {
+			return nil, false, nestedErr
+		}
+		if !changed {
+			return body, false, err
+		}
+		return mapped, true, err
+	case database.OperationEmbedContent:
+		_, exists, valid := jsonMember(decoded, "model")
+		if !valid {
+			return nil, false, errors.New("ambiguous Gemini embedContent body")
+		}
+		if !exists {
+			return body, false, nil
+		}
+		var modelErr error
+		mapped, changed, err := replaceJSONField(decoded, "model", func(old []byte) ([]byte, bool) {
+			oldModel, ok := jsonModel(old)
+			if !ok {
+				modelErr = errors.New("invalid Gemini embedContent model")
+				return nil, false
+			}
+			return encodeMappedGeminiModel(oldModel, wire), true
+		})
+		if modelErr != nil {
+			return nil, false, modelErr
+		}
+		if !changed {
+			return body, false, err
+		}
+		return mapped, true, err
+	case database.OperationBatchEmbedContents:
+		_, exists, valid := jsonMember(decoded, "requests")
+		if !valid {
+			return nil, false, errors.New("ambiguous Gemini batchEmbedContents body")
+		}
+		if !exists {
+			return body, false, nil
+		}
+		var nestedErr error
+		mapped, changed, err := replaceJSONField(decoded, "requests", func(requestsRaw []byte) ([]byte, bool) {
+			var replaced []byte
+			var anyChanged bool
+			replaced, anyChanged, nestedErr = replaceJSONArrayElements(requestsRaw, func(elem []byte) ([]byte, bool, error) {
+				_, hasModel, valid := jsonMember(elem, "model")
+				if !valid {
+					return nil, false, errors.New("ambiguous Gemini batchEmbedContents element")
+				}
+				if !hasModel {
+					return elem, false, nil
+				}
+				var itemErr error
+				updated, found, err := replaceJSONField(elem, "model", func(old []byte) ([]byte, bool) {
+					oldModel, ok := jsonModel(old)
+					if !ok {
+						itemErr = errors.New("invalid Gemini batchEmbedContents element model")
+						return nil, false
+					}
+					return encodeMappedGeminiModel(oldModel, wire), true
+				})
+				if itemErr != nil {
+					return nil, false, itemErr
+				}
+				return updated, found, err
+			})
+			return replaced, anyChanged
+		})
+		if nestedErr != nil {
+			return nil, false, nestedErr
+		}
+		if !changed {
+			return body, false, err
+		}
+		return mapped, true, err
+	default:
+		return body, false, nil
 	}
-	if !changed {
-		return body, false, err
+}
+
+func encodeMappedGeminiModel(oldModel, wire string) []byte {
+	newModel := wire
+	if strings.HasPrefix(oldModel, "models/") && !strings.HasPrefix(wire, "models/") {
+		newModel = "models/" + wire
 	}
-	return mapped, true, err
+	value, _ := json.Marshal(newModel)
+	return value
+}
+
+func replaceJSONArrayElements(document []byte, replace func([]byte) ([]byte, bool, error)) ([]byte, bool, error) {
+	decoder := json.NewDecoder(bytes.NewReader(document))
+	first, err := decoder.Token()
+	if err != nil || first != json.Delim('[') {
+		return nil, false, errors.New("expected JSON array")
+	}
+	var output []byte
+	last := 0
+	changedAny := false
+	for decoder.More() {
+		var raw json.RawMessage
+		if err := decoder.Decode(&raw); err != nil {
+			return nil, false, err
+		}
+		end := int(decoder.InputOffset())
+		start := end - len(raw)
+		if start < last || end > len(document) || !bytes.Equal(document[start:end], raw) {
+			return nil, false, errors.New("invalid JSON array element span")
+		}
+		value, changed, err := replace(raw)
+		if err != nil {
+			return nil, false, err
+		}
+		if changed {
+			if !changedAny {
+				output = make([]byte, 0, len(document))
+				changedAny = true
+			}
+			output = append(output, document[last:start]...)
+			output = append(output, value...)
+			last = end
+		}
+	}
+	if _, err := decoder.Token(); err != nil {
+		return nil, false, err
+	}
+	if _, err := decoder.Token(); err != io.EOF {
+		return nil, false, errors.New("unexpected trailing tokens after JSON array")
+	}
+	if !changedAny {
+		return document, false, nil
+	}
+	output = append(output, document[last:]...)
+	return output, true, nil
 }
 
 // Input was fully validated by jsonMember before entering this function.
