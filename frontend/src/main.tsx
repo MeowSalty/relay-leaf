@@ -1,10 +1,10 @@
-import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, useIsFetching, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   createRootRoute, createRoute, createRouter, Link, Outlet, RouterProvider, useRouterState,
 } from "@tanstack/react-router";
 import {
   Activity, ArrowUpRight, Cable, CircleUserRound, CodeXml, Database, GitFork,
-  Leaf, LogOut, Menu, Moon, ScanLine, Settings2, Shuffle, Sun, Users,
+  LogOut, Menu, Moon, ScanLine, Settings2, Shuffle, Sun, Users,
 } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { createRoot } from "react-dom/client";
@@ -14,8 +14,8 @@ import { notifyError, ToastViewport } from "./feedback";
 import { LabelRenamePage, ReplaceCredentialPage, UpstreamAccessPage } from "./operations";
 import { PublicationPage } from "./publication";
 import { ObservationsPage } from "./observations";
-import { NewUpstreamCredentialPage, ResourcePage, resourceNames, useOperation, type ResourceCategory } from "./resources";
-import { Button, Empty, ErrorNotice, Field, Loading, PageHeader, Panel } from "./ui";
+import { NewUpstreamCredentialPage, ResourcePage, resourceNames, useActiveOperations, useOperation, type ResourceCategory } from "./resources";
+import { BrandMark, Button, Empty, ErrorNotice, Field, PageHeader, Panel } from "./ui";
 import "./styles.css";
 
 const groups = [
@@ -82,9 +82,13 @@ function NotFound() {
   return <><PageHeader title="页面不存在" description="所访问的管理路径不存在或已调整。" /><Panel><Empty><Link to="/">返回运行与发布</Link></Empty></Panel></>;
 }
 
-function Brand() {
-  return <Link className="brand" to="/">
-    <span className="brand-mark"><Leaf size={17} aria-hidden /></span>
+function Brand({ busy = false }: { busy?: boolean }) {
+  const [relayKey, setRelayKey] = useState(0);
+  const triggerRelay = () => {
+    if (!busy) setRelayKey((count) => count + 1);
+  };
+  return <Link className="brand" to="/" onMouseEnter={triggerRelay} onClick={triggerRelay}>
+    <BrandMark busy={busy} relayKey={relayKey} />
     <span><span className="brand-name">relay-leaf</span><span className="brand-label">AI 网关控制台</span></span>
   </Link>;
 }
@@ -132,7 +136,12 @@ function Navigation({ credentialPage, indexActive, onNavigate }: {
 function Root() {
   const session = useQuery({ ...sessionQuery, refetchInterval: 60_000 });
   if (session.data) return <Workspace session={session.data} />;
-  if (session.isLoading) return <Loading />;
+  if (session.isLoading) return <div role="status" className="boot-screen">
+    <div className="boot-status">
+      <BrandMark size={40} busy />
+      <span>正在读取…</span>
+    </div>
+  </div>;
   if (session.error) return <div className="login-screen"><div className="login">
     <div className="login-head"><Brand /><ThemeButton /></div>
     <ErrorNotice error={session.error} reload={() => void session.refetch()} />
@@ -143,6 +152,19 @@ function Root() {
 function Workspace({ session }: { session: Session }) {
   const client = useQueryClient();
   const [loggingOut, setLoggingOut] = useState(false);
+  const activeOps = useActiveOperations();
+  const fetching = useIsFetching({ predicate: (query) => query.queryKey[0] !== "session" });
+  const rawBusy = loggingOut || activeOps > 0 || fetching > 0;
+  const [brandBusy, setBrandBusy] = useState(false);
+  useEffect(() => {
+    if (!rawBusy) {
+      setBrandBusy(false);
+      return;
+    }
+    const delay = loggingOut || activeOps > 0 ? 60 : 160;
+    const timer = window.setTimeout(() => setBrandBusy(true), delay);
+    return () => window.clearTimeout(timer);
+  }, [rawBusy, loggingOut, activeOps]);
   const menu = useRef<HTMLDetailsElement>(null);
   const location = useRouterState({ select: (state) => state.location.pathname });
   const category = location.replace(/^\/admin(?=\/|$)/, "").split("/").filter(Boolean)[0];
@@ -176,7 +198,7 @@ function Workspace({ session }: { session: Session }) {
     <a href="#main" className="skip-link">跳到管理内容</a>
     <div className="app">
       <aside className="rail">
-        <div className="rail-brand"><Brand /></div>
+        <div className="rail-brand"><Brand busy={brandBusy} /></div>
         <Navigation credentialPage={credentialPage} indexActive={indexActive} />
         <div className="rail-footer">
           <span className="inline-flex items-center gap-1.5"><span className="rail-status-dot" aria-hidden />单实例 · 数据库模式</span>
@@ -233,7 +255,7 @@ function Login() {
 
   return <main className="login-screen">
     <div className="login">
-      <div className="login-head"><Brand /><ThemeButton showLabel /></div>
+      <div className="login-head"><Brand busy={operation.busy} /><ThemeButton showLabel /></div>
       <Panel>
         <form className="form" onSubmit={submit}>
           <div>

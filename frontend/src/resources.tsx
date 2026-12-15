@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { ArrowUpRight, ChevronDown, ChevronRight, ChevronUp, Plus, RotateCcw, Save, Search, Trash2 } from "lucide-react";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import {
   APIError, api, clearCooldowns, cooldownTriggerLabel, detailQuery, formatDurationMs, formatSuccessRate,
   listQuery, runtimeHealthQuery, type ActiveCooldown, type Detail, type Marks, type MutationResult,
@@ -55,6 +55,23 @@ export interface Resource<T extends Item> {
   label?: (item: T) => string;
 }
 
+let activeOperations = 0;
+const operationListeners = new Set<() => void>();
+
+function changeActiveOperations(delta: number) {
+  activeOperations = Math.max(0, activeOperations + delta);
+  operationListeners.forEach((listener) => listener());
+}
+
+function subscribeOperations(listener: () => void) {
+  operationListeners.add(listener);
+  return () => { operationListeners.delete(listener); };
+}
+
+export function useActiveOperations(): number {
+  return useSyncExternalStore(subscribeOperations, () => activeOperations, () => 0);
+}
+
 export function useOperation<T>() {
   const queryClient = useQueryClient();
   const [busy, setBusy] = useState(false);
@@ -69,6 +86,7 @@ export function useOperation<T>() {
   ) {
     if (running.current) return;
     running.current = true;
+    changeActiveOperations(1);
     setBusy(true);
     setError(undefined);
     setData(undefined);
@@ -93,6 +111,7 @@ export function useOperation<T>() {
       }
     } finally {
       running.current = false;
+      changeActiveOperations(-1);
       setBusy(false);
     }
   }
