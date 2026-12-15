@@ -152,3 +152,24 @@ func TestRejectRedirectAndExplicitlyIncompleteOpenAIList(t *testing.T) {
 		}
 	}
 }
+
+func TestFetchUpstreamDefaultClientIgnoresEnvProxy(t *testing.T) {
+	trap := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		t.Errorf("direct FetchUpstream unexpectedly routed through env proxy: %s %s", req.Method, req.URL)
+		w.WriteHeader(http.StatusForbidden)
+	}))
+	defer trap.Close()
+	t.Setenv("HTTP_PROXY", trap.URL)
+	t.Setenv("HTTPS_PROXY", trap.URL)
+	t.Setenv("NO_PROXY", "")
+
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		_, _ = io.WriteString(w, `{"data":[{"id":"direct-model"}]}`)
+	}))
+	defer origin.Close()
+
+	values, err := FetchUpstream(context.Background(), nil, Request{BaseURL: origin.URL, Format: OpenAI})
+	if err != nil || !reflect.DeepEqual(values, []string{"direct-model"}) {
+		t.Fatalf("FetchUpstream with env proxy returned values=%v err=%v", values, err)
+	}
+}

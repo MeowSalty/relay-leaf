@@ -75,7 +75,18 @@ func (err *UpstreamFailure) Error() string {
 	}
 }
 
+var defaultDirectUpstreamClient = &http.Client{Transport: newDirectCatalogTransport()}
+
+func newDirectCatalogTransport() *http.Transport {
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.Proxy = nil
+	return transport
+}
+
 func FetchUpstream(ctx context.Context, client *http.Client, request Request) ([]string, error) {
+	if client == nil {
+		client = defaultDirectUpstreamClient
+	}
 	address, err := listURL(request)
 	if err != nil {
 		return nil, err
