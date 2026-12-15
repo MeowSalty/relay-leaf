@@ -15,7 +15,8 @@
 
 | 资源 | 字段与操作 |
 | --- | --- |
-| `/upstreams` | `id`, `display_name`, `labels`, `default_base_url`, `connections`, `runtime_settings`, `policy_bindings`。连接以接口族为键，内容为 `{base_url,endpoints}`，`endpoints` 以 `版本/operation` 为键并使用路径值。POST 创建，GET 列表或详情，PATCH 逐字段，DELETE 删除。 |
+| `/upstreams` | `id`, `display_name`, `labels`, `default_base_url`, `proxy_id`, `connections`, `runtime_settings`, `policy_bindings`。连接以接口族为键，内容为 `{base_url,endpoints}`，`endpoints` 以 `版本/operation` 为键并使用路径值。`proxy_id` 为可选出站代理编号字符串，`null` 或省略表示直连。POST 创建，GET 列表或详情，PATCH 逐字段，DELETE 删除。 |
+| `/proxies` | `id`, `display_name`, `url`, `username`, `password_set`。列表项另含 `upstream_count`；详情返回 `{item,marks,references:[{upstream_id,display_name?,enabled}]}`。POST 及 PATCH 可提交 `password`（`null` 表示清除），普通 GET 仅返回 `password_set` 不回显密码。`GET /proxies/{id}/secret` 返回 `{password}`。DELETE 遇到仍有上游引用（含停用项）时返回 `409 conflict`，`details` 包含 `upstream_ids`。 |
 | `/credentials` | `id`, `upstream_id`, `display_name`, `labels`, `authentication`, `model_access`, `policy_bindings`, `enabled`。`authentication` 以接口族为键，值为 `{mode:"bearer"}` 或 `{mode:"header",header_name,prefix}`。POST 及替换材料可提交 `material`。GET 列表或详情返回 `material_set`。`GET /credentials/{id}/secret` 返回 `{material}`。POST、PATCH、DELETE、GET 沿资源操作。 |
 | `/request-profiles` | `id`, `display_name`, `target_selection`, `allow_native_passthrough`, `routing`, `policy_bindings`。POST、GET、PATCH、DELETE 沿资源操作。目标声明及成员编辑见下文。 |
 | `/gateway-keys` | `id`, `display_name`, `request_profile_id`, `enabled`。POST 生成材料，在成功响应另附 `material`。GET 列表或详情省略材料。`GET /gateway-keys/{id}/secret` 返回 `{material}`。支持绑定和显示名编辑及删除。 |
@@ -32,7 +33,9 @@
 
 `default_base_url` 是可选的公共默认地址。创建时在 `connections` 中列出的接口为已配置接口，`base_url` 非空表示显式覆盖，空字符串或省略表示继承默认地址。已保存的连接回读用空字符串表示继承。不存在连接项的接口保持未配置。上游结果中的 `effective_connections` 按接口返回 `{base_url,inherited,urls}`，`urls` 按端点键给出最终出站地址。Gemini 路径保留 `{model}` 占位。
 
-`PATCH` 的连接变更以接口为键，`base_url` 与各端点各自提交标记及新值。端点空路径表示未配置。将 `base_url.value` 设为空字符串恢复继承，设为 `null` 移除连接并须同时清除其剩余端点。将 `default_base_url.value` 设为 `null` 清空默认地址，同次保存须为仍配置的继承接口补齐覆盖或移除连接。默认地址与运行设置各有独立标记。
+`PATCH` 的连接变更以接口为键，`base_url` 与各端点各自提交标记及新值。端点空路径表示未配置。将 `base_url.value` 设为空字符串恢复继承，设为 `null` 移除连接并须同时清除其剩余端点。将 `default_base_url.value` 设为 `null` 清空默认地址，同次保存须为仍配置的继承接口补齐覆盖或移除连接。默认地址、出站代理与运行设置各有独立标记。
+
+出站代理 `url` 仅支持 `http`、`https` 与 `socks5` 协议（`socks5` 由代理端解析目标域名），须包含非空主机名与合法端口（`1–65535`，`http`/`https`/`socks5` 省略端口时沿用协议默认端口），禁止内嵌 `userinfo`、路径、查询串与片段。可选认证通过独立的 `username` 与 `password` 字段维护（`null` 清除，不可传空字符串）；`socks5` 认证须在有效 `username` 下配置 `password` 且字节长度均不超过 `255`；`http`/`https` 用户名不可含 `:`。上游新建（含 `/upstream-access` 与 `/minimal-access`）及编辑提交非空 `proxy_id` 时在同事务校验代理存在，不存在或格式错误返回 `400 invalid_input`；上游直连模式（`proxy_id: null`）显式忽略部署环境变量 `HTTP_PROXY`/`HTTPS_PROXY`/`NO_PROXY`，代理故障绝不回退直连。
 
 `/upstream-access` 创建后按整组实际相关的请求配置报告采用结果。无相关请求配置时为 `not_applicable`。任一对象失败时整组不写入，组合校验错误的 `error.field` 为 `upstream`、零起始的 `credentials.N`，或带子路径的字段（如 `upstream.policy_bindings.0.policy_id`、`credentials.1.policy_bindings`）。`/minimal-access` 与 `POST /credentials/{id}/replace` 的挂接校验错误分别使用 `upstream.` / `credential.` 前缀。
 
@@ -48,7 +51,8 @@
 
 | 资源 | 标记结构 |
 | --- | --- |
-| 上游 | `{enabled:m,display_name:m,labels:m,default_base_url:m,runtime_settings:m,policy_bindings:m,connections:{openai:{base_url:m,endpoints:{"v1/responses":m,"v1/chat_completions":m,...}},...}}` |
+| 上游 | `{enabled:m,display_name:m,labels:m,default_base_url:m,proxy_id:m,runtime_settings:m,policy_bindings:m,connections:{openai:{base_url:m,endpoints:{"v1/responses":m,"v1/chat_completions":m,...}},...}}` |
+| 出站代理 | `{display_name:m,url:m,username:m,password:m}` |
 | 凭据 | `{enabled:m,display_name:m,labels:m,material:m,concurrency_limit:m,weight:m,priority:m,policy_bindings:m,authentication:{openai:m,anthropic:m,gemini:m},model_access:m}`。认证 PATCH 按接口提交各自标记。`model_access` 与 `policy_bindings` 各自作为整体编辑字段。 |
 | 请求配置 | `{display_name:m,upstream_allow_mode:m,credential_allow_mode:m,allow_native_passthrough:m,routing:m,policy_bindings:m,conditions:{[id]:{objects:m,labels:m}}}` |
 | 网关 Key | `{enabled:m,display_name:m,request_profile_id:m}` |
@@ -125,7 +129,7 @@
 
 `POST /credentials/{id}/refresh-models` 接收 `{native_interface,adopt_catalog?}`。缺省返回完整 `{models}` 供勾选手工采纳。显式传入 `adopt_catalog:true` 时要求已有保存的目录筛选，完整成功后替换快照并返回 `{models,result}`。获取失败或结果不完整时保留最近完整快照。
 
-`POST /upstream-models/preview` 接收 `{native_interface,base_url,catalog_path?,authentication,material}`，其中地址为客户端按本次草稿解析的有效 Base URL。完整成功返回 `{models:[...]}`，空名单返回空数组。此读操作只返回预览候选。客户端在结果到达及采纳时检查获取顺序和当前来源，明确选中的 ID 作为手工输入随配置提交。
+`POST /upstream-models/preview` 接收 `{native_interface,base_url,catalog_path?,proxy_id?,authentication,material}`，其中地址为客户端按本次草稿解析的有效 Base URL，`proxy_id` 为可选已保存出站代理编号（省略或 `null` 表示直连且忽略进程代理环境变量；传入已保存代理编号时服务端直接按保存代理及其认证材料发起预览，不向浏览器回显代理密码）。完整成功返回 `{models:[...]}`，空名单返回空数组。此读操作只返回预览候选。客户端在结果到达及采纳时检查获取顺序和当前来源，明确选中的 ID 作为手工输入随配置提交。
 
 以上两个入口的目录获取失败返回 `catalog_fetch_failed`。`error.details.kind` 的取值如下。
 
@@ -147,6 +151,7 @@
 | `invalid_native_interface` | `native_interface` |
 | `invalid_base_url` | `base_url`、`default_base_url` 或 `connections.<interface>.base_url` |
 | `invalid_catalog_path` | `catalog_path` 或 `model_access.<interface>.catalog_path` |
+| `invalid_proxy_id`、`proxy_not_found` | `proxy_id` |
 | `invalid_authentication`、`invalid_material` | `authentication`、`material` |
 | `missing_connection`、`missing_authentication` | `connections.<interface>`、`authentication.<interface>` |
 | `upstream_disabled`、`credential_disabled` | `upstream.enabled`、`enabled` |
