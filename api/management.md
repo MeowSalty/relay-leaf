@@ -24,7 +24,11 @@
 | `/upstreams/{id}/credentials` | GET 返回此上游所属凭据的普通列表 `{items:[...]}`。 |
 | `/credentials/{id}/qualification` | GET 查询已保存目标对的配置资格，返回 `{state,request_profiles,gaps}`。 |
 
-接口族取值为 `responses`、`chat_completions`、`messages`、`gemini`。端点 key 使用 `版本/operation`。所有接口族支持 `v1/generate`，Responses 另支持 `v1/compact`，Messages 另支持 `v1/count_tokens`。Gemini 使用 `v1` 或 `v1beta` 与 `generate`、`stream_generate_content`、`count_tokens` 组合。
+接口族取值为 `openai`、`anthropic`、`gemini`（共 3 族、15 类操作、20 条固定 `POST` 入口；不纳入 `multipart/form-data` 上传端点与清单外操作）。端点 key 使用 `版本/operation`：
+
+- `openai`（`v1`）：`v1/responses`（`POST /v1/responses`）、`v1/responses_compact`（`POST /v1/responses/compact`）、`v1/responses_input_tokens`（`POST /v1/responses/input_tokens`）、`v1/chat_completions`（`POST /v1/chat/completions`）、`v1/embeddings`（`POST /v1/embeddings`）、`v1/images_generations`（`POST /v1/images/generations`）、`v1/audio_speech`（`POST /v1/audio/speech`）、`v1/moderations`（`POST /v1/moderations`）。同一上游下 `openai` 共享接口连接 Base URL、凭据认证方式与凭据模型名单，各操作按需勾选启用。
+- `anthropic`（`v1`）：`v1/messages`（`POST /v1/messages`）、`v1/count_tokens`（`POST /v1/messages/count_tokens`）。
+- `gemini`（`v1` 与 `v1beta` 独立匹配，互不回退）：`v1/generate`、`v1/stream_generate_content`、`v1/count_tokens`、`v1/embed_content`、`v1/batch_embed_contents`，以及对应 `v1beta/*` 端点（分别对应 `POST /v1[beta]/models/{model}:generateContent`、`:streamGenerateContent?alt=sse`、`:countTokens`、`:embedContent`、`:batchEmbedContents`）。
 
 `default_base_url` 是可选的公共默认地址。创建时在 `connections` 中列出的接口为已配置接口，`base_url` 非空表示显式覆盖，空字符串或省略表示继承默认地址。已保存的连接回读用空字符串表示继承。不存在连接项的接口保持未配置。上游结果中的 `effective_connections` 按接口返回 `{base_url,inherited,urls}`，`urls` 按端点键给出最终出站地址。Gemini 路径保留 `{model}` 占位。
 
@@ -44,8 +48,8 @@
 
 | 资源 | 标记结构 |
 | --- | --- |
-| 上游 | `{enabled:m,display_name:m,labels:m,default_base_url:m,runtime_settings:m,policy_bindings:m,connections:{responses:{base_url:m,endpoints:{"v1/generate":m,"v1/compact":m}},...}}` |
-| 凭据 | `{enabled:m,display_name:m,labels:m,material:m,concurrency_limit:m,weight:m,priority:m,policy_bindings:m,authentication:{responses:m,...},model_access:m}`。认证 PATCH 按接口提交各自标记。`model_access` 与 `policy_bindings` 各自作为整体编辑字段。 |
+| 上游 | `{enabled:m,display_name:m,labels:m,default_base_url:m,runtime_settings:m,policy_bindings:m,connections:{openai:{base_url:m,endpoints:{"v1/responses":m,"v1/chat_completions":m,...}},...}}` |
+| 凭据 | `{enabled:m,display_name:m,labels:m,material:m,concurrency_limit:m,weight:m,priority:m,policy_bindings:m,authentication:{openai:m,anthropic:m,gemini:m},model_access:m}`。认证 PATCH 按接口提交各自标记。`model_access` 与 `policy_bindings` 各自作为整体编辑字段。 |
 | 请求配置 | `{display_name:m,upstream_allow_mode:m,credential_allow_mode:m,allow_native_passthrough:m,routing:m,policy_bindings:m,conditions:{[id]:{objects:m,labels:m}}}` |
 | 网关 Key | `{enabled:m,display_name:m,request_profile_id:m}` |
 
@@ -93,12 +97,12 @@
 
 `routing.sse_keepalive_interval_sec` 配置已提交 SSE 流的空闲保活间隔（范围 `0–300` 秒，0 或省略表示关闭）。启用后，当上游已返回未压缩（无 `Content-Encoding` 或 `identity`）的 `text/event-stream` 且响应已向客户端提交时，若在 SSE 帧边界空闲达到设定间隔，网关向客户端写入标准注释帧 `: keep-alive\n\n` 并立即刷新；不影响重试边界、观测报告与 TTFT 统计。
 
-`routing.sse_keepalive_precommit`（默认 `false`，仅在 `sse_keepalive_interval_sec > 0` 时保留，否则落库省略）为显式慢 TTFB 兼容开关，可搭配 `routing.sse_keepalive_precommit_delay_sec`（范围 `0–600` 秒，0 或省略表示沿用 `sse_keepalive_interval_sec`；仅在 `sse_keepalive_interval_sec > 0` 且 `sse_keepalive_precommit` 为 `true` 时保留，否则落库省略，非法取值仍返回 `400 invalid_input`）：仅对确认的流式请求（Gemini `streamGenerateContent?alt=sse` 或请求体顶层 `"stream": true`）生效；若按整请求累计等待上游响应头（跨换源/重试不重置）达到有效预提交阈值仍未提交，网关提前向客户端写入 `200 text/event-stream` 并立即发送首帧 `: keep-alive\n\n`，此后按 `sse_keepalive_interval_sec` 周期继续保活，且出站请求将 `Accept-Encoding` 设为 `identity`（若上游仍返回 `gzip` 则解压续接）。在写出首个上游业务事件前仍允许按既有规则换源/重试；但一旦触发预提交，将放弃上游响应头透传，全部尝试失败或最终上游返回非 `2xx`/非 SSE 时，改为输出对应协议的 SSE 错误帧并关闭流（不伪造成功尾标，观测不记为正常 `committed`）。
+`routing.sse_keepalive_precommit`（默认 `false`，仅在 `sse_keepalive_interval_sec > 0` 时保留，否则落库省略）为显式慢 TTFB 兼容开关，可搭配 `routing.sse_keepalive_precommit_delay_sec`（范围 `0–600` 秒，0 或省略表示沿用 `sse_keepalive_interval_sec`；仅在 `sse_keepalive_interval_sec > 0` 且 `sse_keepalive_precommit` 为 `true` 时保留，否则落库省略，非法取值仍返回 `400 invalid_input`）：仅对确认的流式请求（Gemini `streamGenerateContent?alt=sse`、`openai/responses` / `openai/chat_completions` / `openai/images_generations` / `anthropic/messages` 请求体顶层 `"stream": true`，以及 `openai/audio_speech` 请求体顶层 `"stream_format": "sse"`）生效；若按整请求累计等待上游响应头（跨换源/重试不重置）达到有效预提交阈值仍未提交，网关提前向客户端写入 `200 text/event-stream` 并立即发送首帧 `: keep-alive\n\n`，此后按 `sse_keepalive_interval_sec` 周期继续保活，且出站请求将 `Accept-Encoding` 设为 `identity`（若上游仍返回 `gzip` 则解压续接）。在写出首个上游业务事件前仍允许按既有规则换源/重试；但一旦触发预提交，将放弃上游响应头透传，全部尝试失败或最终上游返回非 `2xx`/非 SSE 时，改为输出对应协议的 SSE 错误帧并关闭流（不伪造成功尾标，观测不记为正常 `committed`）。
 
 请求配置支持三项可选的上游单次 attempt 超时保护（单位秒，范围 `0–3600`，`0` 或省略表示关闭/不限，非法取值返回 `400 invalid_input`）：
-- `routing.stream_first_byte_timeout_sec`：仅对确认的流式请求生效，限制单次 attempt 从发起到收到上游响应头的等待时间；若上游返回 `2xx` SSE，则延至收到首个非空响应体原始字节。超时按 `timeout` 传输失败处理（触发上游 `cooldown_transport_failure`，并可经 `failover_transport_errors`/`failover_duplicate_transport_errors` 或策略 `AttemptResult` 换源/重试）；若不再重试，返回 `504`（`code: "upstream_timeout"`；预提交模式改发对应协议的 SSE 错误帧）。
+- `routing.stream_first_byte_timeout_sec`：仅对确认的流式请求（Gemini `streamGenerateContent?alt=sse`、`openai/responses` / `openai/chat_completions` / `openai/images_generations` / `anthropic/messages` 请求体顶层 `"stream": true`，以及 `openai/audio_speech` 请求体顶层 `"stream_format": "sse"`）生效，限制单次 attempt 从发起到收到上游响应头的等待时间；若上游返回 `2xx` SSE，则延至收到首个非空响应体原始字节。超时按 `timeout` 传输失败处理（触发上游 `cooldown_transport_failure`，并可经 `failover_transport_errors`/`failover_duplicate_transport_errors` 或策略 `AttemptResult` 换源/重试）；若不再重试，返回 `504`（`code: "upstream_timeout"`；预提交模式改发对应协议的 SSE 错误帧）。
 - `routing.stream_idle_timeout_sec`：仅对进入读取阶段的 SSE 响应生效，限制两次从上游读取响应体数据的最大静默间隔（仅计阻塞读上游耗时，不被网关发送的 `: keep-alive` 重置，也不因慢客户端写背压误触发）。超时立即中断上游释放并发占用、不透明重试、记录 `incomplete`/`partial` 与 `transport_error: "timeout"`，并触发上游 `cooldown_transport_failure`。
-- `routing.non_stream_timeout_sec`：对非流式请求（含 `compact` 与 `count_tokens`）生效，限制单次 attempt 从发起到响应读取完成的总时间。响应头前超时按 `timeout` 参与冷却与获准重试（无重试时返回 `504 upstream_timeout`）；响应头到达后读正文超时则中断传输、释放并发占用、记录 `incomplete`/`timeout` 并触发 `cooldown_transport_failure`（未向客户端提交时返回 `504 upstream_timeout`）。客户端取消与管理强中止优先级高于网关配置超时，绝不归类为 `timeout`。
+- `routing.non_stream_timeout_sec`：对非流式请求（含其余全部非流式操作及返回二进制音频流的 `openai/audio_speech`）生效，限制单次 attempt 从发起到响应读取完成的总时间。响应头前超时按 `timeout` 参与冷却与获准重试（无重试时返回 `504 upstream_timeout`）；响应头到达后读正文超时则中断传输、释放并发占用、记录 `incomplete`/`timeout` 并触发 `cooldown_transport_failure`（未向客户端提交时返回 `504 upstream_timeout`）。客户端取消与管理强中止优先级高于网关配置超时，绝不归类为 `timeout`。
 
 `GET /catalog?q=...&limit=...` 查询已保存的 Models.dev 目录，返回 `{items:[{id,name}],fetched_at?}`。`POST /catalog/refresh` 接收 `{}` 并显式刷新。下载失败使用下述 `catalog_fetch_failed` 格式。
 
@@ -164,7 +168,7 @@
 
 `routing.session_sources` 保存有序来源，每项为 `{id,kind,name,group?}`。`kind` 取 `header`、`query` 或 `json`，JSON 路径使用点分对象成员。第一项有值但不可用时结束查找，只在缺失时检查下一项。同一个显式 `group` 共用会话命名空间。简写 `session_header` 在有序来源为空时使用。
 
-`model_access.responses.response_scope` 为空时按凭据定位严格续接范围。同一上游中显式填写相同非空值的凭据可共享该范围，发送前仍核验当前模型许可、原生上下文和限制。修改跟随 `model_access` 的字段标记。
+`model_access.openai.response_scope` 为空时按凭据定位严格续接范围，仅作用于 `openai` 接口族的 `responses` 操作。同一上游中显式填写相同非空值的凭据可共享该范围，发送前仍核验当前模型许可、原生上下文和限制。修改跟随 `model_access` 的字段标记。
 
 ### Starlark 回调输入与预提交窗口
 
@@ -174,7 +178,7 @@
 
 - 目标准备及恢复窗口中的 `ctx.previous_failure` 提供上一真实 attempt 的可得状态、发送事实及目标，首次调用中为空。`ctx.previous_text()` 和 `ctx.previous_json()` 返回在额度内保留的上一实际出站业务正文。`ctx.replay_*()` 读取下一次准备所用的业务输入，`ctx.final_*()` 读取最近要发送的业务正文。读取方法返回值及可用性错误。
 - 响应窗口中的 `ctx.continue_plan` 提供当前已提出的 `{action,delay_ms}`。继续计划可为 `stop`、`retry_same` 或 `reselect`，实际请求由宿主按已保存权限、当前限制和 `routing.max_attempts` 执行。等待合计上限为 5 秒。
-- `response_headers` 可返回 `buffer`，其中 `max_bytes` 指定从 1 字节到默认输入限额 256 KiB 的预读范围，`allow_passthrough` 表达范围内无法完成处理时是否允许保持原响应。显式预提交读取等待上限为 5 秒。非流式窗口使用完整正文，SSE 按完整 frame 调用 `response_frame`。
+- `response_headers` 可返回 `buffer`，其中 `max_bytes` 指定从 1 字节到默认输入限额 256 KiB 的预读范围，`allow_passthrough` 表达范围内无法完成处理时是否允许保持原响应。显式预提交读取等待上限为 5 秒。非流式窗口使用完整正文，SSE 按完整 frame 调用 `response_frame`。当上游响应 `Content-Type` 为二进制媒体类型（`audio/*`、`image/*`、`video/*`、`application/octet-stream`）且非 SSE 时，跳过正文观测缓冲（观测状态记为 `not_applicable`，不计入 `malformed_json` 或 `entity_limit`）与 `response_body` 策略窗口，直接流式透传原响应体；仍保留 `prepare_request`、`response_headers` 与 `attempt_result` 策略窗口。
 - 严格 Responses 的首个 ID 必要观察各有 5 秒等待上限，按实际 JSON 或 SSE 形态执行。这项等待上限作用于必要观察阶段，普通 SSE 透传和后续正常流式交付继续沿各自传输生命周期。
 
 ### 运行态健康与冷却管理
@@ -189,7 +193,7 @@
 
 - `GET /observations` 的 request 行为 `{id,started_at,finished_at?,caller_id?,request_profile_id?,operation?,model?,stage,delivery?,attempts:[...]}`，支持可选游标参数 `cursor`；存在下一页时响应附带不透明 `next_cursor`，非法 `cursor` 返回 `400 invalid_input`。`attempt` 另含响应形态 `response_mode`（`sse`、`non_stream` 或 `none`）、客观耗时 `ttfb_ms?`（出站开始到收到上游 HTTP 响应头）、`ttft_ms?`（仅 SSE 流式且非 gzip 延迟解压时，出站开始到首个合法 SSE 事件到达）及 `canceled?`（客户端取消标记）。输出速率仅由前端/查询层基于可靠 `output_tokens` 与有效生成耗时派生，不写入原始报告。`POST /observations/clear` 接受 `{scope,until}`，`scope` 为 `main` 或 `text`，返回 `{logical_complete,physical_complete,result}`。
 - `GET /observations/attempts` 按 attempt 开始时间筛选，接受 `since`、`until`、`caller_id`、`limit`、`cursor`、`upstream_id`、`credential_id` 和精确 `wire_model`。返回 `{items:[{request_id,ordinal,...attempt}],next_cursor?,coverage}`；存在下一页时附带不透明 `next_cursor`，非法 `cursor` 返回 `400 invalid_input`。
-- `GET /observations/attempts/stats` 按相同条件统计实际匹配的 attempt，另支持可选 `group_by`（`upstream`、`credential`、`wire_model` 或 `caller`，非法值返回 `400 invalid_input`）。`limit` 与 `cursor` 只作用于列表。`GET /observations/stats?view=delivery|all` 按 request 开始时间取相应视图。两个入口返回 `{stats:{count,groups,unclassified,unknown_start?,outcomes?,latency?},breakdown?,coverage}`。其中 `outcomes` 为 `{total,success_2xx,rate_limited_429,client_4xx,server_or_transport,canceled}`，`latency` 为 `{ttfb_p50_ms?,ttfb_p95_ms?,ttfb_samples,ttft_p50_ms?,ttft_p95_ms?,ttft_samples,duration_p50_ms?,duration_p95_ms?,duration_samples}`；传入 `group_by` 时返回 `breakdown:{group_by,items:[{key,count,outcomes,latency,groups,unclassified}]}`，按 `count` 降序、`key` 升序排列。
+- `GET /observations/attempts/stats` 按相同条件统计实际匹配的 attempt，另支持可选 `group_by`（`upstream`、`credential`、`wire_model` 或 `caller`，非法值返回 `400 invalid_input`）。`limit` 与 `cursor` 只作用于列表。`GET /observations/stats?view=delivery|all` 按 request 开始时间取相应视图。两个入口返回 `{stats:{count,groups,unclassified,unknown_start?,outcomes?,latency?},breakdown?,coverage}`。其中 `groups` 按 12 个计量语义分组分别汇总，键为 `openai_generation`（`openai/responses` + `openai/chat_completions`）、`anthropic_generation`（`anthropic/messages`）、`gemini_generation`（`gemini/generate` + `gemini/stream_generate_content`）、`openai/responses_compact`、`openai/responses_input_tokens`、`openai/embeddings`、`openai/images_generations`、`openai/audio_speech`、`openai/moderations`、`anthropic/count_tokens`、`gemini/count_tokens`、`gemini/embeddings`；`outcomes` 为 `{total,success_2xx,rate_limited_429,client_4xx,server_or_transport,canceled}`，`latency` 为 `{ttfb_p50_ms?,ttfb_p95_ms?,ttfb_samples,ttft_p50_ms?,ttft_p95_ms?,ttft_samples,duration_p50_ms?,duration_p95_ms?,duration_samples}`；传入 `group_by` 时返回 `breakdown:{group_by,items:[{key,count,outcomes,latency,groups,unclassified}]}`，按 `count` 降序、`key` 升序排列。
 - `GET /observations/{id}/diagnostics` 返回结构化 `items`。每项包含 `attempt?`、`window?`、`category`、`at`、`text_state?`、`text?`、`truncated?`；单挂接失败时另含 `owner_kind`（`request_profile`、`upstream` 或 `credential`）、`owner_id`、`position`（从 1 起计的本位置启用列表顺序，跳过缺失钩子不重排）、`policy_id` 与 `revision`；多策略冲突或执行单元累计预算耗尽时改填 `scope`（`request_profile`、`target` 或 `response`），不归因到最后一项。显式传入 `text=true` 获取仍有资格的诊断文本。
 
 观测列表及统计的 `coverage` 无可核实缺口时仍为 `"unverified"`。有证据时返回 `{state:"unverified",scope:"global",known_gaps:[{since,until,reason}]}`，按当前保留范围和查询时钟裁切。全局缺口不归因于某个调用方或目标；已保存样本统计不补造缺失记录，也不声称完整。
