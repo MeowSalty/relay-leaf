@@ -39,6 +39,7 @@ type responsePolicy struct {
 	programs           []*policy.Program
 	op                 operation
 	model              string
+	reasoningEffort    string
 	selectedModel      string
 	originalModel      modelFact
 	attemptFacts       map[string]any

@@ -1,9 +1,13 @@
 package gateway
 
 import (
+	"bytes"
+	"compress/gzip"
 	"net/http"
 	"net/http/httptest"
 	"testing"
+
+	"relay-leaf/backend/internal/database"
 )
 
 func TestIsDataPlanePath(t *testing.T) {
@@ -94,5 +98,64 @@ func TestIsDataPlanePathCoversAllTwentySupportedRoutes(t *testing.T) {
 		if !IsDataPlanePath(req.URL.EscapedPath()) {
 			t.Errorf("IsDataPlanePath(%q) = false, want true", req.URL.EscapedPath())
 		}
+	}
+}
+
+func TestInspectReasoningEffort(t *testing.T) {
+	gzipBytes := func(raw string) []byte {
+		var buf bytes.Buffer
+		w := gzip.NewWriter(&buf)
+		_, _ = w.Write([]byte(raw))
+		_ = w.Close()
+		return buf.Bytes()
+	}
+
+	opResponses := operation{native: database.NativeOpenAI, endpoint: database.NativeEndpoint{Version: database.NativeVersionV1, Operation: database.OperationResponses}}
+	opChat := operation{native: database.NativeOpenAI, endpoint: database.NativeEndpoint{Version: database.NativeVersionV1, Operation: database.OperationChatCompletions}}
+	opEmbeddings := operation{native: database.NativeOpenAI, endpoint: database.NativeEndpoint{Version: database.NativeVersionV1, Operation: database.OperationEmbeddings}}
+	opAnthropic := operation{native: database.NativeAnthropic, endpoint: database.NativeEndpoint{Version: database.NativeVersionV1, Operation: database.OperationMessages}}
+	opGeminiGen := operation{native: database.NativeGemini, endpoint: database.NativeEndpoint{Version: database.NativeVersionV1Beta, Operation: database.OperationGenerate}}
+	opGeminiStream := operation{native: database.NativeGemini, endpoint: database.NativeEndpoint{Version: database.NativeVersionV1Beta, Operation: database.OperationStreamGenerateContent}}
+
+	cases := []struct {
+		name     string
+		op       operation
+		encoding string
+		body     []byte
+		want     string
+	}{
+		{name: "openai_responses_effort", op: opResponses, body: []byte(`{"model":"o3","reasoning":{"effort":"HIGH"}}`), want: "HIGH"},
+		{name: "openai_responses_missing", op: opResponses, body: []byte(`{"model":"o3"}`), want: ""},
+		{name: "openai_responses_non_string", op: opResponses, body: []byte(`{"reasoning":{"effort":123}}`), want: ""},
+		{name: "openai_chat_effort", op: opChat, body: []byte(`{"model":"o3","reasoning_effort":"medium"}`), want: "medium"},
+		{name: "openai_chat_gzip", op: opChat, encoding: "gzip", body: gzipBytes(`{"reasoning_effort":"low"}`), want: "low"},
+		{name: "openai_chat_empty_string", op: opChat, body: []byte(`{"reasoning_effort":""}`), want: ""},
+		{name: "openai_non_generation", op: opEmbeddings, body: []byte(`{"reasoning_effort":"high"}`), want: ""},
+		{name: "anthropic_output_config_priority", op: opAnthropic, body: []byte(`{"output_config":{"effort":"max"},"thinking":{"type":"enabled","budget_tokens":4096}}`), want: "max"},
+		{name: "anthropic_thinking_disabled", op: opAnthropic, body: []byte(`{"thinking":{"type":"disabled"}}`), want: "disabled"},
+		{name: "anthropic_thinking_adaptive", op: opAnthropic, body: []byte(`{"thinking":{"type":"adaptive"}}`), want: "adaptive"},
+		{name: "anthropic_thinking_enabled_budget", op: opAnthropic, body: []byte(`{"thinking":{"type":"enabled","budget_tokens":8192}}`), want: "budget:8192"},
+		{name: "anthropic_thinking_enabled_float_budget", op: opAnthropic, body: []byte(`{"thinking":{"type":"enabled","budget_tokens":8192.5}}`), want: "enabled"},
+		{name: "anthropic_thinking_enabled_no_budget", op: opAnthropic, body: []byte(`{"thinking":{"type":"enabled"}}`), want: "enabled"},
+		{name: "gemini_generate_level_priority", op: opGeminiGen, body: []byte(`{"generationConfig":{"thinkingConfig":{"thinkingLevel":"HIGH","thinkingBudget":1024}}}`), want: "HIGH"},
+		{name: "gemini_generate_budget_positive", op: opGeminiGen, body: []byte(`{"generationConfig":{"thinkingConfig":{"thinkingBudget":2048}}}`), want: "budget:2048"},
+		{name: "gemini_stream_budget_zero", op: opGeminiStream, body: []byte(`{"generationConfig":{"thinkingConfig":{"thinkingBudget":0}}}`), want: "budget:0"},
+		{name: "gemini_stream_budget_negative_one", op: opGeminiStream, body: []byte(`{"generationConfig":{"thinkingConfig":{"thinkingBudget":-1}}}`), want: "budget:-1"},
+		{name: "gemini_budget_float_ignored", op: opGeminiGen, body: []byte(`{"generationConfig":{"thinkingConfig":{"thinkingBudget":10.5}}}`), want: ""},
+		{name: "empty_body", op: opResponses, body: nil, want: ""},
+		{name: "invalid_json", op: opChat, body: []byte(`{bad json`), want: ""},
+		{name: "invalid_gzip", op: opChat, encoding: "gzip", body: []byte(`not gzip`), want: ""},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
+			if tc.encoding != "" {
+				req.Header.Set("Content-Encoding", tc.encoding)
+			}
+			if got := inspectReasoningEffort(req, tc.op, tc.body); got != tc.want {
+				t.Fatalf("inspectReasoningEffort() = %q, want %q", got, tc.want)
+			}
+		})
 	}
 }

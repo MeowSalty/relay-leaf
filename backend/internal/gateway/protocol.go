@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -389,6 +390,125 @@ func jsonModel(value json.RawMessage) (string, bool) {
 		return "", false
 	}
 	return model, true
+}
+
+func jsonInt(value json.RawMessage) (int64, bool) {
+	raw := bytes.TrimSpace(value)
+	if len(raw) == 0 {
+		return 0, false
+	}
+	n, err := strconv.ParseInt(string(raw), 10, 64)
+	if err != nil {
+		return 0, false
+	}
+	return n, true
+}
+
+func inspectReasoningEffort(req *http.Request, op operation, encoded []byte) string {
+	if len(encoded) == 0 {
+		return ""
+	}
+	var header http.Header
+	if req != nil {
+		header = req.Header
+	}
+	switch {
+	case op.native == database.NativeOpenAI && op.endpoint.Operation == database.OperationResponses:
+		document, err := policyBody(header, encoded)
+		if err != nil {
+			return ""
+		}
+		reasoning, present, valid := jsonMember(document, "reasoning")
+		if !present || !valid {
+			return ""
+		}
+		effortRaw, present, valid := jsonMember(reasoning, "effort")
+		if !present || !valid {
+			return ""
+		}
+		effort, ok := jsonModel(effortRaw)
+		if !ok {
+			return ""
+		}
+		return effort
+	case op.native == database.NativeOpenAI && op.endpoint.Operation == database.OperationChatCompletions:
+		document, err := policyBody(header, encoded)
+		if err != nil {
+			return ""
+		}
+		effortRaw, present, valid := jsonMember(document, "reasoning_effort")
+		if !present || !valid {
+			return ""
+		}
+		effort, ok := jsonModel(effortRaw)
+		if !ok {
+			return ""
+		}
+		return effort
+	case op.native == database.NativeAnthropic && op.endpoint.Operation == database.OperationMessages:
+		document, err := policyBody(header, encoded)
+		if err != nil {
+			return ""
+		}
+		if outputConfig, present, valid := jsonMember(document, "output_config"); present && valid {
+			if effortRaw, present, valid := jsonMember(outputConfig, "effort"); present && valid {
+				if effort, ok := jsonModel(effortRaw); ok {
+					return effort
+				}
+			}
+		}
+		thinking, present, valid := jsonMember(document, "thinking")
+		if !present || !valid {
+			return ""
+		}
+		typeRaw, present, valid := jsonMember(thinking, "type")
+		if !present || !valid {
+			return ""
+		}
+		thinkingType, ok := jsonModel(typeRaw)
+		if !ok {
+			return ""
+		}
+		switch thinkingType {
+		case "disabled", "adaptive":
+			return thinkingType
+		case "enabled":
+			if budgetRaw, present, valid := jsonMember(thinking, "budget_tokens"); present && valid {
+				if budget, ok := jsonInt(budgetRaw); ok {
+					return "budget:" + strconv.FormatInt(budget, 10)
+				}
+			}
+			return "enabled"
+		default:
+			return ""
+		}
+	case op.native == database.NativeGemini && (op.endpoint.Operation == database.OperationGenerate || op.endpoint.Operation == database.OperationStreamGenerateContent):
+		document, err := policyBody(header, encoded)
+		if err != nil {
+			return ""
+		}
+		genConfig, present, valid := jsonMember(document, "generationConfig")
+		if !present || !valid {
+			return ""
+		}
+		thinkingConfig, present, valid := jsonMember(genConfig, "thinkingConfig")
+		if !present || !valid {
+			return ""
+		}
+		if levelRaw, present, valid := jsonMember(thinkingConfig, "thinkingLevel"); present && valid {
+			if level, ok := jsonModel(levelRaw); ok {
+				return level
+			}
+		}
+		if budgetRaw, present, valid := jsonMember(thinkingConfig, "thinkingBudget"); present && valid {
+			if budget, ok := jsonInt(budgetRaw); ok {
+				return "budget:" + strconv.FormatInt(budget, 10)
+			}
+		}
+		return ""
+	default:
+		return ""
+	}
 }
 
 func mapRequestModel(req *http.Request, op operation, body []byte, wire string) ([]byte, bool, error) {

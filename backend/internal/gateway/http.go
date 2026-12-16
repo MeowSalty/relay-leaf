@@ -183,6 +183,10 @@ func (r *Runtime) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	originalModel := inspectModel(req, op, body)
 	model, modelUsable := originalModel.value, originalModel.usable()
 	record.Model, record.ModelState = model, originalModel.state
+	if body != nil {
+		record.ReasoningEffort = inspectReasoningEffort(req, op, body)
+		activeReq.setReasoningEffort(record.ReasoningEffort)
+	}
 	record.Stage = "routing"
 	activeReq.setModel(model, "routing")
 	loadSessionBody := func() ([]byte, error) {
@@ -616,9 +620,17 @@ func (r *Runtime) prepareSend(w http.ResponseWriter, req *http.Request, key data
 		originalBody = inspection.data
 	}
 	replay, _ := policyBody(originalRequest.Header, originalBody)
+	attemptReasoningEffort := ""
+	if body != nil {
+		if record != nil && len(profile.entryPolicies) == 0 && len(selected.policies) == 0 && previous == nil {
+			attemptReasoningEffort = record.ReasoningEffort
+		} else {
+			attemptReasoningEffort = inspectReasoningEffort(req, op, body)
+		}
+	}
 	policies := responsePolicy{logger: reqLogger, attempt: attemptNum, upstreamID: selected.upstream.ID, credentialID: selected.credential.ID,
 		streamingRequest: streamingReq,
-		programs:         responsePolicyPrograms(profile, selected.target), op: op, model: selected.wire,
+		programs:         responsePolicyPrograms(profile, selected.target), op: op, model: selected.wire, reasoningEffort: attemptReasoningEffort,
 		selectedModel: selectedModel, originalModel: originalModel, replay: replay, memory: memory, record: record,
 		responseCandidates: responseCandidates,
 		previous:           previous,
@@ -710,7 +722,8 @@ func (r *Runtime) send(w http.ResponseWriter, request *http.Request, key databas
 	}
 	defer release()
 	attempt := observation.Attempt{UpstreamID: selected.upstream.ID, CredentialID: selected.credential.ID,
-		Native: string(policies.op.native), Version: policies.op.endpoint.Version, Operation: string(policies.op.endpoint.Operation), WireModel: policies.model, State: "started"}
+		Native: string(policies.op.native), Version: policies.op.endpoint.Version, Operation: string(policies.op.endpoint.Operation),
+		WireModel: policies.model, ReasoningEffort: policies.reasoningEffort, State: "started"}
 	attemptStart := time.Now()
 	attempt.StartedAt = attemptStart.UTC()
 	attempt.Sending = "unknown"
@@ -746,6 +759,7 @@ func (r *Runtime) send(w http.ResponseWriter, request *http.Request, key databas
 		activeReq = r.inFlight.get(record.ID)
 	}
 	activeReq.beginAttempt(attemptNum, attemptStart, selected.upstream.ID, selected.credential.ID, attempt.Native, attempt.Version, attempt.Operation, attempt.WireModel)
+	activeReq.setAttemptReasoningEffort(attempt.ReasoningEffort)
 	defer func() {
 		attempt.FinishedAt = time.Now().UTC()
 		if request.Context().Err() != nil {

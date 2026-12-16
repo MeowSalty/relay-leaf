@@ -47,8 +47,9 @@ type Attempt struct {
 	Native         string    `json:"native,omitempty"`
 	Version        string    `json:"version,omitempty"`
 	Operation      string    `json:"operation,omitempty"`
-	WireModel      string    `json:"wire_model,omitempty"`
-	ReportedModel  string    `json:"reported_model,omitempty"`
+	WireModel       string    `json:"wire_model,omitempty"`
+	ReportedModel   string    `json:"reported_model,omitempty"`
+	ReasoningEffort string    `json:"reasoning_effort,omitempty"`
 	Status         int       `json:"status,omitempty"`
 	State          string    `json:"state"`
 	ResponseMode   string    `json:"response_mode,omitempty"`
@@ -201,6 +202,7 @@ type Request struct {
 	Operation        string       `json:"operation,omitempty"`
 	Model            string       `json:"model,omitempty"`
 	ModelState       string       `json:"model_state,omitempty"`
+	ReasoningEffort  string       `json:"reasoning_effort,omitempty"`
 	Authentication   string       `json:"authentication,omitempty"`
 	Stage            string       `json:"stage"`
 	ErrorCode        string       `json:"error_code,omitempty"`

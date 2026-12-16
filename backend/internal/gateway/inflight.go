@@ -38,6 +38,7 @@ type InFlightRequest struct {
 	RequestProfileID  int64                      `json:"request_profile_id,string,omitempty"`
 	Operation         string                     `json:"operation,omitempty"`
 	Model             string                     `json:"model,omitempty"`
+	ReasoningEffort   string                     `json:"reasoning_effort,omitempty"`
 	Stage             string                     `json:"stage"`
 	AttemptsCompleted int                        `json:"attempts_completed"`
 	CurrentAttempt    *InFlightAttempt           `json:"current_attempt,omitempty"`
@@ -54,9 +55,10 @@ type InFlightAttempt struct {
 	CredentialID int64     `json:"credential_id,string"`
 	Native       string    `json:"native"`
 	Version      string    `json:"version"`
-	Operation    string    `json:"operation"`
-	WireModel    string    `json:"wire_model,omitempty"`
-	Phase        string    `json:"phase"`
+	Operation       string    `json:"operation"`
+	WireModel       string    `json:"wire_model,omitempty"`
+	ReasoningEffort string    `json:"reasoning_effort,omitempty"`
+	Phase           string    `json:"phase"`
 	Status       int       `json:"status,omitempty"`
 	ResponseMode string    `json:"response_mode,omitempty"`
 	TTFBMs       *int64    `json:"ttfb_ms,omitempty"`
@@ -74,6 +76,7 @@ type InFlightCompletedAttempt struct {
 	Version              string    `json:"version"`
 	Operation            string    `json:"operation"`
 	WireModel            string    `json:"wire_model,omitempty"`
+	ReasoningEffort      string    `json:"reasoning_effort,omitempty"`
 	Status               int       `json:"status,omitempty"`
 	State                string    `json:"state"`
 	TransportError       string    `json:"transport_error,omitempty"`
@@ -92,9 +95,10 @@ type activeAttempt struct {
 	credentialID int64
 	native       string
 	version      string
-	operation    string
-	wireModel    string
-	phase        string
+	operation       string
+	wireModel       string
+	reasoningEffort string
+	phase           string
 	status       int
 	responseMode string
 	ttfbMs       *int64
@@ -110,6 +114,7 @@ type activeRequest struct {
 	requestProfileID  int64
 	operation         string
 	model             string
+	reasoningEffort   string
 	stage             string
 	attemptsCompleted int
 	currentAttempt    *activeAttempt
@@ -165,6 +170,26 @@ func (a *activeRequest) setModel(model, stage string) {
 	a.model = model
 	if stage != "" {
 		a.stage = stage
+	}
+	a.mu.Unlock()
+}
+
+func (a *activeRequest) setReasoningEffort(effort string) {
+	if a == nil {
+		return
+	}
+	a.mu.Lock()
+	a.reasoningEffort = effort
+	a.mu.Unlock()
+}
+
+func (a *activeRequest) setAttemptReasoningEffort(effort string) {
+	if a == nil {
+		return
+	}
+	a.mu.Lock()
+	if a.currentAttempt != nil {
+		a.currentAttempt.reasoningEffort = effort
 	}
 	a.mu.Unlock()
 }
@@ -315,6 +340,7 @@ func (a *activeRequest) finishAttempt(summary ...observation.Attempt) {
 		Version:              ca.version,
 		Operation:            ca.operation,
 		WireModel:            ca.wireModel,
+		ReasoningEffort:      ca.reasoningEffort,
 		Status:               ca.status,
 		State:                s.State,
 		TransportError:       s.TransportError,
@@ -328,6 +354,9 @@ func (a *activeRequest) finishAttempt(summary ...observation.Attempt) {
 		}
 		if s.ResponseMode != "" {
 			completed.ResponseMode = s.ResponseMode
+		}
+		if s.ReasoningEffort != "" {
+			completed.ReasoningEffort = s.ReasoningEffort
 		}
 		if s.TTFBMs != nil {
 			v := *s.TTFBMs
@@ -371,6 +400,7 @@ func (a *activeRequest) snapshot(now time.Time) InFlightRequest {
 		RequestProfileID:  a.requestProfileID,
 		Operation:         a.operation,
 		Model:             a.model,
+		ReasoningEffort:   a.reasoningEffort,
 		Stage:             a.stage,
 		AttemptsCompleted: a.attemptsCompleted,
 		DiagnosticCount:   len(a.diagnostics),
@@ -386,9 +416,10 @@ func (a *activeRequest) snapshot(now time.Time) InFlightRequest {
 			CredentialID: ca.credentialID,
 			Native:       ca.native,
 			Version:      ca.version,
-			Operation:    ca.operation,
-			WireModel:    ca.wireModel,
-			Phase:        ca.phase,
+			Operation:       ca.operation,
+			WireModel:       ca.wireModel,
+			ReasoningEffort: ca.reasoningEffort,
+			Phase:           ca.phase,
 			Status:       ca.status,
 			ResponseMode: ca.responseMode,
 		}
