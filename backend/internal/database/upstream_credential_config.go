@@ -33,7 +33,7 @@ func validateUpstreamAuthentication(material string, authentication map[NativeIn
 		if !supportsNativeInterface(native) {
 			return fmt.Errorf("%w: unsupported native interface", ErrInvalidUpstreamCredential)
 		}
-		if !validUpstreamAuth(auth) {
+		if !validCredentialUpstreamAuth(auth) {
 			return fmt.Errorf("%w: invalid authentication mode for %s", ErrInvalidUpstreamCredential, native)
 		}
 		if auth.Mode == UpstreamAuthBearer && strings.ContainsAny(material, " \t") {
@@ -47,7 +47,7 @@ func validUpstreamMaterial(material string) bool {
 	return material != "" && strings.Trim(material, " \t") == material && validAuthHeaderValue(material)
 }
 
-func validUpstreamAuth(auth UpstreamAuth) bool {
+func validConcreteUpstreamAuth(auth UpstreamAuth) bool {
 	switch auth.Mode {
 	case UpstreamAuthBearer:
 		return auth.HeaderName == "" && auth.Prefix == ""
@@ -56,6 +56,115 @@ func validUpstreamAuth(auth UpstreamAuth) bool {
 			strings.TrimLeft(auth.Prefix, " \t") == auth.Prefix
 	default:
 		return false
+	}
+}
+
+func validCredentialUpstreamAuth(auth UpstreamAuth) bool {
+	if auth.Mode == UpstreamAuthInherit {
+		return auth.HeaderName == "" && auth.Prefix == ""
+	}
+	return validConcreteUpstreamAuth(auth)
+}
+
+// ResolveCredentialAuthentication resolves each bound credential interface
+// against the owning upstream's connection default authentication and checks
+// Bearer single-token compatibility with the credential material.
+func ResolveCredentialAuthentication(upstream UpstreamConfig, material string, authentication map[NativeInterface]UpstreamAuth) map[NativeInterface]EffectiveUpstreamAuth {
+	if len(authentication) == 0 {
+		return nil
+	}
+	resolved := make(map[NativeInterface]EffectiveUpstreamAuth, len(authentication))
+	for native, auth := range authentication {
+		resolved[native] = resolveInterfaceAuthentication(upstream, material, native, auth)
+	}
+	return resolved
+}
+
+// ResolveConcreteAuthentication returns only the interfaces whose effective
+// authentication resolved to a concrete executable mode (bearer or header).
+func ResolveConcreteAuthentication(upstream UpstreamConfig, material string, authentication map[NativeInterface]UpstreamAuth) map[NativeInterface]UpstreamAuth {
+	effective := ResolveCredentialAuthentication(upstream, material, authentication)
+	if len(effective) == 0 {
+		return nil
+	}
+	var concrete map[NativeInterface]UpstreamAuth
+	for native, auth := range effective {
+		if !auth.Resolved {
+			continue
+		}
+		if concrete == nil {
+			concrete = make(map[NativeInterface]UpstreamAuth, len(effective))
+		}
+		concrete[native] = UpstreamAuth{
+			Mode:       auth.Mode,
+			HeaderName: auth.HeaderName,
+			Prefix:     auth.Prefix,
+		}
+	}
+	return concrete
+}
+
+func resolveInterfaceAuthentication(upstream UpstreamConfig, material string, native NativeInterface, auth UpstreamAuth) EffectiveUpstreamAuth {
+	if auth.Mode == UpstreamAuthInherit {
+		conn, ok := upstream.Connections[native]
+		if !ok {
+			return EffectiveUpstreamAuth{
+				Inherited: true,
+				Resolved:  false,
+				Issue:     "missing_upstream_connection",
+			}
+		}
+		if conn.DefaultAuthentication == nil {
+			return EffectiveUpstreamAuth{
+				Inherited: true,
+				Resolved:  false,
+				Issue:     "missing_upstream_default",
+			}
+		}
+		def := *conn.DefaultAuthentication
+		if !validConcreteUpstreamAuth(def) {
+			return EffectiveUpstreamAuth{
+				Inherited: true,
+				Resolved:  false,
+				Issue:     "missing_upstream_default",
+			}
+		}
+		if def.Mode == UpstreamAuthBearer && strings.ContainsAny(material, " \t") {
+			return EffectiveUpstreamAuth{
+				Inherited: true,
+				Resolved:  false,
+				Mode:      UpstreamAuthBearer,
+				Issue:     "invalid_bearer_material",
+			}
+		}
+		return EffectiveUpstreamAuth{
+			Inherited:  true,
+			Resolved:   true,
+			Mode:       def.Mode,
+			HeaderName: def.HeaderName,
+			Prefix:     def.Prefix,
+		}
+	}
+	if !validConcreteUpstreamAuth(auth) {
+		return EffectiveUpstreamAuth{
+			Inherited: false,
+			Resolved:  false,
+		}
+	}
+	if auth.Mode == UpstreamAuthBearer && strings.ContainsAny(material, " \t") {
+		return EffectiveUpstreamAuth{
+			Inherited: false,
+			Resolved:  false,
+			Mode:      UpstreamAuthBearer,
+			Issue:     "invalid_bearer_material",
+		}
+	}
+	return EffectiveUpstreamAuth{
+		Inherited:  false,
+		Resolved:   true,
+		Mode:       auth.Mode,
+		HeaderName: auth.HeaderName,
+		Prefix:     auth.Prefix,
 	}
 }
 

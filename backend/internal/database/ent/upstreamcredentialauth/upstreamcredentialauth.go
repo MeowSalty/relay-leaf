@@ -62,8 +62,9 @@ type Mode string
 
 // Mode values.
 const (
-	ModeBearer Mode = "bearer"
-	ModeHeader Mode = "header"
+	ModeInherit Mode = "inherit"
+	ModeBearer  Mode = "bearer"
+	ModeHeader  Mode = "header"
 )
 
 func (m Mode) String() string {
@@ -73,7 +74,7 @@ func (m Mode) String() string {
 // ModeValidator is a validator for the "mode" field enum values. It is called by the builders before save.
 func ModeValidator(m Mode) error {
 	switch m {
-	case ModeBearer, ModeHeader:
+	case ModeInherit, ModeBearer, ModeHeader:
 		return nil
 	default:
 		return fmt.Errorf("upstreamcredentialauth: invalid enum value for mode field: %q", m)

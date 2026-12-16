@@ -57,7 +57,8 @@ func (UpstreamCredentialAuth) Annotations() []schema.Annotation {
 	return []schema.Annotation{
 		entsql.Table("relay_upstream_credential_auth"),
 		entsql.Checks(map[string]string{
-			"relay_upstream_credential_auth_fields": "((mode = 'bearer' AND header_name = '' AND prefix = '') OR " +
+			"relay_upstream_credential_auth_fields": "((mode = 'inherit' AND header_name = '' AND prefix = '') OR " +
+				"(mode = 'bearer' AND header_name = '' AND prefix = '') OR " +
 				"(mode = 'header' AND header_name <> ''))",
 		}),
 	}
@@ -68,7 +69,7 @@ func (UpstreamCredentialAuth) Fields() []ent.Field {
 		field.Int64("id").Immutable(),
 		field.Int64("credential_id").Immutable(),
 		field.Text("native_interface").Immutable(),
-		field.Enum("mode").Values("bearer", "header"),
+		field.Enum("mode").Values("inherit", "bearer", "header"),
 		field.Text("header_name"),
 		field.Text("prefix"),
 	}

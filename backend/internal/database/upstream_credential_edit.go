@@ -3,6 +3,7 @@ package database
 import (
 	"context"
 	"crypto/rand"
+	"database/sql"
 	"fmt"
 	"maps"
 
@@ -50,6 +51,41 @@ func (s *Store) GetUpstreamCredentialForEdit(ctx context.Context, id int64) (Ups
 	if err != nil {
 		return UpstreamCredential{}, UpstreamCredentialEditMarks{}, err
 	}
+	return current, buildUpstreamCredentialEditMarks(current, material), nil
+}
+
+// GetUpstreamCredentialViewForEdit reads the credential, its edit marks (signed
+// strictly against the credential's own declared fields), and its read-only
+// effective authentication resolved against its owning upstream in one snapshot.
+func (s *Store) GetUpstreamCredentialViewForEdit(ctx context.Context, id int64) (UpstreamCredentialView, UpstreamCredentialEditMarks, error) {
+	var view UpstreamCredentialView
+	var material string
+	err := s.transact(ctx, sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead}, "", func(tx transaction) error {
+		if err := requireInitialized(ctx, tx); err != nil {
+			return err
+		}
+		credential, err := readUpstreamCredential(ctx, tx, id, &material)
+		if err != nil {
+			return err
+		}
+		owner, err := readUpstream(ctx, tx, credential.UpstreamID)
+		if err != nil {
+			return err
+		}
+		view = UpstreamCredentialView{
+			UpstreamCredential:      credential,
+			EffectiveAuthentication: ResolveCredentialAuthentication(owner.UpstreamConfig, material, credential.Authentication),
+		}
+		return nil
+	})
+	if err != nil {
+		return UpstreamCredentialView{}, UpstreamCredentialEditMarks{}, err
+	}
+	return view, buildUpstreamCredentialEditMarks(view.UpstreamCredential, material), nil
+}
+
+func buildUpstreamCredentialEditMarks(current UpstreamCredential, material string) UpstreamCredentialEditMarks {
+	id := current.ID
 	marks := UpstreamCredentialEditMarks{
 		Enabled:          editSigningKey.mark("credential", id, "enabled", current.Enabled),
 		ConcurrencyLimit: editSigningKey.mark("credential", id, "concurrency_limit", current.ConcurrencyLimit),
@@ -66,7 +102,7 @@ func (s *Store) GetUpstreamCredentialForEdit(ctx context.Context, id int64) (Ups
 		auth, present := current.Authentication[native]
 		marks.Authentication[native] = editSigningKey.mark("credential", id, "authentication/"+string(native), configuredValue(auth, present))
 	}
-	return current, marks, nil
+	return marks
 }
 
 func (s *Store) UpdateUpstreamCredential(ctx context.Context, id int64, edit UpstreamCredentialEdit) error {

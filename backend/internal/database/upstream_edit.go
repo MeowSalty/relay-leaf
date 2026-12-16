@@ -26,8 +26,9 @@ type UpstreamEditMarks struct {
 }
 
 type UpstreamConnectionMarks struct {
-	BaseURL   EditMark                    `json:"base_url"`
-	Endpoints map[NativeEndpoint]EditMark `json:"endpoints"`
+	BaseURL               EditMark                    `json:"base_url"`
+	DefaultAuthentication EditMark                    `json:"default_authentication"`
+	Endpoints             map[NativeEndpoint]EditMark `json:"endpoints"`
 }
 
 type UpstreamEdit struct {
@@ -41,16 +42,22 @@ type UpstreamEdit struct {
 }
 
 // A nil base URL removes the connection. An empty string makes it inherit the
-// default address. Removing a connection also requires clearing its endpoints.
+// default address. Removing a connection also requires clearing its default
+// authentication and endpoints.
 type UpstreamConnectionEdit struct {
-	BaseURL   *FieldEdit[*string]                   `json:"base_url"`
-	Endpoints map[NativeEndpoint]FieldEdit[*string] `json:"endpoints"`
+	BaseURL               *FieldEdit[*string]                   `json:"base_url"`
+	DefaultAuthentication *FieldEdit[*UpstreamAuth]             `json:"default_authentication"`
+	Endpoints             map[NativeEndpoint]FieldEdit[*string] `json:"endpoints"`
 }
 
 var nativeInterfaces = [...]NativeInterface{NativeOpenAI, NativeAnthropic, NativeGemini}
 
 func upstreamBaseField(native NativeInterface) string {
 	return string(native) + "/base_url"
+}
+
+func upstreamDefaultAuthField(native NativeInterface) string {
+	return string(native) + "/default_authentication"
 }
 
 func upstreamEndpointField(native NativeInterface, endpoint NativeEndpoint) string {
@@ -75,9 +82,14 @@ func (s *Store) GetUpstreamForEdit(ctx context.Context, id int64) (Upstream, Ups
 	}
 	for _, native := range nativeInterfaces {
 		conn, present := current.Connections[native]
+		var defaultAuth *UpstreamAuth
+		if present {
+			defaultAuth = conn.DefaultAuthentication
+		}
 		slot := UpstreamConnectionMarks{
-			BaseURL:   editSigningKey.mark("upstream", id, upstreamBaseField(native), configuredValue(conn.BaseURL, present)),
-			Endpoints: make(map[NativeEndpoint]EditMark),
+			BaseURL:               editSigningKey.mark("upstream", id, upstreamBaseField(native), configuredValue(conn.BaseURL, present)),
+			DefaultAuthentication: editSigningKey.mark("upstream", id, upstreamDefaultAuthField(native), defaultAuth),
+			Endpoints:             make(map[NativeEndpoint]EditMark),
 		}
 		for _, endpoint := range supportedEndpoints(native) {
 			path, set := conn.Endpoints[endpoint]
@@ -229,6 +241,16 @@ func applyUpstreamEdit(current Upstream, edit UpstreamEdit) (UpstreamConfig, err
 		if change.BaseURL != nil {
 			baseURL = change.BaseURL.Value
 		}
+		var defaultAuth *UpstreamAuth
+		if present {
+			defaultAuth = cloneUpstreamAuthPtr(conn.DefaultAuthentication)
+		}
+		if err := checkEdit(change.DefaultAuthentication, "upstream", id, upstreamDefaultAuthField(native), defaultAuth); err != nil {
+			return UpstreamConfig{}, err
+		}
+		if change.DefaultAuthentication != nil {
+			defaultAuth = cloneUpstreamAuthPtr(change.DefaultAuthentication.Value)
+		}
 		paths := make(map[NativeEndpoint]string, len(conn.Endpoints))
 		maps.Copy(paths, conn.Endpoints)
 		for endpoint, field := range change.Endpoints {
@@ -249,9 +271,19 @@ func applyUpstreamEdit(current Upstream, edit UpstreamEdit) (UpstreamConfig, err
 			if len(paths) != 0 {
 				return UpstreamConfig{}, fmt.Errorf("%w: an endpoint requires a configured interface address", ErrInvalidUpstream)
 			}
+			if defaultAuth != nil {
+				return UpstreamConfig{}, &FieldInputError{
+					Field: "connections." + string(native) + ".default_authentication",
+					Err:   fmt.Errorf("%w: default authentication requires a configured interface address", ErrInvalidUpstream),
+				}
+			}
 			delete(after.Connections, native)
 		} else {
-			after.Connections[native] = UpstreamConnection{BaseURL: *baseURL, Endpoints: paths}
+			after.Connections[native] = UpstreamConnection{
+				BaseURL:               *baseURL,
+				DefaultAuthentication: defaultAuth,
+				Endpoints:             paths,
+			}
 		}
 	}
 	return after, validateUpstream(after)
@@ -266,9 +298,21 @@ func writeUpstreamConnectionEdit(ctx context.Context, tx transaction, id int64, 
 	case ent.IsNotFound(err) && !present:
 		return nil
 	case ent.IsNotFound(err):
-		conn, err = tx.UpstreamConnection.Create().SetUpstreamID(id).SetNativeInterface(string(native)).SetBaseURL(after.storedBaseURL()).Save(ctx)
-	case err == nil && present && change.BaseURL != nil:
-		err = tx.UpstreamConnection.UpdateOneID(conn.ID).SetBaseURL(after.storedBaseURL()).Exec(ctx)
+		authMode, authHeader, authPrefix := storedDefaultAuth(after.DefaultAuthentication)
+		conn, err = tx.UpstreamConnection.Create().SetUpstreamID(id).SetNativeInterface(string(native)).
+			SetBaseURL(after.storedBaseURL()).
+			SetDefaultAuthMode(authMode).SetDefaultAuthHeaderName(authHeader).SetDefaultAuthPrefix(authPrefix).
+			Save(ctx)
+	case err == nil && present && (change.BaseURL != nil || change.DefaultAuthentication != nil):
+		update := tx.UpstreamConnection.UpdateOneID(conn.ID)
+		if change.BaseURL != nil {
+			update.SetBaseURL(after.storedBaseURL())
+		}
+		if change.DefaultAuthentication != nil {
+			authMode, authHeader, authPrefix := storedDefaultAuth(after.DefaultAuthentication)
+			update.SetDefaultAuthMode(authMode).SetDefaultAuthHeaderName(authHeader).SetDefaultAuthPrefix(authPrefix)
+		}
+		err = update.Exec(ctx)
 	}
 	if err != nil {
 		return dbError("edit upstream interface address", err)

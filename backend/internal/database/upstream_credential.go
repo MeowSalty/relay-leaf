@@ -52,14 +52,31 @@ type NewUpstreamCredential struct {
 type UpstreamAuthMode string
 
 const (
-	UpstreamAuthBearer UpstreamAuthMode = "bearer"
-	UpstreamAuthHeader UpstreamAuthMode = "header"
+	UpstreamAuthInherit UpstreamAuthMode = "inherit"
+	UpstreamAuthBearer  UpstreamAuthMode = "bearer"
+	UpstreamAuthHeader  UpstreamAuthMode = "header"
 )
 
 type UpstreamAuth struct {
 	Mode       UpstreamAuthMode `json:"mode"`
 	HeaderName string           `json:"header_name,omitempty"`
 	Prefix     string           `json:"prefix,omitempty"`
+}
+
+type EffectiveUpstreamAuth struct {
+	Inherited  bool             `json:"inherited"`
+	Resolved   bool             `json:"resolved"`
+	Mode       UpstreamAuthMode `json:"mode,omitempty"`
+	HeaderName string           `json:"header_name,omitempty"`
+	Prefix     string           `json:"prefix,omitempty"`
+	Issue      string           `json:"issue,omitempty"`
+}
+
+// UpstreamCredentialView pairs the saved credential source with its
+// read-only effective authentication resolved against its owning upstream.
+type UpstreamCredentialView struct {
+	UpstreamCredential
+	EffectiveAuthentication map[NativeInterface]EffectiveUpstreamAuth
 }
 
 // CreateUpstreamCredential saves the material and the explicit interface modes
@@ -144,6 +161,33 @@ func (s *Store) GetUpstreamCredential(ctx context.Context, id int64) (UpstreamCr
 		return err
 	})
 	return result, err
+}
+
+// GetUpstreamCredentialView reads the saved credential and resolves its
+// effective per-interface authentication against its owning upstream in one
+// repeatable-read snapshot without exposing the secret material.
+func (s *Store) GetUpstreamCredentialView(ctx context.Context, id int64) (UpstreamCredentialView, error) {
+	var view UpstreamCredentialView
+	err := s.transact(ctx, sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead}, "", func(tx transaction) error {
+		if err := requireInitialized(ctx, tx); err != nil {
+			return err
+		}
+		var material string
+		credential, err := readUpstreamCredential(ctx, tx, id, &material)
+		if err != nil {
+			return err
+		}
+		owner, err := readUpstream(ctx, tx, credential.UpstreamID)
+		if err != nil {
+			return err
+		}
+		view = UpstreamCredentialView{
+			UpstreamCredential:      credential,
+			EffectiveAuthentication: ResolveCredentialAuthentication(owner.UpstreamConfig, material, credential.Authentication),
+		}
+		return nil
+	})
+	return view, err
 }
 
 func readUpstreamCredential(ctx context.Context, tx transaction, id int64, material *string) (UpstreamCredential, error) {
@@ -234,7 +278,7 @@ func readUpstreamCredential(ctx context.Context, tx transaction, id int64, mater
 			}
 			native := NativeInterface(*row.NativeInterface)
 			auth := UpstreamAuth{Mode: UpstreamAuthMode(*row.Mode), HeaderName: *row.HeaderName, Prefix: *row.Prefix}
-			if _, duplicate := result.Authentication[native]; duplicate || !supportsNativeInterface(native) || !validUpstreamAuth(auth) {
+			if _, duplicate := result.Authentication[native]; duplicate || !supportsNativeInterface(native) || !validCredentialUpstreamAuth(auth) {
 				return fmt.Errorf("%w: stored upstream credential authentication is invalid", ErrUnverifiedDatabase)
 			}
 			result.Authentication[native] = auth

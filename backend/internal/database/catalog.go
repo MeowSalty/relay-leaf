@@ -213,7 +213,7 @@ func (input UpstreamCatalogPreview) Validate() error {
 			return &CatalogInputError{"proxy_id", "invalid_proxy_id", "invalid outbound proxy ID"}
 		}
 	}
-	if !validUpstreamAuth(input.Authentication) {
+	if !validConcreteUpstreamAuth(input.Authentication) {
 		return &CatalogInputError{"authentication", "invalid_authentication", "invalid model list authentication"}
 	}
 	if !validUpstreamMaterial(input.Material) || (input.Authentication.Mode == UpstreamAuthBearer && strings.ContainsAny(input.Material, " \t")) {
@@ -243,9 +243,37 @@ func readUpstreamCatalogSource(ctx context.Context, tx transaction, id int64, na
 	if !connected {
 		return UpstreamCatalogSource{}, &CatalogInputError{connectionField, "missing_connection", "saved connection is missing for this native interface"}
 	}
-	auth, authenticated := credential.Authentication[native]
+	declaredAuth, authenticated := credential.Authentication[native]
 	if !authenticated {
 		return UpstreamCatalogSource{}, &CatalogInputError{"authentication." + string(native), "missing_authentication", "saved authentication is missing for this native interface"}
+	}
+	effectiveAuth := resolveInterfaceAuthentication(upstream.UpstreamConfig, material, native, declaredAuth)
+	if !effectiveAuth.Resolved {
+		switch effectiveAuth.Issue {
+		case "missing_upstream_default", "missing_upstream_connection":
+			return UpstreamCatalogSource{}, &CatalogInputError{
+				Field:   connectionField + ".default_authentication",
+				Reason:  "missing_authentication",
+				Message: "saved upstream default authentication is missing for this native interface",
+			}
+		case "invalid_bearer_material":
+			return UpstreamCatalogSource{}, &CatalogInputError{
+				Field:   "material",
+				Reason:  "invalid_material",
+				Message: "saved material is invalid for bearer authentication",
+			}
+		default:
+			return UpstreamCatalogSource{}, &CatalogInputError{
+				Field:   "authentication." + string(native),
+				Reason:  "invalid_authentication",
+				Message: "saved authentication is invalid for this native interface",
+			}
+		}
+	}
+	auth := UpstreamAuth{
+		Mode:       effectiveAuth.Mode,
+		HeaderName: effectiveAuth.HeaderName,
+		Prefix:     effectiveAuth.Prefix,
 	}
 	declaration := credential.ModelAccess[native]
 	baseField := connectionField + ".base_url"

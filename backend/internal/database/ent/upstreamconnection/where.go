@@ -70,6 +70,21 @@ func BaseURL(v string) predicate.UpstreamConnection {
 	return predicate.UpstreamConnection(sql.FieldEQ(FieldBaseURL, v))
 }
 
+// DefaultAuthMode applies equality check predicate on the "default_auth_mode" field. It's identical to DefaultAuthModeEQ.
+func DefaultAuthMode(v string) predicate.UpstreamConnection {
+	return predicate.UpstreamConnection(sql.FieldEQ(FieldDefaultAuthMode, v))
+}
+
+// DefaultAuthHeaderName applies equality check predicate on the "default_auth_header_name" field. It's identical to DefaultAuthHeaderNameEQ.
+func DefaultAuthHeaderName(v string) predicate.UpstreamConnection {
+	return predicate.UpstreamConnection(sql.FieldEQ(FieldDefaultAuthHeaderName, v))
+}
+
+// DefaultAuthPrefix applies equality check predicate on the "default_auth_prefix" field. It's identical to DefaultAuthPrefixEQ.
+func DefaultAuthPrefix(v string) predicate.UpstreamConnection {
+	return predicate.UpstreamConnection(sql.FieldEQ(FieldDefaultAuthPrefix, v))
+}
+
 // UpstreamIDEQ applies the EQ predicate on the "upstream_id" field.
 func UpstreamIDEQ(v int64) predicate.UpstreamConnection {
 	return predicate.UpstreamConnection(sql.FieldEQ(FieldUpstreamID, v))
@@ -218,6 +233,201 @@ func BaseURLEqualFold(v string) predicate.UpstreamConnection {
 // BaseURLContainsFold applies the ContainsFold predicate on the "base_url" field.
 func BaseURLContainsFold(v string) predicate.UpstreamConnection {
 	return predicate.UpstreamConnection(sql.FieldContainsFold(FieldBaseURL, v))
+}
+
+// DefaultAuthModeEQ applies the EQ predicate on the "default_auth_mode" field.
+func DefaultAuthModeEQ(v string) predicate.UpstreamConnection {
+	return predicate.UpstreamConnection(sql.FieldEQ(FieldDefaultAuthMode, v))
+}
+
+// DefaultAuthModeNEQ applies the NEQ predicate on the "default_auth_mode" field.
+func DefaultAuthModeNEQ(v string) predicate.UpstreamConnection {
+	return predicate.UpstreamConnection(sql.FieldNEQ(FieldDefaultAuthMode, v))
+}
+
+// DefaultAuthModeIn applies the In predicate on the "default_auth_mode" field.
+func DefaultAuthModeIn(vs ...string) predicate.UpstreamConnection {
+	return predicate.UpstreamConnection(sql.FieldIn(FieldDefaultAuthMode, vs...))
+}
+
+// DefaultAuthModeNotIn applies the NotIn predicate on the "default_auth_mode" field.
+func DefaultAuthModeNotIn(vs ...string) predicate.UpstreamConnection {
+	return predicate.UpstreamConnection(sql.FieldNotIn(FieldDefaultAuthMode, vs...))
+}
+
+// DefaultAuthModeGT applies the GT predicate on the "default_auth_mode" field.
+func DefaultAuthModeGT(v string) predicate.UpstreamConnection {
+	return predicate.UpstreamConnection(sql.FieldGT(FieldDefaultAuthMode, v))
+}
+
+// DefaultAuthModeGTE applies the GTE predicate on the "default_auth_mode" field.
+func DefaultAuthModeGTE(v string) predicate.UpstreamConnection {
+	return predicate.UpstreamConnection(sql.FieldGTE(FieldDefaultAuthMode, v))
+}
+
+// DefaultAuthModeLT applies the LT predicate on the "default_auth_mode" field.
+func DefaultAuthModeLT(v string) predicate.UpstreamConnection {
+	return predicate.UpstreamConnection(sql.FieldLT(FieldDefaultAuthMode, v))
+}
+
+// DefaultAuthModeLTE applies the LTE predicate on the "default_auth_mode" field.
+func DefaultAuthModeLTE(v string) predicate.UpstreamConnection {
+	return predicate.UpstreamConnection(sql.FieldLTE(FieldDefaultAuthMode, v))
+}
+
+// DefaultAuthModeContains applies the Contains predicate on the "default_auth_mode" field.
+func DefaultAuthModeContains(v string) predicate.UpstreamConnection {
+	return predicate.UpstreamConnection(sql.FieldContains(FieldDefaultAuthMode, v))
+}
+
+// DefaultAuthModeHasPrefix applies the HasPrefix predicate on the "default_auth_mode" field.
+func DefaultAuthModeHasPrefix(v string) predicate.UpstreamConnection {
+	return predicate.UpstreamConnection(sql.FieldHasPrefix(FieldDefaultAuthMode, v))
+}
+
+// DefaultAuthModeHasSuffix applies the HasSuffix predicate on the "default_auth_mode" field.
+func DefaultAuthModeHasSuffix(v string) predicate.UpstreamConnection {
+	return predicate.UpstreamConnection(sql.FieldHasSuffix(FieldDefaultAuthMode, v))
+}
+
+// DefaultAuthModeEqualFold applies the EqualFold predicate on the "default_auth_mode" field.
+func DefaultAuthModeEqualFold(v string) predicate.UpstreamConnection {
+	return predicate.UpstreamConnection(sql.FieldEqualFold(FieldDefaultAuthMode, v))
+}
+
+// DefaultAuthModeContainsFold applies the ContainsFold predicate on the "default_auth_mode" field.
+func DefaultAuthModeContainsFold(v string) predicate.UpstreamConnection {
+	return predicate.UpstreamConnection(sql.FieldContainsFold(FieldDefaultAuthMode, v))
+}
+
+// DefaultAuthHeaderNameEQ applies the EQ predicate on the "default_auth_header_name" field.
+func DefaultAuthHeaderNameEQ(v string) predicate.UpstreamConnection {
+	return predicate.UpstreamConnection(sql.FieldEQ(FieldDefaultAuthHeaderName, v))
+}
+
+// DefaultAuthHeaderNameNEQ applies the NEQ predicate on the "default_auth_header_name" field.
+func DefaultAuthHeaderNameNEQ(v string) predicate.UpstreamConnection {
+	return predicate.UpstreamConnection(sql.FieldNEQ(FieldDefaultAuthHeaderName, v))
+}
+
+// DefaultAuthHeaderNameIn applies the In predicate on the "default_auth_header_name" field.
+func DefaultAuthHeaderNameIn(vs ...string) predicate.UpstreamConnection {
+	return predicate.UpstreamConnection(sql.FieldIn(FieldDefaultAuthHeaderName, vs...))
+}
+
+// DefaultAuthHeaderNameNotIn applies the NotIn predicate on the "default_auth_header_name" field.
+func DefaultAuthHeaderNameNotIn(vs ...string) predicate.UpstreamConnection {
+	return predicate.UpstreamConnection(sql.FieldNotIn(FieldDefaultAuthHeaderName, vs...))
+}
+
+// DefaultAuthHeaderNameGT applies the GT predicate on the "default_auth_header_name" field.
+func DefaultAuthHeaderNameGT(v string) predicate.UpstreamConnection {
+	return predicate.UpstreamConnection(sql.FieldGT(FieldDefaultAuthHeaderName, v))
+}
+
+// DefaultAuthHeaderNameGTE applies the GTE predicate on the "default_auth_header_name" field.
+func DefaultAuthHeaderNameGTE(v string) predicate.UpstreamConnection {
+	return predicate.UpstreamConnection(sql.FieldGTE(FieldDefaultAuthHeaderName, v))
+}
+
+// DefaultAuthHeaderNameLT applies the LT predicate on the "default_auth_header_name" field.
+func DefaultAuthHeaderNameLT(v string) predicate.UpstreamConnection {
+	return predicate.UpstreamConnection(sql.FieldLT(FieldDefaultAuthHeaderName, v))
+}
+
+// DefaultAuthHeaderNameLTE applies the LTE predicate on the "default_auth_header_name" field.
+func DefaultAuthHeaderNameLTE(v string) predicate.UpstreamConnection {
+	return predicate.UpstreamConnection(sql.FieldLTE(FieldDefaultAuthHeaderName, v))
+}
+
+// DefaultAuthHeaderNameContains applies the Contains predicate on the "default_auth_header_name" field.
+func DefaultAuthHeaderNameContains(v string) predicate.UpstreamConnection {
+	return predicate.UpstreamConnection(sql.FieldContains(FieldDefaultAuthHeaderName, v))
+}
+
+// DefaultAuthHeaderNameHasPrefix applies the HasPrefix predicate on the "default_auth_header_name" field.
+func DefaultAuthHeaderNameHasPrefix(v string) predicate.UpstreamConnection {
+	return predicate.UpstreamConnection(sql.FieldHasPrefix(FieldDefaultAuthHeaderName, v))
+}
+
+// DefaultAuthHeaderNameHasSuffix applies the HasSuffix predicate on the "default_auth_header_name" field.
+func DefaultAuthHeaderNameHasSuffix(v string) predicate.UpstreamConnection {
+	return predicate.UpstreamConnection(sql.FieldHasSuffix(FieldDefaultAuthHeaderName, v))
+}
+
+// DefaultAuthHeaderNameEqualFold applies the EqualFold predicate on the "default_auth_header_name" field.
+func DefaultAuthHeaderNameEqualFold(v string) predicate.UpstreamConnection {
+	return predicate.UpstreamConnection(sql.FieldEqualFold(FieldDefaultAuthHeaderName, v))
+}
+
+// DefaultAuthHeaderNameContainsFold applies the ContainsFold predicate on the "default_auth_header_name" field.
+func DefaultAuthHeaderNameContainsFold(v string) predicate.UpstreamConnection {
+	return predicate.UpstreamConnection(sql.FieldContainsFold(FieldDefaultAuthHeaderName, v))
+}
+
+// DefaultAuthPrefixEQ applies the EQ predicate on the "default_auth_prefix" field.
+func DefaultAuthPrefixEQ(v string) predicate.UpstreamConnection {
+	return predicate.UpstreamConnection(sql.FieldEQ(FieldDefaultAuthPrefix, v))
+}
+
+// DefaultAuthPrefixNEQ applies the NEQ predicate on the "default_auth_prefix" field.
+func DefaultAuthPrefixNEQ(v string) predicate.UpstreamConnection {
+	return predicate.UpstreamConnection(sql.FieldNEQ(FieldDefaultAuthPrefix, v))
+}
+
+// DefaultAuthPrefixIn applies the In predicate on the "default_auth_prefix" field.
+func DefaultAuthPrefixIn(vs ...string) predicate.UpstreamConnection {
+	return predicate.UpstreamConnection(sql.FieldIn(FieldDefaultAuthPrefix, vs...))
+}
+
+// DefaultAuthPrefixNotIn applies the NotIn predicate on the "default_auth_prefix" field.
+func DefaultAuthPrefixNotIn(vs ...string) predicate.UpstreamConnection {
+	return predicate.UpstreamConnection(sql.FieldNotIn(FieldDefaultAuthPrefix, vs...))
+}
+
+// DefaultAuthPrefixGT applies the GT predicate on the "default_auth_prefix" field.
+func DefaultAuthPrefixGT(v string) predicate.UpstreamConnection {
+	return predicate.UpstreamConnection(sql.FieldGT(FieldDefaultAuthPrefix, v))
+}
+
+// DefaultAuthPrefixGTE applies the GTE predicate on the "default_auth_prefix" field.
+func DefaultAuthPrefixGTE(v string) predicate.UpstreamConnection {
+	return predicate.UpstreamConnection(sql.FieldGTE(FieldDefaultAuthPrefix, v))
+}
+
+// DefaultAuthPrefixLT applies the LT predicate on the "default_auth_prefix" field.
+func DefaultAuthPrefixLT(v string) predicate.UpstreamConnection {
+	return predicate.UpstreamConnection(sql.FieldLT(FieldDefaultAuthPrefix, v))
+}
+
+// DefaultAuthPrefixLTE applies the LTE predicate on the "default_auth_prefix" field.
+func DefaultAuthPrefixLTE(v string) predicate.UpstreamConnection {
+	return predicate.UpstreamConnection(sql.FieldLTE(FieldDefaultAuthPrefix, v))
+}
+
+// DefaultAuthPrefixContains applies the Contains predicate on the "default_auth_prefix" field.
+func DefaultAuthPrefixContains(v string) predicate.UpstreamConnection {
+	return predicate.UpstreamConnection(sql.FieldContains(FieldDefaultAuthPrefix, v))
+}
+
+// DefaultAuthPrefixHasPrefix applies the HasPrefix predicate on the "default_auth_prefix" field.
+func DefaultAuthPrefixHasPrefix(v string) predicate.UpstreamConnection {
+	return predicate.UpstreamConnection(sql.FieldHasPrefix(FieldDefaultAuthPrefix, v))
+}
+
+// DefaultAuthPrefixHasSuffix applies the HasSuffix predicate on the "default_auth_prefix" field.
+func DefaultAuthPrefixHasSuffix(v string) predicate.UpstreamConnection {
+	return predicate.UpstreamConnection(sql.FieldHasSuffix(FieldDefaultAuthPrefix, v))
+}
+
+// DefaultAuthPrefixEqualFold applies the EqualFold predicate on the "default_auth_prefix" field.
+func DefaultAuthPrefixEqualFold(v string) predicate.UpstreamConnection {
+	return predicate.UpstreamConnection(sql.FieldEqualFold(FieldDefaultAuthPrefix, v))
+}
+
+// DefaultAuthPrefixContainsFold applies the ContainsFold predicate on the "default_auth_prefix" field.
+func DefaultAuthPrefixContainsFold(v string) predicate.UpstreamConnection {
+	return predicate.UpstreamConnection(sql.FieldContainsFold(FieldDefaultAuthPrefix, v))
 }
 
 // HasUpstream applies the HasEdge predicate on the "upstream" edge.

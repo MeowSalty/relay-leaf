@@ -10327,20 +10327,23 @@ func (m *UpstreamMutation) ResetEdge(name string) error {
 // UpstreamConnectionMutation represents an operation that mutates the UpstreamConnection nodes in the graph.
 type UpstreamConnectionMutation struct {
 	config
-	op               Op
-	typ              string
-	id               *int64
-	native_interface *string
-	base_url         *string
-	clearedFields    map[string]struct{}
-	upstream         *int64
-	clearedupstream  bool
-	endpoints        map[int64]struct{}
-	removedendpoints map[int64]struct{}
-	clearedendpoints bool
-	done             bool
-	oldValue         func(context.Context) (*UpstreamConnection, error)
-	predicates       []predicate.UpstreamConnection
+	op                       Op
+	typ                      string
+	id                       *int64
+	native_interface         *string
+	base_url                 *string
+	default_auth_mode        *string
+	default_auth_header_name *string
+	default_auth_prefix      *string
+	clearedFields            map[string]struct{}
+	upstream                 *int64
+	clearedupstream          bool
+	endpoints                map[int64]struct{}
+	removedendpoints         map[int64]struct{}
+	clearedendpoints         bool
+	done                     bool
+	oldValue                 func(context.Context) (*UpstreamConnection, error)
+	predicates               []predicate.UpstreamConnection
 }
 
 var _ ent.Mutation = (*UpstreamConnectionMutation)(nil)
@@ -10555,6 +10558,114 @@ func (m *UpstreamConnectionMutation) ResetBaseURL() {
 	m.base_url = nil
 }
 
+// SetDefaultAuthMode sets the "default_auth_mode" field.
+func (m *UpstreamConnectionMutation) SetDefaultAuthMode(s string) {
+	m.default_auth_mode = &s
+}
+
+// DefaultAuthMode returns the value of the "default_auth_mode" field in the mutation.
+func (m *UpstreamConnectionMutation) DefaultAuthMode() (r string, exists bool) {
+	v := m.default_auth_mode
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldDefaultAuthMode returns the old "default_auth_mode" field's value of the UpstreamConnection entity.
+// If the UpstreamConnection object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *UpstreamConnectionMutation) OldDefaultAuthMode(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldDefaultAuthMode is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldDefaultAuthMode requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldDefaultAuthMode: %w", err)
+	}
+	return oldValue.DefaultAuthMode, nil
+}
+
+// ResetDefaultAuthMode resets all changes to the "default_auth_mode" field.
+func (m *UpstreamConnectionMutation) ResetDefaultAuthMode() {
+	m.default_auth_mode = nil
+}
+
+// SetDefaultAuthHeaderName sets the "default_auth_header_name" field.
+func (m *UpstreamConnectionMutation) SetDefaultAuthHeaderName(s string) {
+	m.default_auth_header_name = &s
+}
+
+// DefaultAuthHeaderName returns the value of the "default_auth_header_name" field in the mutation.
+func (m *UpstreamConnectionMutation) DefaultAuthHeaderName() (r string, exists bool) {
+	v := m.default_auth_header_name
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldDefaultAuthHeaderName returns the old "default_auth_header_name" field's value of the UpstreamConnection entity.
+// If the UpstreamConnection object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *UpstreamConnectionMutation) OldDefaultAuthHeaderName(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldDefaultAuthHeaderName is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldDefaultAuthHeaderName requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldDefaultAuthHeaderName: %w", err)
+	}
+	return oldValue.DefaultAuthHeaderName, nil
+}
+
+// ResetDefaultAuthHeaderName resets all changes to the "default_auth_header_name" field.
+func (m *UpstreamConnectionMutation) ResetDefaultAuthHeaderName() {
+	m.default_auth_header_name = nil
+}
+
+// SetDefaultAuthPrefix sets the "default_auth_prefix" field.
+func (m *UpstreamConnectionMutation) SetDefaultAuthPrefix(s string) {
+	m.default_auth_prefix = &s
+}
+
+// DefaultAuthPrefix returns the value of the "default_auth_prefix" field in the mutation.
+func (m *UpstreamConnectionMutation) DefaultAuthPrefix() (r string, exists bool) {
+	v := m.default_auth_prefix
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldDefaultAuthPrefix returns the old "default_auth_prefix" field's value of the UpstreamConnection entity.
+// If the UpstreamConnection object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *UpstreamConnectionMutation) OldDefaultAuthPrefix(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldDefaultAuthPrefix is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldDefaultAuthPrefix requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldDefaultAuthPrefix: %w", err)
+	}
+	return oldValue.DefaultAuthPrefix, nil
+}
+
+// ResetDefaultAuthPrefix resets all changes to the "default_auth_prefix" field.
+func (m *UpstreamConnectionMutation) ResetDefaultAuthPrefix() {
+	m.default_auth_prefix = nil
+}
+
 // ClearUpstream clears the "upstream" edge to the Upstream entity.
 func (m *UpstreamConnectionMutation) ClearUpstream() {
 	m.clearedupstream = true
@@ -10670,7 +10781,7 @@ func (m *UpstreamConnectionMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *UpstreamConnectionMutation) Fields() []string {
-	fields := make([]string, 0, 3)
+	fields := make([]string, 0, 6)
 	if m.upstream != nil {
 		fields = append(fields, upstreamconnection.FieldUpstreamID)
 	}
@@ -10679,6 +10790,15 @@ func (m *UpstreamConnectionMutation) Fields() []string {
 	}
 	if m.base_url != nil {
 		fields = append(fields, upstreamconnection.FieldBaseURL)
+	}
+	if m.default_auth_mode != nil {
+		fields = append(fields, upstreamconnection.FieldDefaultAuthMode)
+	}
+	if m.default_auth_header_name != nil {
+		fields = append(fields, upstreamconnection.FieldDefaultAuthHeaderName)
+	}
+	if m.default_auth_prefix != nil {
+		fields = append(fields, upstreamconnection.FieldDefaultAuthPrefix)
 	}
 	return fields
 }
@@ -10694,6 +10814,12 @@ func (m *UpstreamConnectionMutation) Field(name string) (ent.Value, bool) {
 		return m.NativeInterface()
 	case upstreamconnection.FieldBaseURL:
 		return m.BaseURL()
+	case upstreamconnection.FieldDefaultAuthMode:
+		return m.DefaultAuthMode()
+	case upstreamconnection.FieldDefaultAuthHeaderName:
+		return m.DefaultAuthHeaderName()
+	case upstreamconnection.FieldDefaultAuthPrefix:
+		return m.DefaultAuthPrefix()
 	}
 	return nil, false
 }
@@ -10709,6 +10835,12 @@ func (m *UpstreamConnectionMutation) OldField(ctx context.Context, name string) 
 		return m.OldNativeInterface(ctx)
 	case upstreamconnection.FieldBaseURL:
 		return m.OldBaseURL(ctx)
+	case upstreamconnection.FieldDefaultAuthMode:
+		return m.OldDefaultAuthMode(ctx)
+	case upstreamconnection.FieldDefaultAuthHeaderName:
+		return m.OldDefaultAuthHeaderName(ctx)
+	case upstreamconnection.FieldDefaultAuthPrefix:
+		return m.OldDefaultAuthPrefix(ctx)
 	}
 	return nil, fmt.Errorf("unknown UpstreamConnection field %s", name)
 }
@@ -10738,6 +10870,27 @@ func (m *UpstreamConnectionMutation) SetField(name string, value ent.Value) erro
 			return fmt.Errorf("unexpected type %T for field %s", value, name)
 		}
 		m.SetBaseURL(v)
+		return nil
+	case upstreamconnection.FieldDefaultAuthMode:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetDefaultAuthMode(v)
+		return nil
+	case upstreamconnection.FieldDefaultAuthHeaderName:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetDefaultAuthHeaderName(v)
+		return nil
+	case upstreamconnection.FieldDefaultAuthPrefix:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetDefaultAuthPrefix(v)
 		return nil
 	}
 	return fmt.Errorf("unknown UpstreamConnection field %s", name)
@@ -10799,6 +10952,15 @@ func (m *UpstreamConnectionMutation) ResetField(name string) error {
 		return nil
 	case upstreamconnection.FieldBaseURL:
 		m.ResetBaseURL()
+		return nil
+	case upstreamconnection.FieldDefaultAuthMode:
+		m.ResetDefaultAuthMode()
+		return nil
+	case upstreamconnection.FieldDefaultAuthHeaderName:
+		m.ResetDefaultAuthHeaderName()
+		return nil
+	case upstreamconnection.FieldDefaultAuthPrefix:
+		m.ResetDefaultAuthPrefix()
 		return nil
 	}
 	return fmt.Errorf("unknown UpstreamConnection field %s", name)

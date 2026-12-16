@@ -117,6 +117,39 @@ func (s *Store) UpstreamCredentials(ctx context.Context, upstreamID int64) ([]Up
 	return items, err
 }
 
+// UpstreamCredentialViews lists all credentials belonging to upstreamID along
+// with their read-only effective authentication resolved against the same
+// repeatable-read snapshot of the owning upstream.
+func (s *Store) UpstreamCredentialViews(ctx context.Context, upstreamID int64) ([]UpstreamCredentialView, error) {
+	items := []UpstreamCredentialView{}
+	err := s.transact(ctx, sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead}, "", func(tx transaction) error {
+		if err := requireInitialized(ctx, tx); err != nil {
+			return err
+		}
+		owner, err := readUpstream(ctx, tx, upstreamID)
+		if err != nil {
+			return err
+		}
+		ids, err := tx.UpstreamCredential.Query().Where(upstreamcredential.UpstreamIDEQ(upstreamID)).Order(upstreamcredential.ByID()).IDs(ctx)
+		if err != nil {
+			return dbError("list upstream credentials", err)
+		}
+		for _, id := range ids {
+			var material string
+			item, err := readUpstreamCredential(ctx, tx, id, &material)
+			if err != nil {
+				return err
+			}
+			items = append(items, UpstreamCredentialView{
+				UpstreamCredential:      item,
+				EffectiveAuthentication: ResolveCredentialAuthentication(owner.UpstreamConfig, material, item.Authentication),
+			})
+		}
+		return nil
+	})
+	return items, err
+}
+
 type RequestProfileReference struct {
 	ID          int64   `json:"id,string"`
 	DisplayName *string `json:"display_name"`
@@ -125,6 +158,7 @@ type RequestProfileReference struct {
 type UpstreamAccessGap struct {
 	Native NativeInterface `json:"native_interface"`
 	Kind   string          `json:"kind"`
+	Reason string          `json:"reason,omitempty"`
 }
 
 type UpstreamAccessQualification struct {
@@ -147,7 +181,7 @@ func (s *Store) UpstreamAccessQualification(ctx context.Context, credentialID in
 		if err != nil {
 			return err
 		}
-		result.Gaps = accessGaps(upstream, credential.UpstreamCredential)
+		result.Gaps = accessGaps(upstream, credential.Material, credential.UpstreamCredential)
 		ids, err := tx.RequestProfile.Query().Order(requestprofile.ByID()).IDs(ctx)
 		if err != nil {
 			return dbError("list request profile qualification", err)
@@ -175,21 +209,28 @@ func (s *Store) UpstreamAccessQualification(ctx context.Context, credentialID in
 	return result, err
 }
 
-func accessGaps(upstream Upstream, credential UpstreamCredential) []UpstreamAccessGap {
+func accessGaps(upstream Upstream, material string, credential UpstreamCredential) []UpstreamAccessGap {
 	gaps := []UpstreamAccessGap{}
 	empty := len(upstream.Connections) == 0 && len(credential.Authentication) == 0 && len(credential.ModelAccess) == 0
+	effective := ResolveCredentialAuthentication(upstream.UpstreamConfig, material, credential.Authentication)
 	for _, native := range nativeInterfaces {
 		conn, connected := upstream.Connections[native]
-		_, authenticated := credential.Authentication[native]
+		_, bound := credential.Authentication[native]
 		_, hasAccess := credential.ModelAccess[native]
-		if !empty && !connected && !authenticated && !hasAccess {
+		if !empty && !connected && !bound && !hasAccess {
 			continue
 		}
 		if len(conn.Endpoints) == 0 {
-			gaps = append(gaps, UpstreamAccessGap{native, "endpoint"})
+			gaps = append(gaps, UpstreamAccessGap{Native: native, Kind: "endpoint"})
 		}
-		if !authenticated {
-			gaps = append(gaps, UpstreamAccessGap{native, "authentication"})
+		if !bound {
+			gaps = append(gaps, UpstreamAccessGap{Native: native, Kind: "authentication", Reason: "unbound"})
+		} else if eff := effective[native]; !eff.Resolved {
+			reason := eff.Issue
+			if reason == "missing_upstream_connection" {
+				reason = "missing_upstream_default"
+			}
+			gaps = append(gaps, UpstreamAccessGap{Native: native, Kind: "authentication", Reason: reason})
 		}
 	}
 	return gaps

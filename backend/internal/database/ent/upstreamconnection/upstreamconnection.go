@@ -18,6 +18,12 @@ const (
 	FieldNativeInterface = "native_interface"
 	// FieldBaseURL holds the string denoting the base_url field in the database.
 	FieldBaseURL = "base_url"
+	// FieldDefaultAuthMode holds the string denoting the default_auth_mode field in the database.
+	FieldDefaultAuthMode = "default_auth_mode"
+	// FieldDefaultAuthHeaderName holds the string denoting the default_auth_header_name field in the database.
+	FieldDefaultAuthHeaderName = "default_auth_header_name"
+	// FieldDefaultAuthPrefix holds the string denoting the default_auth_prefix field in the database.
+	FieldDefaultAuthPrefix = "default_auth_prefix"
 	// EdgeUpstream holds the string denoting the upstream edge name in mutations.
 	EdgeUpstream = "upstream"
 	// EdgeEndpoints holds the string denoting the endpoints edge name in mutations.
@@ -46,6 +52,9 @@ var Columns = []string{
 	FieldUpstreamID,
 	FieldNativeInterface,
 	FieldBaseURL,
+	FieldDefaultAuthMode,
+	FieldDefaultAuthHeaderName,
+	FieldDefaultAuthPrefix,
 }
 
 // ValidColumn reports if the column name is valid (part of the table columns).
@@ -57,6 +66,15 @@ func ValidColumn(column string) bool {
 	}
 	return false
 }
+
+var (
+	// DefaultDefaultAuthMode holds the default value on creation for the "default_auth_mode" field.
+	DefaultDefaultAuthMode string
+	// DefaultDefaultAuthHeaderName holds the default value on creation for the "default_auth_header_name" field.
+	DefaultDefaultAuthHeaderName string
+	// DefaultDefaultAuthPrefix holds the default value on creation for the "default_auth_prefix" field.
+	DefaultDefaultAuthPrefix string
+)
 
 // OrderOption defines the ordering options for the UpstreamConnection queries.
 type OrderOption func(*sql.Selector)
@@ -79,6 +97,21 @@ func ByNativeInterface(opts ...sql.OrderTermOption) OrderOption {
 // ByBaseURL orders the results by the base_url field.
 func ByBaseURL(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldBaseURL, opts...).ToFunc()
+}
+
+// ByDefaultAuthMode orders the results by the default_auth_mode field.
+func ByDefaultAuthMode(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldDefaultAuthMode, opts...).ToFunc()
+}
+
+// ByDefaultAuthHeaderName orders the results by the default_auth_header_name field.
+func ByDefaultAuthHeaderName(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldDefaultAuthHeaderName, opts...).ToFunc()
+}
+
+// ByDefaultAuthPrefix orders the results by the default_auth_prefix field.
+func ByDefaultAuthPrefix(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldDefaultAuthPrefix, opts...).ToFunc()
 }
 
 // ByUpstreamField orders the results by upstream field.

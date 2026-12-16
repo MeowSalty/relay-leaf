@@ -72,8 +72,24 @@ func (upstream Upstream) ExecutionView() Upstream {
 }
 
 type UpstreamConnection struct {
-	BaseURL   string                    `json:"base_url"`
-	Endpoints map[NativeEndpoint]string `json:"endpoints"`
+	BaseURL               string                    `json:"base_url"`
+	DefaultAuthentication *UpstreamAuth             `json:"default_authentication,omitempty"`
+	Endpoints             map[NativeEndpoint]string `json:"endpoints"`
+}
+
+func storedDefaultAuth(auth *UpstreamAuth) (mode, headerName, prefix string) {
+	if auth == nil {
+		return "", "", ""
+	}
+	return string(auth.Mode), auth.HeaderName, auth.Prefix
+}
+
+func cloneUpstreamAuthPtr(auth *UpstreamAuth) *UpstreamAuth {
+	if auth == nil {
+		return nil
+	}
+	copied := *auth
+	return &copied
 }
 
 type Upstream struct {
@@ -155,8 +171,10 @@ func createUpstream(ctx context.Context, tx transaction, input UpstreamConfig) (
 		return 0, err
 	}
 	for native, conn := range input.Connections {
+		authMode, authHeader, authPrefix := storedDefaultAuth(conn.DefaultAuthentication)
 		row, err := tx.UpstreamConnection.Create().SetUpstreamID(root.ID).
-			SetNativeInterface(string(native)).SetBaseURL(conn.storedBaseURL()).Save(ctx)
+			SetNativeInterface(string(native)).SetBaseURL(conn.storedBaseURL()).
+			SetDefaultAuthMode(authMode).SetDefaultAuthHeaderName(authHeader).SetDefaultAuthPrefix(authPrefix).Save(ctx)
 		if err != nil {
 			return 0, dbError("insert upstream connection", err)
 		}
@@ -188,17 +206,20 @@ func readUpstream(ctx context.Context, tx transaction, id int64) (Upstream, erro
 	var result Upstream
 	err := func() error {
 		var rows []struct {
-			DisplayName     *string `sql:"display_name"`
-			Labels          []byte  `sql:"labels"`
-			Enabled         bool    `sql:"enabled"`
-			Generation      int64   `sql:"restriction_generation"`
-			RuntimeSettings []byte  `sql:"runtime_settings"`
-			OutboundProxyID *int64  `sql:"outbound_proxy_id"`
-			NativeInterface *string `sql:"native_interface"`
-			BaseURL         *string `sql:"base_url"`
-			Version         *string `sql:"native_version"`
-			Operation       *string `sql:"operation"`
-			Path            *string `sql:"path"`
+			DisplayName           *string `sql:"display_name"`
+			Labels                []byte  `sql:"labels"`
+			Enabled               bool    `sql:"enabled"`
+			Generation            int64   `sql:"restriction_generation"`
+			RuntimeSettings       []byte  `sql:"runtime_settings"`
+			OutboundProxyID       *int64  `sql:"outbound_proxy_id"`
+			NativeInterface       *string `sql:"native_interface"`
+			BaseURL               *string `sql:"base_url"`
+			DefaultAuthMode       *string `sql:"default_auth_mode"`
+			DefaultAuthHeaderName *string `sql:"default_auth_header_name"`
+			DefaultAuthPrefix     *string `sql:"default_auth_prefix"`
+			Version               *string `sql:"native_version"`
+			Operation             *string `sql:"operation"`
+			Path                  *string `sql:"path"`
 		}
 		err := tx.Upstream.Query().Where(entupstream.IDEQ(id)).Modify(func(root *entsql.Selector) {
 			// Read the entire aggregate from a single statement snapshot.
@@ -210,6 +231,7 @@ func readUpstream(ctx context.Context, tx transaction, id int64) (Upstream, erro
 				Select(root.C(entupstream.FieldDisplayName), root.C(entupstream.FieldLabels), root.C(entupstream.FieldEnabled),
 					root.C(entupstream.FieldRestrictionGeneration), root.C(entupstream.FieldRuntimeSettings), root.C(entupstream.FieldOutboundProxyID),
 					conn.C(upstreamconnection.FieldNativeInterface), conn.C(upstreamconnection.FieldBaseURL),
+					conn.C(upstreamconnection.FieldDefaultAuthMode), conn.C(upstreamconnection.FieldDefaultAuthHeaderName), conn.C(upstreamconnection.FieldDefaultAuthPrefix),
 					endpoint.C(upstreamendpoint.FieldNativeVersion), endpoint.C(upstreamendpoint.FieldOperation), endpoint.C(upstreamendpoint.FieldPath))
 		}).Scan(ctx, &rows)
 		if err != nil {
@@ -248,6 +270,9 @@ func readUpstream(ctx context.Context, tx transaction, id int64) (Upstream, erro
 		}}
 		for _, row := range rows {
 			if (row.NativeInterface == nil) != (row.BaseURL == nil) ||
+				(row.NativeInterface == nil) != (row.DefaultAuthMode == nil) ||
+				(row.NativeInterface == nil) != (row.DefaultAuthHeaderName == nil) ||
+				(row.NativeInterface == nil) != (row.DefaultAuthPrefix == nil) ||
 				(row.Version == nil) != (row.Operation == nil) ||
 				(row.Version == nil) != (row.Path == nil) ||
 				(row.Path != nil && *row.Path == "") ||
@@ -265,6 +290,16 @@ func readUpstream(ctx context.Context, tx transaction, id int64) (Upstream, erro
 			conn.BaseURL = *row.BaseURL
 			if conn.BaseURL == inheritedBaseURL {
 				conn.BaseURL = ""
+			}
+			if *row.DefaultAuthMode != "" || *row.DefaultAuthHeaderName != "" || *row.DefaultAuthPrefix != "" {
+				auth := UpstreamAuth{
+					Mode:       UpstreamAuthMode(*row.DefaultAuthMode),
+					HeaderName: *row.DefaultAuthHeaderName,
+					Prefix:     *row.DefaultAuthPrefix,
+				}
+				conn.DefaultAuthentication = &auth
+			} else {
+				conn.DefaultAuthentication = nil
 			}
 			if row.Version != nil {
 				if conn.Endpoints == nil {

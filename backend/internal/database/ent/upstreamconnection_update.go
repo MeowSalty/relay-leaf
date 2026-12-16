@@ -44,6 +44,48 @@ func (_u *UpstreamConnectionUpdate) SetNillableBaseURL(v *string) *UpstreamConne
 	return _u
 }
 
+// SetDefaultAuthMode sets the "default_auth_mode" field.
+func (_u *UpstreamConnectionUpdate) SetDefaultAuthMode(v string) *UpstreamConnectionUpdate {
+	_u.mutation.SetDefaultAuthMode(v)
+	return _u
+}
+
+// SetNillableDefaultAuthMode sets the "default_auth_mode" field if the given value is not nil.
+func (_u *UpstreamConnectionUpdate) SetNillableDefaultAuthMode(v *string) *UpstreamConnectionUpdate {
+	if v != nil {
+		_u.SetDefaultAuthMode(*v)
+	}
+	return _u
+}
+
+// SetDefaultAuthHeaderName sets the "default_auth_header_name" field.
+func (_u *UpstreamConnectionUpdate) SetDefaultAuthHeaderName(v string) *UpstreamConnectionUpdate {
+	_u.mutation.SetDefaultAuthHeaderName(v)
+	return _u
+}
+
+// SetNillableDefaultAuthHeaderName sets the "default_auth_header_name" field if the given value is not nil.
+func (_u *UpstreamConnectionUpdate) SetNillableDefaultAuthHeaderName(v *string) *UpstreamConnectionUpdate {
+	if v != nil {
+		_u.SetDefaultAuthHeaderName(*v)
+	}
+	return _u
+}
+
+// SetDefaultAuthPrefix sets the "default_auth_prefix" field.
+func (_u *UpstreamConnectionUpdate) SetDefaultAuthPrefix(v string) *UpstreamConnectionUpdate {
+	_u.mutation.SetDefaultAuthPrefix(v)
+	return _u
+}
+
+// SetNillableDefaultAuthPrefix sets the "default_auth_prefix" field if the given value is not nil.
+func (_u *UpstreamConnectionUpdate) SetNillableDefaultAuthPrefix(v *string) *UpstreamConnectionUpdate {
+	if v != nil {
+		_u.SetDefaultAuthPrefix(*v)
+	}
+	return _u
+}
+
 // AddEndpointIDs adds the "endpoints" edge to the UpstreamEndpoint entity by IDs.
 func (_u *UpstreamConnectionUpdate) AddEndpointIDs(ids ...int64) *UpstreamConnectionUpdate {
 	_u.mutation.AddEndpointIDs(ids...)
@@ -141,6 +183,15 @@ func (_u *UpstreamConnectionUpdate) sqlSave(ctx context.Context) (_node int, err
 	if value, ok := _u.mutation.BaseURL(); ok {
 		_spec.SetField(upstreamconnection.FieldBaseURL, field.TypeString, value)
 	}
+	if value, ok := _u.mutation.DefaultAuthMode(); ok {
+		_spec.SetField(upstreamconnection.FieldDefaultAuthMode, field.TypeString, value)
+	}
+	if value, ok := _u.mutation.DefaultAuthHeaderName(); ok {
+		_spec.SetField(upstreamconnection.FieldDefaultAuthHeaderName, field.TypeString, value)
+	}
+	if value, ok := _u.mutation.DefaultAuthPrefix(); ok {
+		_spec.SetField(upstreamconnection.FieldDefaultAuthPrefix, field.TypeString, value)
+	}
 	if _u.mutation.EndpointsCleared() {
 		edge := &sqlgraph.EdgeSpec{
 			Rel:     sqlgraph.O2M,
@@ -223,6 +274,48 @@ func (_u *UpstreamConnectionUpdateOne) SetBaseURL(v string) *UpstreamConnectionU
 func (_u *UpstreamConnectionUpdateOne) SetNillableBaseURL(v *string) *UpstreamConnectionUpdateOne {
 	if v != nil {
 		_u.SetBaseURL(*v)
+	}
+	return _u
+}
+
+// SetDefaultAuthMode sets the "default_auth_mode" field.
+func (_u *UpstreamConnectionUpdateOne) SetDefaultAuthMode(v string) *UpstreamConnectionUpdateOne {
+	_u.mutation.SetDefaultAuthMode(v)
+	return _u
+}
+
+// SetNillableDefaultAuthMode sets the "default_auth_mode" field if the given value is not nil.
+func (_u *UpstreamConnectionUpdateOne) SetNillableDefaultAuthMode(v *string) *UpstreamConnectionUpdateOne {
+	if v != nil {
+		_u.SetDefaultAuthMode(*v)
+	}
+	return _u
+}
+
+// SetDefaultAuthHeaderName sets the "default_auth_header_name" field.
+func (_u *UpstreamConnectionUpdateOne) SetDefaultAuthHeaderName(v string) *UpstreamConnectionUpdateOne {
+	_u.mutation.SetDefaultAuthHeaderName(v)
+	return _u
+}
+
+// SetNillableDefaultAuthHeaderName sets the "default_auth_header_name" field if the given value is not nil.
+func (_u *UpstreamConnectionUpdateOne) SetNillableDefaultAuthHeaderName(v *string) *UpstreamConnectionUpdateOne {
+	if v != nil {
+		_u.SetDefaultAuthHeaderName(*v)
+	}
+	return _u
+}
+
+// SetDefaultAuthPrefix sets the "default_auth_prefix" field.
+func (_u *UpstreamConnectionUpdateOne) SetDefaultAuthPrefix(v string) *UpstreamConnectionUpdateOne {
+	_u.mutation.SetDefaultAuthPrefix(v)
+	return _u
+}
+
+// SetNillableDefaultAuthPrefix sets the "default_auth_prefix" field if the given value is not nil.
+func (_u *UpstreamConnectionUpdateOne) SetNillableDefaultAuthPrefix(v *string) *UpstreamConnectionUpdateOne {
+	if v != nil {
+		_u.SetDefaultAuthPrefix(*v)
 	}
 	return _u
 }
@@ -353,6 +446,15 @@ func (_u *UpstreamConnectionUpdateOne) sqlSave(ctx context.Context) (_node *Upst
 	}
 	if value, ok := _u.mutation.BaseURL(); ok {
 		_spec.SetField(upstreamconnection.FieldBaseURL, field.TypeString, value)
+	}
+	if value, ok := _u.mutation.DefaultAuthMode(); ok {
+		_spec.SetField(upstreamconnection.FieldDefaultAuthMode, field.TypeString, value)
+	}
+	if value, ok := _u.mutation.DefaultAuthHeaderName(); ok {
+		_spec.SetField(upstreamconnection.FieldDefaultAuthHeaderName, field.TypeString, value)
+	}
+	if value, ok := _u.mutation.DefaultAuthPrefix(); ok {
+		_spec.SetField(upstreamconnection.FieldDefaultAuthPrefix, field.TypeString, value)
 	}
 	if _u.mutation.EndpointsCleared() {
 		edge := &sqlgraph.EdgeSpec{

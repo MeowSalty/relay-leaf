@@ -84,6 +84,12 @@ func validateUpstream(input UpstreamConfig) error {
 		if !validUpstreamBaseURL(conn.BaseURL) {
 			return fmt.Errorf("%w: %s requires an HTTP(S) base URL with a host and optional path prefix", ErrInvalidUpstream, native)
 		}
+		if conn.DefaultAuthentication != nil && !validConcreteUpstreamAuth(*conn.DefaultAuthentication) {
+			return &FieldInputError{
+				Field: "connections." + string(native) + ".default_authentication",
+				Err:   fmt.Errorf("%w: invalid default authentication for %s", ErrInvalidUpstream, native),
+			}
+		}
 		for endpoint, path := range conn.Endpoints {
 			if !supportsNativeEndpoint(native, endpoint) {
 				return fmt.Errorf("%w: unsupported version or operation for %s", ErrInvalidUpstream, native)

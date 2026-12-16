@@ -13,6 +13,7 @@ import (
 	"relay-leaf/backend/internal/database/ent/requestprofilepolicybinding"
 	"relay-leaf/backend/internal/database/ent/schema"
 	"relay-leaf/backend/internal/database/ent/upstream"
+	"relay-leaf/backend/internal/database/ent/upstreamconnection"
 	"relay-leaf/backend/internal/database/ent/upstreamcredential"
 	"relay-leaf/backend/internal/database/ent/upstreamcredentialpolicybinding"
 	"relay-leaf/backend/internal/database/ent/upstreampolicybinding"
@@ -127,6 +128,20 @@ func init() {
 	upstreamDescRestrictionGeneration := upstreamFields[4].Descriptor()
 	// upstream.DefaultRestrictionGeneration holds the default value on creation for the restriction_generation field.
 	upstream.DefaultRestrictionGeneration = upstreamDescRestrictionGeneration.Default.(int64)
+	upstreamconnectionFields := schema.UpstreamConnection{}.Fields()
+	_ = upstreamconnectionFields
+	// upstreamconnectionDescDefaultAuthMode is the schema descriptor for default_auth_mode field.
+	upstreamconnectionDescDefaultAuthMode := upstreamconnectionFields[4].Descriptor()
+	// upstreamconnection.DefaultDefaultAuthMode holds the default value on creation for the default_auth_mode field.
+	upstreamconnection.DefaultDefaultAuthMode = upstreamconnectionDescDefaultAuthMode.Default.(string)
+	// upstreamconnectionDescDefaultAuthHeaderName is the schema descriptor for default_auth_header_name field.
+	upstreamconnectionDescDefaultAuthHeaderName := upstreamconnectionFields[5].Descriptor()
+	// upstreamconnection.DefaultDefaultAuthHeaderName holds the default value on creation for the default_auth_header_name field.
+	upstreamconnection.DefaultDefaultAuthHeaderName = upstreamconnectionDescDefaultAuthHeaderName.Default.(string)
+	// upstreamconnectionDescDefaultAuthPrefix is the schema descriptor for default_auth_prefix field.
+	upstreamconnectionDescDefaultAuthPrefix := upstreamconnectionFields[6].Descriptor()
+	// upstreamconnection.DefaultDefaultAuthPrefix holds the default value on creation for the default_auth_prefix field.
+	upstreamconnection.DefaultDefaultAuthPrefix = upstreamconnectionDescDefaultAuthPrefix.Default.(string)
 	upstreamcredentialFields := schema.UpstreamCredential{}.Fields()
 	_ = upstreamcredentialFields
 	// upstreamcredentialDescEnabled is the schema descriptor for enabled field.

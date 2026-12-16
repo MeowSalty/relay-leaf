@@ -39,6 +39,48 @@ func (_c *UpstreamConnectionCreate) SetBaseURL(v string) *UpstreamConnectionCrea
 	return _c
 }
 
+// SetDefaultAuthMode sets the "default_auth_mode" field.
+func (_c *UpstreamConnectionCreate) SetDefaultAuthMode(v string) *UpstreamConnectionCreate {
+	_c.mutation.SetDefaultAuthMode(v)
+	return _c
+}
+
+// SetNillableDefaultAuthMode sets the "default_auth_mode" field if the given value is not nil.
+func (_c *UpstreamConnectionCreate) SetNillableDefaultAuthMode(v *string) *UpstreamConnectionCreate {
+	if v != nil {
+		_c.SetDefaultAuthMode(*v)
+	}
+	return _c
+}
+
+// SetDefaultAuthHeaderName sets the "default_auth_header_name" field.
+func (_c *UpstreamConnectionCreate) SetDefaultAuthHeaderName(v string) *UpstreamConnectionCreate {
+	_c.mutation.SetDefaultAuthHeaderName(v)
+	return _c
+}
+
+// SetNillableDefaultAuthHeaderName sets the "default_auth_header_name" field if the given value is not nil.
+func (_c *UpstreamConnectionCreate) SetNillableDefaultAuthHeaderName(v *string) *UpstreamConnectionCreate {
+	if v != nil {
+		_c.SetDefaultAuthHeaderName(*v)
+	}
+	return _c
+}
+
+// SetDefaultAuthPrefix sets the "default_auth_prefix" field.
+func (_c *UpstreamConnectionCreate) SetDefaultAuthPrefix(v string) *UpstreamConnectionCreate {
+	_c.mutation.SetDefaultAuthPrefix(v)
+	return _c
+}
+
+// SetNillableDefaultAuthPrefix sets the "default_auth_prefix" field if the given value is not nil.
+func (_c *UpstreamConnectionCreate) SetNillableDefaultAuthPrefix(v *string) *UpstreamConnectionCreate {
+	if v != nil {
+		_c.SetDefaultAuthPrefix(*v)
+	}
+	return _c
+}
+
 // SetID sets the "id" field.
 func (_c *UpstreamConnectionCreate) SetID(v int64) *UpstreamConnectionCreate {
 	_c.mutation.SetID(v)
@@ -72,6 +114,7 @@ func (_c *UpstreamConnectionCreate) Mutation() *UpstreamConnectionMutation {
 
 // Save creates the UpstreamConnection in the database.
 func (_c *UpstreamConnectionCreate) Save(ctx context.Context) (*UpstreamConnection, error) {
+	_c.defaults()
 	return withHooks(ctx, _c.sqlSave, _c.mutation, _c.hooks)
 }
 
@@ -97,6 +140,22 @@ func (_c *UpstreamConnectionCreate) ExecX(ctx context.Context) {
 	}
 }
 
+// defaults sets the default values of the builder before save.
+func (_c *UpstreamConnectionCreate) defaults() {
+	if _, ok := _c.mutation.DefaultAuthMode(); !ok {
+		v := upstreamconnection.DefaultDefaultAuthMode
+		_c.mutation.SetDefaultAuthMode(v)
+	}
+	if _, ok := _c.mutation.DefaultAuthHeaderName(); !ok {
+		v := upstreamconnection.DefaultDefaultAuthHeaderName
+		_c.mutation.SetDefaultAuthHeaderName(v)
+	}
+	if _, ok := _c.mutation.DefaultAuthPrefix(); !ok {
+		v := upstreamconnection.DefaultDefaultAuthPrefix
+		_c.mutation.SetDefaultAuthPrefix(v)
+	}
+}
+
 // check runs all checks and user-defined validators on the builder.
 func (_c *UpstreamConnectionCreate) check() error {
 	if _, ok := _c.mutation.UpstreamID(); !ok {
@@ -107,6 +166,15 @@ func (_c *UpstreamConnectionCreate) check() error {
 	}
 	if _, ok := _c.mutation.BaseURL(); !ok {
 		return &ValidationError{Name: "base_url", err: errors.New(`ent: missing required field "UpstreamConnection.base_url"`)}
+	}
+	if _, ok := _c.mutation.DefaultAuthMode(); !ok {
+		return &ValidationError{Name: "default_auth_mode", err: errors.New(`ent: missing required field "UpstreamConnection.default_auth_mode"`)}
+	}
+	if _, ok := _c.mutation.DefaultAuthHeaderName(); !ok {
+		return &ValidationError{Name: "default_auth_header_name", err: errors.New(`ent: missing required field "UpstreamConnection.default_auth_header_name"`)}
+	}
+	if _, ok := _c.mutation.DefaultAuthPrefix(); !ok {
+		return &ValidationError{Name: "default_auth_prefix", err: errors.New(`ent: missing required field "UpstreamConnection.default_auth_prefix"`)}
 	}
 	if len(_c.mutation.UpstreamIDs()) == 0 {
 		return &ValidationError{Name: "upstream", err: errors.New(`ent: missing required edge "UpstreamConnection.upstream"`)}
@@ -151,6 +219,18 @@ func (_c *UpstreamConnectionCreate) createSpec() (*UpstreamConnection, *sqlgraph
 	if value, ok := _c.mutation.BaseURL(); ok {
 		_spec.SetField(upstreamconnection.FieldBaseURL, field.TypeString, value)
 		_node.BaseURL = value
+	}
+	if value, ok := _c.mutation.DefaultAuthMode(); ok {
+		_spec.SetField(upstreamconnection.FieldDefaultAuthMode, field.TypeString, value)
+		_node.DefaultAuthMode = value
+	}
+	if value, ok := _c.mutation.DefaultAuthHeaderName(); ok {
+		_spec.SetField(upstreamconnection.FieldDefaultAuthHeaderName, field.TypeString, value)
+		_node.DefaultAuthHeaderName = value
+	}
+	if value, ok := _c.mutation.DefaultAuthPrefix(); ok {
+		_spec.SetField(upstreamconnection.FieldDefaultAuthPrefix, field.TypeString, value)
+		_node.DefaultAuthPrefix = value
 	}
 	if nodes := _c.mutation.UpstreamIDs(); len(nodes) > 0 {
 		edge := &sqlgraph.EdgeSpec{
@@ -208,6 +288,7 @@ func (_c *UpstreamConnectionCreateBulk) Save(ctx context.Context) ([]*UpstreamCo
 	for i := range _c.builders {
 		func(i int, root context.Context) {
 			builder := _c.builders[i]
+			builder.defaults()
 			var mut Mutator = MutateFunc(func(ctx context.Context, m Mutation) (Value, error) {
 				mutation, ok := m.(*UpstreamConnectionMutation)
 				if !ok {

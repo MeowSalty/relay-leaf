@@ -23,6 +23,12 @@ type UpstreamConnection struct {
 	NativeInterface string `json:"native_interface,omitempty"`
 	// BaseURL holds the value of the "base_url" field.
 	BaseURL string `json:"base_url,omitempty"`
+	// DefaultAuthMode holds the value of the "default_auth_mode" field.
+	DefaultAuthMode string `json:"default_auth_mode,omitempty"`
+	// DefaultAuthHeaderName holds the value of the "default_auth_header_name" field.
+	DefaultAuthHeaderName string `json:"default_auth_header_name,omitempty"`
+	// DefaultAuthPrefix holds the value of the "default_auth_prefix" field.
+	DefaultAuthPrefix string `json:"default_auth_prefix,omitempty"`
 	// Edges holds the relations/edges for other nodes in the graph.
 	// The values are being populated by the UpstreamConnectionQuery when eager-loading is set.
 	Edges        UpstreamConnectionEdges `json:"edges"`
@@ -67,7 +73,7 @@ func (*UpstreamConnection) scanValues(columns []string) ([]any, error) {
 		switch columns[i] {
 		case upstreamconnection.FieldID, upstreamconnection.FieldUpstreamID:
 			values[i] = new(sql.NullInt64)
-		case upstreamconnection.FieldNativeInterface, upstreamconnection.FieldBaseURL:
+		case upstreamconnection.FieldNativeInterface, upstreamconnection.FieldBaseURL, upstreamconnection.FieldDefaultAuthMode, upstreamconnection.FieldDefaultAuthHeaderName, upstreamconnection.FieldDefaultAuthPrefix:
 			values[i] = new(sql.NullString)
 		default:
 			values[i] = new(sql.UnknownType)
@@ -107,6 +113,24 @@ func (_m *UpstreamConnection) assignValues(columns []string, values []any) error
 				return fmt.Errorf("unexpected type %T for field base_url", values[i])
 			} else if value.Valid {
 				_m.BaseURL = value.String
+			}
+		case upstreamconnection.FieldDefaultAuthMode:
+			if value, ok := values[i].(*sql.NullString); !ok {
+				return fmt.Errorf("unexpected type %T for field default_auth_mode", values[i])
+			} else if value.Valid {
+				_m.DefaultAuthMode = value.String
+			}
+		case upstreamconnection.FieldDefaultAuthHeaderName:
+			if value, ok := values[i].(*sql.NullString); !ok {
+				return fmt.Errorf("unexpected type %T for field default_auth_header_name", values[i])
+			} else if value.Valid {
+				_m.DefaultAuthHeaderName = value.String
+			}
+		case upstreamconnection.FieldDefaultAuthPrefix:
+			if value, ok := values[i].(*sql.NullString); !ok {
+				return fmt.Errorf("unexpected type %T for field default_auth_prefix", values[i])
+			} else if value.Valid {
+				_m.DefaultAuthPrefix = value.String
 			}
 		default:
 			_m.selectValues.Set(columns[i], values[i])
@@ -162,6 +186,15 @@ func (_m *UpstreamConnection) String() string {
 	builder.WriteString(", ")
 	builder.WriteString("base_url=")
 	builder.WriteString(_m.BaseURL)
+	builder.WriteString(", ")
+	builder.WriteString("default_auth_mode=")
+	builder.WriteString(_m.DefaultAuthMode)
+	builder.WriteString(", ")
+	builder.WriteString("default_auth_header_name=")
+	builder.WriteString(_m.DefaultAuthHeaderName)
+	builder.WriteString(", ")
+	builder.WriteString("default_auth_prefix=")
+	builder.WriteString(_m.DefaultAuthPrefix)
 	builder.WriteByte(')')
 	return builder.String()
 }

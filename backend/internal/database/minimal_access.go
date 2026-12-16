@@ -99,8 +99,9 @@ func (s *Store) CreateMinimalAccess(ctx context.Context, input NewMinimalAccess)
 }
 
 func hasAuthenticatedEndpoint(upstream UpstreamConfig, credential NewMinimalAccessCredential) bool {
+	effective := ResolveCredentialAuthentication(upstream, credential.Material, credential.Authentication)
 	for native, connection := range upstream.Connections {
-		if _, ok := credential.Authentication[native]; !ok {
+		if !effective[native].Resolved {
 			continue
 		}
 		for _, path := range connection.Endpoints {

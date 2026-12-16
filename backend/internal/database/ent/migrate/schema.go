@@ -428,6 +428,9 @@ var (
 		{Name: "id", Type: field.TypeInt64, Increment: true},
 		{Name: "native_interface", Type: field.TypeString, Size: 2147483647},
 		{Name: "base_url", Type: field.TypeString, Size: 2147483647},
+		{Name: "default_auth_mode", Type: field.TypeString, Size: 2147483647, Default: ""},
+		{Name: "default_auth_header_name", Type: field.TypeString, Size: 2147483647, Default: ""},
+		{Name: "default_auth_prefix", Type: field.TypeString, Size: 2147483647, Default: ""},
 		{Name: "upstream_id", Type: field.TypeInt64},
 	}
 	// RelayUpstreamConnectionsTable holds the schema information for the "relay_upstream_connections" table.
@@ -438,7 +441,7 @@ var (
 		ForeignKeys: []*schema.ForeignKey{
 			{
 				Symbol:     "relay_upstream_connections_relay_upstreams_connections",
-				Columns:    []*schema.Column{RelayUpstreamConnectionsColumns[3]},
+				Columns:    []*schema.Column{RelayUpstreamConnectionsColumns[6]},
 				RefColumns: []*schema.Column{RelayUpstreamsColumns[0]},
 				OnDelete:   schema.NoAction,
 			},
@@ -447,7 +450,7 @@ var (
 			{
 				Name:    "upstreamconnection_upstream_id_native_interface",
 				Unique:  true,
-				Columns: []*schema.Column{RelayUpstreamConnectionsColumns[3], RelayUpstreamConnectionsColumns[1]},
+				Columns: []*schema.Column{RelayUpstreamConnectionsColumns[6], RelayUpstreamConnectionsColumns[1]},
 			},
 		},
 	}
@@ -491,7 +494,7 @@ var (
 	RelayUpstreamCredentialAuthColumns = []*schema.Column{
 		{Name: "id", Type: field.TypeInt64, Increment: true},
 		{Name: "native_interface", Type: field.TypeString, Size: 2147483647},
-		{Name: "mode", Type: field.TypeEnum, Enums: []string{"bearer", "header"}},
+		{Name: "mode", Type: field.TypeEnum, Enums: []string{"inherit", "bearer", "header"}},
 		{Name: "header_name", Type: field.TypeString, Size: 2147483647},
 		{Name: "prefix", Type: field.TypeString, Size: 2147483647},
 		{Name: "credential_id", Type: field.TypeInt64},
@@ -771,7 +774,8 @@ func init() {
 		Table: "relay_upstream_connections",
 	}
 	RelayUpstreamConnectionsTable.Annotation.Checks = map[string]string{
-		"relay_upstream_base_present": "base_url <> ''",
+		"relay_upstream_base_present":        "base_url <> ''",
+		"relay_upstream_default_auth_fields": "((default_auth_mode = '' AND default_auth_header_name = '' AND default_auth_prefix = '') OR (default_auth_mode = 'bearer' AND default_auth_header_name = '' AND default_auth_prefix = '') OR (default_auth_mode = 'header' AND default_auth_header_name <> ''))",
 	}
 	RelayUpstreamCredentialsTable.ForeignKeys[0].RefTable = RelayUpstreamsTable
 	RelayUpstreamCredentialsTable.Annotation = &entsql.Annotation{
@@ -786,7 +790,7 @@ func init() {
 		Table: "relay_upstream_credential_auth",
 	}
 	RelayUpstreamCredentialAuthTable.Annotation.Checks = map[string]string{
-		"relay_upstream_credential_auth_fields": "((mode = 'bearer' AND header_name = '' AND prefix = '') OR (mode = 'header' AND header_name <> ''))",
+		"relay_upstream_credential_auth_fields": "((mode = 'inherit' AND header_name = '' AND prefix = '') OR (mode = 'bearer' AND header_name = '' AND prefix = '') OR (mode = 'header' AND header_name <> ''))",
 	}
 	RelayUpstreamCredentialPolicyBindingsTable.ForeignKeys[0].RefTable = RelayUpstreamCredentialsTable
 	RelayUpstreamCredentialPolicyBindingsTable.ForeignKeys[1].RefTable = RelayPolicySourcesTable
