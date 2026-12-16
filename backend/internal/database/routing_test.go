@@ -324,3 +324,96 @@ func TestRoutingUpstreamTimeoutsValidation(t *testing.T) {
 		}
 	}
 }
+
+func TestRoutingSaveUpstreamErrorTextRoundTripAndEditMark(t *testing.T) {
+	rawDefault, err := encodeRouting(Routing{})
+	if err != nil {
+		t.Fatalf("encodeRouting default failed: %v", err)
+	}
+	if strings.Contains(string(rawDefault), "save_upstream_error_text") {
+		t.Fatalf("expected false save_upstream_error_text to be omitted, got %s", rawDefault)
+	}
+	rawEnabled, err := encodeRouting(Routing{SaveUpstreamErrorText: true})
+	if err != nil {
+		t.Fatalf("encodeRouting enabled failed: %v", err)
+	}
+	decoded, err := decodeRouting(rawEnabled)
+	if err != nil {
+		t.Fatalf("decodeRouting enabled failed: %v", err)
+	}
+	if !decoded.SaveUpstreamErrorText {
+		t.Fatalf("expected SaveUpstreamErrorText=true after round-trip, got %+v", decoded)
+	}
+
+	ctx := t.Context()
+	store, err := Open(ctx, Config{SQLitePath: filepath.Join(t.TempDir(), "upstream_err_text.db")}, ReadWriteCreate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	if err := store.Initialize(ctx, "admin", []byte("password")); err != nil {
+		t.Fatal(err)
+	}
+
+	profileID, err := store.CreateRequestProfile(ctx, NewRequestProfile{
+		AllowNativePassthrough: true,
+		TargetSelection: &NewTargetSelection{
+			Upstream:   NewTargetRange{AllowMode: TargetAllowAll},
+			Credential: NewTargetRange{AllowMode: TargetAllowAll},
+		},
+		Routing: Routing{SaveUpstreamErrorText: false},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	prof, marks, err := store.GetRequestProfileForEdit(ctx, profileID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if prof.Routing.SaveUpstreamErrorText {
+		t.Fatal("expected SaveUpstreamErrorText=false initially")
+	}
+
+	if _, err := store.UpdateRequestProfile(ctx, profileID, RequestProfileEdit{
+		Routing: &FieldEdit[Routing]{
+			Baseline: marks.Routing,
+			Value:    Routing{SaveUpstreamErrorText: true},
+		},
+	}); err != nil {
+		t.Fatalf("UpdateRequestProfile enable failed: %v", err)
+	}
+
+	// Reusing the old baseline must fail with ErrEditBaseline.
+	if _, err := store.UpdateRequestProfile(ctx, profileID, RequestProfileEdit{
+		Routing: &FieldEdit[Routing]{
+			Baseline: marks.Routing,
+			Value:    Routing{SaveUpstreamErrorText: false},
+		},
+	}); !errors.Is(err, ErrEditBaseline) {
+		t.Fatalf("expected ErrEditBaseline on stale routing mark, got %v", err)
+	}
+
+	prof2, marks2, err := store.GetRequestProfileForEdit(ctx, profileID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !prof2.Routing.SaveUpstreamErrorText {
+		t.Fatal("expected SaveUpstreamErrorText=true after update")
+	}
+	if _, err := store.UpdateRequestProfile(ctx, profileID, RequestProfileEdit{
+		Routing: &FieldEdit[Routing]{
+			Baseline: marks2.Routing,
+			Value:    Routing{SaveUpstreamErrorText: false},
+		},
+	}); err != nil {
+		t.Fatalf("UpdateRequestProfile disable failed: %v", err)
+	}
+	prof3, err := store.GetRequestProfile(ctx, profileID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if prof3.Routing.SaveUpstreamErrorText {
+		t.Fatal("expected SaveUpstreamErrorText=false after disable")
+	}
+}
