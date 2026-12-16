@@ -9,6 +9,7 @@ import (
 	"relay-leaf/backend/internal/database"
 	"relay-leaf/backend/internal/gateway"
 	"relay-leaf/backend/internal/logging"
+	"relay-leaf/backend/internal/observation"
 )
 
 func (s *Server) runtimeHealth(req *http.Request) response {
@@ -58,6 +59,20 @@ func (s *Server) runtimeInFlight(req *http.Request) response {
 		filter.Limit = limit
 	}
 	return readResult(s.runtime.InFlight(time.Now().UTC(), filter), nil)
+}
+
+func (s *Server) runtimeInFlightDiagnostics(req *http.Request, id string) response {
+	text := req.URL.Query().Get("text")
+	if text != "" && text != "true" && text != "false" {
+		return response{err: errInvalidInput}
+	}
+	items, ok := s.runtime.InFlightDiagnostics(id, text == "true")
+	if !ok {
+		return response{err: errNotFound}
+	}
+	return readResult(struct {
+		Items []observation.Diagnostic `json:"items"`
+	}{Items: items}, nil)
 }
 
 func (s *Server) clearCooldowns(w http.ResponseWriter, req *http.Request, auth database.AdminAuthorization) response {

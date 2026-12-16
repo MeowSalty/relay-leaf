@@ -160,6 +160,11 @@ func (s *Server) dispatch(w http.ResponseWriter, req *http.Request, path string,
 		return s.servePolicies(w, req, parts)
 	case "observations":
 		return s.serveObservations(w, req, parts)
+	case "runtime":
+		if req.Method == http.MethodGet && len(parts) == 4 && parts[1] == "in-flight" && parts[2] != "" && parts[3] == "diagnostics" {
+			return s.runtimeInFlightDiagnostics(req, parts[2])
+		}
+		return response{err: errUnknownRoute}
 	default:
 		return response{err: errUnknownRoute}
 	}

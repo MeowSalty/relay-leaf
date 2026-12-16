@@ -433,7 +433,10 @@ type problem struct {
 	Field   string `json:"field,omitempty"`
 }
 
-var errUnknownRoute = errors.New("management operation does not exist")
+var (
+	errUnknownRoute = errors.New("management operation does not exist")
+	errNotFound     = errors.New("requested resource was not found")
+)
 
 func respond(w http.ResponseWriter, req *http.Request, result response) (int, string) {
 	if result.err == nil {
@@ -499,7 +502,7 @@ func respond(w http.ResponseWriter, req *http.Request, result response) (int, st
 		errors.Is(err, database.ErrInvalidRequestProfile), errors.Is(err, database.ErrInvalidGatewayKey), errors.Is(err, database.ErrAdminInvalidInput),
 		errors.Is(err, database.ErrInvalidLabelRename), errors.Is(err, database.ErrInvalidRestriction), errors.Is(err, database.ErrMinimalAccessMissingEndpoint), errors.Is(err, database.ErrModelInvalid), errors.Is(err, database.ErrInvalidPolicy), errors.Is(err, database.ErrInvalidObservationRange):
 		status, code, message = 400, "invalid_input", err.Error()
-	case errors.Is(err, errUnknownRoute), errors.Is(err, database.ErrUpstreamNotFound), errors.Is(err, database.ErrOutboundProxyNotFound), errors.Is(err, database.ErrUpstreamCredentialNotFound),
+	case errors.Is(err, errUnknownRoute), errors.Is(err, errNotFound), errors.Is(err, database.ErrUpstreamNotFound), errors.Is(err, database.ErrOutboundProxyNotFound), errors.Is(err, database.ErrUpstreamCredentialNotFound),
 		errors.Is(err, database.ErrGatewayKeyNotFound), errors.Is(err, database.ErrRequestProfileNotFound), errors.Is(err, database.ErrAdminAccountMissing), errors.Is(err, database.ErrTargetConditionNotFound), errors.Is(err, database.ErrModelMissing), errors.Is(err, database.ErrPolicyNotFound):
 		status, code, message = 404, "not_found", err.Error()
 	default:
