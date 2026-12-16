@@ -508,6 +508,8 @@ function extractAttemptOutputTokens(usage: unknown): number | undefined {
 
 function computeDerivedTokensPerSec(attempt: Attempt): number | undefined {
   if (attempt.response_mode !== "sse" || attempt.canceled) return undefined;
+  if (attempt.state && attempt.state !== "completed") return undefined;
+  if (attempt.report?.issue) return undefined;
   const outputTokens = extractAttemptOutputTokens(attempt.usage);
   const totalMs = attemptTotalMs(attempt);
   if (!outputTokens || outputTokens < 2 || totalMs == null || attempt.ttft_ms == null) return undefined;
