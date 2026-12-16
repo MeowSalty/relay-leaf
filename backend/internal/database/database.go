@@ -33,11 +33,13 @@ type Config struct {
 	Engine      string
 	SQLitePath  string
 	PostgresURL string
+	CatalogDir  string
 }
 
 type Store struct {
-	driver   *entsql.Driver
-	readOnly bool
+	driver    *entsql.Driver
+	readOnly  bool
+	directory modelDirectory
 }
 
 type OpenMode uint8
@@ -77,6 +79,17 @@ func Open(ctx context.Context, config Config, mode OpenMode) (*Store, error) {
 		return nil, dbError("connect to database", err)
 	}
 	store := &Store{driver: entsql.OpenDB(engine, db), readOnly: mode == ReadOnly}
+	store.directory.dir = config.CatalogDir
+	if store.directory.dir == "" {
+		store.directory.dir = "relay-leaf.catalog"
+		if engine == dialect.SQLite {
+			path := config.SQLitePath
+			if path == "" {
+				path = DefaultSQLitePath
+			}
+			store.directory.dir = path + ".catalog"
+		}
+	}
 	if !store.readOnly {
 		if _, err := store.InitializationStatus(ctx); err != nil {
 			_ = store.Close()

@@ -12,3 +12,5 @@ design/
 relay-leaf.db
 relay-leaf.db-*
 relay-leaf.db.bak
+relay-leaf.db.catalog/
+relay-leaf.catalog/

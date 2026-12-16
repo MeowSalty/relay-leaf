@@ -24,6 +24,82 @@ func TestAdminToNativeForwarding(t *testing.T) {
 	testManagementDatabases(t, testAdminToNativeForwarding)
 }
 
+type modelsDevFixture string
+
+func (body modelsDevFixture) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req.URL.String() != catalog.ModelsDevURL {
+		return nil, &url.Error{Op: "unexpected request", URL: req.URL.String(), Err: http.ErrNotSupported}
+	}
+	return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(string(body)))}, nil
+}
+
+func refreshModelsDev(admin http.Handler, cookie *http.Cookie, body modelsDevFixture) *httptest.ResponseRecorder {
+	previous := http.DefaultClient
+	http.DefaultClient = &http.Client{Transport: body}
+	defer func() { http.DefaultClient = previous }()
+	return adminCall(admin, http.MethodPost, "/catalog/refresh", "{}", cookie)
+}
+
+func TestModelsDevUnavailableAndRecovery(t *testing.T) {
+	ctx := t.Context()
+	config := database.Config{SQLitePath: filepath.Join(t.TempDir(), "relay.db")}
+	store, err := database.Open(ctx, config, database.ReadWriteCreate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	if err := store.Initialize(ctx, "fixture", []byte("fixture-password")); err != nil {
+		t.Fatal(err)
+	}
+	admin := New(store, gateway.NewRuntime(store))
+	cookie := managementTestSession(t, admin)
+	check := func(unavailable, found bool) {
+		t.Helper()
+		response := adminCall(admin, http.MethodGet, "/catalog?base_id=lab%2Fbase", "", cookie)
+		var result struct {
+			Unavailable bool            `json:"unavailable"`
+			Found       bool            `json:"base_found"`
+			FetchedAt   *time.Time      `json:"fetched_at"`
+			Items       []catalog.Entry `json:"items"`
+		}
+		if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil || response.Code != http.StatusOK ||
+			result.Unavailable != unavailable || result.Found != found || (result.FetchedAt != nil) != found ||
+			result.Items == nil || (len(result.Items) != 0) != found {
+			t.Fatalf("catalog unavailable=%v found=%v: %d %s", unavailable, found, response.Code, response.Body)
+		}
+	}
+	check(false, false)
+	const body = `{"models":{"lab/base":{"id":"lab/base"}},"providers":{}}`
+	if res := refreshModelsDev(admin, cookie, body); res.Code != http.StatusOK {
+		t.Fatal(res.Body)
+	}
+	check(false, true)
+	if res := refreshModelsDev(admin, cookie, `{"models":{`); res.Code == http.StatusOK {
+		t.Fatal("accepted incomplete refresh")
+	}
+	check(false, true)
+	files, err := os.ReadDir(store.CatalogDir())
+	if err != nil || len(files) != 1 {
+		t.Fatalf("files after failed refresh: %v %v", files, err)
+	}
+	if err := os.Remove(filepath.Join(store.CatalogDir(), files[0].Name())); err != nil {
+		t.Fatal(err)
+	}
+	check(false, true)
+	reopened, err := database.Open(ctx, config, database.ReadWrite)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	admin = New(reopened, gateway.NewRuntime(reopened))
+	cookie = managementTestSession(t, admin)
+	check(true, false)
+	if res := refreshModelsDev(admin, cookie, body); res.Code != http.StatusOK {
+		t.Fatal(res.Body)
+	}
+	check(false, true)
+}
+
 func testManagementDatabases(t *testing.T, run func(*testing.T, database.Config)) {
 	t.Helper()
 	t.Run("sqlite", func(t *testing.T) {
@@ -63,6 +139,7 @@ func testManagementDatabases(t *testing.T, run func(*testing.T, database.Config)
 func testAdminToNativeForwarding(t *testing.T, databaseConfig database.Config) {
 	t.Helper()
 	ctx := t.Context()
+	databaseConfig.CatalogDir = t.TempDir()
 	store, err := database.Open(ctx, databaseConfig, database.ReadWriteCreate)
 	if err != nil {
 		t.Fatal(err)
@@ -121,13 +198,9 @@ func testAdminToNativeForwarding(t *testing.T, databaseConfig database.Config) {
 	if err := json.Unmarshal(created.Body.Bytes(), &config); err != nil || config.Material == "" {
 		t.Fatalf("missing generated material: %v", err)
 	}
-	snapshot, err := catalog.ParseModelsDev([]byte(`{"models":{"lab/base":{"id":"lab/base","name":"Base"}},"providers":{"provider":{"id":"provider","models":{"wire":{"id":"wire","canonical_model_id":"lab/base"},"Wire":{"id":"Wire","canonical_model_id":"lab/base"}}}}}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	snapshot.FetchedAt = time.Now().UTC()
-	if err := store.SaveCatalog(ctx, snapshot); err != nil {
-		t.Fatal(err)
+	refreshed := refreshModelsDev(admin, cookie, `{"models":{"lab/base":{"id":"lab/base","name":"Base"}},"providers":{"provider":{"id":"provider","models":{"wire":{"id":"wire","canonical_model_id":"lab/base"},"Wire":{"id":"Wire","canonical_model_id":"lab/base"}}}}}`)
+	if refreshed.Code != http.StatusOK {
+		t.Fatalf("refresh catalog: %d %s", refreshed.Code, refreshed.Body)
 	}
 	candidates := adminCall(admin, http.MethodGet, "/catalog?base_id=lab%2Fbase", "", cookie)
 	var candidateBody struct {

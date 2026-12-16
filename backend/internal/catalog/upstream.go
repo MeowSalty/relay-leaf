@@ -307,7 +307,7 @@ func nextPage(format Format, root map[string]json.RawMessage, ids []string) (str
 	return "", nil
 }
 
-func readPage(ctx context.Context, client *http.Client, address string, headers http.Header, maximum int64) ([]byte, error) {
+func openPage(ctx context.Context, client *http.Client, address string, headers http.Header) (io.ReadCloser, error) {
 	if client == nil {
 		client = http.DefaultClient
 	}
@@ -326,11 +326,20 @@ func readPage(ctx context.Context, client *http.Client, address string, headers 
 	if err != nil {
 		return nil, upstreamIOFailure(ctx, err, UpstreamUnreachable)
 	}
-	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
+		_ = resp.Body.Close()
 		return nil, &UpstreamFailure{Kind: UpstreamHTTPStatus, UpstreamStatus: resp.StatusCode}
 	}
-	data, err := io.ReadAll(io.LimitReader(resp.Body, maximum+1))
+	return resp.Body, nil
+}
+
+func readPage(ctx context.Context, client *http.Client, address string, headers http.Header, maximum int64) ([]byte, error) {
+	body, err := openPage(ctx, client, address, headers)
+	if err != nil {
+		return nil, err
+	}
+	defer body.Close()
+	data, err := io.ReadAll(io.LimitReader(body, maximum+1))
 	if err != nil {
 		return nil, upstreamIOFailure(ctx, err, UpstreamInvalidResponse)
 	}

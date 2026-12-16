@@ -1062,7 +1062,7 @@ type DirectorySnapshotMutation struct {
 	typ           string
 	id            *string
 	fetched_at    *time.Time
-	payload       *[]byte
+	content_hash  *string
 	clearedFields map[string]struct{}
 	done          bool
 	oldValue      func(context.Context) (*DirectorySnapshot, error)
@@ -1209,40 +1209,40 @@ func (m *DirectorySnapshotMutation) ResetFetchedAt() {
 	m.fetched_at = nil
 }
 
-// SetPayload sets the "payload" field.
-func (m *DirectorySnapshotMutation) SetPayload(b []byte) {
-	m.payload = &b
+// SetContentHash sets the "content_hash" field.
+func (m *DirectorySnapshotMutation) SetContentHash(s string) {
+	m.content_hash = &s
 }
 
-// Payload returns the value of the "payload" field in the mutation.
-func (m *DirectorySnapshotMutation) Payload() (r []byte, exists bool) {
-	v := m.payload
+// ContentHash returns the value of the "content_hash" field in the mutation.
+func (m *DirectorySnapshotMutation) ContentHash() (r string, exists bool) {
+	v := m.content_hash
 	if v == nil {
 		return
 	}
 	return *v, true
 }
 
-// OldPayload returns the old "payload" field's value of the DirectorySnapshot entity.
+// OldContentHash returns the old "content_hash" field's value of the DirectorySnapshot entity.
 // If the DirectorySnapshot object wasn't provided to the builder, the object is fetched from the database.
 // An error is returned if the mutation operation is not UpdateOne, or the database query fails.
-func (m *DirectorySnapshotMutation) OldPayload(ctx context.Context) (v []byte, err error) {
+func (m *DirectorySnapshotMutation) OldContentHash(ctx context.Context) (v string, err error) {
 	if !m.op.Is(OpUpdateOne) {
-		return v, errors.New("OldPayload is only allowed on UpdateOne operations")
+		return v, errors.New("OldContentHash is only allowed on UpdateOne operations")
 	}
 	if m.id == nil || m.oldValue == nil {
-		return v, errors.New("OldPayload requires an ID field in the mutation")
+		return v, errors.New("OldContentHash requires an ID field in the mutation")
 	}
 	oldValue, err := m.oldValue(ctx)
 	if err != nil {
-		return v, fmt.Errorf("querying old value for OldPayload: %w", err)
+		return v, fmt.Errorf("querying old value for OldContentHash: %w", err)
 	}
-	return oldValue.Payload, nil
+	return oldValue.ContentHash, nil
 }
 
-// ResetPayload resets all changes to the "payload" field.
-func (m *DirectorySnapshotMutation) ResetPayload() {
-	m.payload = nil
+// ResetContentHash resets all changes to the "content_hash" field.
+func (m *DirectorySnapshotMutation) ResetContentHash() {
+	m.content_hash = nil
 }
 
 // Where appends a list predicates to the DirectorySnapshotMutation builder.
@@ -1283,8 +1283,8 @@ func (m *DirectorySnapshotMutation) Fields() []string {
 	if m.fetched_at != nil {
 		fields = append(fields, directorysnapshot.FieldFetchedAt)
 	}
-	if m.payload != nil {
-		fields = append(fields, directorysnapshot.FieldPayload)
+	if m.content_hash != nil {
+		fields = append(fields, directorysnapshot.FieldContentHash)
 	}
 	return fields
 }
@@ -1296,8 +1296,8 @@ func (m *DirectorySnapshotMutation) Field(name string) (ent.Value, bool) {
 	switch name {
 	case directorysnapshot.FieldFetchedAt:
 		return m.FetchedAt()
-	case directorysnapshot.FieldPayload:
-		return m.Payload()
+	case directorysnapshot.FieldContentHash:
+		return m.ContentHash()
 	}
 	return nil, false
 }
@@ -1309,8 +1309,8 @@ func (m *DirectorySnapshotMutation) OldField(ctx context.Context, name string) (
 	switch name {
 	case directorysnapshot.FieldFetchedAt:
 		return m.OldFetchedAt(ctx)
-	case directorysnapshot.FieldPayload:
-		return m.OldPayload(ctx)
+	case directorysnapshot.FieldContentHash:
+		return m.OldContentHash(ctx)
 	}
 	return nil, fmt.Errorf("unknown DirectorySnapshot field %s", name)
 }
@@ -1327,12 +1327,12 @@ func (m *DirectorySnapshotMutation) SetField(name string, value ent.Value) error
 		}
 		m.SetFetchedAt(v)
 		return nil
-	case directorysnapshot.FieldPayload:
-		v, ok := value.([]byte)
+	case directorysnapshot.FieldContentHash:
+		v, ok := value.(string)
 		if !ok {
 			return fmt.Errorf("unexpected type %T for field %s", value, name)
 		}
-		m.SetPayload(v)
+		m.SetContentHash(v)
 		return nil
 	}
 	return fmt.Errorf("unknown DirectorySnapshot field %s", name)
@@ -1386,8 +1386,8 @@ func (m *DirectorySnapshotMutation) ResetField(name string) error {
 	case directorysnapshot.FieldFetchedAt:
 		m.ResetFetchedAt()
 		return nil
-	case directorysnapshot.FieldPayload:
-		m.ResetPayload()
+	case directorysnapshot.FieldContentHash:
+		m.ResetContentHash()
 		return nil
 	}
 	return fmt.Errorf("unknown DirectorySnapshot field %s", name)

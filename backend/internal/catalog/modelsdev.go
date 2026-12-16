@@ -4,11 +4,11 @@ package catalog
 
 import (
 	"bytes"
-	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
-	"net/http"
 	"sort"
 	"strings"
 	"time"
@@ -26,26 +26,14 @@ type Entry struct {
 }
 
 type Snapshot struct {
-	Raw       []byte
 	FetchedAt time.Time
+	hash      string
 	entries   []Entry
 	members   map[string][]string
 }
 
-func FetchModelsDev(ctx context.Context, client *http.Client) (Snapshot, error) {
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
-	raw, err := readPage(ctx, client, ModelsDevURL, nil, maxCatalogBytes)
-	if err != nil {
-		return Snapshot{}, err
-	}
-	snapshot, err := ParseModelsDev(raw)
-	if err != nil {
-		return Snapshot{}, err
-	}
-	snapshot.FetchedAt = time.Now().UTC()
-	return snapshot, nil
-}
+func (s Snapshot) ContentHash() string { return s.hash }
+func (s Snapshot) Count() int          { return len(s.entries) }
 
 func ParseModelsDev(raw []byte) (Snapshot, error) {
 	if len(raw) > maxCatalogBytes || !utf8.Valid(raw) {
@@ -64,7 +52,8 @@ func ParseModelsDev(raw []byte) (Snapshot, error) {
 		return Snapshot{}, errors.New("invalid Models.dev providers")
 	}
 
-	snapshot := Snapshot{Raw: bytes.Clone(raw), members: make(map[string][]string, len(models))}
+	sum := sha256.Sum256(raw)
+	snapshot := Snapshot{hash: hex.EncodeToString(sum[:]), members: make(map[string][]string, len(models))}
 	for id, raw := range models {
 		record, err := object(raw)
 		if err != nil || !validIndexID(id) || valueOf(record["id"]) != id {

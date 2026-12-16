@@ -23,10 +23,13 @@ func (s *Server) catalog(w http.ResponseWriter, req *http.Request, path string, 
 			limit = value
 		}
 		snapshot, err := s.store.Catalog(ctx)
-		if err != nil {
+		if err != nil && !errors.Is(err, database.ErrCatalogUnavailable) {
 			return response{err: err}
 		}
 		result := map[string]any{"items": snapshot.Find(query.Get("q"), limit)}
+		if err != nil {
+			result["unavailable"] = true
+		}
 		if base := query.Get("base_id"); base != "" {
 			members, found := snapshot.Members(base)
 			candidates, err := s.store.CatalogCandidates(ctx, members)
@@ -39,7 +42,7 @@ func (s *Server) catalog(w http.ResponseWriter, req *http.Request, path string, 
 		if !snapshot.FetchedAt.IsZero() {
 			result["fetched_at"] = snapshot.FetchedAt
 		}
-		return readResult(result, err)
+		return readResult(result, nil)
 	}
 	if path == "/catalog/refresh" && req.Method == http.MethodPost {
 		if err := decode(w, req, &struct{}{}); err != nil {

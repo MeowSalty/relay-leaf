@@ -10,6 +10,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 
 	"relay-leaf/backend/internal/catalog"
 	"relay-leaf/backend/internal/database/ent"
@@ -25,59 +26,100 @@ import (
 const modelsDev = "models.dev"
 
 var ErrCatalogChanged = errors.New("model catalog source changed during refresh")
+var ErrCatalogUnavailable = errors.New("local Models.dev catalog unavailable")
 
-func currentCatalogMembers(ctx context.Context, tx transaction, id *string) ([]string, error) {
+type modelDirectory struct {
+	dir     string
+	publish sync.Mutex
+	mu      sync.Mutex
+	index   catalog.Snapshot
+}
+
+func (s *Store) CatalogDir() string { return s.directory.dir }
+
+func (s *Store) currentCatalogMembers(ctx context.Context, tx transaction, id *string) ([]string, error) {
 	if id == nil {
 		return nil, nil
 	}
-	row, err := tx.DirectorySnapshot.Get(ctx, modelsDev)
-	if ent.IsNotFound(err) {
+	snapshot, err := s.catalogSnapshot(ctx, tx)
+	if errors.Is(err, ErrCatalogUnavailable) {
 		return nil, nil
 	}
 	if err != nil {
-		return nil, dbError("read model directory for adoption", err)
-	}
-	snapshot, err := catalog.ParseModelsDev(row.Payload)
-	if err != nil {
 		return nil, err
 	}
-	members, _ := snapshot.Members(*id)
+	members, found := snapshot.Members(*id)
+	if !found {
+		return nil, nil
+	}
 	return members, nil
+}
+
+// Read the version inside the caller's transaction, including when adopting
+// members during an edit or resolving an earlier unknown commit.
+func (s *Store) catalogSnapshot(ctx context.Context, tx transaction) (catalog.Snapshot, error) {
+	d := &s.directory
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	row, err := tx.DirectorySnapshot.Get(ctx, modelsDev)
+	if ent.IsNotFound(err) {
+		return catalog.Snapshot{}, nil
+	}
+	if err != nil {
+		return catalog.Snapshot{}, dbError("read model directory", err)
+	}
+	if d.index.ContentHash() != row.ContentHash || row.ContentHash == "" {
+		index, err := catalog.LoadModelsDev(d.dir, row.ContentHash)
+		if err != nil {
+			return catalog.Snapshot{}, fmt.Errorf("%w: %w", ErrCatalogUnavailable, err)
+		}
+		d.index = index
+	}
+	d.index.FetchedAt = row.FetchedAt
+	return d.index, nil
 }
 
 func (s *Store) Catalog(ctx context.Context) (catalog.Snapshot, error) {
 	var result catalog.Snapshot
 	err := s.readConfig(ctx, func(tx transaction) error {
-		row, err := tx.DirectorySnapshot.Get(ctx, modelsDev)
-		if ent.IsNotFound(err) {
-			return nil
-		}
-		if err != nil {
-			return dbError("read model directory", err)
-		}
-		result, err = catalog.ParseModelsDev(row.Payload)
-		result.FetchedAt = row.FetchedAt
+		var err error
+		result, err = s.catalogSnapshot(ctx, tx)
 		return err
 	})
 	return result, err
 }
 
-func (s *Store) SaveCatalog(ctx context.Context, snapshot catalog.Snapshot) error {
-	return s.maintainConfig(ctx, "commit model directory and adopted members", []string{directorysnapshot.Table, publicmodel.Table}, func(tx transaction) error {
+func (s *Store) SaveCatalog(ctx context.Context, download *catalog.Download) error {
+	d := &s.directory
+	// Serialize file replacement and retirement through the commit result.
+	d.publish.Lock()
+	defer d.publish.Unlock()
+	snapshot := download.Snapshot()
+	hash := snapshot.ContentHash()
+	var oldHash string
+	var installed bool
+	err := s.maintainConfig(ctx, "commit model directory and adopted members", []string{directorysnapshot.Table, publicmodel.Table}, func(tx transaction) error {
 		previous, err := tx.DirectorySnapshot.Get(ctx, modelsDev)
-		switch {
-		case ent.IsNotFound(err):
-			if err := tx.DirectorySnapshot.Create().SetID(modelsDev).SetFetchedAt(snapshot.FetchedAt).SetPayload(snapshot.Raw).Exec(ctx); err != nil {
-				return dbError("save model directory", err)
-			}
-		case err != nil:
+		if err != nil && !ent.IsNotFound(err) {
 			return dbError("read previous model directory", err)
-		case !snapshot.FetchedAt.After(previous.FetchedAt):
-			return ErrCatalogChanged
-		default:
-			if err := tx.DirectorySnapshot.UpdateOneID(modelsDev).SetFetchedAt(snapshot.FetchedAt).SetPayload(snapshot.Raw).Exec(ctx); err != nil {
-				return dbError("save refreshed directory", err)
+		}
+		if previous != nil {
+			oldHash = previous.ContentHash
+			if !snapshot.FetchedAt.After(previous.FetchedAt) {
+				return ErrCatalogChanged
 			}
+		}
+		if err := download.Install(d.dir); err != nil {
+			return err
+		}
+		installed = true
+		if previous == nil {
+			err = tx.DirectorySnapshot.Create().SetID(modelsDev).SetFetchedAt(snapshot.FetchedAt).SetContentHash(hash).Exec(ctx)
+		} else {
+			err = tx.DirectorySnapshot.UpdateOneID(modelsDev).SetFetchedAt(snapshot.FetchedAt).SetContentHash(hash).Exec(ctx)
+		}
+		if err != nil {
+			return dbError("save model directory", err)
 		}
 		models, err := tx.PublicModel.Query().Where(publicmodel.FollowCatalogEQ(true)).All(ctx)
 		if err != nil {
@@ -88,7 +130,7 @@ func (s *Store) SaveCatalog(ctx context.Context, snapshot catalog.Snapshot) erro
 				continue
 			}
 			members, found := snapshot.Members(*model.CatalogID)
-			if !found {
+			if !found || (model.CatalogMembers != nil && slices.Equal(model.CatalogMembers, members)) {
 				continue
 			}
 			if err := tx.PublicModel.UpdateOneID(model.ID).SetCatalogMembers(members).Exec(ctx); err != nil {
@@ -97,6 +139,20 @@ func (s *Store) SaveCatalog(ctx context.Context, snapshot catalog.Snapshot) erro
 		}
 		return nil
 	})
+	if err != nil {
+		// Either version may be authoritative after an unconfirmed commit.
+		if installed && oldHash != hash && !errors.Is(err, ErrCommitOutcomeUnknown) {
+			catalog.RemoveModelsDev(d.dir, hash)
+		}
+		return err
+	}
+	d.mu.Lock()
+	d.index = snapshot
+	if oldHash != "" && oldHash != hash {
+		catalog.RemoveModelsDev(d.dir, oldHash)
+	}
+	d.mu.Unlock()
+	return nil
 }
 
 type UpstreamCatalogSource struct {

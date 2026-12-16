@@ -2,14 +2,56 @@ package catalog
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
 )
+
+type modelsDevTransport struct{ body io.Reader }
+
+func (rt modelsDevTransport) RoundTrip(*http.Request) (*http.Response, error) {
+	return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(rt.body)}, nil
+}
+
+type interruptedBody struct{}
+
+func (interruptedBody) Read([]byte) (int, error) { return 0, io.ErrUnexpectedEOF }
+
+func TestModelsDevDownloadFailure(t *testing.T) {
+	dir := t.TempDir()
+	for _, tt := range []struct {
+		reader io.Reader
+		kind   UpstreamFailureKind
+	}{
+		{io.MultiReader(strings.NewReader(modelsDevFixture), interruptedBody{}), UpstreamInvalidResponse},
+		{strings.NewReader(strings.Repeat("x", maxCatalogBytes+1)), UpstreamResponseTooLarge},
+	} {
+		_, err := FetchModelsDev(t.Context(), &http.Client{Transport: modelsDevTransport{tt.reader}}, dir)
+		var failure *UpstreamFailure
+		if !errors.As(err, &failure) || failure.Kind != tt.kind {
+			t.Fatalf("expected %s, got %v", tt.kind, err)
+		}
+		entries, err := os.ReadDir(dir)
+		if err != nil || len(entries) != 0 {
+			t.Fatalf("files left after failed download: %v, %v", entries, err)
+		}
+	}
+	blocked := filepath.Join(dir, "file")
+	if err := os.WriteFile(blocked, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	client := &http.Client{Transport: modelsDevTransport{strings.NewReader(modelsDevFixture)}}
+	if _, err := FetchModelsDev(t.Context(), client, blocked); err == nil {
+		t.Fatal("accepted non-directory cache path")
+	}
+}
 
 const modelsDevFixture = `{
 	"models":{

@@ -26,9 +26,9 @@ func (_c *DirectorySnapshotCreate) SetFetchedAt(v time.Time) *DirectorySnapshotC
 	return _c
 }
 
-// SetPayload sets the "payload" field.
-func (_c *DirectorySnapshotCreate) SetPayload(v []byte) *DirectorySnapshotCreate {
-	_c.mutation.SetPayload(v)
+// SetContentHash sets the "content_hash" field.
+func (_c *DirectorySnapshotCreate) SetContentHash(v string) *DirectorySnapshotCreate {
+	_c.mutation.SetContentHash(v)
 	return _c
 }
 
@@ -75,8 +75,13 @@ func (_c *DirectorySnapshotCreate) check() error {
 	if _, ok := _c.mutation.FetchedAt(); !ok {
 		return &ValidationError{Name: "fetched_at", err: errors.New(`ent: missing required field "DirectorySnapshot.fetched_at"`)}
 	}
-	if _, ok := _c.mutation.Payload(); !ok {
-		return &ValidationError{Name: "payload", err: errors.New(`ent: missing required field "DirectorySnapshot.payload"`)}
+	if _, ok := _c.mutation.ContentHash(); !ok {
+		return &ValidationError{Name: "content_hash", err: errors.New(`ent: missing required field "DirectorySnapshot.content_hash"`)}
+	}
+	if v, ok := _c.mutation.ContentHash(); ok {
+		if err := directorysnapshot.ContentHashValidator(v); err != nil {
+			return &ValidationError{Name: "content_hash", err: fmt.Errorf(`ent: validator failed for field "DirectorySnapshot.content_hash": %w`, err)}
+		}
 	}
 	return nil
 }
@@ -118,9 +123,9 @@ func (_c *DirectorySnapshotCreate) createSpec() (*DirectorySnapshot, *sqlgraph.C
 		_spec.SetField(directorysnapshot.FieldFetchedAt, field.TypeTime, value)
 		_node.FetchedAt = value
 	}
-	if value, ok := _c.mutation.Payload(); ok {
-		_spec.SetField(directorysnapshot.FieldPayload, field.TypeBytes, value)
-		_node.Payload = value
+	if value, ok := _c.mutation.ContentHash(); ok {
+		_spec.SetField(directorysnapshot.FieldContentHash, field.TypeString, value)
+		_node.ContentHash = value
 	}
 	return _node, _spec
 }

@@ -69,9 +69,9 @@ func FetchedAt(v time.Time) predicate.DirectorySnapshot {
 	return predicate.DirectorySnapshot(sql.FieldEQ(FieldFetchedAt, v))
 }
 
-// Payload applies equality check predicate on the "payload" field. It's identical to PayloadEQ.
-func Payload(v []byte) predicate.DirectorySnapshot {
-	return predicate.DirectorySnapshot(sql.FieldEQ(FieldPayload, v))
+// ContentHash applies equality check predicate on the "content_hash" field. It's identical to ContentHashEQ.
+func ContentHash(v string) predicate.DirectorySnapshot {
+	return predicate.DirectorySnapshot(sql.FieldEQ(FieldContentHash, v))
 }
 
 // FetchedAtEQ applies the EQ predicate on the "fetched_at" field.
@@ -114,44 +114,69 @@ func FetchedAtLTE(v time.Time) predicate.DirectorySnapshot {
 	return predicate.DirectorySnapshot(sql.FieldLTE(FieldFetchedAt, v))
 }
 
-// PayloadEQ applies the EQ predicate on the "payload" field.
-func PayloadEQ(v []byte) predicate.DirectorySnapshot {
-	return predicate.DirectorySnapshot(sql.FieldEQ(FieldPayload, v))
+// ContentHashEQ applies the EQ predicate on the "content_hash" field.
+func ContentHashEQ(v string) predicate.DirectorySnapshot {
+	return predicate.DirectorySnapshot(sql.FieldEQ(FieldContentHash, v))
 }
 
-// PayloadNEQ applies the NEQ predicate on the "payload" field.
-func PayloadNEQ(v []byte) predicate.DirectorySnapshot {
-	return predicate.DirectorySnapshot(sql.FieldNEQ(FieldPayload, v))
+// ContentHashNEQ applies the NEQ predicate on the "content_hash" field.
+func ContentHashNEQ(v string) predicate.DirectorySnapshot {
+	return predicate.DirectorySnapshot(sql.FieldNEQ(FieldContentHash, v))
 }
 
-// PayloadIn applies the In predicate on the "payload" field.
-func PayloadIn(vs ...[]byte) predicate.DirectorySnapshot {
-	return predicate.DirectorySnapshot(sql.FieldIn(FieldPayload, vs...))
+// ContentHashIn applies the In predicate on the "content_hash" field.
+func ContentHashIn(vs ...string) predicate.DirectorySnapshot {
+	return predicate.DirectorySnapshot(sql.FieldIn(FieldContentHash, vs...))
 }
 
-// PayloadNotIn applies the NotIn predicate on the "payload" field.
-func PayloadNotIn(vs ...[]byte) predicate.DirectorySnapshot {
-	return predicate.DirectorySnapshot(sql.FieldNotIn(FieldPayload, vs...))
+// ContentHashNotIn applies the NotIn predicate on the "content_hash" field.
+func ContentHashNotIn(vs ...string) predicate.DirectorySnapshot {
+	return predicate.DirectorySnapshot(sql.FieldNotIn(FieldContentHash, vs...))
 }
 
-// PayloadGT applies the GT predicate on the "payload" field.
-func PayloadGT(v []byte) predicate.DirectorySnapshot {
-	return predicate.DirectorySnapshot(sql.FieldGT(FieldPayload, v))
+// ContentHashGT applies the GT predicate on the "content_hash" field.
+func ContentHashGT(v string) predicate.DirectorySnapshot {
+	return predicate.DirectorySnapshot(sql.FieldGT(FieldContentHash, v))
 }
 
-// PayloadGTE applies the GTE predicate on the "payload" field.
-func PayloadGTE(v []byte) predicate.DirectorySnapshot {
-	return predicate.DirectorySnapshot(sql.FieldGTE(FieldPayload, v))
+// ContentHashGTE applies the GTE predicate on the "content_hash" field.
+func ContentHashGTE(v string) predicate.DirectorySnapshot {
+	return predicate.DirectorySnapshot(sql.FieldGTE(FieldContentHash, v))
 }
 
-// PayloadLT applies the LT predicate on the "payload" field.
-func PayloadLT(v []byte) predicate.DirectorySnapshot {
-	return predicate.DirectorySnapshot(sql.FieldLT(FieldPayload, v))
+// ContentHashLT applies the LT predicate on the "content_hash" field.
+func ContentHashLT(v string) predicate.DirectorySnapshot {
+	return predicate.DirectorySnapshot(sql.FieldLT(FieldContentHash, v))
 }
 
-// PayloadLTE applies the LTE predicate on the "payload" field.
-func PayloadLTE(v []byte) predicate.DirectorySnapshot {
-	return predicate.DirectorySnapshot(sql.FieldLTE(FieldPayload, v))
+// ContentHashLTE applies the LTE predicate on the "content_hash" field.
+func ContentHashLTE(v string) predicate.DirectorySnapshot {
+	return predicate.DirectorySnapshot(sql.FieldLTE(FieldContentHash, v))
+}
+
+// ContentHashContains applies the Contains predicate on the "content_hash" field.
+func ContentHashContains(v string) predicate.DirectorySnapshot {
+	return predicate.DirectorySnapshot(sql.FieldContains(FieldContentHash, v))
+}
+
+// ContentHashHasPrefix applies the HasPrefix predicate on the "content_hash" field.
+func ContentHashHasPrefix(v string) predicate.DirectorySnapshot {
+	return predicate.DirectorySnapshot(sql.FieldHasPrefix(FieldContentHash, v))
+}
+
+// ContentHashHasSuffix applies the HasSuffix predicate on the "content_hash" field.
+func ContentHashHasSuffix(v string) predicate.DirectorySnapshot {
+	return predicate.DirectorySnapshot(sql.FieldHasSuffix(FieldContentHash, v))
+}
+
+// ContentHashEqualFold applies the EqualFold predicate on the "content_hash" field.
+func ContentHashEqualFold(v string) predicate.DirectorySnapshot {
+	return predicate.DirectorySnapshot(sql.FieldEqualFold(FieldContentHash, v))
+}
+
+// ContentHashContainsFold applies the ContainsFold predicate on the "content_hash" field.
+func ContentHashContainsFold(v string) predicate.DirectorySnapshot {
+	return predicate.DirectorySnapshot(sql.FieldContainsFold(FieldContentHash, v))
 }
 
 // And groups predicates with the AND operator between them.

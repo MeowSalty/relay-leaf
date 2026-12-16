@@ -28,6 +28,7 @@ func main() {
 		Engine:      os.Getenv("RELAY_LEAF_DB_ENGINE"),
 		SQLitePath:  os.Getenv("RELAY_LEAF_SQLITE_PATH"),
 		PostgresURL: os.Getenv("RELAY_LEAF_POSTGRES_DSN"),
+		CatalogDir:  os.Getenv("RELAY_LEAF_CATALOG_CACHE_DIR"),
 	}
 	readPassword := func() ([]byte, error) {
 		fd := int(os.Stdin.Fd())

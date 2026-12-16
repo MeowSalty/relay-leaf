@@ -209,7 +209,7 @@ func (s *Store) CreatePublicModel(ctx context.Context, input NewPublicModel) (in
 		create := tx.PublicModel.Create().SetRequestName(input.RequestName).SetNillableDisplayName(input.DisplayName).
 			SetNillableCatalogID(input.CatalogID).SetFollowCatalog(input.FollowCatalog)
 		if input.FollowCatalog {
-			members, err := currentCatalogMembers(ctx, tx, input.CatalogID)
+			members, err := s.currentCatalogMembers(ctx, tx, input.CatalogID)
 			if err != nil {
 				return err
 			}
@@ -288,7 +288,7 @@ func (s *Store) UpdatePublicModel(ctx context.Context, id int64, edit ModelEdit)
 			update.ClearCatalogMembers()
 		}
 		if follow && (changedCatalog || !current.FollowCatalog) {
-			members, err := currentCatalogMembers(ctx, tx, catalog)
+			members, err := s.currentCatalogMembers(ctx, tx, catalog)
 			if err != nil {
 				return err
 			}

@@ -13,8 +13,8 @@ const (
 	FieldID = "id"
 	// FieldFetchedAt holds the string denoting the fetched_at field in the database.
 	FieldFetchedAt = "fetched_at"
-	// FieldPayload holds the string denoting the payload field in the database.
-	FieldPayload = "payload"
+	// FieldContentHash holds the string denoting the content_hash field in the database.
+	FieldContentHash = "content_hash"
 	// Table holds the table name of the directorysnapshot in the database.
 	Table = "relay_directory_snapshots"
 )
@@ -23,7 +23,7 @@ const (
 var Columns = []string{
 	FieldID,
 	FieldFetchedAt,
-	FieldPayload,
+	FieldContentHash,
 }
 
 // ValidColumn reports if the column name is valid (part of the table columns).
@@ -36,6 +36,11 @@ func ValidColumn(column string) bool {
 	return false
 }
 
+var (
+	// ContentHashValidator is a validator for the "content_hash" field. It is called by the builders before save.
+	ContentHashValidator func(string) error
+)
+
 // OrderOption defines the ordering options for the DirectorySnapshot queries.
 type OrderOption func(*sql.Selector)
 
@@ -47,4 +52,9 @@ func ByID(opts ...sql.OrderTermOption) OrderOption {
 // ByFetchedAt orders the results by the fetched_at field.
 func ByFetchedAt(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldFetchedAt, opts...).ToFunc()
+}
+
+// ByContentHash orders the results by the content_hash field.
+func ByContentHash(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldContentHash, opts...).ToFunc()
 }

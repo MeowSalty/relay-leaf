@@ -125,7 +125,7 @@ func (DirectorySnapshot) Fields() []ent.Field {
 	return []ent.Field{
 		field.Text("id").Immutable(),
 		field.Time("fetched_at"),
-		field.Bytes("payload"),
+		field.String("content_hash").MinLen(64).MaxLen(64),
 	}
 }
 

@@ -46,7 +46,7 @@ var (
 	RelayDirectorySnapshotsColumns = []*schema.Column{
 		{Name: "id", Type: field.TypeString, Size: 2147483647},
 		{Name: "fetched_at", Type: field.TypeTime},
-		{Name: "payload", Type: field.TypeBytes},
+		{Name: "content_hash", Type: field.TypeString, Size: 64},
 	}
 	// RelayDirectorySnapshotsTable holds the schema information for the "relay_directory_snapshots" table.
 	RelayDirectorySnapshotsTable = &schema.Table{

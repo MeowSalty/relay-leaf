@@ -44,9 +44,17 @@ func (_u *DirectorySnapshotUpdate) SetNillableFetchedAt(v *time.Time) *Directory
 	return _u
 }
 
-// SetPayload sets the "payload" field.
-func (_u *DirectorySnapshotUpdate) SetPayload(v []byte) *DirectorySnapshotUpdate {
-	_u.mutation.SetPayload(v)
+// SetContentHash sets the "content_hash" field.
+func (_u *DirectorySnapshotUpdate) SetContentHash(v string) *DirectorySnapshotUpdate {
+	_u.mutation.SetContentHash(v)
+	return _u
+}
+
+// SetNillableContentHash sets the "content_hash" field if the given value is not nil.
+func (_u *DirectorySnapshotUpdate) SetNillableContentHash(v *string) *DirectorySnapshotUpdate {
+	if v != nil {
+		_u.SetContentHash(*v)
+	}
 	return _u
 }
 
@@ -82,6 +90,16 @@ func (_u *DirectorySnapshotUpdate) ExecX(ctx context.Context) {
 	}
 }
 
+// check runs all checks and user-defined validators on the builder.
+func (_u *DirectorySnapshotUpdate) check() error {
+	if v, ok := _u.mutation.ContentHash(); ok {
+		if err := directorysnapshot.ContentHashValidator(v); err != nil {
+			return &ValidationError{Name: "content_hash", err: fmt.Errorf(`ent: validator failed for field "DirectorySnapshot.content_hash": %w`, err)}
+		}
+	}
+	return nil
+}
+
 // Modify adds a statement modifier for attaching custom logic to the UPDATE statement.
 func (_u *DirectorySnapshotUpdate) Modify(modifiers ...func(u *sql.UpdateBuilder)) *DirectorySnapshotUpdate {
 	_u.modifiers = append(_u.modifiers, modifiers...)
@@ -89,6 +107,9 @@ func (_u *DirectorySnapshotUpdate) Modify(modifiers ...func(u *sql.UpdateBuilder
 }
 
 func (_u *DirectorySnapshotUpdate) sqlSave(ctx context.Context) (_node int, err error) {
+	if err := _u.check(); err != nil {
+		return _node, err
+	}
 	_spec := sqlgraph.NewUpdateSpec(directorysnapshot.Table, directorysnapshot.Columns, sqlgraph.NewFieldSpec(directorysnapshot.FieldID, field.TypeString))
 	if ps := _u.mutation.predicates; len(ps) > 0 {
 		_spec.Predicate = func(selector *sql.Selector) {
@@ -100,8 +121,8 @@ func (_u *DirectorySnapshotUpdate) sqlSave(ctx context.Context) (_node int, err 
 	if value, ok := _u.mutation.FetchedAt(); ok {
 		_spec.SetField(directorysnapshot.FieldFetchedAt, field.TypeTime, value)
 	}
-	if value, ok := _u.mutation.Payload(); ok {
-		_spec.SetField(directorysnapshot.FieldPayload, field.TypeBytes, value)
+	if value, ok := _u.mutation.ContentHash(); ok {
+		_spec.SetField(directorysnapshot.FieldContentHash, field.TypeString, value)
 	}
 	_spec.Node.Schema = _u.schemaConfig.DirectorySnapshot
 	ctx = internal.NewSchemaConfigContext(ctx, _u.schemaConfig)
@@ -141,9 +162,17 @@ func (_u *DirectorySnapshotUpdateOne) SetNillableFetchedAt(v *time.Time) *Direct
 	return _u
 }
 
-// SetPayload sets the "payload" field.
-func (_u *DirectorySnapshotUpdateOne) SetPayload(v []byte) *DirectorySnapshotUpdateOne {
-	_u.mutation.SetPayload(v)
+// SetContentHash sets the "content_hash" field.
+func (_u *DirectorySnapshotUpdateOne) SetContentHash(v string) *DirectorySnapshotUpdateOne {
+	_u.mutation.SetContentHash(v)
+	return _u
+}
+
+// SetNillableContentHash sets the "content_hash" field if the given value is not nil.
+func (_u *DirectorySnapshotUpdateOne) SetNillableContentHash(v *string) *DirectorySnapshotUpdateOne {
+	if v != nil {
+		_u.SetContentHash(*v)
+	}
 	return _u
 }
 
@@ -192,6 +221,16 @@ func (_u *DirectorySnapshotUpdateOne) ExecX(ctx context.Context) {
 	}
 }
 
+// check runs all checks and user-defined validators on the builder.
+func (_u *DirectorySnapshotUpdateOne) check() error {
+	if v, ok := _u.mutation.ContentHash(); ok {
+		if err := directorysnapshot.ContentHashValidator(v); err != nil {
+			return &ValidationError{Name: "content_hash", err: fmt.Errorf(`ent: validator failed for field "DirectorySnapshot.content_hash": %w`, err)}
+		}
+	}
+	return nil
+}
+
 // Modify adds a statement modifier for attaching custom logic to the UPDATE statement.
 func (_u *DirectorySnapshotUpdateOne) Modify(modifiers ...func(u *sql.UpdateBuilder)) *DirectorySnapshotUpdateOne {
 	_u.modifiers = append(_u.modifiers, modifiers...)
@@ -199,6 +238,9 @@ func (_u *DirectorySnapshotUpdateOne) Modify(modifiers ...func(u *sql.UpdateBuil
 }
 
 func (_u *DirectorySnapshotUpdateOne) sqlSave(ctx context.Context) (_node *DirectorySnapshot, err error) {
+	if err := _u.check(); err != nil {
+		return _node, err
+	}
 	_spec := sqlgraph.NewUpdateSpec(directorysnapshot.Table, directorysnapshot.Columns, sqlgraph.NewFieldSpec(directorysnapshot.FieldID, field.TypeString))
 	id, ok := _u.mutation.ID()
 	if !ok {
@@ -227,8 +269,8 @@ func (_u *DirectorySnapshotUpdateOne) sqlSave(ctx context.Context) (_node *Direc
 	if value, ok := _u.mutation.FetchedAt(); ok {
 		_spec.SetField(directorysnapshot.FieldFetchedAt, field.TypeTime, value)
 	}
-	if value, ok := _u.mutation.Payload(); ok {
-		_spec.SetField(directorysnapshot.FieldPayload, field.TypeBytes, value)
+	if value, ok := _u.mutation.ContentHash(); ok {
+		_spec.SetField(directorysnapshot.FieldContentHash, field.TypeString, value)
 	}
 	_spec.Node.Schema = _u.schemaConfig.DirectorySnapshot
 	ctx = internal.NewSchemaConfigContext(ctx, _u.schemaConfig)

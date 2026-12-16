@@ -4,6 +4,7 @@ package ent
 
 import (
 	"relay-leaf/backend/internal/database/ent/adminaccount"
+	"relay-leaf/backend/internal/database/ent/directorysnapshot"
 	"relay-leaf/backend/internal/database/ent/gatewaykey"
 	"relay-leaf/backend/internal/database/ent/modelrule"
 	"relay-leaf/backend/internal/database/ent/observationretention"
@@ -28,6 +29,26 @@ func init() {
 	adminaccountDescAuthGeneration := adminaccountFields[3].Descriptor()
 	// adminaccount.DefaultAuthGeneration holds the default value on creation for the auth_generation field.
 	adminaccount.DefaultAuthGeneration = adminaccountDescAuthGeneration.Default.(int64)
+	directorysnapshotFields := schema.DirectorySnapshot{}.Fields()
+	_ = directorysnapshotFields
+	// directorysnapshotDescContentHash is the schema descriptor for content_hash field.
+	directorysnapshotDescContentHash := directorysnapshotFields[2].Descriptor()
+	// directorysnapshot.ContentHashValidator is a validator for the "content_hash" field. It is called by the builders before save.
+	directorysnapshot.ContentHashValidator = func() func(string) error {
+		validators := directorysnapshotDescContentHash.Validators
+		fns := [...]func(string) error{
+			validators[0].(func(string) error),
+			validators[1].(func(string) error),
+		}
+		return func(content_hash string) error {
+			for _, fn := range fns {
+				if err := fn(content_hash); err != nil {
+					return err
+				}
+			}
+			return nil
+		}
+	}()
 	gatewaykeyFields := schema.GatewayKey{}.Fields()
 	_ = gatewaykeyFields
 	// gatewaykeyDescEnabled is the schema descriptor for enabled field.

@@ -5,10 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
-	"fmt"
-	"io"
 	"net/http"
-	"os"
 	"reflect"
 	"strings"
 	"time"
@@ -24,62 +21,14 @@ func (r *Runtime) RefreshCatalog(ctx context.Context) (ApplyState, error) {
 }
 
 func (r *Runtime) refreshCatalogWithCount(ctx context.Context) (int, ApplyState, error) {
-	snapshot, err := catalog.FetchModelsDev(ctx, nil)
+	download, err := catalog.FetchModelsDev(ctx, nil, r.store.CatalogDir())
 	if err != nil {
 		return 0, "", err
 	}
-	directory := os.Getenv("RELAY_LEAF_CATALOG_CACHE_DIR")
-	raw, err := stageCatalogFile(directory, snapshot.Raw)
-	if err != nil {
-		return 0, "", err
-	}
-	persisted, err := catalog.ParseModelsDev(raw)
-	if err != nil {
-		return 0, "", err
-	}
-	persisted.FetchedAt = snapshot.FetchedAt
-	var doc struct {
-		Models map[string]json.RawMessage `json:"models"`
-	}
-	_ = json.Unmarshal(raw, &doc)
-	state, err := r.Change(ctx, func() error { return r.store.SaveCatalog(ctx, persisted) },
+	defer download.Discard()
+	state, err := r.Change(ctx, func() error { return r.store.SaveCatalog(ctx, download) },
 		func() []PublicationTarget { return []PublicationTarget{{Kind: "models"}} })
-	return len(doc.Models), state, err
-}
-
-func stageCatalogFile(directory string, data []byte) ([]byte, error) {
-	file, err := os.CreateTemp(directory, "relay-leaf-models-dev-*.json")
-	if err != nil {
-		return nil, fmt.Errorf("create catalog temp file: %w", err)
-	}
-	tempName := file.Name()
-	closed := false
-	defer func() {
-		if !closed {
-			_ = file.Close()
-		}
-		_ = os.Remove(tempName)
-	}()
-	if _, err := file.Write(data); err != nil {
-		return nil, fmt.Errorf("write catalog temp file: %w", err)
-	}
-	if err := file.Sync(); err != nil {
-		return nil, fmt.Errorf("sync catalog temp file: %w", err)
-	}
-	// Read back through the already-open handle so Windows does not race with
-	// antivirus or file-filter scanners inspecting a newly closed temp file.
-	if _, err := file.Seek(0, io.SeekStart); err != nil {
-		return nil, fmt.Errorf("rewind catalog temp file: %w", err)
-	}
-	raw, err := io.ReadAll(file)
-	if err != nil {
-		return nil, fmt.Errorf("read catalog temp file: %w", err)
-	}
-	closed = true
-	if err := file.Close(); err != nil {
-		return nil, fmt.Errorf("close catalog temp file: %w", err)
-	}
-	return raw, nil
+	return download.Snapshot().Count(), state, err
 }
 
 func (r *Runtime) FetchUpstreamCatalog(ctx context.Context, id int64, native database.NativeInterface, adopt bool) ([]string, ApplyState, error) {

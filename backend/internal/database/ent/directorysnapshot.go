@@ -19,8 +19,8 @@ type DirectorySnapshot struct {
 	ID string `json:"id,omitempty"`
 	// FetchedAt holds the value of the "fetched_at" field.
 	FetchedAt time.Time `json:"fetched_at,omitempty"`
-	// Payload holds the value of the "payload" field.
-	Payload      []byte `json:"payload,omitempty"`
+	// ContentHash holds the value of the "content_hash" field.
+	ContentHash  string `json:"content_hash,omitempty"`
 	selectValues sql.SelectValues
 }
 
@@ -29,9 +29,7 @@ func (*DirectorySnapshot) scanValues(columns []string) ([]any, error) {
 	values := make([]any, len(columns))
 	for i := range columns {
 		switch columns[i] {
-		case directorysnapshot.FieldPayload:
-			values[i] = new([]byte)
-		case directorysnapshot.FieldID:
+		case directorysnapshot.FieldID, directorysnapshot.FieldContentHash:
 			values[i] = new(sql.NullString)
 		case directorysnapshot.FieldFetchedAt:
 			values[i] = new(sql.NullTime)
@@ -62,11 +60,11 @@ func (_m *DirectorySnapshot) assignValues(columns []string, values []any) error 
 			} else if value.Valid {
 				_m.FetchedAt = value.Time
 			}
-		case directorysnapshot.FieldPayload:
-			if value, ok := values[i].(*[]byte); !ok {
-				return fmt.Errorf("unexpected type %T for field payload", values[i])
-			} else if value != nil {
-				_m.Payload = *value
+		case directorysnapshot.FieldContentHash:
+			if value, ok := values[i].(*sql.NullString); !ok {
+				return fmt.Errorf("unexpected type %T for field content_hash", values[i])
+			} else if value.Valid {
+				_m.ContentHash = value.String
 			}
 		default:
 			_m.selectValues.Set(columns[i], values[i])
@@ -107,8 +105,8 @@ func (_m *DirectorySnapshot) String() string {
 	builder.WriteString("fetched_at=")
 	builder.WriteString(_m.FetchedAt.Format(time.ANSIC))
 	builder.WriteString(", ")
-	builder.WriteString("payload=")
-	builder.WriteString(fmt.Sprintf("%v", _m.Payload))
+	builder.WriteString("content_hash=")
+	builder.WriteString(_m.ContentHash)
 	builder.WriteByte(')')
 	return builder.String()
 }

@@ -78,6 +78,9 @@ func serve(ctx context.Context, config database.Config, address string, output i
 		return err
 	}
 	serverLog.Info("server.initial_refresh_completed")
+	if _, err := store.Catalog(startup); err != nil {
+		serverLog.Warn("catalog.load_failed", "source", "models_dev", "err", logging.SanitizeError(err))
+	}
 
 	listener, err := net.Listen("tcp", address)
 	if err != nil {
