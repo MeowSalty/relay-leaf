@@ -56,7 +56,9 @@ function modelPatch(before: Model, after: Model, marks: Marks) {
 }
 
 type CatalogEntry = { id: string; name: string };
-type CatalogSearchResponse = { items: CatalogEntry[]; fetched_at?: string };
+type CatalogStatus = { fetched_at?: string; unavailable?: boolean };
+type CatalogSearchResponse = CatalogStatus & { items: CatalogEntry[] };
+const catalogRefreshDescription = "下载完整目录并保存为本地文件。更新成功后，开启「自动跟随基准候选」的公开模型将按新目录重新核查候选范围。";
 
 function defaultRequestNameFromCatalog(catalogID: string) {
   const split = catalogID.indexOf("/");
@@ -78,7 +80,7 @@ function CatalogRefreshHint() {
   const problemModal = useProblemModal(operation.error);
   const statusQuery = useQuery({
     queryKey: ["catalog-status"],
-    queryFn: ({ signal }) => api<{ fetched_at?: string }>("/catalog?limit=1", { signal }),
+    queryFn: ({ signal }) => api<CatalogStatus>("/catalog?limit=1", { signal }),
   });
   const fetchedAt = statusQuery.data?.fetched_at;
 
@@ -100,6 +102,8 @@ function CatalogRefreshHint() {
             "正在读取本地目录快照状态…"
           ) : statusQuery.isError ? (
             "暂时无法读取本地目录快照状态"
+          ) : statusQuery.data?.unavailable ? (
+            "本地目录文件不可用，已采纳的候选仍保留。请更新目录。"
           ) : fetchedAt ? (
             <>
               <span>本地目录快照更新于</span>
@@ -112,7 +116,7 @@ function CatalogRefreshHint() {
         <Confirm
           label={<><RefreshCw size={12} className={operation.busy ? "animate-spin" : ""} />更新目录</>}
           title="更新 Models.dev 基准目录"
-          description="从 Models.dev 下载最新完整目录快照并写入本地数据库。保存后，开启「自动跟随基准候选」的公开模型将按新目录重新核查候选范围。"
+          description={catalogRefreshDescription}
           dangerous={false}
           disabled={operation.busy || operation.blocked}
           onConfirm={() =>
@@ -314,7 +318,9 @@ function CatalogCombobox({
           )}
           {!query.isFetching && !query.isError && items.length === 0 && (
             <div className="catalog-combobox-empty">
-              {query.data?.fetched_at
+              {query.data?.unavailable
+                ? "本地目录文件不可用，可直接手填或更新目录。"
+                : query.data?.fetched_at
                 ? "本地快照中无匹配条目，可直接保留手填值。"
                 : "本地尚未拉取目录快照，可直接手填或点击下方「更新目录」。"}
             </div>
@@ -539,7 +545,9 @@ function BatchCatalogPicker({
       {query.error && <ErrorNotice error={query.error} reload={() => void query.refetch()} />}
       {!query.isFetching && !query.error && items.length === 0 && (
         <Empty>
-          {query.data?.fetched_at
+          {query.data?.unavailable
+            ? "本地目录文件不可用，请更新目录。"
+            : query.data?.fetched_at
             ? "当前本地快照中无匹配条目"
             : "本地尚未拉取 Models.dev 快照，可点击上方「更新目录」获取"}
         </Empty>
@@ -1088,7 +1096,7 @@ function CatalogStatusStrip() {
   const problemModal = useProblemModal(operation.error);
   const query = useQuery({
     queryKey: ["catalog-status"],
-    queryFn: ({ signal }) => api<{ fetched_at?: string }>("/catalog?limit=1", { signal }),
+    queryFn: ({ signal }) => api<CatalogStatus>("/catalog?limit=1", { signal }),
   });
   const fetchedAt = query.data?.fetched_at;
 
@@ -1121,13 +1129,13 @@ function CatalogStatusStrip() {
                 </span>
               </>
             ) : (
-              <Badge tone="warn">尚未拉取</Badge>
+              <Badge tone="warn">{query.data?.unavailable ? "本地文件不可用，请更新目录" : "尚未拉取"}</Badge>
             )}
           </div>
           <Confirm
             label={<><RefreshCw size={14} className={operation.busy ? "animate-spin" : ""} />更新目录</>}
             title="更新 Models.dev 基准目录"
-            description="从 Models.dev 下载最新完整目录快照并写入本地数据库。保存后，开启「自动跟随基准候选」的公开模型将按新目录重新核查候选范围。"
+            description={catalogRefreshDescription}
             dangerous={false}
             disabled={operation.busy || operation.blocked}
             onConfirm={() =>
@@ -1782,9 +1790,8 @@ function CatalogCandidates({
     queryKey: ["catalog-candidates", baseID],
     enabled: !!baseID,
     queryFn: ({ signal }) =>
-      api<{
+      api<CatalogStatus & {
         base_found: boolean;
-        fetched_at?: string;
         candidates: {
           wire_id: string;
           matches: { credential_id: string; upstream_id: string; native_interface: string }[];
@@ -1870,13 +1877,13 @@ function CatalogCandidates({
         <div role="status" className="notice notice-warn">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <strong>当前本地目录快照中未找到关联基准 <code>{baseID}</code></strong>
-              <p>原有基准关联与已保存的匹配规则均不受影响；可更新 Models.dev 目录后重新核查。</p>
+              <strong>{query.data.unavailable ? "本地目录文件不可用，暂时无法核查" : "当前本地目录快照中未找到关联基准"} <code>{baseID}</code></strong>
+              <p>原有基准关联、已采纳的候选和手工规则均保留。可更新 Models.dev 目录后重新核查。</p>
             </div>
             <Confirm
               label={<><RefreshCw size={14} className={refreshOperation.busy ? "animate-spin" : ""} />更新目录</>}
               title="更新 Models.dev 基准目录"
-              description="从 Models.dev 下载最新完整目录快照并写入本地数据库。保存后，将重新核查当前关联基准及启用跟随的公开模型。"
+              description={catalogRefreshDescription}
               dangerous={false}
               disabled={refreshOperation.busy || refreshOperation.blocked}
               onConfirm={() =>
