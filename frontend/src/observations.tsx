@@ -3731,8 +3731,46 @@ const groupLabels: Record<string, string> = {
   "gemini/embeddings": "Gemini 向量嵌入",
 };
 
+function computeDerivedCacheHitRate(counts?: Record<string, Counter>): {
+  pctText: string;
+  formula: string;
+} | undefined {
+  if (!counts) return undefined;
+  const cacheReadSeparate = counts.cache_read_input;
+  const cachedIncluded = counts.cached_input ?? counts.cached_input_count;
+  const inputCounter = counts.input ?? counts.input_count;
+  const cacheCreateSeparate = counts.cache_creation_input;
+
+  if (cacheReadSeparate && !cacheReadSeparate.incomplete) {
+    const cacheRead = parseCounterNumber(cacheReadSeparate);
+    if (cacheRead <= 0) return undefined;
+    if (inputCounter?.incomplete || cacheCreateSeparate?.incomplete) return undefined;
+    const denom = parseCounterNumber(inputCounter) + parseCounterNumber(cacheCreateSeparate) + cacheRead;
+    if (denom <= 0) return undefined;
+    const pct = Math.min(100, (cacheRead / denom) * 100);
+    return {
+      pctText: `${pct >= 99.95 ? "100" : pct.toFixed(1).replace(/\.0$/, "")}%`,
+      formula: `${cacheRead.toLocaleString("en-US")} / ${denom.toLocaleString("en-US")}`,
+    };
+  }
+
+  if (cachedIncluded && !cachedIncluded.incomplete && inputCounter && !inputCounter.incomplete) {
+    const cacheRead = parseCounterNumber(cachedIncluded);
+    const denom = parseCounterNumber(inputCounter);
+    if (cacheRead <= 0 || denom <= 0) return undefined;
+    const pct = Math.min(100, (cacheRead / denom) * 100);
+    return {
+      pctText: `${pct >= 99.95 ? "100" : pct.toFixed(1).replace(/\.0$/, "")}%`,
+      formula: `${cacheRead.toLocaleString("en-US")} / ${denom.toLocaleString("en-US")}`,
+    };
+  }
+
+  return undefined;
+}
+
 function CountTable({ counts }: { counts?: Record<string, Counter> }) {
   const entries = Object.entries(counts ?? {});
+  const cacheHit = computeDerivedCacheHitRate(counts);
   if (entries.length === 0) {
     return (
       <p className="rounded-[7px] border border-border bg-muted/35 px-3 py-2 text-xs text-muted-foreground">
@@ -3759,6 +3797,15 @@ function CountTable({ counts }: { counts?: Record<string, Counter> }) {
             </td>
           </tr>
         ))}
+        {cacheHit && (
+          <tr className="bg-muted/25">
+            <td className="text-muted-foreground">缓存命中率</td>
+            <td className="mono-num text-right font-semibold" style={{ color: "var(--good-fg)" }} title={cacheHit.formula}>
+              {cacheHit.pctText}
+            </td>
+            <td className="mono-num text-xs text-muted-foreground">派生 ({cacheHit.formula})</td>
+          </tr>
+        )}
       </tbody>
     </table>
   </div>;
