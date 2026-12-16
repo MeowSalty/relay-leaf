@@ -93,6 +93,13 @@ func TestSanitizeURLAndError(t *testing.T) {
 	if strings.Contains(safe, "AIzaSecret") || !strings.Contains(safe, "connection refused") {
 		t.Fatalf("SanitizeError = %q", safe)
 	}
+	text := SanitizeText("failed calling https://alice:pw@api.example.com/v1/chat?api_key=topsecret#part: 403")
+	if strings.Contains(text, "alice") || strings.Contains(text, "pw") || strings.Contains(text, "topsecret") || strings.Contains(text, "#part") {
+		t.Fatalf("SanitizeText leaked secret: %q", text)
+	}
+	if !strings.Contains(text, "https://api.example.com/v1/chat") {
+		t.Fatalf("SanitizeText mangled URL path: %q", text)
+	}
 }
 
 func TestRedactProxySensitiveAndSafeKeys(t *testing.T) {

@@ -19,6 +19,7 @@ const (
 
 type Capture struct {
 	native, operation string
+	contentType       string
 	encoding          string
 	stream            bool
 	skipBody          bool
@@ -32,11 +33,25 @@ type Capture struct {
 	awaitingLF        bool
 	firstEventAt      time.Time
 	report            Report
+	upstreamErr       UpstreamErrorExtract
 	finished          bool
 }
 
 func (c *Capture) FirstEventAt() time.Time {
 	return c.firstEventAt
+}
+
+func (c *Capture) UpstreamError() UpstreamErrorExtract {
+	return c.upstreamErr
+}
+
+func (c *Capture) recordUpstreamError(ext UpstreamErrorExtract) {
+	if c.upstreamErr.Code != "" || c.upstreamErr.Text != "" {
+		return
+	}
+	if ext.Code != "" || ext.Text != "" {
+		c.upstreamErr = ext
+	}
 }
 
 func supportsStreamOperation(native, operation string) bool {
@@ -63,11 +78,16 @@ func isBinaryMediaType(kind string) bool {
 }
 
 func NewCapture(native, operation, contentType, encoding string) *Capture {
+	return NewCaptureWithStatus(native, operation, contentType, encoding, 0)
+}
+
+func NewCaptureWithStatus(native, operation, contentType, encoding string, status int) *Capture {
 	kind, _, _ := mime.ParseMediaType(contentType)
 	stream := strings.EqualFold(kind, "text/event-stream") && supportsStreamOperation(native, operation)
-	skipBody := !stream && (isBinaryMediaType(kind) || (native == "gemini" && (operation == "embed_content" || operation == "batch_embed_contents")))
+	skipGeminiEmbed := native == "gemini" && (operation == "embed_content" || operation == "batch_embed_contents") && (status == 0 || status < 400)
+	skipBody := !stream && (isBinaryMediaType(kind) || skipGeminiEmbed)
 	return &Capture{
-		native: native, operation: operation, encoding: strings.ToLower(strings.TrimSpace(encoding)),
+		native: native, operation: operation, contentType: contentType, encoding: strings.ToLower(strings.TrimSpace(encoding)),
 		stream:   stream,
 		skipBody: skipBody,
 		report:   Report{Native: native, Operation: operation, Observation: "observed"},
@@ -162,6 +182,10 @@ func (c *Capture) endLine() {
 }
 
 func (c *Capture) Finish(complete bool) Report {
+	return c.FinishWithStatus(complete, 0)
+}
+
+func (c *Capture) FinishWithStatus(complete bool, status int) Report {
 	if c.finished {
 		return c.report
 	}
@@ -186,11 +210,23 @@ func (c *Capture) Finish(complete bool) Report {
 		c.note("entity_limit")
 	}
 	if c.stream {
+		if status >= 400 && c.upstreamErr.Code == "" && c.upstreamErr.Text == "" {
+			if len(c.data) > 0 {
+				c.recordUpstreamError(ExtractUpstreamError(c.native, "application/json", bytes.TrimSuffix(c.data, []byte("\n"))))
+			} else if len(c.line) > 0 {
+				c.recordUpstreamError(ExtractUpstreamError(c.native, c.contentType, c.line))
+			}
+		}
 		if len(c.line)+len(c.data) != 0 || c.dropping {
 			c.note("truncated_frame")
 		}
-	} else if !c.overLimit && len(c.prefix) > 0 {
-		c.readJSON(c.prefix)
+	} else {
+		if status >= 400 && len(c.prefix) > 0 {
+			c.recordUpstreamError(ExtractUpstreamError(c.native, c.contentType, c.prefix))
+		}
+		if !c.overLimit && len(c.prefix) > 0 {
+			c.readJSON(c.prefix)
+		}
 	}
 	c.finalizeUsage(complete)
 	if c.report.Issue != "" {

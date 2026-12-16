@@ -113,6 +113,13 @@ func (c *Capture) readFrame(event string, data []byte) {
 	}
 	root, ok := parseObject(data)
 	if !ok {
+		if c.native == "gemini" && bytes.HasPrefix(bytes.TrimSpace(data), []byte("[")) {
+			if ext := ExtractUpstreamError(c.native, "application/json", data); ext.Code != "" || ext.Text != "" {
+				c.report.Terminal = "error"
+				c.recordUpstreamError(ext)
+				return
+			}
+		}
 		// Unknown extension events and non-JSON SSE data may still be
 		// forwarded. They establish no observation facts.
 		if event == "" || opKey == "openai/chat_completions" || c.native == "gemini" || knownEvent(opKey, event) {
@@ -128,6 +135,9 @@ func (c *Capture) readFrame(event string, data []byte) {
 		switch event {
 		case "response.completed", "response.failed", "response.incomplete":
 			c.report.Terminal = strings.TrimPrefix(event, "response.")
+			if event == "response.failed" {
+				c.recordUpstreamError(ExtractUpstreamError(c.native, "application/json", data))
+			}
 			response, ok := root.object("response")
 			if !ok {
 				c.note("malformed_response")
@@ -136,8 +146,13 @@ func (c *Capture) readFrame(event string, data []byte) {
 			c.readTypical(response, event+".response.", false)
 		case "error":
 			c.report.Terminal = "error"
+			c.recordUpstreamError(ExtractUpstreamError(c.native, "application/json", data))
 		}
 	case "openai/chat_completions", "gemini/stream_generate_content":
+		if event == "error" || (root["error"].state == "valid" && !bytes.Equal(root["error"].raw, []byte("null"))) {
+			c.report.Terminal = "error"
+			c.recordUpstreamError(ExtractUpstreamError(c.native, "application/json", data))
+		}
 		c.readTypical(root, "chunk.", false)
 	case "openai/images_generations":
 		switch event {
@@ -146,6 +161,7 @@ func (c *Capture) readFrame(event string, data []byte) {
 			c.readUsage(root, "usage", "image", event+".usage", false)
 		case "error":
 			c.report.Terminal = "error"
+			c.recordUpstreamError(ExtractUpstreamError(c.native, "application/json", data))
 		}
 	case "openai/audio_speech":
 		switch event {
@@ -154,6 +170,7 @@ func (c *Capture) readFrame(event string, data []byte) {
 			c.readUsage(root, "usage", "audio", event+".usage", false)
 		case "error":
 			c.report.Terminal = "error"
+			c.recordUpstreamError(ExtractUpstreamError(c.native, "application/json", data))
 		}
 	case "anthropic/messages":
 		switch event {
@@ -171,6 +188,7 @@ func (c *Capture) readFrame(event string, data []byte) {
 			c.report.Terminal = "stopped"
 		case "error":
 			c.report.Terminal = "error"
+			c.recordUpstreamError(ExtractUpstreamError(c.native, "application/json", data))
 		}
 	}
 }

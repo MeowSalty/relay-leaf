@@ -176,6 +176,15 @@ func SanitizeError(err error) string {
 	return scrubEmbeddedURLs(sanitizeError(err, 0))
 }
 
+// SanitizeText returns a safe string with credentials, query parameters, and
+// fragments stripped from any embedded URLs.
+func SanitizeText(s string) string {
+	if s == "" {
+		return ""
+	}
+	return scrubEmbeddedURLs(s)
+}
+
 func sanitizeError(err error, depth int) string {
 	if err == nil {
 		return ""

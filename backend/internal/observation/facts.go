@@ -38,9 +38,11 @@ type Report struct {
 type Attempt struct {
 	StartedAt      time.Time `json:"started_at,omitzero"`
 	FinishedAt     time.Time `json:"finished_at,omitzero"`
-	Sending        string    `json:"sending,omitempty"`
-	TransportError string    `json:"transport_error,omitempty"`
-	UpstreamID     int64     `json:"upstream_id,string,omitempty"`
+	Sending              string    `json:"sending,omitempty"`
+	TransportError       string    `json:"transport_error,omitempty"`
+	TransportErrorDetail string    `json:"transport_error_detail,omitempty"`
+	UpstreamErrorCode    string    `json:"upstream_error_code,omitempty"`
+	UpstreamID           int64     `json:"upstream_id,string,omitempty"`
 	CredentialID   int64     `json:"credential_id,string,omitempty"`
 	Native         string    `json:"native,omitempty"`
 	Version        string    `json:"version,omitempty"`
@@ -171,7 +173,10 @@ type Delivery struct {
 }
 
 type Diagnostic struct {
+	Source    string    `json:"source,omitempty"`
 	Attempt   int       `json:"attempt,omitempty"`
+	Status    int       `json:"status,omitempty"`
+	ErrorCode string    `json:"error_code,omitempty"`
 	OwnerKind string    `json:"owner_kind,omitempty"`
 	OwnerID   string    `json:"owner_id,omitempty"`
 	Position  int       `json:"position,omitempty"`
@@ -198,6 +203,8 @@ type Request struct {
 	ModelState       string       `json:"model_state,omitempty"`
 	Authentication   string       `json:"authentication,omitempty"`
 	Stage            string       `json:"stage"`
+	ErrorCode        string       `json:"error_code,omitempty"`
+	ErrorStatus      int          `json:"error_status,omitempty"`
 	Delivery         *Delivery    `json:"delivery,omitempty"`
 	Attempts         []Attempt    `json:"attempts,omitempty"`
 	Diagnostics      []Diagnostic `json:"diagnostics,omitempty"`
