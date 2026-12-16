@@ -261,6 +261,7 @@ export interface InFlightAttempt {
   version: string;
   operation: string;
   wire_model?: string;
+  reasoning_effort?: string;
   phase: "waiting_response" | "response_headers" | "streaming" | "delivering" | string;
   status?: number;
   response_mode?: "sse" | "non_stream" | "none" | string;
@@ -279,6 +280,7 @@ export type InFlightCompletedAttempt = {
   version: string;
   operation: string;
   wire_model?: string;
+  reasoning_effort?: string;
   status?: number;
   state: string;
   transport_error?: string;
@@ -298,6 +300,7 @@ export interface InFlightRequest {
   request_profile_id?: string;
   operation?: string;
   model?: string;
+  reasoning_effort?: string;
   stage: string;
   attempts_completed: number;
   current_attempt?: InFlightAttempt;
@@ -354,7 +357,7 @@ export interface AttemptBreakdownItem {
 }
 
 export interface AttemptBreakdown {
-  group_by: "upstream" | "credential" | "wire_model" | "caller" | string;
+  group_by: "upstream" | "credential" | "wire_model" | "caller" | "reasoning_effort" | string;
   items: AttemptBreakdownItem[];
 }
 

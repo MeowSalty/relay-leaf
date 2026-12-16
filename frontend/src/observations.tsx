@@ -72,6 +72,7 @@ type Attempt = {
   operation?: string;
   wire_model?: string;
   reported_model?: string;
+  reasoning_effort?: string;
   status?: number;
   state?: string;
   response_mode?: "sse" | "non_stream" | "none" | string;
@@ -92,6 +93,7 @@ type Observation = {
   operation?: string;
   model?: string;
   model_state?: string;
+  reasoning_effort?: string;
   authentication?: string;
   stage: string;
   error_code?: string;
@@ -118,16 +120,19 @@ type StatsPayload = {
   latency?: LatencySummary;
 };
 
-type GroupByDimension = "upstream" | "credential" | "wire_model" | "caller";
+type GroupByDimension = "upstream" | "credential" | "wire_model" | "caller" | "reasoning_effort";
 
 type Filters = {
   since: string;
   until: string;
   caller_id: string;
+  model: string;
+  outcome: string;
   limit: string;
   upstream_id: string;
   credential_id: string;
   wire_model: string;
+  reasoning_effort: string;
 };
 
 type ClearResult = MutationResult & {
@@ -146,11 +151,34 @@ const emptyFilters: Filters = {
   since: "",
   until: "",
   caller_id: "",
+  model: "",
+  outcome: "",
   limit: "50",
   upstream_id: "",
   credential_id: "",
   wire_model: "",
+  reasoning_effort: "",
 };
+
+const requestOutcomeOptions = [
+  { value: "", label: "全部" },
+  { value: "ok", label: "成功" },
+  { value: "failed", label: "失败" },
+  { value: "canceled", label: "已取消" },
+] as const;
+
+const attemptOutcomeOptions = [
+  { value: "", label: "全部" },
+  { value: "ok", label: "2xx 正常" },
+  { value: "failed", label: "全部失败" },
+  { value: "rate_limited", label: "429 限流" },
+  { value: "client_error", label: "其他 4xx" },
+  { value: "server_or_transport_error", label: "5xx / 传输失败" },
+  { value: "canceled", label: "客户端取消" },
+] as const;
+
+const validRequestOutcomes = new Set<string>(requestOutcomeOptions.map((o) => o.value));
+const validAttemptOutcomes = new Set<string>(attemptOutcomeOptions.map((o) => o.value));
 
 const timePresets: { key: TimePresetKey; label: string; durationMs: number }[] = [
   { key: "15m", label: "近 15 分钟", durationMs: 15 * 60 * 1000 },
@@ -204,10 +232,14 @@ function queryFilter(filters: Filters, attempts = false, cursor?: string): strin
   if (sinceISO) query.set("since", sinceISO);
   if (untilISO) query.set("until", untilISO);
   if (filters.caller_id.trim()) query.set("caller_id", filters.caller_id.trim());
+  if (filters.reasoning_effort.trim()) query.set("reasoning_effort", filters.reasoning_effort.trim());
+  if (filters.outcome.trim()) query.set("outcome", filters.outcome.trim());
   if (attempts) {
     if (filters.upstream_id.trim()) query.set("upstream_id", filters.upstream_id.trim());
     if (filters.credential_id.trim()) query.set("credential_id", filters.credential_id.trim());
     if (filters.wire_model.trim()) query.set("wire_model", filters.wire_model.trim());
+  } else {
+    if (filters.model.trim()) query.set("model", filters.model.trim());
   }
   if (cursor) query.set("cursor", cursor);
   return query.toString();
@@ -221,7 +253,8 @@ function hasInvalidTimeOrder(since: string, until: string): boolean {
 }
 
 function hasActiveFilter(filters: Filters, timeMode: ActiveTimeMode, byAttempt: boolean): boolean {
-  if (timeMode !== DEFAULT_TIME_PRESET || filters.caller_id.trim()) return true;
+  if (timeMode !== DEFAULT_TIME_PRESET || filters.caller_id.trim() || filters.reasoning_effort.trim() || filters.outcome.trim()) return true;
+  if (!byAttempt && filters.model.trim()) return true;
   if (byAttempt && (filters.upstream_id.trim() || filters.credential_id.trim() || filters.wire_model.trim())) return true;
   return false;
 }
@@ -449,12 +482,17 @@ function summarizeInFlightCompletedAttempts(completed?: InFlightCompletedAttempt
 }
 
 function matchesAttemptFilters(
-  attempt: Pick<InFlightAttempt | InFlightCompletedAttempt, "upstream_id" | "credential_id" | "wire_model">,
+  attempt: Pick<InFlightAttempt | InFlightCompletedAttempt, "upstream_id" | "credential_id" | "wire_model" | "reasoning_effort">,
   filters: Filters,
+  requestReasoningEffort?: string,
 ): boolean {
   if (filters.upstream_id.trim() && attempt.upstream_id !== filters.upstream_id.trim()) return false;
   if (filters.credential_id.trim() && attempt.credential_id !== filters.credential_id.trim()) return false;
   if (filters.wire_model.trim() && (attempt.wire_model ?? "") !== filters.wire_model.trim()) return false;
+  if (filters.reasoning_effort.trim()) {
+    const effort = (attempt.reasoning_effort ?? requestReasoningEffort ?? "").trim();
+    if (effort !== filters.reasoning_effort.trim()) return false;
+  }
   return true;
 }
 
@@ -822,6 +860,19 @@ function UsageRingCell({ summary, observationState }: { summary?: ParsedUsageSum
   );
 }
 
+function ReasoningEffortBadge({ value }: { value?: string }) {
+  const trimmed = value?.trim();
+  if (!trimmed) return null;
+  return (
+    <span
+      className="mono-num inline-flex items-center rounded bg-violet-500/10 px-1.5 py-0.5 text-[11px] font-medium text-violet-700 dark:text-violet-300"
+      title={`推理等级：${trimmed}`}
+    >
+      {trimmed}
+    </span>
+  );
+}
+
 function CallerIdentityCell({ callerId, keys }: { callerId?: string; keys?: GatewayKey[] }) {
   if (!callerId) return <span className="text-muted-foreground">—</span>;
   const matched = keys?.find((entry) => entry.id === callerId);
@@ -1081,7 +1132,18 @@ export function ObservationsPage() {
   const rawInFlightItems = inFlightQuery.data?.items ?? [];
 
   const savedRequestIds = new Set(items.map((item) => item.id));
-  const liveInFlightRequests = rawInFlightItems.filter((item) => !savedRequestIds.has(item.id));
+  const reasoningEffortFilter = filters.reasoning_effort.trim();
+  const modelFilter = filters.model.trim();
+  const outcomeFilter = filters.outcome.trim();
+  const liveInFlightRequests = rawInFlightItems.filter((item) => {
+    if (savedRequestIds.has(item.id)) return false;
+    if (outcomeFilter) return false;
+    if (modelFilter && (item.model ?? "").trim() !== modelFilter) return false;
+    if (reasoningEffortFilter && (item.reasoning_effort ?? item.current_attempt?.reasoning_effort ?? "").trim() !== reasoningEffortFilter) {
+      return false;
+    }
+    return true;
+  });
   const inFlightRequestCount = inFlightQuery.data?.truncated
     ? Math.max(liveInFlightRequests.length, inFlightQuery.data.total)
     : liveInFlightRequests.length;
@@ -1104,14 +1166,14 @@ export function ObservationsPage() {
   for (const req of rawInFlightItems) {
     if (req.current_attempt) {
       const key = `${req.id}/${req.current_attempt.ordinal}`;
-      if (!savedAttemptKeys.has(key) && !seenLiveAttemptKeys.has(key) && matchesAttemptFilters(req.current_attempt, filters)) {
+      if (!savedAttemptKeys.has(key) && !seenLiveAttemptKeys.has(key) && matchesAttemptFilters(req.current_attempt, filters, req.reasoning_effort)) {
         seenLiveAttemptKeys.add(key);
         liveInFlightAttemptRows.push({ kind: "inflight_active", request: req, attempt: req.current_attempt });
       }
     }
     for (const completed of req.completed_attempts ?? []) {
       const key = `${req.id}/${completed.ordinal}`;
-      if (!savedAttemptKeys.has(key) && !seenLiveAttemptKeys.has(key) && matchesAttemptFilters(completed, filters)) {
+      if (!savedAttemptKeys.has(key) && !seenLiveAttemptKeys.has(key) && matchesAttemptFilters(completed, filters, req.reasoning_effort)) {
         seenLiveAttemptKeys.add(key);
         liveInFlightAttemptRows.push({ kind: "inflight_completed", request: req, attempt: completed });
       }
@@ -1531,9 +1593,13 @@ export function ObservationsPage() {
               aria-pressed={byAttempt}
               className="!min-h-7.5 !px-3 !py-1 !text-xs"
               onClick={() => {
+                const nextByAttempt = !byAttempt;
+                const validSet = nextByAttempt ? validAttemptOutcomes : validRequestOutcomes;
                 setSelection(undefined);
                 resetPagination();
-                setByAttempt((prev) => !prev);
+                setDraft((prev) => (prev.outcome && !validSet.has(prev.outcome) ? { ...prev, outcome: "" } : prev));
+                setFilters((prev) => (prev.outcome && !validSet.has(prev.outcome) ? { ...prev, outcome: "" } : prev));
+                setByAttempt(nextByAttempt);
               }}
             >
               <Filter size={13} />
@@ -1542,8 +1608,8 @@ export function ObservationsPage() {
           </div>
 
           <div className={byAttempt
-            ? "grid grid-cols-1 items-end gap-3 sm:grid-cols-2 lg:grid-cols-5"
-            : "grid grid-cols-1 items-end gap-3 sm:grid-cols-[minmax(0,22rem)_auto]"}>
+            ? "grid grid-cols-1 items-end gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-7"
+            : "grid grid-cols-1 items-end gap-3 sm:grid-cols-2 lg:grid-cols-5"}>
             <ResourceIdFilter
               label="调用方（网关 Key）"
               allLabel="全部调用方（网关 Key）"
@@ -1555,6 +1621,16 @@ export function ObservationsPage() {
               value={draft.caller_id}
               onChange={(caller_id) => setDraft({ ...draft, caller_id })}
             />
+
+            {!byAttempt && (
+              <Field label="请求模型">
+                <input
+                  placeholder="精确匹配请求 model…"
+                  value={draft.model}
+                  onChange={(event) => setDraft({ ...draft, model: event.target.value })}
+                />
+              </Field>
+            )}
 
             {byAttempt && <>
               <ResourceIdFilter
@@ -1589,6 +1665,36 @@ export function ObservationsPage() {
                 />
               </Field>
             </>}
+
+            <Field label="推理等级">
+              <input
+                list={tabsBaseId + "-reasoning-effort-options"}
+                placeholder="如 low / medium / high…"
+                value={draft.reasoning_effort}
+                onChange={(event) => setDraft({ ...draft, reasoning_effort: event.target.value })}
+              />
+              <datalist id={tabsBaseId + "-reasoning-effort-options"}>
+                <option value="none" />
+                <option value="minimal" />
+                <option value="low" />
+                <option value="medium" />
+                <option value="high" />
+                <option value="xhigh" />
+                <option value="max" />
+              </datalist>
+            </Field>
+
+            <Field label="结果">
+              <select
+                aria-label="结果"
+                value={draft.outcome}
+                onChange={(event) => setDraft({ ...draft, outcome: event.target.value })}
+              >
+                {(byAttempt ? attemptOutcomeOptions : requestOutcomeOptions).map((opt) => (
+                  <option key={opt.value || "__all__"} value={opt.value}>{opt.label}</option>
+                ))}
+              </select>
+            </Field>
 
             <div className="form-actions">
               <Button type="submit">查询观测</Button>
@@ -1856,6 +1962,7 @@ export function ObservationsPage() {
                                 ) : (
                                   <span className="text-xs text-muted-foreground">—</span>
                                 )}
+                                <ReasoningEffortBadge value={live.reasoning_effort ?? ca?.reasoning_effort} />
                                 {wireDiff && ca?.wire_model && (
                                   <span
                                     className="mono-num inline-flex items-center rounded bg-muted px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground"
@@ -1999,6 +2106,7 @@ export function ObservationsPage() {
                               ) : (
                                 <span className="text-xs text-muted-foreground">—</span>
                               )}
+                              <ReasoningEffortBadge value={item.reasoning_effort} />
                               {reportedMismatch && (
                                 <span
                                   className="mono-num inline-flex items-center rounded px-1.5 py-0.5 text-[11px] font-medium"
@@ -2157,6 +2265,7 @@ export function ObservationsPage() {
                     <DateTime value={selectedInFlight.started_at} />
                     {selectedInFlight.operation && <span>{formatOperationLabel(selectedInFlight.operation)}</span>}
                     {selectedInFlight.model && <code>{selectedInFlight.model}</code>}
+                    <ReasoningEffortBadge value={selectedInFlight.reasoning_effort ?? selectedInFlight.current_attempt?.reasoning_effort} />
                     <span className="mono-num">已耗时 {formatDurationMs(selectedInFlight.elapsed_ms)}</span>
                   </div>
                 </div>
@@ -2286,6 +2395,7 @@ export function ObservationsPage() {
                             <div className="flex flex-wrap items-center gap-1.5">
                               <span className="text-muted-foreground">出站 model：</span>
                               {selectedInFlight.current_attempt.wire_model ? <code>{selectedInFlight.current_attempt.wire_model}</code> : <span>—</span>}
+                              <ReasoningEffortBadge value={selectedInFlight.current_attempt.reasoning_effort} />
                             </div>
                             <div className="flex flex-wrap items-center gap-1.5">
                               <span className="text-muted-foreground">原生接口：</span>
@@ -2361,6 +2471,7 @@ export function ObservationsPage() {
                                   <div className="flex flex-wrap items-center gap-1.5">
                                     <span className="text-muted-foreground">出站 model：</span>
                                     {attempt.wire_model ? <code>{attempt.wire_model}</code> : <span>—</span>}
+                                    <ReasoningEffortBadge value={attempt.reasoning_effort} />
                                   </div>
                                   <div className="flex flex-wrap items-center gap-1.5">
                                     <span className="text-muted-foreground">原生接口：</span>
@@ -2457,6 +2568,7 @@ export function ObservationsPage() {
                     <DateTime value={selected.started_at} />
                     {selected.operation && <span>{formatOperationLabel(selected.operation)}</span>}
                     {selected.model && <code>{selected.model}</code>}
+                    <ReasoningEffortBadge value={selected.reasoning_effort} />
                     {(() => {
                       const totalMs = requestTotalMs(selected);
                       const primary = resolvePrimaryAttempt(selected);
@@ -2665,6 +2777,7 @@ export function ObservationsPage() {
                           <div className="flex flex-wrap items-center gap-1.5">
                             <span className="text-muted-foreground">出站 model：</span>
                             {attempt.wire_model ? <code>{attempt.wire_model}</code> : <span>—</span>}
+                            <ReasoningEffortBadge value={attempt.reasoning_effort} />
                           </div>
                           <div className="flex flex-wrap items-center gap-1.5">
                             <span className="text-muted-foreground">报告 model：</span>
@@ -2741,6 +2854,7 @@ export function ObservationsPage() {
                   ["credential", "按凭据"],
                   ["wire_model", "按模型"],
                   ["caller", "按调用方"],
+                  ["reasoning_effort", "按推理等级"],
                 ] as const
               ).map(([dim, label]) => (
                 <button
@@ -2781,11 +2895,31 @@ export function ObservationsPage() {
                   {breakdownQuery.data.breakdown.items.map((row) => {
                     const rate = formatSuccessRate(row.outcomes);
                     const usageSum = aggregateGenerationStats(row.groups).summary;
+                    const canDrillDown = Boolean(row.key);
+                    const applyDrillDown = () => {
+                      if (!row.key) return;
+                      const patch: Partial<Filters> =
+                        groupBy === "upstream" ? { upstream_id: row.key }
+                          : groupBy === "credential" ? { credential_id: row.key }
+                            : groupBy === "wire_model" ? { wire_model: row.key }
+                              : groupBy === "caller" ? { caller_id: row.key }
+                                : { reasoning_effort: row.key };
+                      setDraft((prev) => ({ ...prev, ...patch }));
+                      setFilters((prev) => ({ ...prev, ...patch }));
+                      setAttemptCursors([undefined]);
+                    };
                     return (
-                      <tr key={row.key || "__unclassified__"}>
+                      <tr
+                        key={row.key || "__unclassified__"}
+                        className={canDrillDown ? "cursor-pointer transition-colors hover:bg-muted/50" : undefined}
+                        title={canDrillDown ? "点击按此项筛选尝试" : undefined}
+                        onClick={canDrillDown ? applyDrillDown : undefined}
+                      >
                         <td>
                           {!row.key ? (
-                            <span className="text-xs text-muted-foreground">未归类</span>
+                            <span className="text-xs text-muted-foreground">
+                              {groupBy === "reasoning_effort" ? "未指定" : "未归类"}
+                            </span>
                           ) : groupBy === "upstream" ? (
                             <ResourceReference category="upstreams" id={row.key} />
                           ) : groupBy === "credential" ? (
@@ -2952,7 +3086,10 @@ export function ObservationsPage() {
                             <ResourceReference category="credentials" id={live.credential_id} />
                           </td>
                           <td>
-                            {live.wire_model ? <code className="text-xs font-medium">{live.wire_model}</code> : <span className="text-muted-foreground">—</span>}
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              {live.wire_model ? <code className="text-xs font-medium">{live.wire_model}</code> : <span className="text-muted-foreground">—</span>}
+                              <ReasoningEffortBadge value={live.reasoning_effort ?? req.reasoning_effort} />
+                            </div>
                           </td>
                           <td className="whitespace-nowrap">
                             {modeInfo ? <Badge tone={modeInfo.tone} dot={false}>{modeInfo.label}</Badge> : <span className="text-muted-foreground">—</span>}
@@ -3018,7 +3155,10 @@ export function ObservationsPage() {
                             <ResourceReference category="credentials" id={completed.credential_id} />
                           </td>
                           <td>
-                            {completed.wire_model ? <code className="text-xs font-medium">{completed.wire_model}</code> : <span className="text-muted-foreground">—</span>}
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              {completed.wire_model ? <code className="text-xs font-medium">{completed.wire_model}</code> : <span className="text-muted-foreground">—</span>}
+                              <ReasoningEffortBadge value={completed.reasoning_effort ?? req.reasoning_effort} />
+                            </div>
                           </td>
                           <td className="whitespace-nowrap">
                             {modeInfo ? <Badge tone={modeInfo.tone} dot={false}>{modeInfo.label}</Badge> : <span className="text-muted-foreground">—</span>}
@@ -3113,7 +3253,10 @@ export function ObservationsPage() {
                       </td>
                       <td>
                         <div className="grid gap-1">
-                          {item.wire_model ? <code className="text-xs font-medium">{item.wire_model}</code> : <span className="text-muted-foreground">—</span>}
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {item.wire_model ? <code className="text-xs font-medium">{item.wire_model}</code> : <span className="text-muted-foreground">—</span>}
+                            <ReasoningEffortBadge value={item.reasoning_effort} />
+                          </div>
                           {item.reported_model && item.reported_model !== item.wire_model && (
                             <span
                               className="mono-num inline-flex w-fit items-center rounded px-1.5 py-0.5 text-[11px] font-medium"
