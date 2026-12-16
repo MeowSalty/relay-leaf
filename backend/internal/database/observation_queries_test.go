@@ -315,3 +315,145 @@ func TestObservationAndAttemptCursorPagination(t *testing.T) {
 		}
 	})
 }
+
+func TestObservationReasoningEffortModelAndOutcomeFilters(t *testing.T) {
+	testMaintenanceDatabases(t, func(t *testing.T, config Config) {
+		ctx, store := maintenanceStore(t, config)
+		now := time.Now().UTC().Truncate(time.Second)
+		start := now.Add(-15 * time.Minute)
+
+		records := []observation.Request{
+			{
+				ID:              "req-1",
+				StartedAt:       start,
+				CallerID:        1,
+				Model:           "gpt-5",
+				ReasoningEffort: "high",
+				Stage:           "delivery",
+				Delivery:        &observation.Delivery{Attempt: 2, State: "committed"},
+				Attempts: []observation.Attempt{
+					{StartedAt: start.Add(time.Second), UpstreamID: 1, CredentialID: 1, Native: "openai", Operation: "responses", WireModel: "gpt-5", ReasoningEffort: "high", Status: 429, State: "completed"},
+					{StartedAt: start.Add(2 * time.Second), UpstreamID: 1, CredentialID: 1, Native: "openai", Operation: "responses", WireModel: "gpt-5", ReasoningEffort: "medium", Status: 200, State: "completed"},
+				},
+			},
+			{
+				ID:              "req-2",
+				StartedAt:       start.Add(time.Minute),
+				CallerID:        1,
+				Model:           "gpt-5",
+				ReasoningEffort: "high",
+				Stage:           "attempt",
+				Attempts: []observation.Attempt{
+					{StartedAt: start.Add(time.Minute + time.Second), UpstreamID: 1, CredentialID: 1, Native: "openai", Operation: "responses", WireModel: "gpt-5", ReasoningEffort: "high", Status: 400, State: "completed"},
+				},
+			},
+			{
+				ID:              "req-3",
+				StartedAt:       start.Add(2 * time.Minute),
+				CallerID:        1,
+				Model:           "claude-sonnet-4-5",
+				ReasoningEffort: "budget:4096",
+				Stage:           "canceled",
+				Attempts: []observation.Attempt{
+					{StartedAt: start.Add(2*time.Minute + time.Second), UpstreamID: 2, CredentialID: 2, Native: "anthropic", Operation: "messages", WireModel: "claude-sonnet-4-5", ReasoningEffort: "budget:4096", Canceled: true, State: "transport_failure"},
+				},
+			},
+			{
+				ID:              "req-4",
+				StartedAt:       start.Add(3 * time.Minute),
+				CallerID:        1,
+				Model:           "gpt-5",
+				ReasoningEffort: "high",
+				Stage:           "delivery",
+				Delivery:        &observation.Delivery{Attempt: 1, State: "committed"},
+				Attempts: []observation.Attempt{
+					{StartedAt: start.Add(3*time.Minute + time.Second), UpstreamID: 1, CredentialID: 1, Native: "openai", Operation: "responses", WireModel: "gpt-5", ReasoningEffort: "high", Status: 200, State: "completed"},
+				},
+			},
+			{
+				ID:              "req-5",
+				StartedAt:       start.Add(4 * time.Minute),
+				CallerID:        1,
+				Model:           "gemini-2.5-pro",
+				ReasoningEffort: "HIGH",
+				Stage:           "routing",
+				ErrorCode:       "no_target",
+				ErrorStatus:     503,
+			},
+		}
+		for _, rec := range records {
+			raw, _ := json.Marshal(rec)
+			if err := store.SaveObservation(ctx, rec.ID, rec.StartedAt, rec.CallerID, raw); err != nil {
+				t.Fatal(err)
+			}
+		}
+
+		// Request pagination with reasoning_effort="high" (req-4, req-2, req-1).
+		page1, cur1, err := store.ObservationsPage(ctx, ObservationQuery{Limit: 2, ReasoningEffort: "high"})
+		if err != nil || len(page1) != 2 || cur1 == "" {
+			t.Fatalf("page1 len=%d cur=%q err=%v", len(page1), cur1, err)
+		}
+		page2, cur2, err := store.ObservationsPage(ctx, ObservationQuery{Limit: 2, ReasoningEffort: "high", Cursor: cur1})
+		if err != nil || len(page2) != 1 || cur2 != "" {
+			t.Fatalf("page2 len=%d cur=%q err=%v", len(page2), cur2, err)
+		}
+
+		// Request model + outcome filters.
+		okRows, _, err := store.ObservationsPage(ctx, ObservationQuery{Limit: 10, Model: "gpt-5", Outcome: "ok"})
+		if err != nil || len(okRows) != 2 {
+			t.Fatalf("model=gpt-5 outcome=ok got %d err=%v", len(okRows), err)
+		}
+		failedRows, _, err := store.ObservationsPage(ctx, ObservationQuery{Limit: 10, Outcome: "failed"})
+		if err != nil || len(failedRows) != 2 {
+			t.Fatalf("outcome=failed got %d err=%v", len(failedRows), err)
+		}
+		canceledRows, _, err := store.ObservationsPage(ctx, ObservationQuery{Limit: 10, Outcome: "canceled"})
+		if err != nil || len(canceledRows) != 1 {
+			t.Fatalf("outcome=canceled got %d err=%v", len(canceledRows), err)
+		}
+		if _, _, err := store.ObservationsPage(ctx, ObservationQuery{Limit: 10, Outcome: "bogus"}); err != ErrInvalidObservationRange {
+			t.Fatalf("expected ErrInvalidObservationRange for invalid request outcome, got %v", err)
+		}
+
+		// Request stats with model + reasoning_effort + outcome.
+		reqStats, err := store.RequestObservationStats(ctx, ObservationQuery{Limit: 10, Model: "gpt-5", ReasoningEffort: "high", Outcome: "ok"}, "delivery")
+		if err != nil || reqStats.Count != 2 {
+			t.Fatalf("RequestObservationStats got count=%d err=%v", reqStats.Count, err)
+		}
+		if _, err := store.RequestObservationStats(ctx, ObservationQuery{Limit: 10, Outcome: "bogus"}, "delivery"); err != ErrInvalidObservationRange {
+			t.Fatalf("expected ErrInvalidObservationRange for invalid stats outcome, got %v", err)
+		}
+
+		// Attempt filters: reasoning_effort="medium" matches rewritten attempt 2 of req-1.
+		medAttempts, _, err := store.QueryAttemptsPage(ctx, AttemptQuery{ObservationQuery: ObservationQuery{Limit: 10}, ReasoningEffort: "medium"})
+		if err != nil || len(medAttempts) != 1 || medAttempts[0].RequestID != "req-1" || medAttempts[0].Ordinal != 2 {
+			t.Fatalf("medium attempts got %+v err=%v", medAttempts, err)
+		}
+
+		// Attempt outcome filters.
+		failedAttempts, _, err := store.QueryAttemptsPage(ctx, AttemptQuery{ObservationQuery: ObservationQuery{Limit: 10}, Outcome: "failed"})
+		if err != nil || len(failedAttempts) != 2 {
+			t.Fatalf("failed attempts got %d err=%v", len(failedAttempts), err)
+		}
+		rlAttempts, _, err := store.QueryAttemptsPage(ctx, AttemptQuery{ObservationQuery: ObservationQuery{Limit: 10}, Outcome: "rate_limited"})
+		if err != nil || len(rlAttempts) != 1 || rlAttempts[0].Status != 429 {
+			t.Fatalf("rate_limited attempts got %+v err=%v", rlAttempts, err)
+		}
+		canceledAttempts, _, err := store.QueryAttemptsPage(ctx, AttemptQuery{ObservationQuery: ObservationQuery{Limit: 10}, Outcome: "canceled"})
+		if err != nil || len(canceledAttempts) != 1 || !canceledAttempts[0].Canceled {
+			t.Fatalf("canceled attempts got %+v err=%v", canceledAttempts, err)
+		}
+		if _, _, err := store.QueryAttemptsPage(ctx, AttemptQuery{ObservationQuery: ObservationQuery{Limit: 10}, Outcome: "bogus"}); err != ErrInvalidObservationRange {
+			t.Fatalf("expected ErrInvalidObservationRange for invalid attempt outcome, got %v", err)
+		}
+
+		// Attempt stats group_by=reasoning_effort.
+		_, breakdown, err := store.QueryAttemptStats(ctx, AttemptQuery{ObservationQuery: ObservationQuery{Limit: 10}, GroupBy: "reasoning_effort"})
+		if err != nil || breakdown == nil || breakdown.GroupBy != "reasoning_effort" || len(breakdown.Items) != 3 {
+			t.Fatalf("breakdown=%+v err=%v", breakdown, err)
+		}
+		if breakdown.Items[0].Key != "high" || breakdown.Items[0].Count != 3 {
+			t.Fatalf("expected top group high=3, got %+v", breakdown.Items[0])
+		}
+	})
+}

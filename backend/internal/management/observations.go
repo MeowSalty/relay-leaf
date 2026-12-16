@@ -43,6 +43,9 @@ func (s *Server) serveObservations(w http.ResponseWriter, req *http.Request, pat
 		}
 		ctx := req.Context()
 		if len(path) == 1 {
+			filter.Model = query.Get("model")
+			filter.ReasoningEffort = query.Get("reasoning_effort")
+			filter.Outcome = query.Get("outcome")
 			filter.Cursor = query.Get("cursor")
 			rows, nextCursor, err := s.store.ObservationsPage(ctx, filter)
 			payload := map[string]any{"items": rows, "coverage": s.observationCoverage(ctx, filter, false)}
@@ -56,11 +59,19 @@ func (s *Server) serveObservations(w http.ResponseWriter, req *http.Request, pat
 			if view != "delivery" && view != "all" {
 				return response{err: errInvalidInput}
 			}
+			filter.Model = query.Get("model")
+			filter.ReasoningEffort = query.Get("reasoning_effort")
+			filter.Outcome = query.Get("outcome")
 			stats, err := s.store.RequestObservationStats(ctx, filter, view)
 			return observationRead(map[string]any{"stats": stats, "coverage": s.observationCoverage(ctx, filter, len(path) > 1 && path[1] == "attempts")}, err)
 		}
 		if path[1] == "attempts" && (len(path) == 2 || (len(path) == 3 && path[2] == "stats")) {
-			attemptFilter := database.AttemptQuery{ObservationQuery: filter, WireModel: query.Get("wire_model")}
+			attemptFilter := database.AttemptQuery{
+				ObservationQuery: filter,
+				WireModel:        query.Get("wire_model"),
+				ReasoningEffort:  query.Get("reasoning_effort"),
+				Outcome:          query.Get("outcome"),
+			}
 			if value := query.Get("upstream_id"); value != "" {
 				attemptFilter.UpstreamID, err = parseID(value)
 				if err != nil {
@@ -76,7 +87,7 @@ func (s *Server) serveObservations(w http.ResponseWriter, req *http.Request, pat
 			if len(path) == 3 {
 				groupBy := query.Get("group_by")
 				switch groupBy {
-				case "", "upstream", "credential", "wire_model", "caller":
+				case "", "upstream", "credential", "wire_model", "caller", "reasoning_effort":
 					attemptFilter.GroupBy = groupBy
 				default:
 					return response{err: errInvalidInput}

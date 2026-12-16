@@ -25,10 +25,13 @@ const observationReclaimBatch = 256
 var ErrInvalidObservationRange = errors.New("invalid observation time range")
 
 type ObservationQuery struct {
-	Since, Until time.Time
-	CallerID     int64
-	Limit        int
-	Cursor       string
+	Since, Until    time.Time
+	CallerID        int64
+	Model           string
+	ReasoningEffort string
+	Outcome         string
+	Limit           int
+	Cursor          string
 }
 
 type observationCursor struct {
@@ -259,7 +262,7 @@ func (s *Store) Observations(ctx context.Context, input ObservationQuery) ([]jso
 }
 
 func (s *Store) ObservationsPage(ctx context.Context, input ObservationQuery) ([]json.RawMessage, string, error) {
-	if input.Limit < 1 || input.Limit > 200 || (!input.Since.IsZero() && !input.Until.IsZero() && input.Since.After(input.Until)) {
+	if input.Limit < 1 || input.Limit > 200 || (!input.Since.IsZero() && !input.Until.IsZero() && input.Since.After(input.Until)) || !validRequestOutcome(input.Outcome) {
 		return nil, "", ErrInvalidObservationRange
 	}
 	var cursor observationCursor
@@ -273,41 +276,109 @@ func (s *Store) ObservationsPage(ctx context.Context, input ObservationQuery) ([
 	}
 	result := make([]json.RawMessage, 0)
 	var nextCursor string
+	needFactsFilter := input.Model != "" || input.ReasoningEffort != "" || input.Outcome != ""
 	err := s.readConfig(ctx, func(tx transaction) error {
 		retention, err := readObservationRetention(ctx, tx)
 		if err != nil {
 			return err
 		}
 		cutoff := retention.mainCutoff(time.Now())
-		query := tx.RequestObservation.Query().Where(requestobservation.StartedAtGT(cutoff))
-		if !input.Since.IsZero() {
-			query.Where(requestobservation.StartedAtGTE(input.Since.UTC()))
+		if !needFactsFilter {
+			query := tx.RequestObservation.Query().Where(requestobservation.StartedAtGT(cutoff))
+			if !input.Since.IsZero() {
+				query.Where(requestobservation.StartedAtGTE(input.Since.UTC()))
+			}
+			if !input.Until.IsZero() {
+				query.Where(requestobservation.StartedAtLTE(input.Until.UTC()))
+			}
+			if input.CallerID > 0 {
+				query.Where(requestobservation.CallerIDEQ(input.CallerID))
+			}
+			if hasCursor {
+				query.Where(requestobservation.Or(
+					requestobservation.StartedAtLT(cursor.StartedAt),
+					requestobservation.And(
+						requestobservation.StartedAtEQ(cursor.StartedAt),
+						requestobservation.IDLT(cursor.ID),
+					),
+				))
+			}
+			rows, err := query.Order(requestobservation.ByStartedAt(entsql.OrderDesc()), requestobservation.ByID(entsql.OrderDesc())).Limit(input.Limit + 1).All(ctx)
+			if err != nil {
+				return dbError("read saved observations", err)
+			}
+			if len(rows) > input.Limit {
+				rows = rows[:input.Limit]
+				last := rows[len(rows)-1]
+				nextCursor = encodeObservationCursor(last.StartedAt, last.ID)
+			}
+			for _, row := range rows {
+				result = append(result, row.Facts)
+			}
+			return nil
 		}
-		if !input.Until.IsZero() {
-			query.Where(requestobservation.StartedAtLTE(input.Until.UTC()))
+
+		var matched []*ent.RequestObservation
+		anchorTime := cursor.StartedAt
+		anchorID := cursor.ID
+		useAnchor := hasCursor
+		for {
+			query := tx.RequestObservation.Query().Where(requestobservation.StartedAtGT(cutoff))
+			if !input.Since.IsZero() {
+				query.Where(requestobservation.StartedAtGTE(input.Since.UTC()))
+			}
+			if !input.Until.IsZero() {
+				query.Where(requestobservation.StartedAtLTE(input.Until.UTC()))
+			}
+			if input.CallerID > 0 {
+				query.Where(requestobservation.CallerIDEQ(input.CallerID))
+			}
+			if useAnchor {
+				query.Where(requestobservation.Or(
+					requestobservation.StartedAtLT(anchorTime),
+					requestobservation.And(
+						requestobservation.StartedAtEQ(anchorTime),
+						requestobservation.IDLT(anchorID),
+					),
+				))
+			}
+			rows, err := query.Order(requestobservation.ByStartedAt(entsql.OrderDesc()), requestobservation.ByID(entsql.OrderDesc())).Limit(observationReclaimBatch).All(ctx)
+			if err != nil {
+				return dbError("read saved observations", err)
+			}
+			for _, row := range rows {
+				var req observation.Request
+				if err := json.Unmarshal(row.Facts, &req); err != nil {
+					return ErrUnverifiedDatabase
+				}
+				if input.Model != "" && req.Model != input.Model {
+					continue
+				}
+				if input.ReasoningEffort != "" && req.ReasoningEffort != input.ReasoningEffort {
+					continue
+				}
+				if input.Outcome != "" && classifyRequestOutcome(req) != input.Outcome {
+					continue
+				}
+				matched = append(matched, row)
+				if len(matched) > input.Limit {
+					break
+				}
+			}
+			if len(matched) > input.Limit || len(rows) < observationReclaimBatch {
+				break
+			}
+			lastScanned := rows[len(rows)-1]
+			anchorTime = lastScanned.StartedAt
+			anchorID = lastScanned.ID
+			useAnchor = true
 		}
-		if input.CallerID > 0 {
-			query.Where(requestobservation.CallerIDEQ(input.CallerID))
-		}
-		if hasCursor {
-			query.Where(requestobservation.Or(
-				requestobservation.StartedAtLT(cursor.StartedAt),
-				requestobservation.And(
-					requestobservation.StartedAtEQ(cursor.StartedAt),
-					requestobservation.IDLT(cursor.ID),
-				),
-			))
-		}
-		rows, err := query.Order(requestobservation.ByStartedAt(entsql.OrderDesc()), requestobservation.ByID(entsql.OrderDesc())).Limit(input.Limit + 1).All(ctx)
-		if err != nil {
-			return dbError("read saved observations", err)
-		}
-		if len(rows) > input.Limit {
-			rows = rows[:input.Limit]
-			last := rows[len(rows)-1]
+		if len(matched) > input.Limit {
+			matched = matched[:input.Limit]
+			last := matched[len(matched)-1]
 			nextCursor = encodeObservationCursor(last.StartedAt, last.ID)
 		}
-		for _, row := range rows {
+		for _, row := range matched {
 			result = append(result, row.Facts)
 		}
 		return nil

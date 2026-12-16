@@ -26,6 +26,8 @@ type AttemptQuery struct {
 	ObservationQuery
 	UpstreamID, CredentialID int64
 	WireModel                string
+	ReasoningEffort          string
+	Outcome                  string
 	GroupBy                  string
 }
 
@@ -91,9 +93,78 @@ func (a *attemptAccumulator) add(attempt observation.Attempt) {
 	}
 }
 
+func validRequestOutcome(outcome string) bool {
+	switch outcome {
+	case "", "ok", "failed", "canceled":
+		return true
+	default:
+		return false
+	}
+}
+
+func classifyRequestOutcome(req observation.Request) string {
+	if req.Stage == "canceled" || req.ErrorCode == "canceled" {
+		return "canceled"
+	}
+	if req.ErrorCode != "" || req.ErrorStatus >= 400 {
+		return "failed"
+	}
+	var effective *observation.Attempt
+	if req.Delivery != nil && req.Delivery.Attempt > 0 && req.Delivery.Attempt <= len(req.Attempts) {
+		a := req.Attempts[req.Delivery.Attempt-1]
+		effective = &a
+	} else if len(req.Attempts) > 0 {
+		a := req.Attempts[len(req.Attempts)-1]
+		effective = &a
+	}
+	if effective != nil {
+		switch observation.ClassifyAttemptOutcome(*effective) {
+		case "canceled":
+			return "canceled"
+		case "success_2xx":
+			return "ok"
+		default:
+			return "failed"
+		}
+	}
+	return "ok"
+}
+
+func validAttemptOutcome(outcome string) bool {
+	switch outcome {
+	case "", "ok", "rate_limited", "client_error", "server_or_transport_error", "canceled", "failed":
+		return true
+	default:
+		return false
+	}
+}
+
+func matchesAttemptOutcome(attempt observation.Attempt, filter string) bool {
+	if filter == "" {
+		return true
+	}
+	classified := observation.ClassifyAttemptOutcome(attempt)
+	switch filter {
+	case "ok":
+		return classified == "success_2xx"
+	case "rate_limited":
+		return classified == "rate_limited_429"
+	case "client_error":
+		return classified == "client_4xx"
+	case "server_or_transport_error":
+		return classified == "server_or_transport"
+	case "canceled":
+		return classified == "canceled"
+	case "failed":
+		return classified == "rate_limited_429" || classified == "client_4xx" || classified == "server_or_transport"
+	default:
+		return false
+	}
+}
+
 func validAttemptGroupBy(groupBy string) bool {
 	switch groupBy {
-	case "", "upstream", "credential", "wire_model", "caller":
+	case "", "upstream", "credential", "wire_model", "caller", "reasoning_effort":
 		return true
 	default:
 		return false
@@ -119,6 +190,8 @@ func attemptGroupKey(groupBy string, req observation.Request, attempt observatio
 			return strconv.FormatInt(req.CallerID, 10)
 		}
 		return ""
+	case "reasoning_effort":
+		return attempt.ReasoningEffort
 	default:
 		return ""
 	}
@@ -183,7 +256,7 @@ func (s *Store) QueryAttemptStats(ctx context.Context, filter AttemptQuery) (Obs
 }
 
 func (s *Store) queryAttempts(ctx context.Context, filter AttemptQuery, withList bool) ([]SavedAttempt, string, ObservationStats, *AttemptBreakdown, error) {
-	if filter.Limit < 1 || filter.Limit > 200 || (!filter.Since.IsZero() && !filter.Until.IsZero() && filter.Since.After(filter.Until)) || !validAttemptGroupBy(filter.GroupBy) {
+	if filter.Limit < 1 || filter.Limit > 200 || (!filter.Since.IsZero() && !filter.Until.IsZero() && filter.Since.After(filter.Until)) || !validAttemptGroupBy(filter.GroupBy) || !validAttemptOutcome(filter.Outcome) {
 		return nil, "", ObservationStats{}, nil, ErrInvalidObservationRange
 	}
 	var cursorAnchor SavedAttempt
@@ -214,7 +287,9 @@ func (s *Store) queryAttempts(ctx context.Context, filter AttemptQuery, withList
 			for i, attempt := range request.Attempts {
 				if filter.UpstreamID > 0 && attempt.UpstreamID != filter.UpstreamID ||
 					filter.CredentialID > 0 && attempt.CredentialID != filter.CredentialID ||
-					filter.WireModel != "" && attempt.WireModel != filter.WireModel {
+					filter.WireModel != "" && attempt.WireModel != filter.WireModel ||
+					filter.ReasoningEffort != "" && attempt.ReasoningEffort != filter.ReasoningEffort ||
+					!matchesAttemptOutcome(attempt, filter.Outcome) {
 					continue
 				}
 				if attempt.StartedAt.IsZero() {
@@ -305,6 +380,9 @@ func limitAttempts(items []SavedAttempt, limit int) []SavedAttempt {
 }
 
 func (s *Store) RequestObservationStats(ctx context.Context, filter ObservationQuery, view string) (ObservationStats, error) {
+	if !validRequestOutcome(filter.Outcome) {
+		return ObservationStats{}, ErrInvalidObservationRange
+	}
 	acc := newAttemptAccumulator()
 	var stats ObservationStats
 	err := s.readConfig(ctx, func(tx transaction) error {
@@ -312,6 +390,15 @@ func (s *Store) RequestObservationStats(ctx context.Context, filter ObservationQ
 			var request observation.Request
 			if err := json.Unmarshal(row.Facts, &request); err != nil {
 				return ErrUnverifiedDatabase
+			}
+			if filter.Model != "" && request.Model != filter.Model {
+				return nil
+			}
+			if filter.ReasoningEffort != "" && request.ReasoningEffort != filter.ReasoningEffort {
+				return nil
+			}
+			if filter.Outcome != "" && classifyRequestOutcome(request) != filter.Outcome {
+				return nil
 			}
 			stats.Count++
 			attempts := request.Attempts
