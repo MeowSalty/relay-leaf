@@ -39,7 +39,16 @@ func viewUpstream(upstream database.Upstream) (upstreamItem, error) {
 
 type credentialItem struct {
 	database.UpstreamCredential
-	MaterialSet bool `json:"material_set"`
+	EffectiveAuthentication map[database.NativeInterface]database.EffectiveUpstreamAuth `json:"effective_authentication,omitempty"`
+	MaterialSet             bool                                                        `json:"material_set"`
+}
+
+func viewCredential(view database.UpstreamCredentialView) credentialItem {
+	return credentialItem{
+		UpstreamCredential:      view.UpstreamCredential,
+		EffectiveAuthentication: view.EffectiveAuthentication,
+		MaterialSet:             true,
+	}
 }
 
 func (s *Server) createUpstreamAccess(w http.ResponseWriter, req *http.Request) response {

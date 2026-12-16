@@ -71,10 +71,10 @@ func (s *Server) serveConfig(w http.ResponseWriter, req *http.Request, path []st
 	switch path[2] {
 	case "credentials":
 		if kind == "upstreams" && req.Method == http.MethodGet {
-			items, err := s.store.UpstreamCredentials(ctx, id)
+			items, err := s.store.UpstreamCredentialViews(ctx, id)
 			views := make([]credentialItem, 0, len(items))
 			for _, item := range items {
-				views = append(views, credentialItem{item, true})
+				views = append(views, viewCredential(item))
 			}
 			return readResult(map[string]any{"items": views}, err)
 		}
@@ -145,11 +145,11 @@ func (s *Server) readConfig(ctx context.Context, kind string, id int64, marks bo
 		return item, baseline, err
 	case "credentials":
 		if marks {
-			value, baseline, err := s.store.GetUpstreamCredentialForEdit(ctx, id)
-			return credentialItem{value, true}, baseline, err
+			value, baseline, err := s.store.GetUpstreamCredentialViewForEdit(ctx, id)
+			return viewCredential(value), baseline, err
 		}
-		value, err := s.store.GetUpstreamCredential(ctx, id)
-		return credentialItem{value, true}, nil, err
+		value, err := s.store.GetUpstreamCredentialView(ctx, id)
+		return viewCredential(value), nil, err
 	case "request-profiles":
 		if marks {
 			item, baseline, err := s.store.GetRequestProfileForEdit(ctx, id)
