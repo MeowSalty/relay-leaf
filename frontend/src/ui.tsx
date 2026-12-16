@@ -107,10 +107,10 @@ export function StringRows({ value, onChange }: { value: string[]; onChange: (va
   }} />;
 }
 
-export function Badge({ children, tone = "neutral", dot = true, className = "" }: {
-  children: ReactNode; tone?: "neutral" | "good" | "warn" | "danger"; dot?: boolean; className?: string;
+export function Badge({ children, tone = "neutral", dot = true, className = "", title }: {
+  children: ReactNode; tone?: "neutral" | "good" | "warn" | "danger"; dot?: boolean; className?: string; title?: string;
 }) {
-  return <span className={"badge badge-" + tone + (className ? " " + className : "")}>
+  return <span className={"badge badge-" + tone + (className ? " " + className : "")} title={title}>
     {dot && <span aria-hidden className="badge-dot" />}{children}
   </span>;
 }

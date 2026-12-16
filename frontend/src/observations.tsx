@@ -3556,6 +3556,7 @@ const countLabels: Record<string, string> = {
 
 const completenessLabels: Record<string, string> = {
   complete: "完整",
+  unfinalized: "未终结确认",
   partial: "部分",
   unknown: "未知",
   null: "无报告",
@@ -3636,7 +3637,10 @@ function RequestUsage({ value, delivery, deliveredObservation }: {
             <span className="id-pill">尝试 #{delivery.attempt}</span>
           )}
           {hasDeliveryCounters && deliveryCompleteness && (
-            <Badge tone={deliveryCompleteness === "complete" ? "good" : "warn"}>
+            <Badge
+              tone={deliveryCompleteness === "complete" ? "good" : deliveryCompleteness === "unfinalized" ? "neutral" : "warn"}
+              title={deliveryCompleteness === "unfinalized" ? "传输与观测完整，但协议未提供显式终结帧，按最近有效用量快照记录" : undefined}
+            >
               {completenessLabels[deliveryCompleteness] ?? deliveryCompleteness}
             </Badge>
           )}
