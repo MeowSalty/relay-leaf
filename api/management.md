@@ -108,7 +108,9 @@
 - `routing.stream_idle_timeout_sec`：仅对进入读取阶段的 SSE 响应生效，限制两次从上游读取响应体数据的最大静默间隔（仅计阻塞读上游耗时，不被网关发送的 `: keep-alive` 重置，也不因慢客户端写背压误触发）。超时立即中断上游释放并发占用、不透明重试、记录 `incomplete`/`partial` 与 `transport_error: "timeout"`，并触发上游 `cooldown_transport_failure`。
 - `routing.non_stream_timeout_sec`：对非流式请求（含其余全部非流式操作及返回二进制音频流的 `openai/audio_speech`）生效，限制单次 attempt 从发起到响应读取完成的总时间。响应头前超时按 `timeout` 参与冷却与获准重试（无重试时返回 `504 upstream_timeout`）；响应头到达后读正文超时则中断传输、释放并发占用、记录 `incomplete`/`timeout` 并触发 `cooldown_transport_failure`（未向客户端提交时返回 `504 upstream_timeout`）。客户端取消与管理强中止优先级高于网关配置超时，绝不归类为 `timeout`。
 
-`GET /catalog?q=...&limit=...` 查询已保存的 Models.dev 目录，返回 `{items:[{id,name}],fetched_at?}`。`POST /catalog/refresh` 接收 `{}` 并显式刷新。下载失败使用下述 `catalog_fetch_failed` 格式。
+`GET /catalog?q=...&limit=...` 查询 Models.dev 本地目录索引，返回 `{items:[{id,name}],fetched_at?,unavailable?}`。首次拉取前返回空列表。数据库已记录版本但缺少可用索引且对应文件无法读取或核验时，返回空列表和 `unavailable:true`，省略 `fetched_at`。此时无法核查基准，已采纳的跟随范围保留。
+
+`POST /catalog/refresh` 接收 `{}` 并显式刷新。下载失败使用下述 `catalog_fetch_failed` 格式。成功刷新可恢复本地目录索引。
 
 `GET /catalog?base_id=完整基准ID` 额外返回 `base_found` 与 `candidates:[{wire_id,matches:[{credential_id,upstream_id,native_interface}]}]`。候选保留目录原始完整调用 ID，matches 按各凭据当前有效名单精确对照；无匹配不等于禁止手工采纳。该对照不表示全部运行资格或供应商实时可调用。
 

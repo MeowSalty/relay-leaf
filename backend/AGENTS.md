@@ -19,7 +19,9 @@ go run ./cmd/relay-leaf serve --listen 127.0.0.1:8080
 
 `serve` 监听地址缺省为 `127.0.0.1:8080`。可用 `RELAY_LEAF_LISTEN` 覆盖缺省值，`--listen` 指定本次地址。`serve` 进程使用 Go 标准库 `log/slog` 将结构化运维日志输出到 `stderr`（同时保留 `stdout` 的 `"Listening on <addr>"` 兼容行），支持 `RELAY_LEAF_LOG_LEVEL` / `--log-level`（`debug`/`info`/`warn`/`error`，默认 `info`）、`RELAY_LEAF_LOG_FORMAT` / `--log-format`（`text`/`json`，默认 `text`）与 `RELAY_LEAF_LOG_SOURCE`（`true`/`false`，默认 `false`）；非法参数以退出码 2 拒绝启动。`admin` 子命令默认静默，不输出结构化日志。日志绝不记录密码、Gateway Key、上游凭据材料、Session Cookie、PostgreSQL DSN 密码、请求/响应正文或会话键原文。开发运行提供 `/api/admin/v1/` 和原生数据面。通过 `./build-admin.ps1` 生成带 `/admin/` 静态资源的本地二进制。已有 `frontend/dist` 时可用 `-UseExistingAssets`。在项目规定环境恢复前端依赖后运行构建。
 
-可通过 `RELAY_LEAF_CATALOG_CACHE_DIR` 指定 Models.dev 导入的临时文件目录。省略时使用系统临时目录，目录版本及已采纳模型范围由数据库持久保存。显式刷新走管理 API，上游凭据的周期跟随按保存声明执行。
+Models.dev 的完整 JSON 保存在本地专用目录，SQLite 默认在数据库文件路径后加 `.catalog`（默认 `relay-leaf.db.catalog/`），PostgreSQL 默认使用工作目录下的 `relay-leaf.catalog/`。可通过 `RELAY_LEAF_CATALOG_CACHE_DIR` 指定独立的持久目录，每套数据库使用自己的目录。刷新时自动创建目录，需要读写权限。
+
+显式刷新走管理 API，后台每小时刷新。文件名为 `models-dev-<SHA-256>.json`，数据库保存版本摘要、获取时间和已采纳的跟随成员。启动时按已提交版本校验文件并建立内存索引。文件缺失或损坏可重新刷新，原有跟随范围从数据库恢复。上游凭据的周期跟随按保存声明独立执行。
 
 请求观测主记录默认保留 `168h`，显式诊断文本默认保留 `24h`，默认容量为 100000 组。部署侧用 `RELAY_LEAF_OBSERVATION_TTL`、`RELAY_LEAF_DIAGNOSTIC_TTL` 和 `RELAY_LEAF_OBSERVATION_MAX_GROUPS` 调整。前两个值采用 Go duration 格式。文本范围需由请求配置显式启用。
 
