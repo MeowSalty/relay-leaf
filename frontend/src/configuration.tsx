@@ -158,6 +158,7 @@ type Routing = {
   session_header?: string;
   session_sources?: SessionSource[];
   save_policy_error_text?: boolean;
+  save_upstream_error_text?: boolean;
   allow_model_independent?: boolean;
   allow_retries?: boolean;
   max_attempts?: number;
@@ -2184,12 +2185,12 @@ function RoutingFields({ value, onChange }: EditorProps<Routing>) {
       </div>
     </section>
 
-    {/* Card 4: Session Affinity, Responses Continuation & Policy Diagnostics */}
+    {/* Card 4: Session Affinity, Responses Continuation & Diagnostic Text */}
     <section className="profile-section-card">
       <div className="profile-section-head">
         <div>
-          <h3>4. 会话粘性、Responses 续接与策略诊断</h3>
-          <p>管理多轮对话缓存亲和性、OpenAI Responses 续接绑定以及策略诊断采集。</p>
+          <h3>4. 会话粘性、Responses 续接与诊断文本</h3>
+          <p>管理多轮对话缓存亲和性、OpenAI Responses 续接绑定以及策略与上游诊断文本采集。</p>
         </div>
       </div>
 
@@ -2216,6 +2217,14 @@ function RoutingFields({ value, onChange }: EditorProps<Routing>) {
             <p className="text-xs text-muted-foreground">排障期显式开启；在观测记录中额外持久保存有界错误详情文本（默认保留 24h）。</p>
           </div>
           <input type="checkbox" checked={!!value.save_policy_error_text} onChange={(e) => onChange({ ...value, save_policy_error_text: e.target.checked })} />
+        </label>
+
+        <label className="profile-toggle-row cursor-pointer">
+          <div>
+            <strong className="text-[13px]">保存有界上游错误文本</strong>
+            <p className="text-xs text-muted-foreground">排障期显式开启；记录上游失败响应及故障转移放弃响应（≤4 KiB / ≤100ms 有界窥探）的脱敏错误片段（默认保留 24h），并支持在途按需查看。</p>
+          </div>
+          <input type="checkbox" checked={!!value.save_upstream_error_text} onChange={(e) => onChange({ ...value, save_upstream_error_text: e.target.checked })} />
         </label>
       </div>
 
