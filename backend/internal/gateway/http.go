@@ -1267,11 +1267,17 @@ func createOutbound(in *http.Request, body []byte, op operation, query url.Value
 			out.Header.Add(name, value)
 		}
 	}
-	auth := selected.credential.Authentication[op.native]
-	if auth.Mode == database.UpstreamAuthBearer {
+	auth, ok := selected.credential.Authentication[op.native]
+	if !ok {
+		return nil, ErrRestricted
+	}
+	switch auth.Mode {
+	case database.UpstreamAuthBearer:
 		out.Header.Set("Authorization", "Bearer "+selected.credential.Material)
-	} else {
+	case database.UpstreamAuthHeader:
 		out.Header.Set(auth.HeaderName, auth.Prefix+selected.credential.Material)
+	default:
+		return nil, ErrRestricted
 	}
 	return out, nil
 }

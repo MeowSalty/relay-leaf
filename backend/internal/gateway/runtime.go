@@ -334,7 +334,20 @@ func (r *Runtime) apply(ctx context.Context, affected []PublicationTarget) Apply
 				kind = "credential"
 			}
 			dependency := dependencyName(kind, change.ID)
-			if failedDependency(dependency) || (kind == "upstream" && failedDependency(dependencyName("upstream_default", change.ID))) {
+			upstreamFailed := false
+			if kind == "upstream" {
+				if failedDependency(dependencyName("upstream_default", change.ID)) {
+					upstreamFailed = true
+				} else {
+					for _, native := range nativeInterfaces {
+						if failedDependency(upstreamAuthDependency(change.ID, native)) {
+							upstreamFailed = true
+							break
+						}
+					}
+				}
+			}
+			if failedDependency(dependency) || upstreamFailed {
 				r.runtimeLogger().Warn("runtime.change.not_applied",
 					"apply_state", string(Failed),
 					"reason", "dependency_failed",
@@ -404,9 +417,24 @@ func (r *Runtime) refresh(ctx context.Context) error {
 		effectiveUpstreams[upstream.ID] = upstream.ExecutionView()
 		recordEnabledPolicies(upstream.PolicyBindings)
 		dependencyVersions[dependencyName("upstream_default", upstream.ID)] = r.version(upstream.DefaultBaseURL)
+		for _, native := range nativeInterfaces {
+			var defaultAuth *database.UpstreamAuth
+			if conn, ok := upstream.Connections[native]; ok {
+				defaultAuth = conn.DefaultAuthentication
+			}
+			dependencyVersions[upstreamAuthDependency(upstream.ID, native)] = r.version(defaultAuth)
+		}
 		upstreamForVersion := upstream
 		upstreamForVersion.DefaultBaseURL = nil
 		upstreamForVersion.PolicyBindings = enabledPolicyBindings(upstream.PolicyBindings)
+		if upstream.Connections != nil {
+			conns := make(map[database.NativeInterface]database.UpstreamConnection, len(upstream.Connections))
+			for native, conn := range upstream.Connections {
+				conn.DefaultAuthentication = nil
+				conns[native] = conn
+			}
+			upstreamForVersion.Connections = conns
+		}
 		dependencyVersions[dependencyName("upstream", upstream.ID)] = r.version(upstreamForVersion)
 		limits[database.Restriction{Kind: database.RestrictUpstream, ID: upstream.ID}] = upstream.RuntimeSettings.ConcurrencyLimit
 	}
@@ -416,7 +444,10 @@ func (r *Runtime) refresh(ctx context.Context) error {
 		credForVersion.PolicyBindings = enabledPolicyBindings(credential.PolicyBindings)
 		dependencyVersions[dependencyName("credential", credential.ID)] = r.version(credForVersion, credential.Material)
 		limits[database.Restriction{Kind: database.RestrictCredential, ID: credential.ID}] = credential.ConcurrencyLimit
-		if upstream, ok := effectiveUpstreams[credential.UpstreamID]; ok {
+		if rawUpstream, ok := upstreams[credential.UpstreamID]; ok {
+			upstream := effectiveUpstreams[credential.UpstreamID]
+			effectiveCred := credential
+			effectiveCred.Authentication = database.ResolveConcreteAuthentication(rawUpstream.UpstreamConfig, credential.Material, credential.Authentication)
 			var boundProxy *database.ExecutionOutboundProxy
 			if proxyID, hasProxy, err := upstream.OutboundProxyID(); err == nil && hasProxy {
 				if p, exists := proxiesByID[proxyID]; exists {
@@ -424,7 +455,7 @@ func (r *Runtime) refresh(ctx context.Context) error {
 					boundProxy = &copied
 				}
 			}
-			currentTargets[credential.ID] = target{upstream: upstream, credential: credential, proxy: boundProxy}
+			currentTargets[credential.ID] = target{upstream: upstream, credential: effectiveCred, proxy: boundProxy}
 		}
 	}
 	for _, profile := range config.Profiles {
@@ -549,15 +580,22 @@ func (r *Runtime) refresh(ctx context.Context) error {
 					dep := dependencyName("proxy", proxyID)
 					candidate.dependencies[dep] = dependencyVersions[dep]
 				}
-				// The default is a shared dependency of the interfaces that can use it.
-				for native := range credential.Authentication {
+				selected := currentTargets[credential.ID]
+				// The default address is a shared dependency of the executable interfaces that can use it.
+				for native := range selected.credential.Authentication {
 					if conn, configured := upstream.Connections[native]; configured && conn.BaseURL == "" {
 						name := dependencyName("upstream_default", upstream.ID)
 						candidate.dependencies[name] = dependencyVersions[name]
 						break
 					}
 				}
-				selected := currentTargets[credential.ID]
+				// Each inherited interface tracks the owning upstream's default auth for that interface.
+				for native, declared := range credential.Authentication {
+					if declared.Mode == database.UpstreamAuthInherit {
+						name := upstreamAuthDependency(upstream.ID, native)
+						candidate.dependencies[name] = dependencyVersions[name]
+					}
+				}
 				for _, owner := range []struct {
 					bindings []database.PolicyBinding
 					kind     string
@@ -793,6 +831,7 @@ func samePlan(a, b *plan) bool {
 		if a.targets[i].upstream.ID != b.targets[i].upstream.ID ||
 			a.targets[i].credential.ID != b.targets[i].credential.ID ||
 			a.targets[i].credential.Material != b.targets[i].credential.Material ||
+			!maps.Equal(a.targets[i].credential.Authentication, b.targets[i].credential.Authentication) ||
 			proxySignature(a.targets[i].proxy) != proxySignature(b.targets[i].proxy) ||
 			!samePolicyAttachments(a.targets[i].policyMemory, b.targets[i].policyMemory) {
 			return false
@@ -837,7 +876,13 @@ func (r *Runtime) version(values ...any) string {
 	return hex.EncodeToString(digest.Sum(nil))
 }
 
+var nativeInterfaces = [...]database.NativeInterface{database.NativeOpenAI, database.NativeAnthropic, database.NativeGemini}
+
 func dependencyName(kind string, id int64) string { return kind + ":" + strconv.FormatInt(id, 10) }
+
+func upstreamAuthDependency(id int64, native database.NativeInterface) string {
+	return "upstream_auth:" + strconv.FormatInt(id, 10) + ":" + string(native)
+}
 
 func holdFailedBatches(current, candidates map[int64]*plan, failed map[int64]bool, versions map[string]string) map[string]bool {
 	blocked := make(map[string]bool)
