@@ -54,6 +54,10 @@ func (r *Runtime) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	req = req.WithContext(ctx)
 	tracker := &responseTracker{ResponseWriter: w}
 	w = tracker
+	if ep, ok := identifyModelsEndpoint(req); ok {
+		r.serveModelsEndpoint(tracker, req, ep, started, reqLogger)
+		return
+	}
 	record := observation.Request{ID: reqID, StartedAt: started.UTC(), Stage: "operation",
 		Delivery: &observation.Delivery{State: "none"}}
 	activeReq := r.inFlight.register(reqID, started)

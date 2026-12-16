@@ -79,6 +79,12 @@ type permission struct {
 	generation int64
 }
 
+type compiledPublicModel struct {
+	requestName string
+	displayName string
+	matches     []func(string) bool
+}
+
 type plan struct {
 	dependencies  map[string]string
 	entryMemory   []policyAttachment
@@ -89,6 +95,7 @@ type plan struct {
 	passthrough   bool
 	targets       []target
 	models        map[string][]func(string) bool
+	publicModels  []compiledPublicModel
 }
 
 type target struct {
@@ -498,6 +505,7 @@ func (r *Runtime) refresh(ctx context.Context) error {
 		policyDigests[policyID] = hex.EncodeToString(digest[:])
 	}
 	models := make(map[string][]func(string) bool, len(config.Models))
+	compiledModels := make([]compiledPublicModel, 0, len(config.Models))
 	publicModels := dependencyName("models", 0)
 	dependencyVersions[publicModels] = r.version(config.Models)
 	for _, model := range config.Models {
@@ -516,6 +524,15 @@ func (r *Runtime) refresh(ctx context.Context) error {
 			matches = append(matches, func(candidate string) bool { return candidate == wireModel })
 		}
 		models[model.RequestName] = matches
+		displayName := ""
+		if model.DisplayName != nil {
+			displayName = *model.DisplayName
+		}
+		compiledModels = append(compiledModels, compiledPublicModel{
+			requestName: model.RequestName,
+			displayName: displayName,
+			matches:     matches,
+		})
 	}
 	for id, profileErr := range config.ProfileErrors {
 		failed[id] = true
@@ -545,7 +562,7 @@ func (r *Runtime) refresh(ctx context.Context) error {
 		if config.ProfileErrors[profile.ID] != nil {
 			unverifiedProfileSelections--
 		}
-		candidate := &plan{id: profile.ID, routing: profile.Routing, passthrough: profile.AllowNativePassthrough, models: models,
+		candidate := &plan{id: profile.ID, routing: profile.Routing, passthrough: profile.AllowNativePassthrough, models: models, publicModels: compiledModels,
 			dependencies: make(map[string]string)}
 		profiles[profile.ID] = candidate
 		for _, target := range config.ProfileTargets[profile.ID] {
