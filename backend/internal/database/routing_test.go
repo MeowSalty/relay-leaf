@@ -417,3 +417,101 @@ func TestRoutingSaveUpstreamErrorTextRoundTripAndEditMark(t *testing.T) {
 		t.Fatal("expected SaveUpstreamErrorText=false after disable")
 	}
 }
+
+func TestRoutingModelListModeValidationAndDefaults(t *testing.T) {
+	if got := (Routing{}).EffectiveModelListMode(); got != ModelListModePublicAndPassthrough {
+		t.Fatalf("default EffectiveModelListMode = %q, want %q", got, ModelListModePublicAndPassthrough)
+	}
+
+	// Empty mode omits model_list_mode in JSON and decodes cleanly with default effective mode.
+	rawEmpty, err := encodeRouting(Routing{})
+	if err != nil {
+		t.Fatalf("encodeRouting empty failed: %v", err)
+	}
+	if strings.Contains(string(rawEmpty), "model_list_mode") {
+		t.Fatalf("expected empty model_list_mode to be omitted from JSON, got %s", rawEmpty)
+	}
+	decodedEmpty, err := decodeRouting(rawEmpty)
+	if err != nil {
+		t.Fatalf("decodeRouting empty failed: %v", err)
+	}
+	if decodedEmpty.ModelListMode != "" || decodedEmpty.EffectiveModelListMode() != ModelListModePublicAndPassthrough {
+		t.Fatalf("unexpected decoded empty routing: %+v", decodedEmpty)
+	}
+
+	// Legacy JSON without model_list_mode decodes cleanly.
+	decodedLegacy, err := decodeRouting([]byte(`{"allow_retries":true}`))
+	if err != nil {
+		t.Fatalf("decodeRouting legacy failed: %v", err)
+	}
+	if decodedLegacy.ModelListMode != "" || decodedLegacy.EffectiveModelListMode() != ModelListModePublicAndPassthrough {
+		t.Fatalf("unexpected decoded legacy routing: %+v", decodedLegacy)
+	}
+
+	// All explicit valid modes round-trip verbatim (explicit default is preserved).
+	for _, mode := range []string{
+		ModelListModeDisabled,
+		ModelListModePublicOnly,
+		ModelListModePublicAndPassthrough,
+	} {
+		t.Run("valid_"+mode, func(t *testing.T) {
+			raw, err := encodeRouting(Routing{ModelListMode: mode})
+			if err != nil {
+				t.Fatalf("encodeRouting(%q) failed: %v", mode, err)
+			}
+			var obj map[string]any
+			if err := json.Unmarshal(raw, &obj); err != nil {
+				t.Fatal(err)
+			}
+			if obj["model_list_mode"] != mode {
+				t.Fatalf("encoded model_list_mode = %#v, want %q", obj["model_list_mode"], mode)
+			}
+			decoded, err := decodeRouting(raw)
+			if err != nil {
+				t.Fatalf("decodeRouting(%q) failed: %v", mode, err)
+			}
+			if decoded.ModelListMode != mode || decoded.EffectiveModelListMode() != mode {
+				t.Fatalf("round-trip mismatch for %q: got (%q, effective=%q)", mode, decoded.ModelListMode, decoded.EffectiveModelListMode())
+			}
+		})
+	}
+
+	// Invalid modes are rejected by encodeRouting, decodeRouting, and Store.CreateRequestProfile.
+	for _, invalid := range []string{"all", "enabled", "public", "DISABLED", "passthrough_only", " "} {
+		if _, err := encodeRouting(Routing{ModelListMode: invalid}); !errors.Is(err, ErrInvalidRequestProfile) {
+			t.Fatalf("encodeRouting(%q) error = %v, want ErrInvalidRequestProfile", invalid, err)
+		}
+		if _, err := decodeRouting([]byte(`{"model_list_mode":` + jsonString(t, invalid) + `}`)); !errors.Is(err, ErrUnverifiedDatabase) {
+			t.Fatalf("decodeRouting(%q) error = %v, want ErrUnverifiedDatabase", invalid, err)
+		}
+	}
+
+	ctx := t.Context()
+	store, err := Open(ctx, Config{SQLitePath: filepath.Join(t.TempDir(), "model_list_mode.db")}, ReadWriteCreate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	if err := store.Initialize(ctx, "admin", []byte("password")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.CreateRequestProfile(ctx, NewRequestProfile{
+		AllowNativePassthrough: true,
+		TargetSelection: &NewTargetSelection{
+			Upstream:   NewTargetRange{AllowMode: TargetAllowAll},
+			Credential: NewTargetRange{AllowMode: TargetAllowAll},
+		},
+		Routing: Routing{ModelListMode: "bogus_mode"},
+	}); !errors.Is(err, ErrInvalidRequestProfile) {
+		t.Fatalf("CreateRequestProfile invalid model_list_mode error = %v, want ErrInvalidRequestProfile", err)
+	}
+}
+
+func jsonString(t *testing.T, s string) string {
+	t.Helper()
+	b, err := json.Marshal(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}

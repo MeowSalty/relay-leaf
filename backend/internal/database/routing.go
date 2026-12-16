@@ -9,9 +9,12 @@ import (
 )
 
 const (
-	RetryOrderFailoverFirst   = "failover_first"
-	RetryOrderSameTargetFirst = "same_target_first"
-	maxUpstreamTimeoutSec     = 3600
+	RetryOrderFailoverFirst           = "failover_first"
+	RetryOrderSameTargetFirst         = "same_target_first"
+	ModelListModeDisabled             = "disabled"
+	ModelListModePublicOnly           = "public_only"
+	ModelListModePublicAndPassthrough = "public_and_passthrough_models"
+	maxUpstreamTimeoutSec             = 3600
 )
 
 // Routing contains optional policy decisions attached to a request profile.
@@ -45,6 +48,14 @@ type Routing struct {
 	StreamFirstByteTimeoutSec        int                 `json:"stream_first_byte_timeout_sec,omitempty"`
 	StreamIdleTimeoutSec             int                 `json:"stream_idle_timeout_sec,omitempty"`
 	NonStreamTimeoutSec              int                 `json:"non_stream_timeout_sec,omitempty"`
+	ModelListMode                    string              `json:"model_list_mode,omitempty"`
+}
+
+func (routing Routing) EffectiveModelListMode() string {
+	if routing.ModelListMode == "" {
+		return ModelListModePublicAndPassthrough
+	}
+	return routing.ModelListMode
 }
 
 func (routing Routing) StreamFirstByteTimeout() time.Duration {
@@ -147,6 +158,11 @@ func encodeRouting(routing Routing) (json.RawMessage, error) {
 	}
 	if routing.NonStreamTimeoutSec < 0 || routing.NonStreamTimeoutSec > maxUpstreamTimeoutSec {
 		return nil, fmt.Errorf("%w: invalid non-stream timeout", ErrInvalidRequestProfile)
+	}
+	switch routing.ModelListMode {
+	case "", ModelListModeDisabled, ModelListModePublicOnly, ModelListModePublicAndPassthrough:
+	default:
+		return nil, fmt.Errorf("%w: invalid model list mode", ErrInvalidRequestProfile)
 	}
 	if routing.SSEKeepAliveIntervalSec == 0 {
 		routing.SSEKeepAlivePrecommit = false
