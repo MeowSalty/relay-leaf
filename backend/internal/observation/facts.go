@@ -345,7 +345,7 @@ func summarize(key string, usages []*Usage) UsageGroup {
 	}
 	for name := range fields {
 		sum := new(big.Int)
-		known, incomplete := 0, false
+		known, incomplete, unfinalized := 0, false, false
 		for _, usage := range usages {
 			if usage == nil {
 				incomplete = true
@@ -360,12 +360,17 @@ func summarize(key string, usages []*Usage) UsageGroup {
 			sum.Add(sum, value)
 			known++
 			incomplete = incomplete || counter.Incomplete || usage.Unknown[name] != ""
+			if usage.Completeness == "unfinalized" {
+				unfinalized = true
+			}
 		}
 		switch {
 		case known == 0:
 			fields[name] = Subtotal{Completeness: "unknown"}
 		case incomplete:
 			fields[name] = Subtotal{Value: sum.String(), Completeness: "partial"}
+		case unfinalized:
+			fields[name] = Subtotal{Value: sum.String(), Completeness: "unfinalized"}
 		default:
 			fields[name] = Subtotal{Value: sum.String(), Completeness: "complete"}
 		}

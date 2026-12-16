@@ -325,7 +325,7 @@ func (c *Capture) recordUsage(payload object, role, source string, fields []coun
 	current.Completeness = "partial"
 	if valid == 0 && len(current.Counters) == 0 {
 		current.Completeness = "unknown"
-	} else if (final || c.native == "openai" || cumulative) && len(current.Unknown) == 0 {
+	} else if len(current.Unknown) == 0 {
 		current.Completeness = "complete"
 	}
 	c.report.Usage = current
@@ -349,33 +349,38 @@ func (c *Capture) finalizeUsage(complete bool) {
 	if usage == nil || len(usage.Counters) == 0 {
 		return
 	}
-	final := complete && !c.coverageGap
+	transportComplete := complete && !c.coverageGap
+	protocolFinal := true
 	opKey := c.opKey()
 	if opKey == "openai/responses" {
-		final = final && c.report.Terminal != "in_progress" && c.report.Terminal != "queued"
+		protocolFinal = protocolFinal && c.report.Terminal != "in_progress" && c.report.Terminal != "queued"
 	}
 	if c.stream {
 		switch opKey {
 		case "openai/responses":
-			final = final && c.report.Terminal == "completed"
+			protocolFinal = protocolFinal && c.report.Terminal == "completed"
 		case "openai/chat_completions":
-			final = final && c.report.Terminal == "done"
+			protocolFinal = protocolFinal && c.report.Terminal == "done"
 		case "openai/images_generations":
-			final = final && c.report.Terminal == "completed"
+			protocolFinal = protocolFinal && c.report.Terminal == "completed"
 		case "openai/audio_speech":
-			final = final && c.report.Terminal == "done"
+			protocolFinal = protocolFinal && c.report.Terminal == "done"
 		case "anthropic/messages":
-			final = final && c.report.Terminal == "stopped"
+			protocolFinal = protocolFinal && c.report.Terminal == "stopped"
 		case "gemini/stream_generate_content":
-			final = false
+			protocolFinal = false
 		}
 	}
 	for name, counter := range usage.Counters {
-		counter.Incomplete = !final || usage.Unknown[name] != ""
+		counter.Incomplete = !transportComplete || usage.Unknown[name] != ""
 		usage.Counters[name] = counter
 	}
-	if !final && usage.Completeness == "complete" {
-		usage.Completeness = "partial"
+	if usage.Completeness == "complete" {
+		if !transportComplete {
+			usage.Completeness = "partial"
+		} else if !protocolFinal {
+			usage.Completeness = "unfinalized"
+		}
 	}
 }
 

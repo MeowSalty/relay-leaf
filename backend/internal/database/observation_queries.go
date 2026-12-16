@@ -346,9 +346,10 @@ type groupTotal struct {
 }
 
 type counterTotal struct {
-	sum        big.Int
-	known      int
-	incomplete bool
+	sum         big.Int
+	known       int
+	incomplete  bool
+	unfinalized bool
 }
 
 func (g groupTotals) add(input observation.UsageGroup) {
@@ -368,7 +369,11 @@ func (g groupTotals) add(input observation.UsageGroup) {
 			counter.known++
 			counter.sum.Add(&counter.sum, value)
 		}
-		counter.incomplete = counter.incomplete || subtotal.Completeness != "complete"
+		if subtotal.Completeness == "unfinalized" {
+			counter.unfinalized = true
+		} else if subtotal.Completeness != "complete" {
+			counter.incomplete = true
+		}
 	}
 }
 
@@ -386,9 +391,13 @@ func (g groupTotals) summarize() []observation.UsageGroup {
 			value := observation.Subtotal{Completeness: "unknown"}
 			if counter.known > 0 {
 				value.Value = counter.sum.String()
-				value.Completeness = "complete"
-				if counter.known != group.members || counter.incomplete {
+				switch {
+				case counter.known != group.members || counter.incomplete:
 					value.Completeness = "partial"
+				case counter.unfinalized:
+					value.Completeness = "unfinalized"
+				default:
+					value.Completeness = "complete"
 				}
 			}
 			fields[name] = value

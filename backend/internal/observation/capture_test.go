@@ -96,14 +96,14 @@ func TestStreamsDistinguishReportProtocolAndObservationGaps(t *testing.T) {
 		"event: response.incomplete\ndata: {\"response\":{\"model\":\"late\",\"usage\":{\"input_tokens\":7,\"output_tokens\":0,\"total_tokens\":7}}}\n\n"
 	result = observeChunks(t, responses, []byte(raw), 97, true)
 	if result.Issue != "frame_limit" || result.Observation != "partial" || result.Terminal != "incomplete" ||
-		result.Model != "late" || result.Usage.Counters["output"].Value != "0" || result.Usage.Completeness != "partial" {
+		result.Model != "late" || result.Usage.Counters["output"].Value != "0" || !result.Usage.Counters["output"].Incomplete || result.Usage.Completeness != "partial" {
 		t.Fatalf("recovered framing report %+v, usage %+v", result, result.Usage)
 	}
 
 	chat = NewCapture("openai", "chat_completions", "text/event-stream", "")
 	result = observeChunks(t, chat, []byte("data: {\"usage\":{\"prompt_tokens\":7,\"completion_tokens\":0,\"total_tokens\":7}}\n\n"+
 		"data: [DO"), 4, false)
-	if result.Terminal != "" || result.Issue != "transport_incomplete" || result.Usage.Completeness != "partial" {
+	if result.Terminal != "" || result.Issue != "transport_incomplete" || result.Usage.Completeness != "partial" || !result.Usage.Counters["output"].Incomplete {
 		t.Fatalf("incomplete transport %+v, usage %+v", result, result.Usage)
 	}
 }
@@ -287,5 +287,47 @@ func TestAllTwelveSemanticsGroups(t *testing.T) {
 	}
 	if len(seenKeys) != 12 {
 		t.Fatalf("covered %d distinct semantics keys, want 12: %v", len(seenKeys), seenKeys)
+	}
+}
+
+func TestUnfinalizedCompletenessAndAggregation(t *testing.T) {
+	geminiEOF := observeChunks(t, NewCapture("gemini", "stream_generate_content", "text/event-stream", ""),
+		[]byte("data: {\"modelVersion\":\"gemini-2.5-pro\",\"usageMetadata\":{\"promptTokenCount\":10,\"candidatesTokenCount\":5,\"totalTokenCount\":15}}\n\n"), 8, true)
+	if geminiEOF.Usage == nil || geminiEOF.Usage.Completeness != "unfinalized" {
+		t.Fatalf("gemini EOF usage = %+v, want completeness=unfinalized", geminiEOF.Usage)
+	}
+	for name, counter := range geminiEOF.Usage.Counters {
+		if counter.Incomplete {
+			t.Fatalf("gemini EOF counter %q unexpectedly marked incomplete: %+v", name, counter)
+		}
+	}
+
+	geminiIncomplete := observeChunks(t, NewCapture("gemini", "stream_generate_content", "text/event-stream", ""),
+		[]byte("data: {\"usageMetadata\":{\"promptTokenCount\":10,\"candidatesTokenCount\":5,\"totalTokenCount\":15}}\n\n"), 8, false)
+	if geminiIncomplete.Usage == nil || geminiIncomplete.Usage.Completeness != "partial" || !geminiIncomplete.Usage.Counters["total"].Incomplete {
+		t.Fatalf("gemini transport_incomplete usage = %+v, want partial with Incomplete=true", geminiIncomplete.Usage)
+	}
+
+	geminiJSON := observeChunks(t, NewCapture("gemini", "generate", "application/json", ""),
+		[]byte(`{"usageMetadata":{"promptTokenCount":2,"candidatesTokenCount":3,"totalTokenCount":5}}`), 8, true)
+
+	// complete + unfinalized => unfinalized
+	reqUnfinalized := Request{StartedAt: time.Now(), Attempts: []Attempt{
+		{Native: "gemini", Operation: "generate", Report: geminiJSON},
+		{Native: "gemini", Operation: "stream_generate_content", Report: geminiEOF},
+	}}
+	viewUnfinalized := reqUnfinalized.UsageViews()
+	if len(viewUnfinalized.Groups) != 1 || viewUnfinalized.Groups[0].Counters["total"] != (Subtotal{Value: "20", Completeness: "unfinalized"}) {
+		t.Fatalf("complete+unfinalized groups = %+v", viewUnfinalized.Groups)
+	}
+
+	// unfinalized + partial => partial
+	reqPartial := Request{StartedAt: time.Now(), Attempts: []Attempt{
+		{Native: "gemini", Operation: "stream_generate_content", Report: geminiEOF},
+		{Native: "gemini", Operation: "stream_generate_content", Report: geminiIncomplete},
+	}}
+	viewPartial := reqPartial.UsageViews()
+	if len(viewPartial.Groups) != 1 || viewPartial.Groups[0].Counters["total"] != (Subtotal{Value: "30", Completeness: "partial"}) {
+		t.Fatalf("unfinalized+partial groups = %+v", viewPartial.Groups)
 	}
 }
