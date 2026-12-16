@@ -5,6 +5,8 @@ import (
 	"slices"
 	"sync"
 	"time"
+
+	"relay-leaf/backend/internal/observation"
 )
 
 const (
@@ -29,16 +31,19 @@ type InFlightSnapshot struct {
 }
 
 type InFlightRequest struct {
-	ID                string           `json:"id"`
-	StartedAt         time.Time        `json:"started_at"`
-	ElapsedMs         int64            `json:"elapsed_ms"`
-	CallerID          int64            `json:"caller_id,string,omitempty"`
-	RequestProfileID  int64            `json:"request_profile_id,string,omitempty"`
-	Operation         string           `json:"operation,omitempty"`
-	Model             string           `json:"model,omitempty"`
-	Stage             string           `json:"stage"`
-	AttemptsCompleted int              `json:"attempts_completed"`
-	CurrentAttempt    *InFlightAttempt `json:"current_attempt,omitempty"`
+	ID                string                     `json:"id"`
+	StartedAt         time.Time                  `json:"started_at"`
+	ElapsedMs         int64                      `json:"elapsed_ms"`
+	CallerID          int64                      `json:"caller_id,string,omitempty"`
+	RequestProfileID  int64                      `json:"request_profile_id,string,omitempty"`
+	Operation         string                     `json:"operation,omitempty"`
+	Model             string                     `json:"model,omitempty"`
+	Stage             string                     `json:"stage"`
+	AttemptsCompleted int                        `json:"attempts_completed"`
+	CurrentAttempt    *InFlightAttempt           `json:"current_attempt,omitempty"`
+	CompletedAttempts []InFlightCompletedAttempt `json:"completed_attempts,omitempty"`
+	DiagnosticCount   int                        `json:"diagnostic_count,omitempty"`
+	HasDiagnosticText bool                       `json:"has_diagnostic_text,omitempty"`
 }
 
 type InFlightAttempt struct {
@@ -56,6 +61,28 @@ type InFlightAttempt struct {
 	ResponseMode string    `json:"response_mode,omitempty"`
 	TTFBMs       *int64    `json:"ttfb_ms,omitempty"`
 	TTFTMs       *int64    `json:"ttft_ms,omitempty"`
+}
+
+type InFlightCompletedAttempt struct {
+	Ordinal              int       `json:"ordinal"`
+	StartedAt            time.Time `json:"started_at"`
+	FinishedAt           time.Time `json:"finished_at"`
+	ElapsedMs            int64     `json:"elapsed_ms"`
+	UpstreamID           int64     `json:"upstream_id,string"`
+	CredentialID         int64     `json:"credential_id,string"`
+	Native               string    `json:"native"`
+	Version              string    `json:"version"`
+	Operation            string    `json:"operation"`
+	WireModel            string    `json:"wire_model,omitempty"`
+	Status               int       `json:"status,omitempty"`
+	State                string    `json:"state"`
+	TransportError       string    `json:"transport_error,omitempty"`
+	TransportErrorDetail string    `json:"transport_error_detail,omitempty"`
+	UpstreamErrorCode    string    `json:"upstream_error_code,omitempty"`
+	ResponseMode         string    `json:"response_mode,omitempty"`
+	TTFBMs               *int64    `json:"ttfb_ms,omitempty"`
+	TTFTMs               *int64    `json:"ttft_ms,omitempty"`
+	HasDiagnosticText    bool      `json:"has_diagnostic_text,omitempty"`
 }
 
 type activeAttempt struct {
@@ -86,6 +113,10 @@ type activeRequest struct {
 	stage             string
 	attemptsCompleted int
 	currentAttempt    *activeAttempt
+	completedAttempts []InFlightCompletedAttempt
+	diagnostics       []observation.Diagnostic
+	diagnosticBytes   int
+	hasDiagnosticText bool
 }
 
 func (a *activeRequest) setOperation(op string) {
@@ -206,16 +237,126 @@ func (a *activeRequest) setDelivering() {
 	a.mu.Unlock()
 }
 
-func (a *activeRequest) finishAttempt() {
+func (a *activeRequest) addDiagnostic(entry observation.Diagnostic) {
 	if a == nil {
 		return
 	}
 	a.mu.Lock()
-	if a.currentAttempt != nil {
-		a.attemptsCompleted++
-		a.currentAttempt = nil
+	defer a.mu.Unlock()
+	if len(a.diagnostics) >= maxTotalDiagnostics {
+		return
 	}
-	a.mu.Unlock()
+	if entry.Text != "" {
+		remaining := maxRequestDiagnosticTextBudget - a.diagnosticBytes
+		if remaining <= 0 {
+			entry.Text = ""
+			entry.TextState = "omitted"
+		} else {
+			limit := min(maxDiagnosticTextBytes, remaining)
+			if len(entry.Text) > limit {
+				entry.Text, _ = truncateUTF8(entry.Text, limit)
+				entry.Truncated = true
+			}
+			if entry.Text == "" {
+				entry.TextState = "omitted"
+			} else {
+				entry.TextState = "recorded"
+				a.diagnosticBytes += len(entry.Text)
+			}
+		}
+	}
+	if entry.TextState != "recorded" {
+		entry.Text = ""
+	}
+	a.diagnostics = append(a.diagnostics, entry)
+	if entry.TextState == "recorded" && entry.Text != "" {
+		a.hasDiagnosticText = true
+		if entry.Attempt > 0 {
+			for i := range a.completedAttempts {
+				if a.completedAttempts[i].Ordinal == entry.Attempt {
+					a.completedAttempts[i].HasDiagnosticText = true
+				}
+			}
+		}
+	}
+}
+
+func (a *activeRequest) finishAttempt(summary ...observation.Attempt) {
+	if a == nil {
+		return
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.currentAttempt == nil {
+		return
+	}
+	ca := a.currentAttempt
+	var s observation.Attempt
+	hasSummary := len(summary) > 0
+	if hasSummary {
+		s = summary[0]
+	}
+	startedAt := ca.startedAt
+	if !s.StartedAt.IsZero() {
+		startedAt = s.StartedAt.UTC()
+	}
+	finishedAt := s.FinishedAt.UTC()
+	if finishedAt.IsZero() {
+		finishedAt = time.Now().UTC()
+	}
+	completed := InFlightCompletedAttempt{
+		Ordinal:              ca.ordinal,
+		StartedAt:            startedAt,
+		FinishedAt:           finishedAt,
+		ElapsedMs:            max(int64(0), finishedAt.Sub(startedAt).Milliseconds()),
+		UpstreamID:           ca.upstreamID,
+		CredentialID:         ca.credentialID,
+		Native:               ca.native,
+		Version:              ca.version,
+		Operation:            ca.operation,
+		WireModel:            ca.wireModel,
+		Status:               ca.status,
+		State:                s.State,
+		TransportError:       s.TransportError,
+		TransportErrorDetail: s.TransportErrorDetail,
+		UpstreamErrorCode:    s.UpstreamErrorCode,
+		ResponseMode:         ca.responseMode,
+	}
+	if hasSummary {
+		if s.Status != 0 {
+			completed.Status = s.Status
+		}
+		if s.ResponseMode != "" {
+			completed.ResponseMode = s.ResponseMode
+		}
+		if s.TTFBMs != nil {
+			v := *s.TTFBMs
+			completed.TTFBMs = &v
+		}
+		if s.TTFTMs != nil {
+			v := *s.TTFTMs
+			completed.TTFTMs = &v
+		}
+	}
+	if completed.TTFBMs == nil && ca.ttfbMs != nil {
+		v := *ca.ttfbMs
+		completed.TTFBMs = &v
+	}
+	if completed.TTFTMs == nil && ca.ttftMs != nil {
+		v := *ca.ttftMs
+		completed.TTFTMs = &v
+	}
+	for _, d := range a.diagnostics {
+		if d.Attempt == completed.Ordinal && d.TextState == "recorded" && d.Text != "" {
+			completed.HasDiagnosticText = true
+			break
+		}
+	}
+	if len(a.completedAttempts) < maxTotalDiagnostics {
+		a.completedAttempts = append(a.completedAttempts, completed)
+	}
+	a.attemptsCompleted++
+	a.currentAttempt = nil
 }
 
 func (a *activeRequest) snapshot(now time.Time) InFlightRequest {
@@ -232,6 +373,8 @@ func (a *activeRequest) snapshot(now time.Time) InFlightRequest {
 		Model:             a.model,
 		Stage:             a.stage,
 		AttemptsCompleted: a.attemptsCompleted,
+		DiagnosticCount:   len(a.diagnostics),
+		HasDiagnosticText: a.hasDiagnosticText,
 	}
 	if a.currentAttempt != nil {
 		ca := a.currentAttempt
@@ -258,6 +401,22 @@ func (a *activeRequest) snapshot(now time.Time) InFlightRequest {
 			attempt.TTFTMs = &v
 		}
 		req.CurrentAttempt = attempt
+	}
+	if len(a.completedAttempts) > 0 {
+		completed := make([]InFlightCompletedAttempt, len(a.completedAttempts))
+		for i, item := range a.completedAttempts {
+			copied := item
+			if item.TTFBMs != nil {
+				v := *item.TTFBMs
+				copied.TTFBMs = &v
+			}
+			if item.TTFTMs != nil {
+				v := *item.TTFTMs
+				copied.TTFTMs = &v
+			}
+			completed[i] = copied
+		}
+		req.CompletedAttempts = completed
 	}
 	return req
 }
@@ -372,4 +531,24 @@ func (r *Runtime) InFlight(now time.Time, query InFlightQuery) InFlightSnapshot 
 	}
 	snap.Items = items
 	return snap
+}
+
+func (r *Runtime) InFlightDiagnostics(id string, includeText bool) ([]observation.Diagnostic, bool) {
+	if r == nil || r.inFlight == nil || id == "" {
+		return nil, false
+	}
+	entry := r.inFlight.get(id)
+	if entry == nil {
+		return nil, false
+	}
+	entry.mu.Lock()
+	defer entry.mu.Unlock()
+	items := make([]observation.Diagnostic, len(entry.diagnostics))
+	copy(items, entry.diagnostics)
+	if !includeText {
+		for i := range items {
+			items[i].Text = ""
+		}
+	}
+	return items, true
 }

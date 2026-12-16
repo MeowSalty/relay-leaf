@@ -21,6 +21,7 @@ type capturedBody struct {
 	io.ReadCloser
 	capture      *observation.Capture
 	complete     bool
+	readErr      error
 	onFirstEvent func(time.Time)
 }
 
@@ -38,6 +39,8 @@ func (body *capturedBody) Read(buffer []byte) (int, error) {
 	}
 	if err == io.EOF {
 		body.complete = true
+	} else if err != nil && body.readErr == nil {
+		body.readErr = err
 	}
 	return n, err
 }
@@ -179,6 +182,7 @@ type diagnosticPolicy struct {
 	text        bool
 	secret      []string
 	attachments []policyAttachment
+	active      *activeRequest
 }
 
 func (d diagnosticPolicy) add(record *observation.Request, attempt int, window policy.Window, err error, index int) {
@@ -190,15 +194,25 @@ func (d diagnosticPolicy) addScoped(record *observation.Request, attempt int, wi
 }
 
 func (d diagnosticPolicy) appendEntry(record *observation.Request, attempt int, window policy.Window, err error, index int, scope string) {
-	if record == nil || len(record.Diagnostics) >= 8 {
+	if record == nil || len(record.Diagnostics) >= maxTotalDiagnostics {
+		return
+	}
+	policyCount := 0
+	for _, existing := range record.Diagnostics {
+		if existing.Source == "" || existing.Source == "policy" {
+			policyCount++
+		}
+	}
+	if policyCount >= maxPolicyDiagnostics {
 		return
 	}
 	entry := observation.Diagnostic{
+		Source:    "policy",
 		Attempt:   attempt,
 		Scope:     scope,
 		Window:    string(window),
 		Category:  policyFailureCategory(err),
-		At:        time.Now().UTC(),
+		At:        diagnosticTimestamp(record.StartedAt),
 		TextState: "disabled",
 	}
 	if scope == "" && index >= 0 && index < len(d.attachments) {
@@ -216,14 +230,14 @@ func (d diagnosticPolicy) appendEntry(record *observation.Request, attempt int, 
 	if d.text {
 		var structured *policy.Error
 		if errors.As(err, &structured) {
-			entry.Text, entry.TextState = structured.DiagnosticText(), "saved"
+			entry.Text, entry.TextState = logging.SanitizeText(structured.DiagnosticText()), "saved"
 			for _, secret := range d.secret {
 				if secret != "" {
 					entry.Text = strings.ReplaceAll(entry.Text, secret, "[redacted]")
 				}
 			}
-			if len(entry.Text) > 512 {
-				entry.Text = strings.ToValidUTF8(entry.Text[:512], "")
+			if truncated, wasTruncated := truncateUTF8(entry.Text, maxDiagnosticTextBytes); wasTruncated {
+				entry.Text = truncated
 				entry.Truncated = true
 			}
 		} else {
@@ -231,6 +245,7 @@ func (d diagnosticPolicy) appendEntry(record *observation.Request, attempt int, 
 		}
 	}
 	record.Diagnostics = append(record.Diagnostics, entry)
+	d.active.addDiagnostic(entry)
 }
 
 func (d *responseDelivery) Write(body []byte) (int, error) {

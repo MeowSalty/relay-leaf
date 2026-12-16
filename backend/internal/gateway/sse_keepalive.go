@@ -357,7 +357,7 @@ func (p *precommitSSE) handoff(w http.ResponseWriter, response *http.Response) (
 				frame := formatPrecommitSSEError(p.op, http.StatusBadGateway, "upstream_encoding", err.Error(), nil)
 				_, _ = (flushWriter{p.ResponseWriter}).Write(frame)
 			}
-			recordGatewayError(p.ResponseWriter, http.StatusOK, "upstream_encoding")
+			recordPrecommitGatewayError(p.ResponseWriter, http.StatusBadGateway, "upstream_encoding")
 			return nil, nil, func() {}, true, false
 		}
 		delivery := findDelivery(w)
@@ -425,7 +425,7 @@ func (p *precommitSSE) writeGatewayError(status int, code, message string) bool 
 			frame := formatPrecommitSSEError(p.op, status, code, message, nil)
 			_, _ = (flushWriter{p.ResponseWriter}).Write(frame)
 		}
-		recordGatewayError(p.ResponseWriter, http.StatusOK, code)
+		recordPrecommitGatewayError(p.ResponseWriter, status, code)
 		return true
 	case precommitStreaming:
 		p.mu.Unlock()
@@ -469,7 +469,11 @@ func (p *precommitSSE) handleNonStreamResponse(response *http.Response) bool {
 			frame := formatPrecommitSSEError(p.op, status, code, message, body)
 			_, _ = (flushWriter{p.ResponseWriter}).Write(frame)
 		}
-		recordGatewayError(p.ResponseWriter, http.StatusOK, code)
+		logicalStatus := status
+		if logicalStatus < 400 {
+			logicalStatus = http.StatusBadGateway
+		}
+		recordPrecommitGatewayError(p.ResponseWriter, logicalStatus, code)
 		return true
 	default:
 		p.mu.Unlock()

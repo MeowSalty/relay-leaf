@@ -3,11 +3,15 @@ package gateway
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"errors"
+	"io"
 	"net"
 	"relay-leaf/backend/internal/database"
 	"relay-leaf/backend/internal/policy"
 	"slices"
+	"syscall"
 	"time"
 )
 
@@ -52,13 +56,15 @@ func mergeDecision(decision *policy.Result, next policy.Result) error {
 type attemptFailure struct {
 	status   int
 	category string
+	detail   string
 	notSent  bool
 }
 
 func classifyTransportFailure(err error, connected, writeFailed, usesProxy bool) attemptFailure {
+	detail := classifyTransportDetail(err, usesProxy, connected, writeFailed, "")
 	var proxyAuthErr *proxyAuthError
 	if errors.As(err, &proxyAuthErr) {
-		return attemptFailure{category: "connect", notSent: true}
+		return attemptFailure{category: "connect", detail: detail, notSent: true}
 	}
 	var networkError net.Error
 	if usesProxy && !connected && !writeFailed {
@@ -66,7 +72,7 @@ func classifyTransportFailure(err error, connected, writeFailed, usesProxy bool)
 		if errors.As(err, &networkError) && networkError.Timeout() {
 			category = "timeout"
 		}
-		return attemptFailure{category: category, notSent: true}
+		return attemptFailure{category: category, detail: detail, notSent: true}
 	}
 	var opErr *net.OpError
 	var dnsErr *net.DNSError
@@ -83,7 +89,82 @@ func classifyTransportFailure(err error, connected, writeFailed, usesProxy bool)
 	case connected:
 		category = "response"
 	}
-	return attemptFailure{category: category, notSent: notSent}
+	return attemptFailure{category: category, detail: detail, notSent: notSent}
+}
+
+func classifyTransportDetail(err error, usesProxy, connected, writeFailed bool, timeoutReason string) string {
+	if timeoutReason != "" {
+		return timeoutReason
+	}
+	if err == nil {
+		return ""
+	}
+	var proxyAuthErr *proxyAuthError
+	if errors.As(err, &proxyAuthErr) {
+		return "proxy_auth"
+	}
+	var netErr net.Error
+	isNetTimeout := errors.As(err, &netErr) && netErr.Timeout()
+	if usesProxy && !connected && !writeFailed && !isNetTimeout {
+		return "proxy_connect"
+	}
+	var dnsErr *net.DNSError
+	if errors.As(err, &dnsErr) {
+		return "dns"
+	}
+	if isTLSError(err) {
+		return "tls"
+	}
+	if isNetTimeout {
+		return "transport_timeout"
+	}
+	if isConnRefusedError(err) {
+		return "connect_refused"
+	}
+	if isConnResetError(err) {
+		return "connection_reset"
+	}
+	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+		return "eof"
+	}
+	return ""
+}
+
+func isTLSError(err error) bool {
+	var unknownAuthErr x509.UnknownAuthorityError
+	if errors.As(err, &unknownAuthErr) {
+		return true
+	}
+	var hostnameErr x509.HostnameError
+	if errors.As(err, &hostnameErr) {
+		return true
+	}
+	var certInvalidErr x509.CertificateInvalidError
+	if errors.As(err, &certInvalidErr) {
+		return true
+	}
+	var sysRootsErr x509.SystemRootsError
+	if errors.As(err, &sysRootsErr) {
+		return true
+	}
+	var recordHeaderErr tls.RecordHeaderError
+	if errors.As(err, &recordHeaderErr) {
+		return true
+	}
+	var alertErr tls.AlertError
+	if errors.As(err, &alertErr) {
+		return true
+	}
+	var certVerifyErr *tls.CertificateVerificationError
+	return errors.As(err, &certVerifyErr)
+}
+
+func isConnRefusedError(err error) bool {
+	return errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, syscall.Errno(10061))
+}
+
+func isConnResetError(err error) bool {
+	return errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.Errno(10054))
 }
 
 type continuationContext struct {

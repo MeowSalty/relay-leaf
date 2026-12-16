@@ -64,6 +64,10 @@ func (r *Runtime) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		if clientContext.Err() != nil {
 			record.Stage = "canceled"
 		}
+		if tracker.errorCode != "" {
+			record.ErrorCode = tracker.errorCode
+			record.ErrorStatus = tracker.errorStatus
+		}
 		deliveryState := "none"
 		if record.Delivery != nil && record.Delivery.State != "" {
 			deliveryState = record.Delivery.State
@@ -210,7 +214,7 @@ func (r *Runtime) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		var requested *string
 		req, body, requested, err = preparePolicy(req, op, body, inspection, query, program, originalModel, model, "entry", entryMemory, index, nil, entryBudget)
 		if err != nil {
-			diag := diagnosticPolicy{text: profile.routing.SavePolicyErrorText, secret: []string{material}, attachments: profile.entryMemory}
+			diag := diagnosticPolicy{text: profile.routing.SavePolicyErrorText, secret: []string{material}, attachments: profile.entryMemory, active: activeReq}
 			if errors.Is(err, policy.ErrUnitBudget) {
 				logPolicyFailure(reqLogger, nil, -1, policy.PrepareRequest, err, 0)
 				diag.addScoped(&record, 0, policy.PrepareRequest, err, "request_profile")
@@ -462,6 +466,10 @@ func (r *Runtime) prepareSend(w http.ResponseWriter, req *http.Request, key data
 		op.pathModel = wireModel
 	}
 	reqLogger := r.requestLogger(req.Context(), record)
+	var activeReq *activeRequest
+	if record != nil {
+		activeReq = r.inFlight.get(record.ID)
+	}
 	attemptNum := 1
 	if record != nil {
 		attemptNum = len(record.Attempts) + 1
@@ -493,6 +501,7 @@ func (r *Runtime) prepareSend(w http.ResponseWriter, req *http.Request, key data
 				text:        profile.routing.SavePolicyErrorText,
 				secret:      targetSecrets(clientMaterial, selected.target),
 				attachments: selected.policyMemory,
+				active:      activeReq,
 			}
 			if errors.Is(err, policy.ErrUnitBudget) {
 				logPolicyFailure(reqLogger, nil, -1, policy.PrepareRequest, err, attemptNum)
@@ -589,6 +598,7 @@ func (r *Runtime) prepareSend(w http.ResponseWriter, req *http.Request, key data
 				text:        profile.routing.SavePolicyErrorText,
 				secret:      targetSecrets(clientMaterial, selected.target),
 				attachments: memory.attachments,
+				active:      activeReq,
 			}.add(record, attemptNum, policy.PrepareRequest, policy.ErrOutput, failIndex)
 			gatewayError(w, 400, "policy_failure", "request no longer belongs to the selected recovery memory scope")
 			return true, nil
@@ -608,7 +618,7 @@ func (r *Runtime) prepareSend(w http.ResponseWriter, req *http.Request, key data
 		selectedModel: selectedModel, originalModel: originalModel, replay: replay, memory: memory, record: record,
 		responseCandidates: responseCandidates,
 		previous:           previous,
-		diagnostics:        diagnosticPolicy{text: profile.routing.SavePolicyErrorText, secret: targetSecrets(clientMaterial, selected.target), attachments: attachments}}
+		diagnostics:        diagnosticPolicy{text: profile.routing.SavePolicyErrorText, secret: targetSecrets(clientMaterial, selected.target), attachments: attachments, active: activeReq}}
 	selKey := securityKey(selected.target, op, selectedModel)
 	wireKey := securityKey(selected.target, op, wireModel)
 	contCtx := continuationContext{
@@ -733,7 +743,6 @@ func (r *Runtime) send(w http.ResponseWriter, request *http.Request, key databas
 	}
 	activeReq.beginAttempt(attemptNum, attemptStart, selected.upstream.ID, selected.credential.ID, attempt.Native, attempt.Version, attempt.Operation, attempt.WireModel)
 	defer func() {
-		activeReq.finishAttempt()
 		attempt.FinishedAt = time.Now().UTC()
 		if request.Context().Err() != nil {
 			attempt.Canceled = true
@@ -741,6 +750,7 @@ func (r *Runtime) send(w http.ResponseWriter, request *http.Request, key databas
 		if written.Load() {
 			attempt.Sending = "sent"
 		}
+		activeReq.finishAttempt(attempt)
 		if record != nil {
 			policies.memory.adopt(record.ID+":"+strconv.Itoa(len(record.Attempts)+1), written.Load(), deliveryComplete)
 			record.Attempts = append(record.Attempts, attempt)
@@ -750,14 +760,14 @@ func (r *Runtime) send(w http.ResponseWriter, request *http.Request, key databas
 	if onStart != nil {
 		onStart()
 	}
-	handlePrecommitTransportFailure := func(err error, timedOut, afterHeaders bool) *continuation {
+	handlePrecommitTransportFailure := func(err error, timedOut bool, timeoutReason string, afterHeaders bool) *continuation {
 		if !afterHeaders {
 			attempt.ResponseMode = "none"
 		}
 		var failure attemptFailure
 		if afterHeaders {
 			if timedOut {
-				failure = attemptFailure{category: "timeout", notSent: false}
+				failure = attemptFailure{category: "timeout", detail: timeoutReason, notSent: false}
 			} else {
 				failure = classifyTransportFailure(err, true, false, selected.proxy != nil)
 			}
@@ -766,6 +776,7 @@ func (r *Runtime) send(w http.ResponseWriter, request *http.Request, key databas
 			failure = classifyTransportFailure(err, connected.Load(), writeFailed.Load(), selected.proxy != nil)
 			if timedOut {
 				failure.category = "timeout"
+				failure.detail = timeoutReason
 				if !connected.Load() && !written.Load() && !writeFailed.Load() {
 					failure.notSent = true
 				}
@@ -783,6 +794,7 @@ func (r *Runtime) send(w http.ResponseWriter, request *http.Request, key databas
 			"credential_id", selected.credential.ID,
 			"wire_model", policies.model,
 			"failure_class", failure.category,
+			"failure_detail", failure.detail,
 			"sent", written.Load() || afterHeaders,
 			"sending", attempt.Sending,
 			"duration_ms", time.Since(attemptStart).Milliseconds(),
@@ -794,6 +806,7 @@ func (r *Runtime) send(w http.ResponseWriter, request *http.Request, key databas
 		}
 		attempt.State = "transport_failure"
 		attempt.TransportError = failure.category
+		attempt.TransportErrorDetail = failure.detail
 		policies.attemptFacts["attempt_state"] = attempt.State
 		policies.attemptFacts["sending"] = attempt.Sending
 		policies.attemptFacts["transport_error"] = failure.category
@@ -841,7 +854,16 @@ func (r *Runtime) send(w http.ResponseWriter, request *http.Request, key databas
 	}
 	policies.attemptFacts = map[string]any{"upstream_id": selected.upstream.ID, "credential_id": selected.credential.ID}
 	if err != nil {
-		return handlePrecommitTransportFailure(err, parentCtx.Err() == nil && roundTripTimer.Fired(), false)
+		timedOut := parentCtx.Err() == nil && roundTripTimer.Fired()
+		timeoutReason := ""
+		if timedOut {
+			if policies.streamingRequest {
+				timeoutReason = "first_byte_timeout"
+			} else {
+				timeoutReason = "attempt_timeout"
+			}
+		}
+		return handlePrecommitTransportFailure(err, timedOut, timeoutReason, false)
 	}
 	attempt.Status = response.StatusCode
 	attempt.Sending = "sent"
@@ -859,17 +881,32 @@ func (r *Runtime) send(w http.ResponseWriter, request *http.Request, key databas
 			peeked, eof, peekErr := peekFirstChunk(response.Body)
 			if peekErr != nil {
 				_ = response.Body.Close()
-				return handlePrecommitTransportFailure(peekErr, parentCtx.Err() == nil && firstByteTimer.Fired(), true)
+				timedOut := parentCtx.Err() == nil && firstByteTimer.Fired()
+				timeoutReason := ""
+				if timedOut {
+					timeoutReason = "first_byte_timeout"
+				}
+				return handlePrecommitTransportFailure(peekErr, timedOut, timeoutReason, true)
 			}
 			if !eof && !firstByteTimer.Disarm() {
 				_ = response.Body.Close()
-				return handlePrecommitTransportFailure(context.DeadlineExceeded, parentCtx.Err() == nil, true)
+				timedOut := parentCtx.Err() == nil
+				timeoutReason := ""
+				if timedOut {
+					timeoutReason = "first_byte_timeout"
+				}
+				return handlePrecommitTransportFailure(context.DeadlineExceeded, timedOut, timeoutReason, true)
 			}
 			firstByteTimer.Disarm()
 			response.Body = peeked
 		} else if !firstByteTimer.Disarm() {
 			_ = response.Body.Close()
-			return handlePrecommitTransportFailure(context.DeadlineExceeded, parentCtx.Err() == nil, true)
+			timedOut := parentCtx.Err() == nil
+			timeoutReason := ""
+			if timedOut {
+				timeoutReason = "first_byte_timeout"
+			}
+			return handlePrecommitTransportFailure(context.DeadlineExceeded, timedOut, timeoutReason, true)
 		}
 	}
 	policies.attemptFacts["attempt_state"] = "response_received"
@@ -883,6 +920,8 @@ func (r *Runtime) send(w http.ResponseWriter, request *http.Request, key databas
 		}
 	}
 	var bodyCompleted bool
+	var failoverTriggered bool
+	var failoverExtracted observation.UpstreamErrorExtract
 	if record == nil {
 		defer func() {
 			nonStreamTimer.Disarm()
@@ -897,7 +936,7 @@ func (r *Runtime) send(w http.ResponseWriter, request *http.Request, key databas
 	} else {
 		observed := &capturedBody{
 			ReadCloser: response.Body,
-			capture:    observation.NewCapture(attempt.Native, attempt.Operation, response.Header.Get("Content-Type"), response.Header.Get("Content-Encoding")),
+			capture:    observation.NewCaptureWithStatus(attempt.Native, attempt.Operation, response.Header.Get("Content-Type"), response.Header.Get("Content-Encoding"), response.StatusCode),
 		}
 		if attempt.ResponseMode == "sse" && activeReq != nil {
 			observed.onFirstEvent = func(firstAt time.Time) {
@@ -920,7 +959,7 @@ func (r *Runtime) send(w http.ResponseWriter, request *http.Request, key databas
 			// A timed precommit read can still own the capture until body close
 			// waits for its exit. Take the final report after that handoff.
 			_ = response.Body.Close()
-			attempt.Report = observed.capture.Finish(observed.complete)
+			attempt.Report = observed.capture.FinishWithStatus(observed.complete, response.StatusCode)
 			if attempt.ResponseMode == "sse" {
 				if firstAt := observed.capture.FirstEventAt(); !firstAt.IsZero() {
 					ttft := max(int64(0), firstAt.Sub(attemptStart).Milliseconds())
@@ -928,15 +967,37 @@ func (r *Runtime) send(w http.ResponseWriter, request *http.Request, key databas
 				}
 			}
 			attempt.ReportedModel, attempt.Usage = attempt.Report.Model, attempt.Report.Usage
+			extracted := failoverExtracted
+			if extracted.Code == "" && extracted.Text == "" {
+				extracted = observed.capture.UpstreamError()
+			}
+			attempt.UpstreamErrorCode = extracted.Code
 			attempt.State = "incomplete"
 			if observed.complete {
 				attempt.State = "ended"
 			} else if parentCtx.Err() == nil && (nonStreamTimer.Fired() || idleBody.Fired()) {
 				attempt.TransportError = "timeout"
+				if idleBody.Fired() {
+					attempt.TransportErrorDetail = "idle_timeout"
+				} else {
+					attempt.TransportErrorDetail = "attempt_timeout"
+				}
 				if !transportCooldownNoted {
 					transportCooldownNoted = true
 					r.noteUpstreamOutcome(selected, policies.op, policies.model, 0)
 				}
+			} else if !failoverTriggered && parentCtx.Err() == nil && observed.readErr != nil {
+				attempt.TransportErrorDetail = classifyTransportDetail(observed.readErr, selected.proxy != nil, true, false, "")
+			}
+			isUpstreamHTTPError := response.StatusCode >= 400
+			isUpstreamSSEError := attempt.ResponseMode == "sse" &&
+				(attempt.Report.Terminal == "error" || (attempt.Report.Terminal == "failed" && (extracted.Code != "" || extracted.Text != "")))
+			if routing.SaveUpstreamErrorText && (isUpstreamHTTPError || isUpstreamSSEError) {
+				window := "response"
+				if failoverTriggered {
+					window = "failover"
+				}
+				appendUpstreamErrorDiagnostic(record, activeReq, attemptNum, response.StatusCode, isUpstreamSSEError && !isUpstreamHTTPError, window, extracted, policies.diagnostics.secret)
 			}
 			if delivery.started {
 				state := "partial"
@@ -970,6 +1031,7 @@ func (r *Runtime) send(w http.ResponseWriter, request *http.Request, key databas
 			return nil
 		}
 		if pending != nil && accept(pending) {
+			failoverTriggered = true
 			return pending
 		}
 	}
@@ -1032,6 +1094,15 @@ func (r *Runtime) send(w http.ResponseWriter, request *http.Request, key databas
 	}
 	if parentCtx.Err() == nil {
 		if next := acceptedContinuation(routing, decision, attemptFailure{status: response.StatusCode}, contCtx); next != nil && accept(next) {
+			failoverTriggered = true
+			nonStreamTimer.Disarm()
+			if record != nil && response.StatusCode >= 400 {
+				if decisionBody != nil {
+					failoverExtracted = observation.ExtractUpstreamError(attempt.Native, response.Header.Get("Content-Type"), decisionBody)
+				} else if routing.SaveUpstreamErrorText && !isBinaryContentType(response.Header.Get("Content-Type")) {
+					failoverExtracted = peekFailoverUpstreamError(response, attempt.Native, cancelTransport)
+				}
+			}
 			return next
 		}
 	}
@@ -1247,8 +1318,9 @@ func gatewayError(w http.ResponseWriter, status int, code, message string) {
 
 type responseTracker struct {
 	http.ResponseWriter
-	status    int
-	errorCode string
+	status      int
+	errorCode   string
+	errorStatus int
 }
 
 func (t *responseTracker) WriteHeader(status int) {
@@ -1268,10 +1340,19 @@ func (t *responseTracker) Write(p []byte) (int, error) {
 func (t *responseTracker) Unwrap() http.ResponseWriter { return t.ResponseWriter }
 
 func recordGatewayError(w http.ResponseWriter, status int, code string) {
+	recordGatewayErrorWithStatus(w, status, status, code)
+}
+
+func recordPrecommitGatewayError(w http.ResponseWriter, logicalStatus int, code string) {
+	recordGatewayErrorWithStatus(w, http.StatusOK, logicalStatus, code)
+}
+
+func recordGatewayErrorWithStatus(w http.ResponseWriter, wireStatus, logicalStatus int, code string) {
 	for cur := w; cur != nil; {
 		if tracker, ok := cur.(*responseTracker); ok {
-			tracker.status = status
+			tracker.status = wireStatus
 			tracker.errorCode = code
+			tracker.errorStatus = logicalStatus
 			return
 		}
 		unwrapper, ok := cur.(interface{ Unwrap() http.ResponseWriter })
