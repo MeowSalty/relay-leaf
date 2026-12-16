@@ -3,7 +3,10 @@ import { Link } from "@tanstack/react-router";
 import { useEffect, useId, useMemo, useRef, useState, type ClipboardEvent } from "react";
 import { Check, Plus, RefreshCw, Search, SlidersHorizontal, X } from "lucide-react";
 import { api, APIError, type MutationResult } from "./api";
-import { modelAccessPayload, type Authentication, type CatalogFilter, type ModelAccess, type Protocol } from "./configuration";
+import {
+  hasBearerMaterialWhitespace, modelAccessPayload,
+  type CatalogFilter, type ConcreteAuthentication, type EffectiveAuthenticationIssue, type ModelAccess, type Protocol,
+} from "./configuration";
 import { ProblemModal, notifyMutation, useProblemModal } from "./feedback";
 import { Badge, Button, DateTime, Empty, ErrorNotice, Field } from "./ui";
 
@@ -52,10 +55,10 @@ const catalogInputMessages = new Map([
   ["invalid_catalog_path", "请检查模型列举路径，或留空使用默认路径。"],
   ["invalid_proxy_id", "所选出站代理编号格式无效，请在上游接入中重新选择网络出口。"],
   ["proxy_not_found", "所选出站代理不存在或已被删除，请在上游接入中重新选择网络出口。"],
-  ["invalid_authentication", "请检查接口认证方式。使用自定义 Header 时，请填写有效的名称和前缀。"],
-  ["invalid_material", "请填写有效的认证材料。Bearer 材料应为单个 token。"],
+  ["invalid_authentication", "请检查接口认证方式（或所属上游该接口的默认认证）。使用自定义 Header 时，请填写有效的名称和前缀。"],
+  ["invalid_material", "请填写有效的认证材料。使用或继承 Bearer 认证时，材料应为单个不含空白字符的 token。"],
   ["missing_connection", "请在所属上游配置此接口的连接地址。"],
-  ["missing_authentication", "请在此凭据中配置该接口的认证方式并保存。"],
+  ["missing_authentication", "该接口尚未获得有效认证：请绑定此接口并在上游设置默认认证，或在此凭据中单独覆盖认证方式后保存。"],
   ["upstream_disabled", "所属上游已停用。请启用后再获取模型列表。"],
   ["credential_disabled", "此凭据已停用。请启用后再获取模型列表。"],
   ["missing_catalog_filter", "请先选择目录采纳方式并保存，再更新持久目录快照。"],
@@ -155,9 +158,10 @@ type Range = typeof ranges[number][0];
 
 type WorkbenchSubset = "all" | "manual" | "selected" | "excluded";
 
-export function CredentialCatalogFields({ id, family, access, savedAccess, onChange, authentication, material, baseURL, proxyId, problem }: {
+export function CredentialCatalogFields({ id, family, access, savedAccess, onChange, authentication, authIssue, material, baseURL, proxyId, problem }: {
   id: string; family: Protocol; access: ModelAccess; savedAccess?: ModelAccess; onChange: (access: ModelAccess) => void;
-  authentication?: Authentication; material?: string; baseURL: string; proxyId?: string | null; problem?: { field?: string };
+  authentication?: ConcreteAuthentication; authIssue?: EffectiveAuthenticationIssue | "incomplete_header";
+  material?: string; baseURL: string; proxyId?: string | null; problem?: { field?: string };
 }) {
   const client = useQueryClient();
   const uid = useId();
@@ -228,8 +232,12 @@ export function CredentialCatalogFields({ id, family, access, savedAccess, onCha
   const canUpdate = !!id && !!savedAccess?.catalog_filter;
   const updateUnknown = updateError instanceof APIError && updateError.problem.code === "commit_unknown";
   const problemModal = useProblemModal(updateUnknown ? updateError : undefined);
-  const ready = !usesDraft || (!!baseURL && !!material && !!authentication &&
-    (authentication.mode === "bearer" || !!authentication.header_name));
+  const ready = !usesDraft || (
+    !!baseURL &&
+    !!material &&
+    !!authentication &&
+    (authentication.mode === "bearer" ? !hasBearerMaterialWhitespace(material) : !!authentication.header_name)
+  );
   const field = "model_access." + family;
   const advancedVisible = showAdvanced || !!problem?.field?.startsWith(field + ".catalog_path");
   const range: Range = filter?.mode === "all" && editExclusions ? "exclude" : filter?.mode ?? "none";
@@ -459,7 +467,28 @@ export function CredentialCatalogFields({ id, family, access, savedAccess, onCha
     </div>
 
     {!ready && usesDraft && (
-      <p className="text-xs text-muted-foreground">提示：填写有效接口 Base URL、认证方式及密钥材料后，可点击「获取目录预览」拉取模型列表。</p>
+      <p className="text-xs text-muted-foreground">
+        {authIssue === "missing_upstream_default"
+          ? "提示：所属上游该接口尚未设置默认认证；请先在上游设置默认认证或在此切换为单独覆盖，再点击「获取目录预览」。"
+          : authIssue === "missing_upstream_connection"
+            ? "提示：所属上游尚未配置此接口连接地址，暂无法获取目录预览。"
+            : authIssue === "invalid_bearer_material"
+              ? "提示：当前密钥材料含空白字符，与 Bearer 认证不兼容；请修正密钥或切换为自定义 Header 后再获取预览。"
+              : authIssue === "incomplete_header"
+                ? "提示：请先补全有效的自定义 Header 名称与前缀，再点击「获取目录预览」。"
+                : "提示：填写有效接口 Base URL、有效认证方式及密钥材料后，可点击「获取目录预览」拉取模型列表。"}
+      </p>
+    )}
+    {!usesDraft && authIssue && (
+      <p className="text-xs text-muted-foreground">
+        {authIssue === "missing_upstream_default"
+          ? "提示：所属上游该接口尚未设置默认认证，在线获取或刷新目录前请先在上游补充默认认证或切换为单独覆盖。"
+          : authIssue === "invalid_bearer_material"
+            ? "提示：当前密钥材料与 Bearer 认证不兼容，在线获取或刷新目录前请先修正密钥材料或切换为自定义 Header。"
+            : authIssue === "missing_upstream_connection"
+              ? "提示：所属上游尚未配置此接口连接地址，暂无法在线获取或刷新目录。"
+              : "提示：当前接口认证尚未填写完整，补全并保存后可在线刷新目录。"}
+      </p>
     )}
     {id && !canUpdate && filter && (
       <p className="text-xs text-muted-foreground">提示：保存当前凭据的目录范围后，即可持久刷新并采用完整目录快照。</p>

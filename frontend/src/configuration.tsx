@@ -1,6 +1,7 @@
+import * as AlertDialog from "@radix-ui/react-alert-dialog";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useLocation } from "@tanstack/react-router";
-import { ArrowDown, ArrowUp, Minus, Plus, Search, X } from "lucide-react";
+import { AlertCircle, ArrowDown, ArrowUp, Check, CircleAlert, Minus, Plus, Search, X } from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { change, detailQuery, listQuery, type Marks, type OutboundProxySummary } from "./api";
 import { Badge, Button, Checkbox, Confirm, Field, IdPill, StringRows, parseConflictDetails, translateErrorMessage } from "./ui";
@@ -70,7 +71,27 @@ export type PolicyBinding = {
 };
 type PolicyBound = { policy_bindings?: PolicyBinding[] };
 type ConfigItem = Item & { labels?: string[]; enabled?: boolean };
-export type Connection = { base_url: string | null; endpoints: Record<string, string> | null };
+export type ConcreteAuthentication =
+  | { mode: "bearer" }
+  | { mode: "header"; header_name?: string; prefix?: string };
+export type Authentication = { mode: "inherit" } | ConcreteAuthentication;
+export type EffectiveAuthenticationIssue =
+  | "missing_upstream_connection"
+  | "missing_upstream_default"
+  | "invalid_bearer_material";
+export type EffectiveAuthentication = {
+  inherited: boolean;
+  resolved: boolean;
+  mode?: "bearer" | "header";
+  header_name?: string;
+  prefix?: string;
+  issue?: EffectiveAuthenticationIssue;
+};
+export type Connection = {
+  base_url: string | null;
+  default_authentication?: ConcreteAuthentication | null;
+  endpoints: Record<string, string> | null;
+};
 type UpstreamRuntime = { concurrency_limit?: number; weight?: number; priority?: number; cooldown_ms?: number; cooldown_statuses?: number[]; cooldown_transport_failure?: boolean };
 export type Upstream = ConfigItem & PolicyBound & {
   default_base_url?: string | null;
@@ -79,7 +100,6 @@ export type Upstream = ConfigItem & PolicyBound & {
   effective_connections?: PerProtocol<{ base_url: string; urls: Record<string, string> }>;
   runtime_settings?: UpstreamRuntime;
 };
-export type Authentication = { mode: "bearer" | "header"; header_name?: string; prefix?: string };
 export type CatalogFilter =
   | { mode: "all" }
   | { mode: "selected"; selected?: string[] }
@@ -96,6 +116,7 @@ export type ModelAccess = {
 export type Credential = ConfigItem & PolicyBound & {
   upstream_id: string;
   authentication: PerProtocol<Authentication>;
+  effective_authentication?: PerProtocol<EffectiveAuthentication>;
   model_access: PerProtocol<ModelAccess>;
   material_set?: boolean;
   material?: string;
@@ -104,7 +125,11 @@ export type Credential = ConfigItem & PolicyBound & {
   priority?: number;
 };
 
-const authenticationLabels = { missing: "认证未配置", incomplete: "认证待补全", configured: "认证已配置" } as const;
+export const standardDefaultAuthentication: Record<Protocol, ConcreteAuthentication> = {
+  openai: { mode: "bearer" },
+  anthropic: { mode: "header", header_name: "x-api-key", prefix: "" },
+  gemini: { mode: "header", header_name: "x-goog-api-key", prefix: "" },
+};
 
 // Match the header rules in backend/internal/database/upstream_credential_config.go for draft status.
 const reservedAuthenticationHeaders = new Set([
@@ -115,19 +140,332 @@ const reservedAuthenticationHeaders = new Set([
   "x-goog-user-project",
 ]);
 
-function authenticationState(authentication: Authentication | undefined): keyof typeof authenticationLabels {
-  if (!authentication) return "missing";
-  if (authentication.mode === "header") {
-    const name = authentication.header_name ?? "";
-    const invalidName = !name || /[^!#$%&'*+.^_`|~A-Za-z0-9-]/.test(name) || reservedAuthenticationHeaders.has(name.toLowerCase());
-    const invalidPrefix = /^[ \t]|[\x00-\x08\x0a-\x1f\x7f]/.test(authentication.prefix ?? "");
-    if (invalidName || invalidPrefix) return "incomplete";
-  }
-  return "configured";
+export function normalizeConcreteAuthentication(auth?: ConcreteAuthentication | null): ConcreteAuthentication | null {
+  if (!auth) return null;
+  if (auth.mode === "bearer") return { mode: "bearer" };
+  return { mode: "header", header_name: auth.header_name ?? "", prefix: auth.prefix ?? "" };
 }
 
-export function credentialAuthenticationCount(credential: Credential) {
-  return families.filter((family) => authenticationState(credential.authentication?.[family]) === "configured").length;
+export function normalizeAuthentication(auth?: Authentication | null): Authentication | null {
+  if (!auth) return null;
+  if (auth.mode === "inherit") return { mode: "inherit" };
+  return normalizeConcreteAuthentication(auth);
+}
+
+export function concreteAuthError(auth: ConcreteAuthentication): { field: "header_name" | "prefix"; message: string } | undefined {
+  if (auth.mode === "header") {
+    const name = auth.header_name ?? "";
+    if (!name) return { field: "header_name", message: "自定义 Header 认证方式必须填写 Header 名称。" };
+    if (/[^!#$%&'*+.^_`|~A-Za-z0-9-]/.test(name)) {
+      return { field: "header_name", message: "Header 名称包含非法字符，仅允许标准 HTTP Header Token 字符。" };
+    }
+    if (reservedAuthenticationHeaders.has(name.toLowerCase())) {
+      return { field: "header_name", message: `Header 名称「${name}」为系统保留或协议控制头，不能用于认证。` };
+    }
+    const prefix = auth.prefix ?? "";
+    if (/^[ \t]|[\x00-\x08\x0a-\x1f\x7f]/.test(prefix)) {
+      return { field: "prefix", message: "材料前缀不能以空白字符开头，且不能包含控制字符。" };
+    }
+  }
+  return undefined;
+}
+
+export function hasBearerMaterialWhitespace(material?: string): boolean {
+  return !!material && /[ \t]/.test(material);
+}
+
+export function concreteAuthShortLabel(auth?: ConcreteAuthentication | null): string {
+  if (!auth) return "未设默认认证";
+  if (auth.mode === "bearer") return "Bearer";
+  return auth.header_name?.trim() || "自定义 Header";
+}
+
+export function concreteAuthFullLabel(auth?: ConcreteAuthentication | null): string {
+  if (!auth) return "未设默认认证";
+  if (auth.mode === "bearer") return "Authorization: Bearer";
+  const name = auth.header_name?.trim() || "未填写 Header";
+  const prefix = auth.prefix ? `，前缀 ${auth.prefix}` : "";
+  return `Header: ${name}${prefix}`;
+}
+
+export type ResolvedInterfaceAuth = {
+  bound: boolean;
+  inherited: boolean;
+  resolved: boolean;
+  concrete?: ConcreteAuthentication;
+  issue?: EffectiveAuthenticationIssue | "incomplete_header";
+  label: string;
+  shortBadge: string;
+  tone: "good" | "warn" | "danger" | "neutral";
+};
+
+export function effectiveAuthentication(
+  upstream: Upstream | undefined,
+  credential: Credential,
+  family: Protocol,
+): ResolvedInterfaceAuth {
+  const auth = credential.authentication?.[family];
+  const savedEff = credential.effective_authentication?.[family];
+
+  if (!auth) {
+    return {
+      bound: false,
+      inherited: false,
+      resolved: false,
+      label: "",
+      shortBadge: "未绑定",
+      tone: "neutral",
+    };
+  }
+
+  if (auth.mode === "inherit") {
+    if (upstream) {
+      const conn = upstream.connections?.[family];
+      if (!conn) {
+        return {
+          bound: true,
+          inherited: true,
+          resolved: false,
+          issue: "missing_upstream_connection",
+          label: "",
+          shortBadge: "上游未配接口",
+          tone: "warn",
+        };
+      }
+      const def = conn.default_authentication;
+      if (!def) {
+        return {
+          bound: true,
+          inherited: true,
+          resolved: false,
+          issue: "missing_upstream_default",
+          label: "",
+          shortBadge: "缺默认认证",
+          tone: "warn",
+        };
+      }
+      if (concreteAuthError(def)) {
+        return {
+          bound: true,
+          inherited: true,
+          resolved: false,
+          concrete: def,
+          issue: "incomplete_header",
+          label: concreteAuthShortLabel(def),
+          shortBadge: "默认认证待补全",
+          tone: "warn",
+        };
+      }
+      const normDef = normalizeConcreteAuthentication(def)!;
+      if (normDef.mode === "bearer") {
+        const bearerConflict = credential.material
+          ? hasBearerMaterialWhitespace(credential.material)
+          : !!(savedEff?.inherited && savedEff.issue === "invalid_bearer_material");
+        if (bearerConflict) {
+          return {
+            bound: true,
+            inherited: true,
+            resolved: false,
+            concrete: normDef,
+            issue: "invalid_bearer_material",
+            label: "Bearer",
+            shortBadge: "密钥不兼容",
+            tone: "danger",
+          };
+        }
+      }
+      const label = concreteAuthShortLabel(normDef);
+      return {
+        bound: true,
+        inherited: true,
+        resolved: true,
+        concrete: normDef,
+        label,
+        shortBadge: "继承 · " + label,
+        tone: "good",
+      };
+    }
+
+    if (savedEff) {
+      if (savedEff.resolved && savedEff.mode) {
+        const concrete: ConcreteAuthentication = savedEff.mode === "bearer"
+          ? { mode: "bearer" }
+          : { mode: "header", header_name: savedEff.header_name ?? "", prefix: savedEff.prefix ?? "" };
+        if (concrete.mode === "bearer" && hasBearerMaterialWhitespace(credential.material)) {
+          return {
+            bound: true,
+            inherited: true,
+            resolved: false,
+            concrete,
+            issue: "invalid_bearer_material",
+            label: "Bearer",
+            shortBadge: "密钥不兼容",
+            tone: "danger",
+          };
+        }
+        const label = concreteAuthShortLabel(concrete);
+        return {
+          bound: true,
+          inherited: true,
+          resolved: true,
+          concrete,
+          label,
+          shortBadge: "继承 · " + label,
+          tone: "good",
+        };
+      }
+      const issue = savedEff.issue ?? "missing_upstream_default";
+      if (issue === "invalid_bearer_material") {
+        return {
+          bound: true,
+          inherited: true,
+          resolved: false,
+          issue,
+          label: "Bearer",
+          shortBadge: "密钥不兼容",
+          tone: "danger",
+        };
+      }
+      if (issue === "missing_upstream_connection") {
+        return {
+          bound: true,
+          inherited: true,
+          resolved: false,
+          issue,
+          label: "",
+          shortBadge: "上游未配接口",
+          tone: "warn",
+        };
+      }
+      return {
+        bound: true,
+        inherited: true,
+        resolved: false,
+        issue: "missing_upstream_default",
+        label: "",
+        shortBadge: "缺默认认证",
+        tone: "warn",
+      };
+    }
+
+    return {
+      bound: true,
+      inherited: true,
+      resolved: false,
+      label: "",
+      shortBadge: "继承默认",
+      tone: "neutral",
+    };
+  }
+
+  if (concreteAuthError(auth)) {
+    return {
+      bound: true,
+      inherited: false,
+      resolved: false,
+      concrete: auth,
+      issue: "incomplete_header",
+      label: concreteAuthShortLabel(auth),
+      shortBadge: "认证待补全",
+      tone: "warn",
+    };
+  }
+
+  const normAuth = normalizeConcreteAuthentication(auth)!;
+  if (normAuth.mode === "bearer") {
+    const bearerConflict = credential.material
+      ? hasBearerMaterialWhitespace(credential.material)
+      : !!(savedEff && !savedEff.inherited && savedEff.issue === "invalid_bearer_material");
+    if (bearerConflict) {
+      return {
+        bound: true,
+        inherited: false,
+        resolved: false,
+        concrete: normAuth,
+        issue: "invalid_bearer_material",
+        label: "Bearer",
+        shortBadge: "密钥不兼容",
+        tone: "danger",
+      };
+    }
+  }
+
+  const label = concreteAuthShortLabel(normAuth);
+  return {
+    bound: true,
+    inherited: false,
+    resolved: true,
+    concrete: normAuth,
+    label,
+    shortBadge: "覆盖 · " + label,
+    tone: "good",
+  };
+}
+
+export type CredentialBindingSummary = {
+  boundCount: number;
+  resolvedCount: number;
+  issueCount: number;
+  missingDefaultCount: number;
+  incompatibleMaterialCount: number;
+  incompleteCount: number;
+  missingConnectionCount: number;
+  text: string;
+};
+
+export function credentialBindingSummary(credential: Credential, upstream?: Upstream): CredentialBindingSummary {
+  let boundCount = 0;
+  let resolvedCount = 0;
+  let issueCount = 0;
+  let missingDefaultCount = 0;
+  let incompatibleMaterialCount = 0;
+  let incompleteCount = 0;
+  let missingConnectionCount = 0;
+
+  for (const family of families) {
+    const res = effectiveAuthentication(upstream, credential, family);
+    if (!res.bound) continue;
+    boundCount++;
+    if (res.resolved) {
+      resolvedCount++;
+    } else if (res.issue) {
+      issueCount++;
+      if (res.issue === "missing_upstream_default") missingDefaultCount++;
+      else if (res.issue === "invalid_bearer_material") incompatibleMaterialCount++;
+      else if (res.issue === "incomplete_header") incompleteCount++;
+      else if (res.issue === "missing_upstream_connection") missingConnectionCount++;
+    }
+  }
+
+  let text: string;
+  if (boundCount === 0) {
+    text = "0 个接口已绑定";
+  } else if (issueCount === 0) {
+    text = `${boundCount} 个接口已绑定`;
+  } else if (issueCount === missingDefaultCount) {
+    text = `${boundCount} 个接口已绑定（${missingDefaultCount} 项待补默认认证）`;
+  } else if (issueCount === incompatibleMaterialCount) {
+    text = `${boundCount} 个接口已绑定（${incompatibleMaterialCount} 项密钥不兼容）`;
+  } else if (issueCount === incompleteCount) {
+    text = `${boundCount} 个接口已绑定（${incompleteCount} 项认证待补全）`;
+  } else {
+    text = `${boundCount} 个接口已绑定（${issueCount} 项认证待处理）`;
+  }
+
+  return {
+    boundCount,
+    resolvedCount,
+    issueCount,
+    missingDefaultCount,
+    incompatibleMaterialCount,
+    incompleteCount,
+    missingConnectionCount,
+    text,
+  };
+}
+
+export function credentialAuthenticationCount(credential: Credential, upstream?: Upstream) {
+  return credentialBindingSummary(credential, upstream).resolvedCount;
 }
 type Labels = { mode: "all" | "any"; values: string[] };
 export interface Condition {
@@ -250,7 +588,12 @@ export function upstreamPayload(value: Upstream) {
       if (!item) return [family, undefined];
       const endpoints = Object.fromEntries(Object.entries(item.endpoints ?? {}).map(([operation, path]) =>
         [operation, path || endpointPaths[family]?.[operation] || ""]));
-      return [family, { base_url: item.base_url, endpoints }];
+      const defaultAuth = normalizeConcreteAuthentication(item.default_authentication);
+      return [family, {
+        base_url: item.base_url,
+        ...(defaultAuth ? { default_authentication: defaultAuth } : {}),
+        endpoints,
+      }];
     }))),
   };
 }
@@ -268,13 +611,23 @@ export function patchUpstream(original: Upstream, edited: Upstream, marks: Marks
     const later = edited.connections?.[family];
     const familyMarks = nested(nested(marks, "connections"), family);
     const base_url = change(earlier?.base_url ?? null, later?.base_url ?? null, familyMarks.base_url);
+    const default_authentication = change(
+      normalizeConcreteAuthentication(earlier?.default_authentication),
+      normalizeConcreteAuthentication(later?.default_authentication),
+      familyMarks.default_authentication,
+    );
     const endpoints = entries(Object.fromEntries(Object.keys(endpointPaths[family]).map((operation) => [
       operation,
       change(earlier?.endpoints?.[operation] ?? null,
         later?.endpoints && Object.hasOwn(later.endpoints, operation) ? later.endpoints[operation] || endpointPaths[family][operation] : null,
         nested(familyMarks, "endpoints")[operation]),
     ])));
-    return base_url || Object.keys(endpoints).length ? [[family, { base_url, endpoints }]] : [];
+    const patchEntry = {
+      ...(base_url ? { base_url } : {}),
+      ...(default_authentication ? { default_authentication } : {}),
+      ...(Object.keys(endpoints).length ? { endpoints } : {}),
+    };
+    return Object.keys(patchEntry).length ? [[family, patchEntry]] : [];
   }));
   return {
     ...compare(original, edited, ["display_name", "labels", "runtime_settings"], marks),
@@ -294,7 +647,10 @@ export function credentialPayload(value: Credential, includeUpstream = true) {
     concurrency_limit: value.concurrency_limit,
     weight: value.weight,
     priority: value.priority,
-    authentication: entries(value.authentication),
+    authentication: entries(Object.fromEntries(families.map((family) => {
+      const normalized = normalizeAuthentication(value.authentication?.[family]);
+      return [family, normalized ?? undefined];
+    }))),
     model_access: accessPayload(value.model_access),
     ...(value.material ? { material: value.material } : {}),
   };
@@ -303,7 +659,11 @@ export function credentialPayload(value: Credential, includeUpstream = true) {
 export function patchCredential(original: Credential, edited: Credential, marks: Marks) {
   const authentication = entries(Object.fromEntries(families.map((family) => [
     family,
-    change(original.authentication?.[family] ?? null, edited.authentication?.[family] ?? null, nested(marks, "authentication")[family]),
+    change(
+      normalizeAuthentication(original.authentication?.[family]),
+      normalizeAuthentication(edited.authentication?.[family]),
+      nested(marks, "authentication")[family],
+    ),
   ])));
   const modelAccess = change(accessPayload(original.model_access), accessPayload(edited.model_access), marks.model_access);
   const policyBindings = change(
@@ -631,6 +991,7 @@ export function UpstreamFields({ value, onChange, interfaceCredentials, section,
   const [dismissedProblem, setDismissedProblem] = useState<FieldProblem>();
   const proxySelectId = useId();
   const proxySelectRef = useRef<HTMLSelectElement>(null);
+  const connectionsRef = useRef<HTMLFieldSetElement>(null);
   const proxies = useQuery({
     ...listQuery<OutboundProxySummary>("/proxies"),
     enabled: section !== "connections",
@@ -655,6 +1016,22 @@ export function UpstreamFields({ value, onChange, interfaceCredentials, section,
     if (!proxyError || !select || select.closest("[hidden]")) return;
     select.focus();
   }, [proxyError, activeProblem]);
+
+  useEffect(() => {
+    const scope = connectionsRef.current;
+    const requestedField = activeProblem?.field;
+    if (!requestedField || !scope || scope.closest("[hidden]")) return;
+    const connPrefix = normalizedPrefix + "connections.";
+    if (!requestedField.startsWith(connPrefix)) return;
+    const target = Array.from(scope.querySelectorAll<HTMLElement>("[data-field]"))
+      .filter((element) => requestedField === element.dataset.field || requestedField.startsWith(element.dataset.field + "."))
+      .sort((left, right) => (right.dataset.field?.length ?? 0) - (left.dataset.field?.length ?? 0))[0];
+    if (!target) return;
+    for (let detail = target.closest("details"); detail; detail = detail.parentElement?.closest("details") ?? null) {
+      detail.open = true;
+    }
+    target.focus();
+  }, [activeProblem, normalizedPrefix]);
 
   function update(family: Protocol, connection: Connection | undefined) {
     onChange({ ...value, connections: property(value.connections, family, connection) });
@@ -731,14 +1108,18 @@ export function UpstreamFields({ value, onChange, interfaceCredentials, section,
       onChange={(runtime_settings) => onChange({ ...value, runtime_settings })} />
     </>}
     {section !== "basics" &&
-    <fieldset className="form-fieldset"><legend>原生协议接口</legend>
+    <fieldset ref={connectionsRef} className="form-fieldset"><legend>原生协议接口</legend>
       {unused.length > 0 && <div className="form-actions">
         {adding ? <>
           <select aria-label="选择要添加的原生接口" className="max-w-60" value={choice} onChange={(event) => setFamilyToAdd(event.target.value as Protocol)}>
             {unused.map((family) => <option key={family} value={family}>{protocols[family]}</option>)}
           </select>
           <Button onClick={() => {
-            update(choice, { base_url: value.default_base_url ? "" : null, endpoints: {} });
+            update(choice, {
+              base_url: value.default_base_url ? "" : null,
+              default_authentication: { ...standardDefaultAuthentication[choice] },
+              endpoints: {},
+            });
             setOpen(choice);
             setAdding(false);
           }}>确认添加</Button>
@@ -763,8 +1144,24 @@ export function UpstreamFields({ value, onChange, interfaceCredentials, section,
         }
         const endpointCount = Object.keys(item.endpoints ?? {}).length;
         const baseURL = effectiveBaseURL(value, family);
-        const hasConfiguredDetails = endpointCount > 0 || !!item.base_url;
-        return <ProtocolDetails key={family} name={protocols[family]} summary={`已启 ${endpointCount} / ${allEndpoints.length} 个操作端点`} initialOpen={open === family}>
+        const defaultAuth = item.default_authentication ?? undefined;
+        const defaultAuthField = normalizedPrefix + "connections." + family + ".default_authentication";
+        const defaultAuthErr = defaultAuth ? concreteAuthError(defaultAuth) : undefined;
+        const headerNameProblem = activeProblem?.field === defaultAuthField + ".header_name" || activeProblem?.field === defaultAuthField;
+        const prefixProblem = activeProblem?.field === defaultAuthField + ".prefix";
+        const headerNameError = defaultAuth?.mode === "header"
+          ? ((defaultAuth.header_name ?? "") !== "" && defaultAuthErr?.field === "header_name"
+            ? defaultAuthErr.message
+            : headerNameProblem && defaultAuthErr?.field === "header_name"
+              ? defaultAuthErr.message
+              : undefined)
+          : undefined;
+        const prefixError = defaultAuth?.mode === "header" && defaultAuthErr?.field === "prefix"
+          ? defaultAuthErr.message
+          : (prefixProblem ? translateErrorMessage(activeProblem?.message) || "材料前缀格式无效。" : undefined);
+        const authSummary = defaultAuth ? "默认 " + concreteAuthShortLabel(defaultAuth) : "未设默认认证";
+        const hasConfiguredDetails = endpointCount > 0 || !!item.base_url || !!defaultAuth;
+        return <ProtocolDetails key={family} name={protocols[family]} summary={`已启 ${endpointCount} / ${allEndpoints.length} 个操作端点 · ${authSummary}`} initialOpen={open === family}>
           <Field label="地址来源">
             <select className="max-w-xs" value={mode} onChange={(event) => {
               const next = event.target.value;
@@ -777,6 +1174,72 @@ export function UpstreamFields({ value, onChange, interfaceCredentials, section,
           {mode === "inherit" && <p className="font-mono text-xs text-muted-foreground">{baseURL ? "继承自：" + baseURL : "请先在基本信息填写公共默认 Base URL。"}</p>}
           {mode === "override" && <Field label="接口覆盖 Base URL"><input data-field={normalizedPrefix + "connections." + family + ".base_url"} type="url" placeholder="https://"
             value={item.base_url ?? ""} onChange={(event) => update(family, { ...item, base_url: event.target.value || null })} /></Field>}
+          <div className="upstream-default-auth">
+            <Field
+              label="接口默认认证"
+              hint="绑定此接口且选择「继承」的所属凭据将自动采用此认证方式；留空则由各凭据单独配置。"
+            >
+              <select
+                className="max-w-sm"
+                data-field={defaultAuthField}
+                value={defaultAuth?.mode ?? ""}
+                onChange={(event) => {
+                  if (problem) setDismissedProblem(problem);
+                  const nextMode = event.target.value as ConcreteAuthentication["mode"] | "";
+                  if (!nextMode) {
+                    const { default_authentication: _omitted, ...rest } = item;
+                    update(family, rest);
+                  } else if (nextMode === "bearer") {
+                    update(family, { ...item, default_authentication: { mode: "bearer" } });
+                  } else {
+                    const std = standardDefaultAuthentication[family];
+                    const seeded: ConcreteAuthentication = std.mode === "header"
+                      ? { mode: "header", header_name: std.header_name ?? "", prefix: std.prefix ?? "" }
+                      : { mode: "header", header_name: "", prefix: "" };
+                    update(family, { ...item, default_authentication: seeded });
+                  }
+                }}
+              >
+                <option value="">未设默认认证（由凭据单独配置）</option>
+                <option value="bearer">Authorization: Bearer</option>
+                <option value="header">自定义 HTTP Header</option>
+              </select>
+            </Field>
+            {defaultAuth?.mode === "header" && (
+              <div className="form-grid">
+                <Field label="Header 名称" error={headerNameError}>
+                  <input
+                    data-field={defaultAuthField + ".header_name"}
+                    aria-invalid={!!headerNameError || undefined}
+                    placeholder={family === "gemini" ? "例如 x-goog-api-key" : "例如 x-api-key"}
+                    value={defaultAuth.header_name ?? ""}
+                    onChange={(event) => {
+                      if (problem) setDismissedProblem(problem);
+                      update(family, {
+                        ...item,
+                        default_authentication: { mode: "header", header_name: event.target.value, prefix: defaultAuth.prefix ?? "" },
+                      });
+                    }}
+                  />
+                </Field>
+                <Field label="材料前缀（可选）" error={prefixError}>
+                  <input
+                    data-field={defaultAuthField + ".prefix"}
+                    aria-invalid={!!prefixError || undefined}
+                    placeholder="留空直接发送材料原文"
+                    value={defaultAuth.prefix ?? ""}
+                    onChange={(event) => {
+                      if (problem) setDismissedProblem(problem);
+                      update(family, {
+                        ...item,
+                        default_authentication: { mode: "header", header_name: defaultAuth.header_name ?? "", prefix: event.target.value },
+                      });
+                    }}
+                  />
+                </Field>
+              </div>
+            )}
+          </div>
           <div className="operation-fields">
             {versionGroups.map((group) => {
               const groupEnabledCount = group.entries.filter(([operation]) => item.endpoints && Object.hasOwn(item.endpoints, operation)).length;
@@ -848,7 +1311,7 @@ export function UpstreamFields({ value, onChange, interfaceCredentials, section,
                 dangerous={false}
                 label="移除此接口"
                 title={"移除 " + protocols[family] + " 接口配置"}
-                description="将从当前上游草稿中移除该接口的地址与已选操作端点（保存上游后正式生效）。"
+                description="将从当前上游草稿中移除该接口的地址、默认认证与已选操作端点（保存上游后正式生效）。"
                 onConfirm={() => { update(family, undefined); setOpen(undefined); }}
               />
             ) : (
@@ -1210,8 +1673,23 @@ export function PolicyBindingsEditor({
   );
 }
 
-export function CredentialFields({ value, saved, onChange, hideUpstream = false, upstream, fixedUpstream, problem }: EditorProps<Credential> & {
+export function hasNonEmptyModelConfig(access?: ModelAccess, savedAccess?: ModelAccess): boolean {
+  const configured = (item?: ModelAccess) => !!(
+    item && (
+      (item.models && item.models.length > 0) ||
+      item.catalog_filter ||
+      (item.catalog_exclude && item.catalog_exclude.length > 0) ||
+      item.auto_update ||
+      item.catalog_path ||
+      item.response_scope
+    )
+  );
+  return configured(access) || configured(savedAccess);
+}
+
+export function CredentialFields({ value, saved, onChange, hideUpstream = false, upstream, fixedUpstream, problem, focusInterface }: EditorProps<Credential> & {
   hideUpstream?: boolean; upstream?: Upstream; fixedUpstream?: string; saved?: Credential; problem?: FieldProblem;
+  focusInterface?: { family: Protocol; seq: number };
 }) {
   const hash = useLocation({ select: (location) => location.hash });
   const upstreamQuery = useQuery({
@@ -1220,19 +1698,39 @@ export function CredentialFields({ value, saved, onChange, hideUpstream = false,
   });
   const connectionSource = upstream ?? upstreamQuery.data?.item;
   const available = families.filter((family) => connectionSource?.connections?.[family] || value.authentication?.[family] || value.model_access?.[family]);
+  const upstreamConfigured = families.filter((family) => !!connectionSource?.connections?.[family]);
+  const unboundUpstreamConfigured = upstreamConfigured.filter((family) => !value.authentication?.[family]);
   const [chosen, setChosen] = useState<Protocol>();
   const [dismissedProblem, setDismissedProblem] = useState<typeof problem>();
+  const [pendingUnbind, setPendingUnbind] = useState<Protocol>();
+
+  useEffect(() => {
+    if (!focusInterface) return;
+    setChosen(focusInterface.family);
+    setDismissedProblem(problem);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focusInterface?.seq]);
+
   const field = problem?.field;
   const requested = available.find((family) => field?.match(/^(authentication|model_access)\./) && field.split(".")[1] === family);
   const linked = available.find((family) => "interface-" + family === hash.replace(/^#/, ""));
-  const selected = (problem !== dismissedProblem ? requested : undefined) ??
-    (chosen && available.includes(chosen) ? chosen : linked ?? available[0]);
+  const activeRequested = problem !== dismissedProblem ? requested : undefined;
+  const panelFamilies = available.filter((family) =>
+    !!value.authentication?.[family] ||
+    hasNonEmptyModelConfig(value.model_access?.[family], saved?.model_access?.[family]) ||
+    activeRequested === family ||
+    chosen === family ||
+    linked === family,
+  );
+  const selected = (activeRequested && panelFamilies.includes(activeRequested) ? activeRequested : undefined) ??
+    (chosen && panelFamilies.includes(chosen) ? chosen : linked && panelFamilies.includes(linked) ? linked : panelFamilies[0]);
   const groupID = useId();
-  const multiple = available.length > 1;
+  const multiple = panelFamilies.length > 1;
   const editor = useRef<HTMLDivElement>(null);
   const tabList = useRef<HTMLDivElement>(null);
   const interfacesHeading = useRef<HTMLHeadingElement>(null);
   const focusAfterRemoval = useRef(false);
+
   useEffect(() => {
     const scope = editor.current;
     if (!problem || problem === dismissedProblem || !scope || scope.closest("[hidden]")) return;
@@ -1263,17 +1761,66 @@ export function CredentialFields({ value, saved, onChange, hideUpstream = false,
     setDismissedProblem(problem);
   }
 
+  function bindFamily(family: Protocol) {
+    const existingAccess = value.model_access?.[family];
+    onChange({
+      ...value,
+      authentication: property(value.authentication ?? {}, family, { mode: "inherit" }),
+      model_access: existingAccess
+        ? value.model_access
+        : property(value.model_access ?? {}, family, { mode: "discovery", models: [] }),
+    });
+    selectInterface(family);
+  }
+
+  function bindAllUpstreamConfigured() {
+    if (!unboundUpstreamConfigured.length) return;
+    const nextAuth = { ...(value.authentication ?? {}) };
+    const nextAccess = { ...(value.model_access ?? {}) };
+    for (const family of unboundUpstreamConfigured) {
+      nextAuth[family] = { mode: "inherit" };
+      if (!nextAccess[family]) nextAccess[family] = { mode: "discovery", models: [] };
+    }
+    onChange({ ...value, authentication: nextAuth, model_access: nextAccess });
+    if (!selected || !value.authentication?.[selected]) {
+      selectInterface(unboundUpstreamConfigured[0]);
+    }
+  }
+
+  function performUnbind(family: Protocol) {
+    const keepModelAccess = hasNonEmptyModelConfig(value.model_access?.[family], saved?.model_access?.[family]) ||
+      !!saved?.model_access?.[family];
+    if (!keepModelAccess) {
+      focusAfterRemoval.current = true;
+      if (chosen === family) setChosen(undefined);
+    }
+    onChange({
+      ...value,
+      authentication: property(value.authentication ?? {}, family, undefined),
+      model_access: keepModelAccess ? value.model_access : property(value.model_access ?? {}, family, undefined),
+    });
+    setPendingUnbind((current) => (current === family ? undefined : current));
+  }
+
+  function requestUnbind(family: Protocol) {
+    if (hasNonEmptyModelConfig(value.model_access?.[family], saved?.model_access?.[family])) {
+      setPendingUnbind(family);
+    } else {
+      performUnbind(family);
+    }
+  }
+
   function handleTabKey(event: KeyboardEvent<HTMLButtonElement>, index: number) {
     const first = 0;
-    const last = available.length - 1;
+    const last = panelFamilies.length - 1;
     const next = event.key === "Home" ? first
       : event.key === "End" ? last
-      : event.key === "ArrowRight" || event.key === "ArrowDown" ? (index + 1) % available.length
-      : event.key === "ArrowLeft" || event.key === "ArrowUp" ? (index + last) % available.length
+      : event.key === "ArrowRight" || event.key === "ArrowDown" ? (index + 1) % panelFamilies.length
+      : event.key === "ArrowLeft" || event.key === "ArrowUp" ? (index + last) % panelFamilies.length
       : undefined;
     if (next === undefined) return;
     event.preventDefault();
-    selectInterface(available[next]);
+    selectInterface(panelFamilies[next]);
     tabList.current?.querySelectorAll<HTMLButtonElement>("[role=tab]")[next]?.focus();
   }
 
@@ -1310,123 +1857,491 @@ export function CredentialFields({ value, saved, onChange, hideUpstream = false,
           onChange({ ...value, concurrency_limit: concurrency_limit ?? 0 })} />
       </div>
     </details>
+
     <section className="credential-interfaces" aria-labelledby={groupID + "-heading"}>
-      <h2 id={groupID + "-heading"} ref={interfacesHeading} tabIndex={-1} className="text-[14px] font-semibold">各接口认证与模型目录</h2>
+      <h2 id={groupID + "-heading"} ref={interfacesHeading} tabIndex={-1} className="text-[14px] font-semibold">适用接口与模型目录</h2>
+
+      {connectionSource && !available.length && (
+        <p className="text-xs text-muted-foreground">请先在所属上游启用至少一个原生协议接口，再勾选此凭据的适用接口并配置模型目录。</p>
+      )}
+
+      {available.length > 0 && (
+        <div className="credential-bind-bar">
+          <div className="credential-bind-head">
+            <div>
+              <strong className="text-xs font-semibold text-foreground">适用原生接口</strong>
+              <p className="text-xs text-muted-foreground">勾选即绑定该接口并默认继承上游接口默认认证，可在下方按需单独覆盖。</p>
+            </div>
+            {available.length > 1 && unboundUpstreamConfigured.length > 0 && (
+              <Button
+                variant="outline"
+                className="!min-h-7.5 !px-2.5 !py-1 !text-xs"
+                onClick={bindAllUpstreamConfigured}
+              >
+                <Check size={13} />启用全部已配接口
+              </Button>
+            )}
+          </div>
+          <div className="credential-bind-pills" role="group" aria-label="勾选此凭据适用的原生接口">
+            {available.map((family) => {
+              const bound = !!value.authentication?.[family];
+              const resolved = effectiveAuthentication(connectionSource, value, family);
+              const dormant = !bound && hasNonEmptyModelConfig(value.model_access?.[family], saved?.model_access?.[family]);
+              const issueTone = bound && !resolved.resolved && resolved.issue
+                ? (resolved.tone === "danger" ? "danger" : "warn")
+                : undefined;
+              return (
+                <label
+                  key={family}
+                  className="credential-bind-pill"
+                  data-bound={bound || undefined}
+                  data-issue={issueTone}
+                >
+                  <input
+                    type="checkbox"
+                    checked={bound}
+                    onChange={(event) => {
+                      if (event.target.checked) bindFamily(family);
+                      else requestUnbind(family);
+                    }}
+                  />
+                  <span className="font-medium text-foreground">{protocols[family]}</span>
+                  {bound ? (
+                    <span className="text-xs text-muted-foreground">· {resolved.shortBadge}</span>
+                  ) : dormant ? (
+                    <span className="text-xs text-muted-foreground">· 留存模型设置</span>
+                  ) : !connectionSource?.connections?.[family] ? (
+                    <span className="text-xs text-muted-foreground">· 上游未配</span>
+                  ) : null}
+                </label>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {available.length > 0 && panelFamilies.length === 0 && (
+        <div className="rounded-[8px] border border-dashed border-border px-3.5 py-4 text-xs text-muted-foreground">
+          当前凭据尚未绑定任何原生接口。请勾选上方适用接口开始配置；勾选后默认继承上游该接口的默认认证。
+        </div>
+      )}
+
       {multiple && <div ref={tabList} className="credential-interface-tabs" role="tablist" aria-label="选择要编辑的接口">
-        {available.map((family, index) => <button key={family} className="credential-interface-tab" type="button" role="tab"
-          id={groupID + "-tab-" + family} aria-controls={groupID + "-panel-" + family}
-          aria-selected={family === selected} tabIndex={family === selected ? 0 : -1}
-          onClick={() => selectInterface(family)} onKeyDown={(event) => handleTabKey(event, index)}>
-          <strong>{protocols[family]}</strong>
-          <CredentialAuthenticationStatus authentication={value.authentication?.[family]} />
-        </button>)}
+        {panelFamilies.map((family, index) => {
+          const resolved = effectiveAuthentication(connectionSource, value, family);
+          const dormant = !resolved.bound && hasNonEmptyModelConfig(value.model_access?.[family], saved?.model_access?.[family]);
+          return <button key={family} className="credential-interface-tab" type="button" role="tab"
+            id={groupID + "-tab-" + family} aria-controls={groupID + "-panel-" + family}
+            aria-selected={family === selected} tabIndex={family === selected ? 0 : -1}
+            onClick={() => selectInterface(family)} onKeyDown={(event) => handleTabKey(event, index)}>
+            <strong>{protocols[family]}</strong>
+            <CredentialAuthenticationStatus resolved={resolved} dormant={dormant} />
+          </button>;
+        })}
       </div>}
-      {connectionSource && !available.length && <p className="text-xs text-muted-foreground">请先在所属上游启用至少一个原生协议接口，再配置凭据认证与模型目录。</p>}
-      {available.map((family) => {
+
+      {panelFamilies.map((family) => {
         const auth = value.authentication?.[family];
         const access = value.model_access?.[family];
         const connected = !!connectionSource?.connections?.[family];
-        function updateAuth(authentication: Authentication | undefined) {
-          if (!authentication && !connected && !access) focusAfterRemoval.current = true;
-          onChange({ ...value,
-            authentication: property(value.authentication ?? {}, family, authentication),
-            model_access: authentication && authentication.mode !== auth?.mode && !access
-              ? property(value.model_access ?? {}, family, { mode: "discovery", models: [] })
-              : value.model_access,
+        const resolved = effectiveAuthentication(connectionSource, value, family);
+        const dormant = !auth && hasNonEmptyModelConfig(access, saved?.model_access?.[family]);
+        const previewAuth: ConcreteAuthentication | undefined = resolved.resolved ? resolved.concrete : undefined;
+
+        function updateAuth(nextAuth: Authentication) {
+          onChange({
+            ...value,
+            authentication: property(value.authentication ?? {}, family, nextAuth),
+            model_access: access ? value.model_access : property(value.model_access ?? {}, family, { mode: "discovery", models: [] }),
           });
         }
         function updateAccess(modelAccess: ModelAccess | undefined) {
           onChange({ ...value, model_access: property(value.model_access ?? {}, family, modelAccess) });
         }
+
         return <div key={family} className="credential-interface" data-interface={family} hidden={family !== selected}
           role={multiple ? "tabpanel" : undefined} id={groupID + "-panel-" + family}
           aria-labelledby={multiple ? groupID + "-tab-" + family : undefined}>
-          <div className="credential-interface-heading">
-            <h3 tabIndex={-1}>{protocols[family]}</h3>
-            {multiple ? <CredentialAuthenticationStatus authentication={auth} /> : <CredentialAuthenticationStatus authentication={auth} />}
+          <div className="credential-interface-heading justify-between">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+              <h3 tabIndex={-1}>{protocols[family]}</h3>
+              <CredentialAuthenticationStatus resolved={resolved} dormant={dormant} />
+            </div>
+            {auth && (
+              <Button variant="quiet" className="!min-h-7.5 !px-2 !py-1 !text-xs" onClick={() => requestUnbind(family)}>
+                取消绑定此接口
+              </Button>
+            )}
           </div>
-          {!connected && connectionSource && <p className="text-xs text-muted-foreground">注意：所属上游当前尚未配置此接口的连接端点。</p>}
-          <CredentialInterfaceAuthentication family={family} authentication={auth} hasModels={!!access} onChange={updateAuth} />
-          {auth && access && <CredentialCatalogFields key={value.upstream_id} id={value.id} family={family} access={access} onChange={updateAccess}
-            savedAccess={saved?.model_access?.[family]} problem={problem}
-            authentication={auth} material={value.material} baseURL={connectionSource ? effectiveBaseURL(connectionSource, family) : ""}
-            proxyId={connectionSource?.proxy_id ?? null} />}
-          {family === "openai" && access && <Field label="Responses 续接共享作用域"
-            hint="仅对 OpenAI Responses 生成生效；同一上游中填写相同非空作用域的有效凭据可共享严格续接绑定，留空则按单凭据隔离。">
-            <input data-field={"model_access." + family + ".response_scope"} value={access.response_scope ?? ""} placeholder="可选作用域名称" onChange={(event) => updateAccess({ ...access, response_scope: event.target.value || undefined })} />
-          </Field>}
+
+          {!connected && connectionSource && (
+            <div className="notice notice-warn">
+              <CircleAlert size={16} />
+              <div>
+                <strong>所属上游尚未配置 {protocols[family]} 接口连接</strong>
+                <p className="text-xs">可保留此凭据配置，但需在所属上游启用该原生接口及操作端点后方可实际参与转发。</p>
+              </div>
+            </div>
+          )}
+
+          {!auth ? (
+            <div className="credential-auth-empty">
+              <p className="text-xs text-muted-foreground">
+                {dormant
+                  ? `此接口当前未绑定；已保留休眠的模型目录设置（手动 ${access?.models?.length ?? 0} 项${access?.catalog_filter ? " · 已设目录范围" : ""}）。重新绑定后将立即恢复。`
+                  : "此接口当前未绑定。绑定后将默认继承所属上游该接口的默认认证，并展开模型目录配置。"}
+              </p>
+              <Button variant="outline" onClick={() => bindFamily(family)}>
+                绑定此接口（继承上游默认）
+              </Button>
+            </div>
+          ) : (
+            <CredentialInterfaceAuthentication
+              family={family}
+              authentication={auth}
+              resolved={resolved}
+              upstream={connectionSource}
+              upstreamLoading={!connectionSource && upstreamQuery.isLoading}
+              problem={problem !== dismissedProblem ? problem : undefined}
+              onChange={(nextAuth) => {
+                if (problem) setDismissedProblem(problem);
+                updateAuth(nextAuth);
+              }}
+            />
+          )}
+
+          {auth && access && (
+            <CredentialCatalogFields
+              key={value.upstream_id}
+              id={value.id}
+              family={family}
+              access={access}
+              onChange={updateAccess}
+              savedAccess={saved?.model_access?.[family]}
+              problem={problem}
+              authentication={previewAuth}
+              authIssue={resolved.issue}
+              material={value.material}
+              baseURL={connectionSource ? effectiveBaseURL(connectionSource, family) : ""}
+              proxyId={connectionSource?.proxy_id ?? null}
+            />
+          )}
+
+          {family === "openai" && auth && access && (
+            <Field label="Responses 续接共享作用域"
+              hint="仅对 OpenAI Responses 生成生效；同一上游中填写相同非空作用域的有效凭据可共享严格续接绑定，留空则按单凭据隔离。">
+              <input data-field={"model_access." + family + ".response_scope"} value={access.response_scope ?? ""} placeholder="可选作用域名称"
+                onChange={(event) => updateAccess({ ...access, response_scope: event.target.value || undefined })} />
+            </Field>
+          )}
         </div>;
       })}
     </section>
+
+    <AlertDialog.Root open={!!pendingUnbind} onOpenChange={(open) => { if (!open) setPendingUnbind(undefined); }}>
+      <AlertDialog.Portal>
+        <AlertDialog.Overlay className="dialog-overlay" />
+        <AlertDialog.Content className="dialog-content">
+          <AlertDialog.Title className="text-base font-semibold">
+            {pendingUnbind ? `取消绑定 ${protocols[pendingUnbind]} 接口` : "取消绑定接口"}
+          </AlertDialog.Title>
+          <AlertDialog.Description className="mt-2 text-[13px] leading-relaxed text-muted-foreground">
+            取消绑定后，此凭据不再用于该原生接口；已配置的模型目录设置会保留为休眠状态。
+          </AlertDialog.Description>
+          <div className="dialog-actions">
+            <AlertDialog.Cancel asChild>
+              <Button variant="outline">取消</Button>
+            </AlertDialog.Cancel>
+            <AlertDialog.Action asChild>
+              <Button variant="danger" onClick={() => { if (pendingUnbind) performUnbind(pendingUnbind); }}>
+                确认取消绑定
+              </Button>
+            </AlertDialog.Action>
+          </div>
+        </AlertDialog.Content>
+      </AlertDialog.Portal>
+    </AlertDialog.Root>
   </div>;
 }
 
-function CredentialAuthenticationStatus({ authentication }: { authentication?: Authentication }) {
-  const state = authenticationState(authentication);
-  return <span className="credential-auth-status" data-auth-state={state}>{authenticationLabels[state]}</span>;
-}
-
-function CredentialInterfaceAuthentication({ family, authentication, hasModels, onChange }: {
-  family: Protocol; authentication?: Authentication; hasModels: boolean; onChange: (authentication: Authentication | undefined) => void;
-}) {
-  const [phase, setPhase] = useState<"closed" | "configure" | "clear">("closed");
-  const focusRequested = useRef(false);
-  const focusTarget = useRef<HTMLButtonElement>(null);
-  const modeSelect = useRef<HTMLSelectElement>(null);
-  const confirmID = useId();
-  const field = "authentication." + family;
-
-  useEffect(() => {
-    if (!focusRequested.current) return;
-    focusRequested.current = false;
-    (phase === "configure" ? modeSelect.current : focusTarget.current)?.focus();
-  }, [phase]);
-
-  function openPhase(next: typeof phase) {
-    focusRequested.current = true;
-    setPhase(next);
+function CredentialAuthenticationStatus({ resolved, dormant = false }: { resolved: ResolvedInterfaceAuth; dormant?: boolean }) {
+  if (!resolved.bound) {
+    return (
+      <span className="credential-auth-status" data-auth-state="missing">
+        {dormant ? "未绑定（休眠名单）" : "未绑定"}
+      </span>
+    );
   }
+  const state = resolved.resolved
+    ? (resolved.inherited ? "configured" : "override")
+    : resolved.tone === "danger"
+      ? "danger"
+      : resolved.tone === "warn"
+        ? "incomplete"
+        : "missing";
+  return <span className="credential-auth-status" data-auth-state={state}>{resolved.shortBadge}</span>;
+}
 
-  if (!authentication && phase !== "configure") return <div className="credential-auth-empty">
-    <p className="text-xs text-muted-foreground">{hasModels ? "此接口的模型设置已保留；配置认证方式后可继续维护并生效。" : "为此接口启用认证方式后，即可配置与拉取可用模型目录。"}</p>
-    <Button ref={focusTarget} variant="outline" onClick={() => openPhase("configure")}>配置此接口认证</Button>
-  </div>;
+function CredentialInterfaceAuthentication({
+  family,
+  authentication,
+  resolved,
+  upstream,
+  upstreamLoading,
+  problem,
+  onChange,
+}: {
+  family: Protocol;
+  authentication: Authentication;
+  resolved: ResolvedInterfaceAuth;
+  upstream?: Upstream;
+  upstreamLoading?: boolean;
+  problem?: FieldProblem;
+  onChange: (authentication: Authentication) => void;
+}) {
+  const field = "authentication." + family;
+  const headerErr = authentication.mode === "header" ? concreteAuthError(authentication) : undefined;
+  const headerNameProblem = problem?.field === field + ".header_name" || problem?.field === field;
+  const prefixProblem = problem?.field === field + ".prefix";
+  const headerNameError = authentication.mode === "header"
+    ? ((authentication.header_name ?? "") !== "" && headerErr?.field === "header_name"
+      ? headerErr.message
+      : headerNameProblem && headerErr?.field === "header_name"
+        ? headerErr.message
+        : undefined)
+    : undefined;
+  const prefixError = authentication.mode === "header" && headerErr?.field === "prefix"
+    ? headerErr.message
+    : (prefixProblem ? translateErrorMessage(problem?.message) || "材料前缀格式无效。" : undefined);
 
   return <div className="credential-auth-fields">
     <div className="credential-auth-row">
-      <Field label="接口认证方式">
-        <select ref={modeSelect} data-field={field} value={authentication?.mode ?? ""} onChange={(event) => {
-          const mode = event.target.value as Authentication["mode"];
-          onChange({ mode });
-          setPhase("closed");
-        }}>
-          {!authentication && <option value="" disabled>请选择认证方式…</option>}
-          <option value="bearer">Authorization: Bearer</option>
-          <option value="header">自定义 HTTP Header</option>
+      <Field label="认证来源">
+        <select
+          data-field={field}
+          value={authentication.mode}
+          onChange={(event) => {
+            const nextMode = event.target.value as Authentication["mode"];
+            if (nextMode === "inherit") {
+              onChange({ mode: "inherit" });
+            } else if (nextMode === "bearer") {
+              onChange({ mode: "bearer" });
+            } else {
+              const upDef = upstream?.connections?.[family]?.default_authentication;
+              const std = standardDefaultAuthentication[family];
+              const seeded = upDef?.mode === "header"
+                ? { mode: "header" as const, header_name: upDef.header_name ?? "", prefix: upDef.prefix ?? "" }
+                : std.mode === "header"
+                  ? { mode: "header" as const, header_name: std.header_name ?? "", prefix: std.prefix ?? "" }
+                  : { mode: "header" as const, header_name: "", prefix: "" };
+              onChange(seeded);
+            }
+          }}
+        >
+          <option value="inherit">继承上游接口默认认证</option>
+          <option value="bearer">单独覆盖：Authorization: Bearer</option>
+          <option value="header">单独覆盖：自定义 HTTP Header</option>
         </select>
       </Field>
-      {authentication
-        ? <Button ref={phase === "closed" ? focusTarget : undefined} variant="quiet" aria-expanded={phase === "clear"}
-          aria-controls={phase === "clear" ? confirmID : undefined} onClick={() => openPhase(phase === "clear" ? "closed" : "clear")}>清除此接口认证</Button>
-        : <Button variant="quiet" onClick={() => openPhase("closed")}>取消</Button>}
     </div>
-    {authentication?.mode === "header" && <div className="form-grid">
-      <Field label="Header 名称"><input data-field={field + ".header_name"} placeholder="例如 x-api-key" value={authentication.header_name ?? ""}
-        onChange={(event) => onChange({ ...authentication, header_name: event.target.value })} /></Field>
-      <Field label="材料前缀（可选）"><input data-field={field + ".prefix"} placeholder="留空直接发送材料原文" value={authentication.prefix ?? ""}
-        onChange={(event) => onChange({ ...authentication, prefix: event.target.value })} /></Field>
-    </div>}
-    {phase === "clear" && <div id={confirmID} className="credential-auth-confirm">
-      <p id={confirmID + "-hint"}>保存后，此凭据将停止用于该原生接口；已配置的模型目录设置会保留。</p>
-      <div className="form-actions">
-        <Button ref={focusTarget} variant="outline" onClick={() => openPhase("closed")}>取消</Button>
-        <Button variant="danger" aria-describedby={confirmID + "-hint"} onClick={() => {
-          onChange(undefined);
-          openPhase("closed");
-        }}>确认清除认证</Button>
-      </div>
+
+    {authentication.mode === "inherit" && (
+      resolved.resolved && resolved.concrete ? (
+        <div className="notice notice-ok">
+          <Check size={16} />
+          <div>
+            <strong>当前生效：继承上游默认（{concreteAuthFullLabel(resolved.concrete)}）</strong>
+            <p className="text-xs">将自动跟随所属上游 {protocols[family]} 接口的默认认证方式；如需此凭据使用不同方式，可切换为「单独覆盖」。</p>
+          </div>
+        </div>
+      ) : resolved.issue === "invalid_bearer_material" ? (
+        <div role="alert" className="notice notice-error">
+          <AlertCircle size={16} />
+          <div>
+            <strong>密钥材料与继承的 Authorization: Bearer 认证不兼容</strong>
+            <p className="text-xs">Bearer 认证要求密钥材料为单个不含空白字符的 Token。请修改上方密钥材料，或将认证来源切换为「单独覆盖：自定义 HTTP Header」。</p>
+          </div>
+        </div>
+      ) : resolved.issue === "missing_upstream_default" ? (
+        <div className="notice notice-warn">
+          <CircleAlert size={16} />
+          <div>
+            <strong>所属上游的 {protocols[family]} 接口尚未设置默认认证</strong>
+            <p className="text-xs">此凭据仍可保存，但运行时会排除该接口且绝不会无认证发请求。请前往所属上游设置接口默认认证，或将上方认证来源切换为「单独覆盖」。</p>
+          </div>
+        </div>
+      ) : resolved.issue === "incomplete_header" ? (
+        <div className="notice notice-warn">
+          <CircleAlert size={16} />
+          <div>
+            <strong>所属上游的 {protocols[family]} 接口默认认证尚未填写完整</strong>
+            <p className="text-xs">请先在所属上游补全默认 Header 认证，或将上方认证来源切换为「单独覆盖」。</p>
+          </div>
+        </div>
+      ) : resolved.issue === "missing_upstream_connection" ? (
+        <div className="notice notice-warn">
+          <CircleAlert size={16} />
+          <div>
+            <strong>所属上游尚未配置 {protocols[family]} 接口连接，暂时无法解析继承认证</strong>
+            <p className="text-xs">请先在所属上游添加该接口并设置默认认证，或将上方认证来源切换为「单独覆盖」。</p>
+          </div>
+        </div>
+      ) : upstreamLoading ? (
+        <p className="text-xs text-muted-foreground">正在读取所属上游该接口的默认认证…</p>
+      ) : null
+    )}
+
+    {authentication.mode === "bearer" && (
+      resolved.issue === "invalid_bearer_material" ? (
+        <div role="alert" className="notice notice-error">
+          <AlertCircle size={16} />
+          <div>
+            <strong>密钥材料与 Authorization: Bearer 认证不兼容</strong>
+            <p className="text-xs">Bearer 认证要求密钥材料为单个不含空白字符的 Token。请修改上方密钥材料或改用「自定义 HTTP Header」。</p>
+          </div>
+        </div>
+      ) : (
+        <p className="text-xs text-muted-foreground">当前单独覆盖上游默认认证，出站将发送 <code>Authorization: Bearer &lt;密钥材料&gt;</code>。</p>
+      )
+    )}
+
+    {authentication.mode === "header" && <div className="form-grid">
+      <Field label="Header 名称" error={headerNameError}>
+        <input
+          data-field={field + ".header_name"}
+          aria-invalid={!!headerNameError || undefined}
+          placeholder={family === "gemini" ? "例如 x-goog-api-key" : "例如 x-api-key"}
+          value={authentication.header_name ?? ""}
+          onChange={(event) => onChange({ mode: "header", header_name: event.target.value, prefix: authentication.prefix ?? "" })}
+        />
+      </Field>
+      <Field label="材料前缀（可选）" error={prefixError}>
+        <input
+          data-field={field + ".prefix"}
+          aria-invalid={!!prefixError || undefined}
+          placeholder="留空直接发送材料原文"
+          value={authentication.prefix ?? ""}
+          onChange={(event) => onChange({ mode: "header", header_name: authentication.header_name ?? "", prefix: event.target.value })}
+        />
+      </Field>
     </div>}
   </div>;
+}
+
+export function CredentialCoverageMatrix({
+  upstream,
+  rows,
+  activeKey,
+  onSelect,
+}: {
+  upstream?: Upstream;
+  rows: {
+    key: string;
+    id?: string;
+    title: string;
+    enabled?: boolean;
+    dirty?: boolean;
+    credential: Credential;
+  }[];
+  activeKey?: string;
+  onSelect: (key: string, family?: Protocol) => void;
+}) {
+  const columns = families.filter((family) =>
+    !!upstream?.connections?.[family] ||
+    rows.some((row) => !!row.credential.authentication?.[family] || !!row.credential.model_access?.[family]),
+  );
+
+  if (!rows.length) return null;
+
+  if (!columns.length) {
+    return (
+      <div className="surface mb-4 px-4 py-3 text-xs text-muted-foreground">
+        <strong className="font-semibold text-foreground">凭据 × 接口覆盖总览：</strong>
+        所属上游尚未配置原生协议接口；启用上游接口后，可在此总览各凭据的绑定与有效认证状态。
+      </div>
+    );
+  }
+
+  return (
+    <section className="surface mb-4" aria-label="凭据与接口覆盖总览">
+      <div className="surface-heading">
+        <div>
+          <h2>凭据 × 接口覆盖总览</h2>
+          <p>共 {rows.length} 份凭据 · {columns.length} 个原生接口；点击任意行或单元格可快速定位编辑。</p>
+        </div>
+      </div>
+      <div className="table-scroll">
+        <table className="data-table coverage-matrix-table">
+          <thead>
+            <tr>
+              <th scope="col" className="min-w-36">凭据</th>
+              {columns.map((family) => {
+                const conn = upstream?.connections?.[family];
+                const defaultSummary = upstream
+                  ? (!conn ? "上游未配" : conn.default_authentication ? "默认 " + concreteAuthShortLabel(conn.default_authentication) : "未设默认认证")
+                  : undefined;
+                return (
+                  <th key={family} scope="col" className="min-w-32">
+                    <div className="font-semibold text-foreground">{protocols[family]}</div>
+                    {defaultSummary && <div className="text-[11px] font-normal text-muted-foreground">{defaultSummary}</div>}
+                  </th>
+                );
+              })}
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((row) => (
+              <tr key={row.key} data-active={row.key === activeKey || undefined}>
+                <td className="whitespace-nowrap">
+                  <button
+                    type="button"
+                    className="coverage-row-btn"
+                    onClick={() => onSelect(row.key)}
+                  >
+                    <span className="font-medium text-foreground">{row.title}</span>
+                    {row.id && <IdPill id={row.id} />}
+                    {row.enabled === false && <Badge tone="neutral" dot={false}>停用</Badge>}
+                    {row.dirty && <Badge tone="warn" dot={false}>未保存</Badge>}
+                  </button>
+                </td>
+                {columns.map((family) => {
+                  const res = effectiveAuthentication(upstream, row.credential, family);
+                  const dormant = !res.bound && hasNonEmptyModelConfig(row.credential.model_access?.[family]);
+                  const cellTitle = res.bound
+                    ? `${row.title} · ${protocols[family]}：${res.shortBadge}`
+                    : dormant
+                      ? `${row.title} · ${protocols[family]}：未绑定（保留休眠模型名单）`
+                      : `${row.title} · ${protocols[family]}：未绑定`;
+                  return (
+                    <td key={family} className="whitespace-nowrap">
+                      <button
+                        type="button"
+                        className="coverage-cell-btn"
+                        title={cellTitle}
+                        onClick={() => onSelect(row.key, family)}
+                      >
+                        {!res.bound ? (
+                          dormant
+                            ? <Badge tone="neutral" dot={false}>未绑定（留存名单）</Badge>
+                            : <span className="text-xs text-muted-foreground">—</span>
+                        ) : res.resolved ? (
+                          res.inherited
+                            ? <Badge tone="good">{res.shortBadge}</Badge>
+                            : <Badge tone="neutral" dot className="coverage-override-badge">{res.shortBadge}</Badge>
+                        ) : (
+                          <Badge tone={res.tone}>{res.shortBadge}</Badge>
+                        )}
+                      </button>
+                    </td>
+                  );
+                })}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  );
 }
 
 /**

@@ -8,9 +8,10 @@ import {
   type OutcomeCounts, type OutboundProxySummary, type PolicyReference, type Problem, type RuntimeBucket,
 } from "./api";
 import {
-  CredentialFields, GatewayKeyFields, ProfileFields, UpstreamFields, credentialAuthenticationCount, credentialPayload,
-  keyPayload, nameOf, newCredential, newKey, newProfile, newUpstream, operationNames, patchCredential, patchKey,
-  patchProfile, patchUpstream, profilePayload, protocols, upstreamPayload,
+  CredentialCoverageMatrix, CredentialFields, GatewayKeyFields, ProfileFields, UpstreamFields, concreteAuthFullLabel,
+  credentialBindingSummary, credentialPayload, effectiveAuthentication, hasNonEmptyModelConfig, keyPayload, nameOf, newCredential, newKey,
+  newProfile, newUpstream, operationNames, patchCredential, patchKey, patchProfile, patchUpstream, profilePayload,
+  protocols, upstreamPayload,
   type Credential, type Item, type Protocol, type Upstream,
 } from "./configuration";
 import {
@@ -49,7 +50,16 @@ export interface SecretRevealConfig<T> {
   fetchSecret: (path: string) => Promise<{ material: string }>;
 }
 
-type Editor<T> = (props: { value: T; saved?: T; onChange: (value: T) => void; error?: Error; fixedUpstream?: string; problem?: Problem }) => ReactNode;
+type Editor<T> = (props: {
+  value: T;
+  saved?: T;
+  onChange: (value: T) => void;
+  error?: Error;
+  fixedUpstream?: string;
+  problem?: Problem;
+  focusInterface?: { family: Protocol; seq: number };
+  onOpenCredentials?: () => void;
+}) => ReactNode;
 export interface Resource<T extends Item, R = PolicyReference> {
   category: ResourceCategory;
   initial: T;
@@ -491,11 +501,52 @@ const upstreams: Resource<typeof newUpstream> = {
     { title: "状态", display: (item) => <Enabled enabled={item.enabled} /> },
   ],
 };
+const protocolOrder = Object.keys(protocols) as Protocol[];
+
+function CredentialInterfacesCell({ item }: { item: Credential }) {
+  const bound = protocolOrder.filter((family) => !!item.authentication?.[family]);
+  const hasDormant = protocolOrder.some((family) => !item.authentication?.[family] && hasNonEmptyModelConfig(item.model_access?.[family]));
+  if (!bound.length) {
+    return hasDormant
+      ? <Badge tone="neutral" dot={false}>未绑定（留存名单）</Badge>
+      : <span className="text-xs text-muted-foreground">未绑定</span>;
+  }
+  return <div className="flex flex-wrap gap-1">
+    {bound.map((family) => {
+      const res = effectiveAuthentication(undefined, item, family);
+      const proto = protocols[family];
+      if (res.resolved) {
+        const detailTitle = res.concrete
+          ? `${proto}：${res.inherited ? "继承上游默认" : "单独覆盖"}（${concreteAuthFullLabel(res.concrete)}）`
+          : `${proto}：${res.shortBadge}`;
+        return res.inherited
+          ? <span key={family} title={detailTitle}><Badge tone="good">{proto} · 继承</Badge></span>
+          : <span key={family} title={detailTitle}><Badge tone="neutral" dot className="coverage-override-badge">{proto} · 覆盖</Badge></span>;
+      }
+      if (res.issue === "missing_upstream_default") {
+        return <span key={family} title={`${proto}：继承上游默认，但上游该接口未设默认认证`}><Badge tone="warn">{proto} · 缺默认认证</Badge></span>;
+      }
+      if (res.issue === "missing_upstream_connection") {
+        return <span key={family} title={`${proto}：所属上游尚未配置此接口`}><Badge tone="warn">{proto} · 上游未配</Badge></span>;
+      }
+      if (res.issue === "invalid_bearer_material") {
+        return <span key={family} title={`${proto}：密钥材料含空白字符，与 Bearer 认证不兼容`}><Badge tone="danger">{proto} · 密钥不兼容</Badge></span>;
+      }
+      if (res.issue === "incomplete_header") {
+        return <span key={family} title={`${proto}：自定义 Header 认证待补全`}><Badge tone="warn">{proto} · 待补全</Badge></span>;
+      }
+      const modeText = item.authentication?.[family]?.mode === "inherit" ? "继承" : "覆盖";
+      return <Badge key={family} tone="neutral" dot={false}>{proto} · {modeText}</Badge>;
+    })}
+  </div>;
+}
+
 const credentials: Resource<typeof newCredential> = {
   category: "credentials", initial: newCredential, Editor: CredentialFields, create: credentialPayload, patch: patchCredential,
   getEnabled: (item) => item.enabled, secret: true,
   Columns: [
     { title: "所属上游", display: (item) => <ResourceReference category="upstreams" id={item.upstream_id} /> },
+    { title: "适用接口", display: (item) => <CredentialInterfacesCell item={item} /> },
     {
       title: "标签",
       display: (item) => item.labels?.length
@@ -548,7 +599,9 @@ export function NewUpstreamCredentialPage({ upstreamId }: { upstreamId: string }
     original={{ ...newCredential, upstream_id: upstreamId }} fixedUpstream={upstreamId} />;
 }
 
-function UpstreamEditor({ value, onChange, problem }: { value: Upstream; onChange: (value: Upstream) => void; problem?: Problem }) {
+function UpstreamEditor({ value, onChange, problem, onOpenCredentials }: {
+  value: Upstream; onChange: (value: Upstream) => void; problem?: Problem; onOpenCredentials?: () => void;
+}) {
   const query = useQuery({
     ...listQuery<Credential>("/upstreams/" + encodeURIComponent(value.id) + "/credentials"),
     enabled: !!value.id,
@@ -556,7 +609,7 @@ function UpstreamEditor({ value, onChange, problem }: { value: Upstream; onChang
   return <>
     {query.error && <ErrorNotice error={query.error} message="暂时无法核实所属凭据。" reload={() => void query.refetch()} />}
     <UpstreamFields value={value} onChange={onChange} problem={problem} interfaceCredentials={value.id && !query.error ? (family) =>
-      <InterfaceCredentials family={family} items={query.data} /> : undefined} />
+      <InterfaceCredentials family={family} upstream={value} items={query.data} onOpenCredentials={onOpenCredentials} /> : undefined} />
   </>;
 }
 
@@ -578,72 +631,158 @@ function CredentialDetail({ id }: { id: string }) {
 
 function CredentialWorkspace({ upstreamId, initial }: { upstreamId: string; initial?: Credential }) {
   const query = useQuery(listQuery<Credential>("/upstreams/" + encodeURIComponent(upstreamId) + "/credentials"));
+  const upstreamQuery = useQuery(detailQuery<Upstream>("/upstreams/" + encodeURIComponent(upstreamId)));
+  const upstream = upstreamQuery.data?.item;
   const items = query.data ?? (initial ? [initial] : []);
   const [selection, setSelection] = useState(initial?.id);
   const [opened, setOpened] = useState<string[]>(initial ? [initial.id] : []);
-  const [summaries, setSummaries] = useState<Record<string, { authenticationCount: number; dirty: boolean }>>({});
+  const [drafts, setDrafts] = useState<Record<string, { credential: Credential; dirty: boolean }>>({});
+  const [focusInterface, setFocusInterface] = useState<{ id: string; family: Protocol; seq: number }>();
   const active = items.some((item) => item.id === selection) ? selection : items[0]?.id;
   const activeItems = new Set([...opened, ...(active ? [active] : [])]);
-  const anyDirty = Object.values(summaries).some((summary) => summary.dirty);
+  const anyDirty = Object.values(drafts).some((entry) => entry.dirty);
 
-  function select(key: string) {
+  function select(key: string, family?: Protocol) {
     setOpened((ids) => [...new Set([...ids, ...(active ? [active] : []), key])]);
     setSelection(key);
+    if (family) {
+      setFocusInterface((prev) => ({ id: key, family, seq: (prev?.seq ?? 0) + 1 }));
+    }
   }
 
   return <>
     <UnsavedChangesGuard dirty={anyDirty} />
-    <CredentialLayout items={items.map((item) => ({
-      key: item.id, title: nameOf(item),
-      detail: <>{summaries[item.id]?.authenticationCount ?? credentialAuthenticationCount(item)} 个接口已认证
-        <br /><span className="mono-num">#{item.id}</span> · {item.enabled === true ? "启用" : item.enabled === false ? "停用" : "状态未知"}
-        {summaries[item.id]?.dirty && <span style={{ color: "var(--warn-fg)" }}> · 未保存草稿</span>}</>,
-    }))} active={active} onSelect={select}
+    {items.length > 0 && (
+      <CredentialCoverageMatrix
+        upstream={upstream}
+        activeKey={active}
+        onSelect={select}
+        rows={items.map((item) => {
+          const entry = drafts[item.id];
+          const current = entry?.credential ?? item;
+          return {
+            key: item.id,
+            id: item.id,
+            title: nameOf(current),
+            enabled: current.enabled,
+            dirty: entry?.dirty,
+            credential: current,
+          };
+        })}
+      />
+    )}
+    <CredentialLayout items={items.map((item) => {
+      const entry = drafts[item.id];
+      const current = entry?.credential ?? item;
+      const summary = credentialBindingSummary(current, upstream);
+      return {
+        key: item.id,
+        title: nameOf(current),
+        detail: <>
+          <span style={summary.issueCount > 0 ? { color: summary.incompatibleMaterialCount > 0 ? "var(--danger-fg)" : "var(--warn-fg)" } : undefined}>
+            {summary.text}
+          </span>
+          <br />
+          <span className="mono-num">#{item.id}</span> · {item.enabled === true ? "启用" : item.enabled === false ? "停用" : "状态未知"}
+          {entry?.dirty && <span style={{ color: "var(--warn-fg)" }}> · 未保存草稿</span>}
+        </>,
+      };
+    })} active={active} onSelect={(key) => select(key)}
       actions={<Link className="button button-outline" to="/upstreams/$upstreamId/credentials/new"
         params={{ upstreamId }}><Plus size={14} />新增</Link>}>
       {query.isLoading && !initial && <Loading />}
       {query.error && <ErrorNotice error={query.error} message="暂时无法核实所属凭据。" reload={() => void query.refetch()} />}
       {query.isSuccess && items.length === 0 && <Empty>暂无所属凭据，可点击左上角「新增」创建。</Empty>}
       {[...activeItems].map((id) => <section key={id} className="credential-card" hidden={id !== active}>
-        <ResourceDetail resource={credentials} id={id} embeddedCredential onDraftChange={(draft, dirty) => {
-          const authenticationCount = credentialAuthenticationCount(draft);
-          setSummaries((current) => current[id]?.authenticationCount === authenticationCount && current[id]?.dirty === dirty
-            ? current : { ...current, [id]: { authenticationCount, dirty } });
-        }} />
+        <ResourceDetail
+          resource={credentials}
+          id={id}
+          embeddedCredential
+          focusInterface={focusInterface?.id === id ? { family: focusInterface.family, seq: focusInterface.seq } : undefined}
+          onDraftChange={(draft, dirty) => {
+            setDrafts((current) => current[id]?.credential === draft && current[id]?.dirty === dirty
+              ? current : { ...current, [id]: { credential: draft, dirty } });
+          }}
+        />
       </section>)}
     </CredentialLayout>
   </>;
 }
 
-function InterfaceCredentials({ family, items }: { family: Protocol; items?: Credential[] }) {
-  const applicable = items?.filter((item) => !!item.authentication?.[family] || !!item.model_access?.[family]);
+function InterfaceCredentials({ family, upstream, items, onOpenCredentials }: {
+  family: Protocol; upstream: Upstream; items?: Credential[]; onOpenCredentials?: () => void;
+}) {
+  const bound = items?.filter((item) => !!item.authentication?.[family]);
+  const dormant = items?.filter((item) => !item.authentication?.[family] && hasNonEmptyModelConfig(item.model_access?.[family]));
   return <div className="interface-credentials">
-    <h3>接口凭据</h3>
-    {applicable === undefined ? <p role="status">正在读取所属凭据…</p> : applicable.length === 0
-      ? <p className="text-xs text-muted-foreground">暂无为此接口配置认证或模型名单的凭据。</p>
-      : <CredentialLinks items={applicable} family={family} />}
-  </div>;
-}
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <div>
+        <h3>覆盖此接口的凭据（反查）</h3>
+        <p className="text-xs text-muted-foreground">凭据归属于整个上游，可同时绑定多个原生接口；此处仅反查此接口的绑定与覆盖状态。</p>
+      </div>
+      {onOpenCredentials && (
+        <Button variant="quiet" className="!min-h-7.5 !px-2 !py-1 !text-xs" onClick={onOpenCredentials}>
+          前往「凭据与模型目录」管理 <ArrowUpRight size={13} />
+        </Button>
+      )}
+    </div>
+    {items === undefined ? (
+      <p role="status" className="text-xs text-muted-foreground">正在读取所属凭据…</p>
+    ) : !bound?.length && !dormant?.length ? (
+      <p className="text-xs text-muted-foreground">暂无绑定此接口的所属凭据。</p>
+    ) : (
+      <div className="grid gap-2.5">
+        {bound && bound.length > 0 ? (
+          <ul className="interface-credential-list grid gap-2">
+            {bound.map((item) => {
+              const res = effectiveAuthentication(upstream, item, family);
+              const access = item.model_access?.[family];
+              const authBadge = res.resolved
+                ? (res.inherited
+                  ? <Badge tone="good">继承默认（{res.label}）</Badge>
+                  : <Badge tone="neutral" dot className="coverage-override-badge">单独覆盖（{res.label}）</Badge>)
+                : res.issue === "missing_upstream_default"
+                  ? <Badge tone="warn">继承（缺默认认证）</Badge>
+                  : res.issue === "invalid_bearer_material"
+                    ? <Badge tone="danger">密钥与 Bearer 不兼容</Badge>
+                    : res.issue === "missing_upstream_connection"
+                      ? <Badge tone="warn">上游未配接口</Badge>
+                      : <Badge tone="warn">认证待补全</Badge>;
+              return <li key={item.id} className="flex flex-wrap items-center gap-2">
+                <Link className="font-medium break-all" to="/$category/$id" params={{ category: "credentials", id: item.id }}
+                  hash={"interface-" + family}>{nameOf(item)}</Link>
+                <IdPill id={item.id} />
+                <Enabled enabled={item.enabled} />
+                {authBadge}
+                <span className="text-xs text-muted-foreground">
+                  {hasNonEmptyModelConfig(access) ? "已配置模型名单" : "暂无模型名单"}
+                </span>
+              </li>;
+            })}
+          </ul>
+        ) : (
+          <p className="text-xs text-muted-foreground">当前无已绑定此接口的凭据。</p>
+        )}
 
-function CredentialLinks({ items, family }: { items: Credential[]; family?: Protocol }) {
-  if (!items.length) return null;
-  return <ul className="interface-credential-list grid gap-2">
-    {items.map((item) => {
-      const auth = family ? item.authentication?.[family] : undefined;
-      const access = family ? item.model_access?.[family] : undefined;
-      return <li key={item.id} className="flex flex-wrap items-center gap-2">
-        <Link className="font-medium break-all" to="/$category/$id" params={{ category: "credentials", id: item.id }}
-          hash={family ? "interface-" + family : undefined}>{nameOf(item)}</Link>
-        <IdPill id={item.id} />
-        <Enabled enabled={item.enabled} />
-        {family && <span className="text-xs text-muted-foreground">
-          {auth?.mode === "header" ? auth.header_name || "自定义 Header" : auth?.mode === "bearer" ? "Bearer" : "缺少认证方式"}
-          {" · "}
-          {access ? "已配置模型名单" : "暂无模型名单"}
-        </span>}
-      </li>;
-    })}
-  </ul>;
+        {dormant && dormant.length > 0 && (
+          <div className="grid gap-1.5 rounded-[7px] border border-dashed border-border bg-muted/35 px-3 py-2">
+            <span className="text-xs font-medium text-muted-foreground">未绑定（仅留存休眠模型设置）</span>
+            <ul className="interface-credential-list grid gap-1.5 opacity-85">
+              {dormant.map((item) => (
+                <li key={item.id} className="flex flex-wrap items-center gap-2">
+                  <Link className="text-xs font-medium text-muted-foreground break-all hover:text-foreground" to="/$category/$id"
+                    params={{ category: "credentials", id: item.id }} hash={"interface-" + family}>{nameOf(item)}</Link>
+                  <IdPill id={item.id} />
+                  <Enabled enabled={item.enabled} />
+                  <Badge tone="neutral" dot={false}>未绑定 · 留存名单</Badge>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+      </div>
+    )}
+  </div>;
 }
 
 function ResourceView<T extends Item, R = PolicyReference>({ resource, id }: { resource: Resource<T, R>; id?: string }) {
@@ -712,8 +851,10 @@ function ResourceList<T extends Item, R = PolicyReference>({ resource }: { resou
   </>;
 }
 
-function ResourceDetail<T extends Item, R = PolicyReference>({ resource, id, embeddedCredential = false, onDraftChange }: {
-  resource: Resource<T, R>; id: string; embeddedCredential?: boolean; onDraftChange?: (draft: T, dirty: boolean) => void;
+function ResourceDetail<T extends Item, R = PolicyReference>({ resource, id, embeddedCredential = false, focusInterface, onDraftChange }: {
+  resource: Resource<T, R>; id: string; embeddedCredential?: boolean;
+  focusInterface?: { family: Protocol; seq: number };
+  onDraftChange?: (draft: T, dirty: boolean) => void;
 }) {
   const client = useQueryClient();
   const detailPath = "/" + resource.category + "/" + encodeURIComponent(id);
@@ -738,12 +879,13 @@ function ResourceDetail<T extends Item, R = PolicyReference>({ resource, id, emb
   return <>
     {!deleted && query.error && <div className="mb-4"><ErrorNotice error={query.error} reload={() => void query.refetch()} /></div>}
     <ResourceForm resource={resource} original={query.data.item} marks={query.data.marks}
-      references={query.data.references} reload={reload} embeddedCredential={embeddedCredential} onDraftChange={onDraftChange}
+      references={query.data.references} reload={reload} embeddedCredential={embeddedCredential}
+      focusInterface={focusInterface} onDraftChange={onDraftChange}
       onDeleted={() => { deletedRef.current = true; setDeleted(true); }} />
   </>;
 }
 
-function ResourceForm<T extends Item, R = PolicyReference>({ resource, original, marks, references, reload, fixedUpstream, embeddedCredential = false, onDraftChange, onDeleted }: {
+function ResourceForm<T extends Item, R = PolicyReference>({ resource, original, marks, references, reload, fixedUpstream, embeddedCredential = false, focusInterface, onDraftChange, onDeleted }: {
   resource: Resource<T, R>;
   original: T;
   marks?: Marks;
@@ -751,6 +893,7 @@ function ResourceForm<T extends Item, R = PolicyReference>({ resource, original,
   reload?: () => Promise<Detail<T, R> | undefined>;
   fixedUpstream?: string;
   embeddedCredential?: boolean;
+  focusInterface?: { family: Protocol; seq: number };
   onDraftChange?: (draft: T, dirty: boolean) => void;
   onDeleted?: () => void;
 }) {
@@ -983,7 +1126,7 @@ function ResourceForm<T extends Item, R = PolicyReference>({ resource, original,
       <Button variant="quiet" aria-pressed={section === "settings"} onClick={() => setSection("settings")}>上游连接与运行设置</Button>
       <Button variant="quiet" aria-pressed={section === "credentials"} onClick={() => setSection("credentials")}>凭据与模型目录</Button>
     </div>}
-    {splitUpstream && !deleted && <div hidden={section !== "credentials"}><CredentialWorkspace upstreamId={id} /></div>}
+    {splitUpstream && !deleted && <div className="min-w-0" hidden={section !== "credentials"}><CredentialWorkspace upstreamId={id} /></div>}
     <div className="section-stack" data-credential-container={credential || undefined} hidden={splitUpstream && section !== "settings"}>
       {embeddedCredential && <div className="credential-editor-heading">
         <div className="flex flex-wrap items-center gap-2">
@@ -1080,7 +1223,9 @@ function ResourceForm<T extends Item, R = PolicyReference>({ resource, original,
           }}>
           <fieldset disabled={operation.busy || reading} className="resource-fields">
             <resource.Editor key={inputVersion} value={draft} saved={baseline.item} onChange={setDraft}
-              error={operation.error} fixedUpstream={fixedUpstream} problem={problem} />
+              error={operation.error} fixedUpstream={fixedUpstream} problem={problem}
+              focusInterface={focusInterface}
+              onOpenCredentials={splitUpstream ? () => setSection("credentials") : undefined} />
           </fieldset>
           {!id && !credential && <div className="form-actions">
             <Button type="submit" disabled={!maySubmit || reading}><Save size={14} />创建{names.noun}</Button>

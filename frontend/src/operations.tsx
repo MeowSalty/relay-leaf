@@ -4,8 +4,9 @@ import { ArrowRight, ArrowUpRight, Plus, RotateCcw, Save, Search } from "lucide-
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, APIError, detailQuery, listQuery, type Marks, type MutationResult } from "./api";
 import {
-  CredentialFields, UpstreamFields, credentialAuthenticationCount, credentialPayload, dimensions, newCredential, newUpstream,
-  endpointPaths, nameOf, profileConditions, protocols, upstreamPayload,
+  CredentialCoverageMatrix, CredentialFields, UpstreamFields, concreteAuthError, credentialBindingSummary,
+  credentialPayload, dimensions, endpointPaths, hasBearerMaterialWhitespace, nameOf, newCredential, newUpstream,
+  profileConditions, protocols, upstreamPayload,
   type Credential, type Dimension, type Item, type Profile, type Protocol, type Upstream,
 } from "./configuration";
 import { ProblemModal, classifyBlockingProblem, notifyError, notifyMutation, useProblemModal } from "./feedback";
@@ -16,10 +17,11 @@ import {
   translateProblem,
 } from "./ui";
 
+type QualificationGapReason = "unbound" | "missing_upstream_default" | "invalid_bearer_material";
 type Qualification = {
   state: "known" | "unknown";
   request_profiles?: Item[];
-  gaps?: { native_interface: Protocol; kind: "endpoint" | "authentication" }[];
+  gaps?: { native_interface: Protocol; kind: "endpoint" | "authentication"; reason?: QualificationGapReason }[];
 };
 
 type UpstreamAccessResult = MutationResult & {
@@ -27,8 +29,6 @@ type UpstreamAccessResult = MutationResult & {
   credential_ids: string[];
   qualifications?: Record<string, Qualification>;
 };
-
-const qualificationGaps = { endpoint: "缺少接口操作端点", authentication: "缺少认证配置或密钥材料" };
 
 function AccessQualification({ upstreamId, credentialId, initial }: {
   upstreamId: string; credentialId: string; initial?: Qualification;
@@ -60,14 +60,44 @@ function AccessQualification({ upstreamId, credentialId, initial }: {
           </div>
         </div>}
         {!!current.gaps?.length && <ul className="grid gap-2 text-xs">
-          {current.gaps.map(({ native_interface, kind }) => <li key={native_interface + kind} className="flex flex-wrap items-center gap-2">
-            <Badge tone="warn">{Object.hasOwn(protocols, native_interface) ? protocols[native_interface] : native_interface} · {qualificationGaps[kind]}</Badge>
-            <Link className="font-medium" to="/$category/$id" params={kind === "endpoint"
-              ? { category: "upstreams", id: upstreamId }
-              : { category: "credentials", id: credentialId }}>
-              {kind === "endpoint" ? "前往补充上游端点 ↗" : "前往补充凭据认证 ↗"}
-            </Link>
-          </li>)}
+          {current.gaps.map(({ native_interface, kind, reason }) => {
+            const proto = Object.hasOwn(protocols, native_interface) ? protocols[native_interface] : native_interface;
+            const ifaceHash = "interface-" + native_interface;
+            if (kind === "endpoint") {
+              return <li key={`${native_interface}-${kind}`} className="flex flex-wrap items-center gap-2">
+                <Badge tone="warn">{proto} · 缺少操作端点</Badge>
+                <Link className="font-medium" to="/$category/$id" params={{ category: "upstreams", id: upstreamId }}>
+                  前往补充上游端点 ↗
+                </Link>
+              </li>;
+            }
+            if (reason === "missing_upstream_default") {
+              return <li key={`${native_interface}-${kind}-${reason}`} className="flex flex-wrap items-center gap-2">
+                <Badge tone="warn">{proto} · 上游接口未设默认认证</Badge>
+                <Link className="font-medium" to="/$category/$id" params={{ category: "upstreams", id: upstreamId }}>
+                  前往设置上游默认认证 ↗
+                </Link>
+                <Link className="text-muted-foreground hover:text-foreground" to="/$category/$id"
+                  params={{ category: "credentials", id: credentialId }} hash={ifaceHash}>
+                  或前往凭据单独覆盖 ↗
+                </Link>
+              </li>;
+            }
+            if (reason === "invalid_bearer_material") {
+              return <li key={`${native_interface}-${kind}-${reason}`} className="flex flex-wrap items-center gap-2">
+                <Badge tone="danger">{proto} · 密钥含空白，与继承的 Bearer 认证不兼容</Badge>
+                <Link className="font-medium" to="/$category/$id" params={{ category: "credentials", id: credentialId }} hash={ifaceHash}>
+                  前往修正凭据密钥或认证 ↗
+                </Link>
+              </li>;
+            }
+            return <li key={`${native_interface}-${kind}-${reason ?? "unbound"}`} className="flex flex-wrap items-center gap-2">
+              <Badge tone="warn">{proto} · 未绑定接口认证</Badge>
+              <Link className="font-medium" to="/$category/$id" params={{ category: "credentials", id: credentialId }} hash={ifaceHash}>
+                前往绑定凭据接口 ↗
+              </Link>
+            </li>;
+          })}
         </ul>}
       </>}
       <div className="form-actions">
@@ -101,6 +131,17 @@ function validateSetup(upstream: Upstream, credentials: Credential[]): SetupProb
       return inherited ? { tab: "basics", field: "upstream.default_base_url", message: "继承默认地址的接口需要填写有效的公共默认 Base URL。" }
         : { tab: "connections", field: "upstream.connections." + family + ".base_url", message: "请为该原生接口填写有效的覆盖 Base URL。" };
     }
+    if (item.default_authentication) {
+      const authErr = concreteAuthError(item.default_authentication);
+      if (authErr) {
+        const proto = Object.hasOwn(protocols, family) ? protocols[family as Protocol] : family;
+        return {
+          tab: "connections",
+          field: "upstream.connections." + family + ".default_authentication." + authErr.field,
+          message: `${proto} 接口默认认证：${authErr.message}`,
+        };
+      }
+    }
     for (const [operation, edited] of Object.entries(item.endpoints ?? {})) {
       const path = edited || endpointPaths[family as Protocol]?.[operation] || "";
       if (!path || /[\s?#\\]/.test(path) || path.startsWith("//") || (!path.includes("/") && path.includes(":")) ||
@@ -112,9 +153,25 @@ function validateSetup(upstream: Upstream, credentials: Credential[]): SetupProb
   for (const [index, credential] of credentials.entries()) {
     if (!credential.material) return { tab: "credentials", credential: index, field: "material", message: "请填写此凭据的认证密钥材料。" };
     for (const [family, auth] of Object.entries(credential.authentication)) {
-      if (auth?.mode === "header" && !auth.header_name) return {
-        tab: "credentials", credential: index, field: "authentication." + family + ".header_name", message: "自定义 Header 认证方式必须填写 Header 名称。",
-      };
+      if (!auth || auth.mode === "inherit") continue;
+      if (auth.mode === "header") {
+        const authErr = concreteAuthError(auth);
+        if (authErr) {
+          return {
+            tab: "credentials",
+            credential: index,
+            field: "authentication." + family + "." + authErr.field,
+            message: authErr.message,
+          };
+        }
+      } else if (auth.mode === "bearer" && hasBearerMaterialWhitespace(credential.material)) {
+        return {
+          tab: "credentials",
+          credential: index,
+          field: "material",
+          message: "单独覆盖为 Bearer 认证方式时，密钥材料必须是单个不含空白字符的 Token。",
+        };
+      }
     }
   }
 }
@@ -127,6 +184,7 @@ export function UpstreamAccessPage() {
   const [credentials, setCredentials] = useState<{ key: number; value: Credential }[]>([]);
   const nextKey = useRef(1);
   const [editor, setEditor] = useState<number>();
+  const [focusInterface, setFocusInterface] = useState<{ key: number; family: Protocol; seq: number }>();
   const [tab, setTab] = useState<SetupTab>("basics");
   const [problem, setProblem] = useState<SetupProblem>();
   const [formKey, setFormKey] = useState(0);
@@ -186,6 +244,7 @@ export function UpstreamAccessPage() {
     setUpstream(newUpstream);
     setCredentials([]);
     setEditor(undefined);
+    setFocusInterface(undefined);
     setTab("basics");
     setProblem(undefined);
     setFormKey((k) => k + 1);
@@ -302,11 +361,36 @@ export function UpstreamAccessPage() {
             />
           </div></Panel>
         </div>
-        <div role="tabpanel" hidden={tab !== "credentials"} id="upstream-setup-credentials" aria-labelledby="upstream-setup-tab-credentials">
-          <CredentialLayout items={credentials.map(({ key, value }, index) => ({
-            key: String(key), title: value.display_name?.trim() || "凭据 " + (index + 1),
-            detail: credentialAuthenticationCount(value) + " 个接口已配置认证",
-          }))} active={editor === undefined ? undefined : String(editor)} onSelect={(key) => {
+        <div role="tabpanel" className="min-w-0" hidden={tab !== "credentials"} id="upstream-setup-credentials" aria-labelledby="upstream-setup-tab-credentials">
+          {credentials.length > 0 && (
+            <CredentialCoverageMatrix
+              upstream={upstream}
+              activeKey={editor === undefined ? undefined : String(editor)}
+              onSelect={(selectedKey, family) => {
+                const numericKey = Number(selectedKey);
+                setEditor(numericKey);
+                setProblem(undefined);
+                if (family) {
+                  setFocusInterface((prev) => ({ key: numericKey, family, seq: (prev?.seq ?? 0) + 1 }));
+                }
+              }}
+              rows={credentials.map(({ key, value }, index) => ({
+                key: String(key),
+                title: value.display_name?.trim() || "凭据 " + (index + 1),
+                credential: value,
+              }))}
+            />
+          )}
+          <CredentialLayout items={credentials.map(({ key, value }, index) => {
+            const summary = credentialBindingSummary(value, upstream);
+            return {
+              key: String(key),
+              title: value.display_name?.trim() || "凭据 " + (index + 1),
+              detail: <span style={summary.issueCount > 0 ? { color: summary.incompatibleMaterialCount > 0 ? "var(--danger-fg)" : "var(--warn-fg)" } : undefined}>
+                {summary.text}
+              </span>,
+            };
+          })} active={editor === undefined ? undefined : String(editor)} onSelect={(key) => {
             setEditor(Number(key));
             setProblem(undefined);
           }} actions={<Button variant="outline" onClick={addCredential}><Plus size={14} />添加凭据</Button>}>
@@ -329,7 +413,8 @@ export function UpstreamAccessPage() {
                   </p>}
                   <CredentialFields value={value} onChange={(updated) => setCredentials((items) =>
                     items.map((item) => item.key === key ? { ...item, value: updated } : item))}
-                    hideUpstream upstream={upstream} problem={editor === key ? problem : undefined} />
+                    hideUpstream upstream={upstream} problem={editor === key ? problem : undefined}
+                    focusInterface={focusInterface?.key === key ? { family: focusInterface.family, seq: focusInterface.seq } : undefined} />
                 </div>
               </Panel>
             </section>)}
