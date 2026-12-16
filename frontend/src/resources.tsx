@@ -566,6 +566,15 @@ const profiles: Resource<typeof newProfile> = {
         ? <Badge tone="good">允许原生直通</Badge>
         : <Badge tone="neutral" dot={false}>仅限已登记公开模型</Badge>,
     },
+    {
+      title: "模型列表",
+      display: (item) => {
+        const mode = item.routing?.model_list_mode || "public_and_passthrough_models";
+        if (mode === "disabled") return <Badge tone="neutral" dot={false}>已关闭 (404)</Badge>;
+        if (mode === "public_only") return <Badge tone="neutral" dot={false}>仅公开模型</Badge>;
+        return <Badge tone="good">公开 + 直通时名单</Badge>;
+      },
+    },
   ],
 };
 const keys: Resource<typeof newKey> = {

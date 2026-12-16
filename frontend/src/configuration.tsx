@@ -485,6 +485,7 @@ const transportFailures = {
   other: "其他传输错误",
 } as const;
 type TransportFailure = keyof typeof transportFailures;
+export type ModelListMode = "public_and_passthrough_models" | "public_only" | "disabled";
 type Routing = {
   selection?: "weighted" | "priority";
   upstream_weights?: Record<string, number>;
@@ -498,6 +499,7 @@ type Routing = {
   save_policy_error_text?: boolean;
   save_upstream_error_text?: boolean;
   allow_model_independent?: boolean;
+  model_list_mode?: ModelListMode;
   allow_retries?: boolean;
   max_attempts?: number;
   allow_possible_duplicate?: boolean;
@@ -698,6 +700,10 @@ function accessPayload(value: PerProtocol<ModelAccess> = {}) {
 function routingPayload(routing?: Routing): Routing | undefined {
   if (!routing) return routing;
   let next: Routing = routing;
+  if (next.model_list_mode === "public_and_passthrough_models") {
+    const { model_list_mode: _modelListMode, ...rest } = next;
+    next = rest;
+  }
   if (!next.same_target_retry) {
     const {
       retry_order: _retryOrder,
@@ -2768,7 +2774,7 @@ function ObjectNumberMapEditor({ target, label, kindLabel, min, max = 1_000_000,
   </div>;
 }
 
-export function ProfileFields({ value, onChange, problem }: EditorProps<Profile> & { problem?: FieldProblem }) {
+export function ProfileFields({ value, saved, onChange, problem }: EditorProps<Profile> & { saved?: Profile; problem?: FieldProblem }) {
   const routing = value.routing ?? {};
   function updateSelection(dimension: Dimension, selection: Selection) {
     onChange({ ...value, target_selection: property(value.target_selection, dimension, selection) });
@@ -2807,6 +2813,34 @@ export function ProfileFields({ value, onChange, problem }: EditorProps<Profile>
         <input type="checkbox" aria-label="允许不依赖 model 的分支" checked={!!routing.allow_model_independent}
           onChange={(event) => updateRouting({ ...routing, allow_model_independent: event.target.checked })} />
       </div>
+    </div>
+
+    <div className="rounded-[8px] border border-border bg-card px-3.5 py-3">
+      <Field
+        label="模型列表端点（/v1/models、/v1beta/models）"
+        hint="所有档位均严格按当前请求配置与接口准入过滤，不会泄露无权限或零命中模型；仅当开启「允许未登记 model 原生直通」时才会合并凭据已采纳名单中的原始模型 ID。"
+      >
+        <select
+          data-field="routing.model_list_mode"
+          className="max-w-lg"
+          value={routing.model_list_mode || "public_and_passthrough_models"}
+          onChange={(event) => {
+            const nextMode = event.target.value as ModelListMode;
+            const savedMode = saved?.routing?.model_list_mode;
+            if (nextMode === "public_and_passthrough_models" && !savedMode) {
+              const { model_list_mode: _modelListMode, ...rest } = routing;
+              const omitRouting = !!saved && saved.routing === undefined && Object.keys(rest).length === 0;
+              onChange({ ...value, routing: omitRouting ? undefined : rest });
+            } else {
+              updateRouting({ ...routing, model_list_mode: nextMode });
+            }
+          }}
+        >
+          <option value="public_and_passthrough_models">可访问的公开模型 + 直通时凭据名单（默认）</option>
+          <option value="public_only">仅可访问的公开模型</option>
+          <option value="disabled">关闭模型列表端点（返回 404）</option>
+        </select>
+      </Field>
     </div>
 
     {/* Card 1: Candidate Admission Scope (Visual Target Selection) */}
