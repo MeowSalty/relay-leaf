@@ -268,6 +268,28 @@ export interface InFlightAttempt {
   ttft_ms?: number;
 }
 
+export type InFlightCompletedAttempt = {
+  ordinal: number;
+  started_at: string;
+  finished_at: string;
+  elapsed_ms: number;
+  upstream_id: string;
+  credential_id: string;
+  native: string;
+  version: string;
+  operation: string;
+  wire_model?: string;
+  status?: number;
+  state: string;
+  transport_error?: string;
+  transport_error_detail?: string;
+  upstream_error_code?: string;
+  response_mode?: "sse" | "non_stream" | "none" | string;
+  ttfb_ms?: number;
+  ttft_ms?: number;
+  has_diagnostic_text?: boolean;
+};
+
 export interface InFlightRequest {
   id: string;
   started_at: string;
@@ -279,6 +301,28 @@ export interface InFlightRequest {
   stage: string;
   attempts_completed: number;
   current_attempt?: InFlightAttempt;
+  completed_attempts?: InFlightCompletedAttempt[];
+  diagnostic_count?: number;
+  has_diagnostic_text?: boolean;
+}
+
+export interface DiagnosticItem {
+  source?: "policy" | "upstream" | string;
+  attempt?: number;
+  policy_id?: string;
+  revision?: string;
+  window?: string;
+  category: string;
+  owner_kind?: "request_profile" | "upstream" | "credential";
+  owner_id?: string;
+  position?: number;
+  scope?: string;
+  status?: number;
+  error_code?: string;
+  at?: string;
+  text?: string;
+  text_state?: string;
+  truncated?: boolean;
 }
 
 export interface InFlightSnapshot {
@@ -343,6 +387,22 @@ export function runtimeInFlightQuery(params: InFlightQueryParams = {}) {
       params.limit ?? 200,
     ] as const,
     queryFn: ({ signal }) => api<InFlightSnapshot>(path, { signal }),
+  });
+}
+
+export function fetchRuntimeInFlightDiagnostics(
+  id: string,
+  includeText: boolean,
+  signal?: AbortSignal,
+): Promise<{ items: DiagnosticItem[] }> {
+  const path = `/runtime/in-flight/${encodeURIComponent(id)}/diagnostics${includeText ? "?text=true" : ""}`;
+  return api<{ items: DiagnosticItem[] }>(path, { signal });
+}
+
+export function runtimeInFlightDiagnosticsQuery(id: string, includeText: boolean) {
+  return queryOptions({
+    queryKey: ["runtime-in-flight-diagnostics", id, includeText] as const,
+    queryFn: ({ signal }) => fetchRuntimeInFlightDiagnostics(id, includeText, signal),
   });
 }
 
