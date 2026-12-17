@@ -1,7 +1,7 @@
 import * as AlertDialog from "@radix-ui/react-alert-dialog";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useLocation } from "@tanstack/react-router";
-import { AlertCircle, ArrowDown, ArrowUp, Check, CircleAlert, Minus, Plus, Search, X } from "lucide-react";
+import { AlertCircle, ArrowDown, ArrowUp, Check, CircleAlert, Minus, Plus, Search, Trash2, X } from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { change, detailQuery, listQuery, type Marks, type OutboundProxySummary } from "./api";
 import { Badge, Button, Checkbox, Confirm, Field, IdPill, StringRows, parseConflictDetails, translateErrorMessage } from "./ui";
@@ -486,6 +486,21 @@ const transportFailures = {
 } as const;
 type TransportFailure = keyof typeof transportFailures;
 export type ModelListMode = "public_and_passthrough_models" | "public_only" | "disabled";
+export type RetryRuleMode = "failover_only" | "same_target_only" | "failover_first" | "same_target_first";
+export interface RetryRule {
+  statuses?: number[];
+  transport_errors?: string[];
+  mode: RetryRuleMode;
+  same_target_max_attempts?: number;
+  same_target_retry_delay_ms?: number;
+}
+const MAX_RETRY_RULES = 16;
+const retryRuleModeOptions: { value: RetryRuleMode; label: string }[] = [
+  { value: "same_target_only", label: "仅同渠道重试（不跨渠道）" },
+  { value: "same_target_first", label: "优先同渠道重试，达上限再跨渠道" },
+  { value: "failover_first", label: "优先跨渠道切换，无候选再同渠道" },
+  { value: "failover_only", label: "仅跨渠道切换（不同渠道重试）" },
+];
 type Routing = {
   selection?: "weighted" | "priority";
   upstream_weights?: Record<string, number>;
@@ -512,6 +527,7 @@ type Routing = {
   retry_order?: "failover_first" | "same_target_first";
   same_target_max_attempts?: number;
   same_target_retry_delay_ms?: number;
+  retry_rules?: RetryRule[];
   sse_keepalive_interval_sec?: number;
   sse_keepalive_precommit?: boolean;
   sse_keepalive_precommit_delay_sec?: number;
@@ -698,6 +714,36 @@ function accessPayload(value: PerProtocol<ModelAccess> = {}) {
   })));
 }
 
+function normalizeRetryRule(rule: RetryRule): RetryRule {
+  const statuses = rule.statuses
+    ? Array.from(new Set(rule.statuses.filter((code) => typeof code === "number" && !Number.isNaN(code))))
+    : undefined;
+  const transportErrors = rule.transport_errors
+    ? Array.from(new Set(rule.transport_errors.map((item) => item.trim()).filter(Boolean)))
+    : undefined;
+  const normalized: RetryRule = {
+    ...(statuses && statuses.length > 0 ? { statuses } : {}),
+    ...(transportErrors && transportErrors.length > 0 ? { transport_errors: transportErrors } : {}),
+    mode: rule.mode,
+  };
+  if (rule.mode !== "failover_only") {
+    if (
+      typeof rule.same_target_max_attempts === "number" &&
+      !Number.isNaN(rule.same_target_max_attempts) &&
+      rule.same_target_max_attempts > 0
+    ) {
+      normalized.same_target_max_attempts = rule.same_target_max_attempts;
+    }
+    if (
+      typeof rule.same_target_retry_delay_ms === "number" &&
+      !Number.isNaN(rule.same_target_retry_delay_ms)
+    ) {
+      normalized.same_target_retry_delay_ms = rule.same_target_retry_delay_ms;
+    }
+  }
+  return normalized;
+}
+
 function routingPayload(routing?: Routing): Routing | undefined {
   if (!routing) return routing;
   let next: Routing = routing;
@@ -713,6 +759,15 @@ function routingPayload(routing?: Routing): Routing | undefined {
       ...rest
     } = next;
     next = rest;
+  }
+  if (next.retry_rules !== undefined) {
+    const normalizedRules = next.retry_rules.map(normalizeRetryRule);
+    if (normalizedRules.length > 0) {
+      next = { ...next, retry_rules: normalizedRules };
+    } else {
+      const { retry_rules: _retryRules, ...rest } = next;
+      next = rest;
+    }
   }
   if (!next.sse_keepalive_interval_sec || next.sse_keepalive_interval_sec <= 0) {
     const {
@@ -3072,6 +3127,19 @@ function RoutingFields({ value, onChange }: EditorProps<Routing>) {
               </div>
             )}
           </div>
+
+          <RetryRulesEditor
+            value={value.retry_rules ?? []}
+            duplicateTransportErrors={value.failover_duplicate_transport_errors ?? []}
+            onChange={(retry_rules) => {
+              if (retry_rules.length > 0) {
+                onChange({ ...value, retry_rules });
+              } else {
+                const { retry_rules: _retryRules, ...rest } = value;
+                onChange(rest);
+              }
+            }}
+          />
         </div>
       )}
 
@@ -3240,6 +3308,256 @@ function RoutingFields({ value, onChange }: EditorProps<Routing>) {
       </div>
     </section>
   </>;
+}
+
+function RetryRulesEditor({
+  value,
+  duplicateTransportErrors,
+  onChange,
+}: {
+  value: RetryRule[];
+  duplicateTransportErrors: TransportFailure[];
+  onChange: (rules: RetryRule[]) => void;
+}) {
+  const keySeqRef = useRef(1);
+  const keysRef = useRef<number[]>([]);
+  if (keysRef.current.length < value.length) {
+    while (keysRef.current.length < value.length) {
+      keysRef.current.push(keySeqRef.current++);
+    }
+  } else if (keysRef.current.length > value.length) {
+    keysRef.current = keysRef.current.slice(0, value.length);
+  }
+
+  function addRule() {
+    if (value.length >= MAX_RETRY_RULES) return;
+    const has429Rule = value.some((rule) => rule.statuses?.includes(429));
+    const nextRule: RetryRule =
+      value.length === 0 && !has429Rule
+        ? { statuses: [429], mode: "same_target_only" }
+        : { mode: "same_target_only" };
+    keysRef.current = [...keysRef.current, keySeqRef.current++];
+    onChange([...value, nextRule]);
+  }
+
+  function updateRule(index: number, nextRule: RetryRule) {
+    onChange(value.map((rule, position) => (position === index ? nextRule : rule)));
+  }
+
+  function moveRule(index: number, target: number) {
+    if (target < 0 || target >= value.length) return;
+    const nextKeys = [...keysRef.current];
+    [nextKeys[index], nextKeys[target]] = [nextKeys[target], nextKeys[index]];
+    keysRef.current = nextKeys;
+    const ordered = [...value];
+    [ordered[index], ordered[target]] = [ordered[target], ordered[index]];
+    onChange(ordered);
+  }
+
+  function removeRule(index: number) {
+    keysRef.current = keysRef.current.filter((_, position) => position !== index);
+    onChange(value.filter((_, position) => position !== index));
+  }
+
+  return (
+    <div className="rounded-[8px] border border-border bg-card p-3.5 space-y-3">
+      <div className="flex flex-wrap items-start justify-between gap-2.5">
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <strong className="text-xs font-semibold">按错误分流规则（可选，优先匹配）</strong>
+            <Badge tone={value.length > 0 ? "good" : "neutral"} dot={false} className="mono-num">
+              {value.length} / {MAX_RETRY_RULES}
+            </Badge>
+          </div>
+          <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
+            按顺序命中首条规则，覆盖上方默认重试策略；规则中填写的 HTTP 状态码和传输错误会自动触发重试（已发送的传输失败仍受上方「传输失败的重复发送许可」约束），未命中任何规则的错误沿用上方默认配置；目标剩余冷却长于同渠道退避间隔时自动跳过无效等待。
+          </p>
+        </div>
+        <Button
+          variant="outline"
+          className="min-h-8 shrink-0 px-2.5 text-xs"
+          disabled={value.length >= MAX_RETRY_RULES}
+          onClick={addRule}
+        >
+          <Plus size={13} />添加规则
+        </Button>
+      </div>
+
+      {value.length > 0 && (
+        <div className="grid gap-3">
+          {value.map((rule, index) => {
+            const ruleKey = keysRef.current[index] ?? index;
+            const hasNoMatcher = !(rule.statuses?.length) && !(rule.transport_errors?.length);
+            const missingDuplicateCategories = (rule.transport_errors ?? []).filter(
+              (kind) => !duplicateTransportErrors.includes(kind as TransportFailure),
+            );
+            return (
+              <div
+                key={ruleKey}
+                className="grid min-w-0 gap-3 rounded-[8px] border border-border p-3"
+                style={{ background: "var(--subtle)" }}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/70 pb-2">
+                  <Badge tone="neutral" dot={false} className="mono-num">
+                    规则 #{index + 1}
+                  </Badge>
+                  <div className="flex flex-wrap items-center gap-1">
+                    <Button
+                      variant="quiet"
+                      className="min-h-7 px-2 text-xs"
+                      aria-label={`上移规则 #${index + 1}`}
+                      disabled={index === 0}
+                      onClick={() => moveRule(index, index - 1)}
+                    >
+                      <ArrowUp size={13} />上移
+                    </Button>
+                    <Button
+                      variant="quiet"
+                      className="min-h-7 px-2 text-xs"
+                      aria-label={`下移规则 #${index + 1}`}
+                      disabled={index + 1 === value.length}
+                      onClick={() => moveRule(index, index + 1)}
+                    >
+                      <ArrowDown size={13} />下移
+                    </Button>
+                    <Button
+                      variant="quiet"
+                      className="min-h-7 px-2 text-xs"
+                      aria-label={`删除规则 #${index + 1}`}
+                      onClick={() => removeRule(index)}
+                    >
+                      <Trash2 size={13} />删除
+                    </Button>
+                  </div>
+                </div>
+
+                <Field label="分流模式">
+                  <select
+                    value={rule.mode}
+                    onChange={(event) => {
+                      const nextMode = event.target.value as RetryRuleMode;
+                      if (nextMode === "failover_only") {
+                        const {
+                          same_target_max_attempts: _maxAttempts,
+                          same_target_retry_delay_ms: _delayMs,
+                          ...rest
+                        } = rule;
+                        updateRule(index, { ...rest, mode: nextMode });
+                      } else {
+                        updateRule(index, { ...rule, mode: nextMode });
+                      }
+                    }}
+                  >
+                    {retryRuleModeOptions.map((option) => (
+                      <option key={option.value} value={option.value}>
+                        {option.label}
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+
+                <StatusCodeTagsInput
+                  label="匹配 HTTP 状态码"
+                  hint="400–599，命中即触发并视为允许重发。"
+                  value={rule.statuses}
+                  onChange={(statuses) => updateRule(index, { ...rule, statuses })}
+                />
+
+                <TransportFailureFields
+                  label="匹配传输失败类别"
+                  value={(rule.transport_errors ?? []) as TransportFailure[]}
+                  onChange={(transport_errors) =>
+                    updateRule(index, {
+                      ...rule,
+                      transport_errors: transport_errors.length > 0 ? transport_errors : undefined,
+                    })
+                  }
+                />
+
+                {hasNoMatcher && (
+                  <p
+                    role="alert"
+                    className="flex items-start gap-1.5 text-xs font-medium"
+                    style={{ color: "var(--warn-fg)" }}
+                  >
+                    <CircleAlert size={14} className="mt-0.5 shrink-0" />
+                    <span>至少选择一项 HTTP 状态码或传输失败类别。</span>
+                  </p>
+                )}
+
+                {missingDuplicateCategories.length > 0 && (
+                  <p
+                    className="flex items-start gap-1.5 rounded-[7px] border px-2.5 py-2 text-xs leading-relaxed"
+                    style={{
+                      color: "var(--warn-fg)",
+                      background: "var(--warn-bg)",
+                      borderColor: "var(--warn-border)",
+                    }}
+                  >
+                    <CircleAlert size={14} className="mt-0.5 shrink-0" />
+                    <span>
+                      提示：
+                      {missingDuplicateCategories
+                        .map((kind) =>
+                          Object.hasOwn(transportFailures, kind)
+                            ? `${transportFailures[kind as TransportFailure]}（${kind}）`
+                            : kind,
+                        )
+                        .join("、")}
+                      {" "}未在上方「传输失败的重复发送许可」中勾选；确认未发送的失败仍会按本规则重试，但可能已发送的失败须在上方勾选重复发送许可后才会重发。
+                    </span>
+                  </p>
+                )}
+
+                {rule.mode !== "failover_only" && (
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <Field label="单候选尝试次数上限（含首次）" hint="范围 1–32；留空继承默认。">
+                      <input
+                        type="number"
+                        min={1}
+                        max={32}
+                        step={1}
+                        placeholder="继承默认"
+                        className="mono-num"
+                        value={rule.same_target_max_attempts ?? ""}
+                        onChange={(event) => {
+                          const raw = event.target.value;
+                          const nextVal =
+                            raw === "" || Number.isNaN(event.target.valueAsNumber)
+                              ? undefined
+                              : event.target.valueAsNumber;
+                          updateRule(index, { ...rule, same_target_max_attempts: nextVal });
+                        }}
+                      />
+                    </Field>
+                    <Field label="同渠道重试间隔（ms）" hint="范围 0–30000；留空继承默认，填 0 表示显式 0ms。">
+                      <input
+                        type="number"
+                        min={0}
+                        max={30000}
+                        step={50}
+                        placeholder="继承默认"
+                        className="mono-num"
+                        value={rule.same_target_retry_delay_ms ?? ""}
+                        onChange={(event) => {
+                          const raw = event.target.value;
+                          const nextVal =
+                            raw === "" || Number.isNaN(event.target.valueAsNumber)
+                              ? undefined
+                              : event.target.valueAsNumber;
+                          updateRule(index, { ...rule, same_target_retry_delay_ms: nextVal });
+                        }}
+                      />
+                    </Field>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
 }
 
 function TransportFailureFields({ label, value, onChange }: EditorProps<TransportFailure[]> & { label: string }) {
