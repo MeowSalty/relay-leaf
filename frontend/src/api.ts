@@ -209,11 +209,23 @@ export interface RuntimeBucket extends OutcomeCounts {
   duration_p50_ms?: number;
 }
 
+export type HealthTier = "normal" | "degraded" | "suspended";
+
+export interface ShortWindowSummary {
+  sample_count: number;
+  error_rate: number;
+  smoothed_ttfb_ms?: number;
+  tokens_per_sec?: number;
+}
+
 export interface RuntimeUpstream {
   upstream_id: string;
   in_flight: number;
   concurrency_limit: number;
   active_cooldowns: number;
+  active_suspensions?: number;
+  health_tier?: HealthTier;
+  short_window?: ShortWindowSummary;
   window: RuntimeWindow;
   buckets?: RuntimeBucket[];
 }
@@ -224,19 +236,35 @@ export interface RuntimeCredential {
   in_flight: number;
   concurrency_limit: number;
   active_cooldowns: number;
+  active_suspensions?: number;
+  health_tier?: HealthTier;
+  short_window?: ShortWindowSummary;
   window: RuntimeWindow;
 }
 
 export interface ActiveCooldown {
+  kind?: "cooldown" | "suspend";
+  scope?: "target" | "credential" | "upstream";
   upstream_id: string;
-  credential_id: string;
-  native_interface: string;
-  version: string;
-  operation: string;
-  wire_model: string;
-  trigger: "status_429" | "status_5xx" | "status_4xx" | "transport_failure" | string;
+  credential_id?: string;
+  native_interface?: string;
+  version?: string;
+  operation?: string;
+  wire_model?: string;
+  trigger:
+    | "status_429"
+    | "status_5xx"
+    | "status_4xx"
+    | "transport_failure"
+    | "auth_failure"
+    | "insufficient_balance"
+    | "model_not_found"
+    | "policy_isolate"
+    | string;
+  reason?: string;
   trigger_status?: number;
-  until: string;
+  level?: number;
+  until?: string;
   remaining_ms: number;
 }
 
@@ -410,14 +438,39 @@ export function runtimeInFlightDiagnosticsQuery(id: string, includeText: boolean
 }
 
 export type ClearCooldownBody =
-  | { upstream_id: string }
+  | { scope?: "upstream"; upstream_id: string }
+  | { scope?: "credential"; credential_id: string }
   | {
+      scope?: "target";
       credential_id: string;
       native_interface: string;
       version: string;
       operation: string;
       wire_model: string;
     };
+
+export function clearBodyForCooldown(item: ActiveCooldown): ClearCooldownBody {
+  const scope = item.scope ?? "target";
+  if (scope === "upstream") {
+    return { upstream_id: item.upstream_id };
+  }
+  if (scope === "credential" && item.credential_id) {
+    return { credential_id: item.credential_id };
+  }
+  if (item.credential_id && item.native_interface && item.version && item.operation) {
+    return {
+      credential_id: item.credential_id,
+      native_interface: item.native_interface,
+      version: item.version,
+      operation: item.operation,
+      wire_model: item.wire_model ?? "",
+    };
+  }
+  if (item.credential_id) {
+    return { credential_id: item.credential_id };
+  }
+  return { upstream_id: item.upstream_id };
+}
 
 export function clearCooldowns(body: ClearCooldownBody): Promise<{ cleared: number }> {
   return api<{ cleared: number }>("/runtime/cooldowns/clear", { method: "POST", body });
@@ -432,12 +485,41 @@ export function formatDurationMs(ms?: number): string {
   return secs > 0 ? `${mins}m${secs}s` : `${mins}m`;
 }
 
+export function formatTokensPerSec(tps?: number): string | null {
+  if (tps == null || !Number.isFinite(tps) || tps <= 0) return null;
+  return `${tps >= 100 ? Math.round(tps) : tps.toFixed(1)} tok/s`;
+}
+
 export function formatSuccessRate(w?: OutcomeCounts): string | null {
   if (!w) return null;
   const denom = w.total - w.canceled;
   if (denom <= 0) return null;
   const pct = (w.success_2xx / denom) * 100;
   return `${pct >= 99.95 ? "100" : pct.toFixed(1).replace(/\.0$/, "")}%`;
+}
+
+export function healthTierLabel(tier?: HealthTier): string {
+  switch (tier) {
+    case "degraded":
+      return "降级";
+    case "suspended":
+      return "已隔离";
+    case "normal":
+    default:
+      return "正常";
+  }
+}
+
+export function blockScopeLabel(scope?: string): string {
+  switch (scope) {
+    case "upstream":
+      return "上游";
+    case "credential":
+      return "凭据";
+    case "target":
+    default:
+      return "目标";
+  }
 }
 
 export function cooldownTriggerLabel(trigger: string, status?: number): string {
@@ -450,6 +532,14 @@ export function cooldownTriggerLabel(trigger: string, status?: number): string {
       return status ? `4xx 错误 (HTTP ${status})` : "4xx 错误";
     case "transport_failure":
       return "传输失败";
+    case "auth_failure":
+      return status ? `认证失效 (HTTP ${status})` : "认证失效";
+    case "insufficient_balance":
+      return status ? `余额不足 (HTTP ${status})` : "余额不足";
+    case "model_not_found":
+      return status ? `模型不存在 (HTTP ${status})` : "模型不存在";
+    case "policy_isolate":
+      return "策略隔离";
     default:
       return trigger;
   }

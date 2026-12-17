@@ -498,6 +498,7 @@ type Routing = {
   session_sources?: SessionSource[];
   save_policy_error_text?: boolean;
   save_upstream_error_text?: boolean;
+  dynamic_tiering?: boolean;
   allow_model_independent?: boolean;
   model_list_mode?: ModelListMode;
   allow_retries?: boolean;
@@ -3174,6 +3175,14 @@ function RoutingFields({ value, onChange }: EditorProps<Routing>) {
             <p className="text-xs text-muted-foreground">排障期显式开启；记录上游失败响应及故障转移放弃响应（≤4 KiB / ≤100ms 有界窥探）的脱敏错误片段（默认保留 24h），并支持在途按需查看。</p>
           </div>
           <input type="checkbox" checked={!!value.save_upstream_error_text} onChange={(e) => onChange({ ...value, save_upstream_error_text: e.target.checked })} />
+        </label>
+
+        <label className="profile-toggle-row cursor-pointer">
+          <div>
+            <strong className="text-[13px]">动态档位分层</strong>
+            <p className="text-xs text-muted-foreground">按短窗口实时健康过滤降级目标，并在同优先级健康池内结合性能档位与权重分流。</p>
+          </div>
+          <input type="checkbox" checked={!!value.dynamic_tiering} onChange={(e) => onChange({ ...value, dynamic_tiering: e.target.checked })} />
         </label>
       </div>
 

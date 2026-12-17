@@ -2,8 +2,8 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { Activity, AlertTriangle, ArrowUpRight, Check, Clock3, Plus } from "lucide-react";
 import {
-  clearCooldowns, cooldownTriggerLabel, formatDurationMs, listQuery, runtimeHealthQuery, statusQuery,
-  type ActiveCooldown, type Application,
+  blockScopeLabel, clearBodyForCooldown, clearCooldowns, cooldownTriggerLabel, formatDurationMs, listQuery,
+  runtimeHealthQuery, statusQuery, type ActiveCooldown, type Application,
 } from "./api";
 import { nameOf, operationNames, protocols, type Credential, type GatewayKey, type Profile, type Protocol, type Upstream } from "./configuration";
 import { notifyError, toast } from "./feedback";
@@ -102,25 +102,26 @@ export function PublicationPage() {
   }
 
   function handleClearCooldown(item: ActiveCooldown) {
+    const isSuspend = item.kind === "suspend";
+    const actionName = isSuspend ? "隔离" : "冷却";
     void clearOp.run(
-      () => clearCooldowns({
-        credential_id: item.credential_id,
-        native_interface: item.native_interface,
-        version: item.version,
-        operation: item.operation,
-        wire_model: item.wire_model,
-      }),
+      () => clearCooldowns(clearBodyForCooldown(item)),
       async (res) => {
-        toast.success(res.cleared > 0 ? "已解除被动冷却" : "当前目标冷却已结束", { dedupeKey: "cooldown-clear" });
+        toast.success(
+          res.cleared > 0 ? `已解除运行态${actionName}` : `当前目标${actionName}已结束`,
+          { dedupeKey: "cooldown-clear" },
+        );
         await queryClient.invalidateQueries({ queryKey: ["runtime-health"] });
       },
       (err) => {
-        notifyError(err, { title: "解除冷却失败", dedupeKey: "cooldown-clear-err" });
+        notifyError(err, { title: `解除${actionName}失败`, dedupeKey: "cooldown-clear-err" });
       },
     );
   }
 
   const cooldowns = runtimeHealth.data?.cooldowns ?? [];
+  const activeCooldownCount = cooldowns.filter((item) => item.kind !== "suspend").length;
+  const activeSuspensionCount = cooldowns.filter((item) => item.kind === "suspend").length;
   const inFlightTotal = runtimeHealth.data?.in_flight_total ?? 0;
 
   return <>
@@ -247,9 +248,14 @@ export function PublicationPage() {
               在途并发 {inFlightTotal}
             </Badge>
           )}
-          {cooldowns.length > 0 && (
+          {activeCooldownCount > 0 && (
             <Badge tone="warn" className="mono-num">
-              {cooldowns.length} 项冷却中
+              {activeCooldownCount} 项冷却中
+            </Badge>
+          )}
+          {activeSuspensionCount > 0 && (
+            <Badge tone="danger" className="mono-num">
+              {activeSuspensionCount} 项已隔离
             </Badge>
           )}
         </>}
@@ -262,7 +268,7 @@ export function PublicationPage() {
         )}
         {runtimeHealth.data && cooldowns.length === 0 && (
           <div className="px-4 py-3 text-xs text-muted-foreground">
-            当前无被动冷却目标 · 在途并发 <strong className="mono-num text-foreground">{inFlightTotal}</strong>
+            当前无被动冷却或隔离目标 · 在途并发 <strong className="mono-num text-foreground">{inFlightTotal}</strong>
           </div>
         )}
         {runtimeHealth.data && cooldowns.length > 0 && (
@@ -270,52 +276,92 @@ export function PublicationPage() {
             <table className="data-table">
               <thead>
                 <tr>
+                  <th scope="col">类型 / 粒度</th>
                   <th scope="col">上游接入 / 凭据</th>
                   <th scope="col">接口 / 模型</th>
                   <th scope="col">触发原因</th>
-                  <th scope="col">剩余冷却</th>
+                  <th scope="col">剩余时长</th>
                   <th scope="col" className="text-right">操作</th>
                 </tr>
               </thead>
               <tbody>
                 {cooldowns.map((item) => {
-                  const rowKey = `${item.credential_id}|${item.native_interface}|${item.version}|${item.operation}|${item.wire_model}`;
-                  const ifaceLabel = Object.hasOwn(protocols, item.native_interface)
-                    ? protocols[item.native_interface as Protocol]
-                    : item.native_interface;
-                  const opLabel = operationNames[item.operation] ?? item.operation;
-                  const triggerTone = item.trigger === "status_429" || item.trigger === "status_4xx" ? "warn" : "danger";
+                  const isSuspend = item.kind === "suspend";
+                  const scope = item.scope ?? "target";
+                  const rowKey = `${item.kind ?? "cooldown"}|${scope}|${item.upstream_id}|${item.credential_id ?? ""}|${item.native_interface ?? ""}|${item.version ?? ""}|${item.operation ?? ""}|${item.wire_model ?? ""}`;
+                  const ifaceLabel = item.native_interface
+                    ? (Object.hasOwn(protocols, item.native_interface) ? protocols[item.native_interface as Protocol] : item.native_interface)
+                    : "";
+                  const opLabel = item.operation ? (operationNames[item.operation] ?? item.operation) : "";
+                  const triggerTone = isSuspend
+                    ? "danger"
+                    : item.trigger === "status_429" || item.trigger === "status_4xx" ? "warn" : "danger";
+                  const targetDesc = scope === "upstream"
+                    ? `上游 #${item.upstream_id}`
+                    : scope === "credential"
+                      ? `凭据 #${item.credential_id}`
+                      : `${item.wire_model || opLabel || "该目标"}（凭据 #${item.credential_id}）`;
                   return (
                     <tr key={rowKey}>
                       <td>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <Badge tone={isSuspend ? "danger" : "warn"}>
+                            {isSuspend ? "隔离" : "冷却"}
+                          </Badge>
+                          <Badge tone="neutral" dot={false}>
+                            {blockScopeLabel(scope)}
+                          </Badge>
+                          {!isSuspend && typeof item.level === "number" && Number.isInteger(item.level) && item.level > 0 && (
+                            <Badge tone="neutral" dot={false} className="mono-num" title={`连续失败冷却第 ${item.level} 级`}>
+                              第 {item.level} 级
+                            </Badge>
+                          )}
+                        </div>
+                      </td>
+                      <td>
                         <div className="flex flex-wrap items-center gap-2">
                           <ResourceReference category="upstreams" id={item.upstream_id} />
-                          <span className="text-muted-foreground">/</span>
-                          <ResourceReference category="credentials" id={item.credential_id} />
+                          {item.credential_id && (
+                            <>
+                              <span className="text-muted-foreground">/</span>
+                              <ResourceReference category="credentials" id={item.credential_id} />
+                            </>
+                          )}
                         </div>
+                      </td>
+                      <td>
+                        {item.native_interface ? (
+                          <div className="grid gap-0.5">
+                            <span className="text-xs text-muted-foreground" title={`${item.native_interface}/${item.version ?? ""}/${item.operation ?? ""}`}>
+                              {ifaceLabel}{opLabel ? ` · ${opLabel}` : ""}{item.version ? ` (${item.version})` : ""}
+                            </span>
+                            <code className="text-xs font-medium text-foreground">{item.wire_model || "—"}</code>
+                          </div>
+                        ) : (
+                          <span className="text-xs text-muted-foreground">—</span>
+                        )}
                       </td>
                       <td>
                         <div className="grid gap-0.5">
-                          <span className="text-xs text-muted-foreground" title={`${item.native_interface}/${item.version}/${item.operation}`}>
-                            {ifaceLabel} · {opLabel} ({item.version})
-                          </span>
-                          <code className="text-xs font-medium text-foreground">{item.wire_model || "—"}</code>
+                          <div>
+                            <Badge tone={triggerTone}>
+                              {cooldownTriggerLabel(item.trigger, item.trigger_status)}
+                            </Badge>
+                          </div>
+                          {item.reason && (
+                            <span className="text-xs text-muted-foreground">{item.reason}</span>
+                          )}
                         </div>
                       </td>
-                      <td>
-                        <Badge tone={triggerTone}>
-                          {cooldownTriggerLabel(item.trigger, item.trigger_status)}
-                        </Badge>
-                      </td>
                       <td className="mono-num text-xs font-medium text-foreground">
-                        {formatDurationMs(item.remaining_ms)}
+                        {isSuspend && !item.until ? "手动解除" : formatDurationMs(item.remaining_ms)}
                       </td>
                       <td className="text-right">
                         <Confirm
                           dangerous={false}
-                          label="解除冷却"
-                          title="解除该目标被动冷却"
-                          description={`将立即解除 ${item.wire_model || opLabel} 在凭据 #${item.credential_id} 上的被动冷却状态，不修改持久配置，也不中断在途请求。`}
+                          label={isSuspend ? "解除隔离" : "解除冷却"}
+                          title={isSuspend ? "解除运行态自动隔离" : "解除该目标被动冷却"}
+                          description={`将立即解除 ${targetDesc} 的${isSuspend ? "运行态隔离（挂起）" : "被动冷却"}状态，不修改持久配置，也不中断在途请求。`}
                           disabled={clearOp.busy}
                           onConfirm={() => handleClearCooldown(item)}
                         />
