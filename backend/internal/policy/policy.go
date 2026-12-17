@@ -72,7 +72,7 @@ func (l Limits) defaults() Limits {
 		l.WallTime = 250 * time.Millisecond
 	}
 	if l.MaxContinueDelay == 0 {
-		l.MaxContinueDelay = 5 * time.Second
+		l.MaxContinueDelay = 30 * time.Second
 	}
 	return l
 }
@@ -501,13 +501,11 @@ func makeContext(ctx context.Context, window Window, input Input, budget *byteBu
 		return nil, err
 	}
 	values["runtime_health"] = runtimeHealth
-	if window == PrepareRequest || window == ResponseHeaders {
-		headers, err := goValue(visibleFields(input.Headers, input.ProtectedHeader, true), budget, 0)
-		if err != nil {
-			return nil, err
-		}
-		values["headers"] = headers
+	headers, err := goValue(visibleFields(input.Headers, input.ProtectedHeader, true), budget, 0)
+	if err != nil {
+		return nil, err
 	}
+	values["headers"] = headers
 	if window == PrepareRequest {
 		query, err := goValue(visibleFields(input.Query, input.ProtectedQuery, false), budget, 0)
 		if err != nil {

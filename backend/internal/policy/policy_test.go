@@ -299,3 +299,104 @@ func TestPreviousFailureAndAccumulatedContinueAreIndependentReadOnlyContext(t *t
 		t.Fatalf("continuation should be immutable: plan=%+v, err=%v", input.Continue, err)
 	}
 }
+
+func TestMaxContinueDelayDefaultAllows30sAndRejectsAbove(t *testing.T) {
+	allow30s := compileTest(t,
+		"def response_headers(ctx):",
+		"  return {'continue': {'action': 'retry_same', 'delay_ms': 30000}}",
+	)
+	got, err := allow30s.Run(context.Background(), ResponseHeaders, Input{}, Limits{})
+	if err != nil || got.Continue == nil || *got.Continue != (ContinuePlan{Action: RetrySame, Delay: 30 * time.Second}) {
+		t.Fatalf("30000ms continue got %+v, %v", got, err)
+	}
+
+	rejectAbove := compileTest(t,
+		"def response_headers(ctx):",
+		"  return {'continue': {'action': 'retry_same', 'delay_ms': 30001}}",
+	)
+	if res, err := rejectAbove.Run(context.Background(), ResponseHeaders, Input{}, Limits{}); !errors.Is(err, ErrOutput) || !reflect.DeepEqual(res, Result{}) {
+		t.Fatalf("30001ms continue got %+v, %v, want ErrOutput", res, err)
+	}
+
+	// Custom tighter limit is still respected.
+	if _, err := allow30s.Run(context.Background(), ResponseHeaders, Input{}, Limits{MaxContinueDelay: 5 * time.Second}); !errors.Is(err, ErrOutput) {
+		t.Fatalf("custom 5s MaxContinueDelay allowed 30000ms: %v", err)
+	}
+}
+
+func TestHeadersReadOnlyInBodyFrameAndAttemptResultWindows(t *testing.T) {
+	reader := compileTest(t,
+		"def _check(ctx):",
+		"  if 'authorization' in ctx.headers or 'set-cookie' in ctx.headers or 'x-api-key' in ctx.headers or 'x-custom-secret' in ctx.headers:",
+		"    fail('protected header leaked')",
+		"  if ctx.headers.get('retry-after') != ['12'] or ctx.headers.get('x-trace') != ['a', 'b']:",
+		"    fail('unexpected headers: ' + str(ctx.headers))",
+		"  return None",
+		"def response_body(ctx):",
+		"  return _check(ctx)",
+		"def response_frame(ctx):",
+		"  return _check(ctx)",
+		"def attempt_result(ctx):",
+		"  return _check(ctx)",
+	)
+	input := Input{
+		Headers: http.Header{
+			"Authorization":   {"Bearer secret"},
+			"Set-Cookie":      {"sid=secret"},
+			"X-Api-Key":       {"secret"},
+			"X-Custom-Secret": {"secret"},
+			"Retry-After":     {"12"},
+			"X-Trace":         {"a", "b"},
+		},
+		ProtectedHeader: func(name string) bool { return name == "x-custom-secret" },
+	}
+	for _, w := range []Window{ResponseBody, ResponseFrame, AttemptResult} {
+		if _, err := reader.Run(context.Background(), w, input, Limits{}); err != nil {
+			t.Fatalf("window %s failed reading ctx.headers: %v", w, err)
+		}
+	}
+
+	// Transport failure (nil Headers) exposes empty dict {}.
+	emptyChecker := compileTest(t,
+		"def attempt_result(ctx):",
+		"  if ctx.headers != {}:",
+		"    fail('expected empty headers dict, got ' + str(ctx.headers))",
+		"  return None",
+	)
+	if _, err := emptyChecker.Run(context.Background(), AttemptResult, Input{}, Limits{}); err != nil {
+		t.Fatalf("nil headers check failed: %v", err)
+	}
+
+	// Mutating ctx.headers fails at runtime in all three windows.
+	mutator := compileTest(t,
+		"def _mut(ctx):",
+		"  ctx.headers['retry-after'] = ['0']",
+		"  return None",
+		"def response_body(ctx):",
+		"  return _mut(ctx)",
+		"def response_frame(ctx):",
+		"  return _mut(ctx)",
+		"def attempt_result(ctx):",
+		"  return _mut(ctx)",
+	)
+	for _, w := range []Window{ResponseBody, ResponseFrame, AttemptResult} {
+		if _, err := mutator.Run(context.Background(), w, input, Limits{}); err == nil {
+			t.Fatalf("window %s allowed mutating ctx.headers", w)
+		}
+	}
+
+	// Returning header edits is still forbidden in response_body, response_frame, and attempt_result.
+	editor := compileTest(t,
+		"def response_body(ctx):",
+		"  return {'headers': {'X-Edit': ['1']}}",
+		"def response_frame(ctx):",
+		"  return {'headers': {'X-Edit': ['1']}}",
+		"def attempt_result(ctx):",
+		"  return {'headers': {'X-Edit': ['1']}}",
+	)
+	for _, w := range []Window{ResponseBody, ResponseFrame, AttemptResult} {
+		if got, err := editor.Run(context.Background(), w, input, Limits{}); !errors.Is(err, ErrOutput) || !reflect.DeepEqual(got, Result{}) {
+			t.Fatalf("window %s returned %+v, %v, want ErrOutput", w, got, err)
+		}
+	}
+}
