@@ -143,6 +143,29 @@ func (r *Runtime) targetBlockStatus(selected target, op operation, model string)
 	return cooldown, suspended
 }
 
+func (r *Runtime) targetBlockRemaining(selected target, op operation, model string, now time.Time) (remaining time.Duration, suspended bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	keys := [3]cooldownKey{
+		securityKey(selected, op, model),
+		credentialCooldownKey(selected.credential.ID),
+		upstreamCooldownKey(selected.upstream.ID),
+	}
+	for _, k := range keys {
+		if st, ok := r.isEntryActiveLocked(k, now); ok {
+			if st.kind == CooldownKindSuspend {
+				suspended = true
+			}
+			if !st.until.IsZero() && st.until.After(now) {
+				if rem := st.until.Sub(now); rem > remaining {
+					remaining = rem
+				}
+			}
+		}
+	}
+	return remaining, suspended
+}
+
 func (r *Runtime) isSuspended(selected target, op operation, model string) bool {
 	_, suspended := r.targetBlockStatus(selected, op, model)
 	return suspended

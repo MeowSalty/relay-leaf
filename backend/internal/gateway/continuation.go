@@ -170,7 +170,7 @@ func isConnResetError(err error) bool {
 type continuationContext struct {
 	currentAttempts      func() int
 	hasReselectCandidate func() bool
-	currentSuspended     func() bool
+	currentBlock         func() (time.Duration, bool)
 }
 
 func acceptedContinuation(routing database.Routing, decision policy.Result, failure attemptFailure, ctx continuationContext) *continuation {
@@ -183,31 +183,66 @@ func acceptedContinuation(routing database.Routing, decision policy.Result, fail
 		}
 		return &continuation{plan: *decision.Continue, repair: decision.Repair, ready: time.Now().Add(decision.Continue.Delay)}
 	}
-	if failure.status != 0 {
-		if !slices.Contains(routing.FailoverStatuses, failure.status) {
-			return nil
+
+	var mode string
+	var perTargetLimit int
+	var delay time.Duration
+
+	var matchedRule *database.RetryRule
+	for i := range routing.RetryRules {
+		rule := &routing.RetryRules[i]
+		if failure.status != 0 {
+			if slices.Contains(rule.Statuses, failure.status) {
+				matchedRule = rule
+				break
+			}
+		} else {
+			if slices.Contains(rule.TransportErrors, failure.category) {
+				if !failure.notSent && !slices.Contains(routing.FailoverDuplicateTransportErrors, failure.category) {
+					return nil
+				}
+				matchedRule = rule
+				break
+			}
 		}
+	}
+
+	if matchedRule != nil {
+		mode = matchedRule.Mode
+		perTargetLimit = routing.EffectiveSameTargetMaxAttempts(*matchedRule)
+		delay = time.Duration(routing.EffectiveSameTargetRetryDelayMs(*matchedRule)) * time.Millisecond
 	} else {
-		if !routing.FailoverTransportFailure && !slices.Contains(routing.FailoverTransportErrors, failure.category) {
-			return nil
+		if failure.status != 0 {
+			if !slices.Contains(routing.FailoverStatuses, failure.status) {
+				return nil
+			}
+		} else {
+			if !routing.FailoverTransportFailure && !slices.Contains(routing.FailoverTransportErrors, failure.category) {
+				return nil
+			}
+			if !failure.notSent && !slices.Contains(routing.FailoverDuplicateTransportErrors, failure.category) {
+				return nil
+			}
 		}
-		if !failure.notSent && !slices.Contains(routing.FailoverDuplicateTransportErrors, failure.category) {
-			return nil
+		if !routing.SameTargetRetry {
+			mode = database.RetryModeFailoverOnly
+		} else {
+			if routing.RetryOrder == database.RetryOrderSameTargetFirst {
+				mode = database.RetryModeSameTargetFirst
+			} else {
+				mode = database.RetryModeFailoverFirst
+			}
+			perTargetLimit = routing.PerTargetAttemptLimit()
+			delay = time.Duration(routing.SameTargetRetryDelayMs) * time.Millisecond
 		}
+	}
+
+	hasReselect := func() bool {
+		return ctx.hasReselectCandidate != nil && ctx.hasReselectCandidate()
 	}
 	reselectPlan := func() *continuation {
 		return &continuation{plan: policy.ContinuePlan{Action: policy.Reselect}, repair: decision.Repair, ready: time.Now()}
 	}
-	if !routing.SameTargetRetry {
-		return reselectPlan()
-	}
-	delay := time.Duration(routing.SameTargetRetryDelayMs) * time.Millisecond
-	attempts := 0
-	if ctx.currentAttempts != nil {
-		attempts = ctx.currentAttempts()
-	}
-	canRetrySame := attempts < routing.PerTargetAttemptLimit() &&
-		(ctx.currentSuspended == nil || !ctx.currentSuspended())
 	retrySamePlan := func() *continuation {
 		return &continuation{
 			plan:   policy.ContinuePlan{Action: policy.RetrySame, Delay: delay},
@@ -215,20 +250,46 @@ func acceptedContinuation(routing database.Routing, decision policy.Result, fail
 			ready:  time.Now().Add(delay),
 		}
 	}
-	if routing.RetryOrder == database.RetryOrderSameTargetFirst {
-		if canRetrySame {
-			return retrySamePlan()
-		}
-		if ctx.hasReselectCandidate != nil && ctx.hasReselectCandidate() {
+
+	attempts := 0
+	if ctx.currentAttempts != nil {
+		attempts = ctx.currentAttempts()
+	}
+	var remaining time.Duration
+	var suspended bool
+	if ctx.currentBlock != nil {
+		remaining, suspended = ctx.currentBlock()
+	}
+	canRetrySame := attempts < perTargetLimit && !suspended && remaining <= delay
+
+	switch mode {
+	case database.RetryModeFailoverOnly:
+		if hasReselect() {
 			return reselectPlan()
 		}
 		return nil
+	case database.RetryModeSameTargetOnly:
+		if canRetrySame {
+			return retrySamePlan()
+		}
+		return nil
+	case database.RetryModeSameTargetFirst:
+		if canRetrySame {
+			return retrySamePlan()
+		}
+		if hasReselect() {
+			return reselectPlan()
+		}
+		return nil
+	case database.RetryModeFailoverFirst:
+		if hasReselect() {
+			return reselectPlan()
+		}
+		if canRetrySame {
+			return retrySamePlan()
+		}
+		return nil
+	default:
+		return nil
 	}
-	if ctx.hasReselectCandidate != nil && ctx.hasReselectCandidate() {
-		return reselectPlan()
-	}
-	if canRetrySame {
-		return retrySamePlan()
-	}
-	return nil
 }

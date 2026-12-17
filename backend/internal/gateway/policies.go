@@ -27,11 +27,14 @@ func responsePolicyPrograms(profile *plan, selected target) []*policy.Program {
 }
 
 type responsePolicy struct {
-	runtime            *Runtime
-	selected           target
-	logger             *slog.Logger
-	attempt            int
-	upstreamID         int64
+	runtime             *Runtime
+	selected            target
+	logger              *slog.Logger
+	attempt             int
+	maxAttempts         int
+	sameTargetAttempts  func() int
+	remainingCandidates func() int
+	upstreamID          int64
 	credentialID       int64
 	streamingRequest   bool
 	nonStreamTimer     *attemptTimer
@@ -78,9 +81,31 @@ func (p responsePolicy) run(ctx context.Context, window policy.Window, response 
 				headers.Del(name)
 			}
 		}
-		facts := map[string]any{"native_interface": string(p.op.native), "operation": string(p.op.endpoint.Operation),
-			"version": p.op.endpoint.Version, "wire_model": p.model, "selected_wire_model": p.selectedModel,
-			"original_model": p.originalModel.value, "original_model_state": p.originalModel.state}
+		maxAttempts := p.maxAttempts
+		if maxAttempts <= 0 {
+			maxAttempts = database.Routing{}.AttemptLimit()
+		}
+		sameTargetAttempts := 1
+		if p.sameTargetAttempts != nil {
+			sameTargetAttempts = max(p.sameTargetAttempts(), 1)
+		}
+		remainingCandidates := 0
+		if p.remainingCandidates != nil {
+			remainingCandidates = max(p.remainingCandidates(), 0)
+		}
+		facts := map[string]any{
+			"native_interface":     string(p.op.native),
+			"operation":            string(p.op.endpoint.Operation),
+			"version":              p.op.endpoint.Version,
+			"wire_model":           p.model,
+			"selected_wire_model":  p.selectedModel,
+			"original_model":       p.originalModel.value,
+			"original_model_state": p.originalModel.state,
+			"attempt":              attemptNum,
+			"max_attempts":         maxAttempts,
+			"same_target_attempts": sameTargetAttempts,
+			"remaining_candidates": remainingCandidates,
+		}
 		if response.StatusCode != 0 {
 			facts["status"] = response.StatusCode
 		}
@@ -250,7 +275,7 @@ func (p responsePolicy) transformFrames(ctx context.Context, w http.ResponseWrit
 	}
 }
 
-func preparePolicy(req *http.Request, op operation, body []byte, inspection *requestInspection, query url.Values, program *policy.Program, original modelFact, model, scope string, memory *policyMemory, index int, previous *failureFacts, runtimeHealth *policy.RuntimeHealthView, unit *policy.UnitBudget) (*http.Request, []byte, *string, error) {
+func preparePolicy(req *http.Request, op operation, body []byte, inspection *requestInspection, query url.Values, program *policy.Program, original modelFact, model, scope string, memory *policyMemory, index int, previous *failureFacts, runtimeHealth *policy.RuntimeHealthView, extraFacts map[string]any, unit *policy.UnitBudget) (*http.Request, []byte, *string, error) {
 	if !program.Has(policy.PrepareRequest) {
 		return req, body, nil, nil
 	}
@@ -266,9 +291,13 @@ func preparePolicy(req *http.Request, op operation, body []byte, inspection *req
 			safeQuery[name] = values
 		}
 	}
+	facts := map[string]any{"native_interface": string(op.native), "version": op.endpoint.Version,
+		"operation": string(op.endpoint.Operation), "model": model, "scope": scope, "original_model": original.value, "original_model_state": original.state}
+	for name, value := range extraFacts {
+		facts[name] = value
+	}
 	input := policy.Input{
-		Facts: map[string]any{"native_interface": string(op.native), "version": op.endpoint.Version,
-			"operation": string(op.endpoint.Operation), "model": model, "scope": scope, "original_model": original.value, "original_model_state": original.state},
+		Facts:   facts,
 		Headers: headers, Query: safeQuery,
 		Body: func(ctx context.Context) ([]byte, error) {
 			if body == nil && inspection != nil {

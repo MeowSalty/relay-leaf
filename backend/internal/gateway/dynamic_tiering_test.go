@@ -320,7 +320,7 @@ func TestEscalatingCooldownAutoSuspendAndClear(t *testing.T) {
 	next := acceptedContinuation(routing, policy.Result{}, attemptFailure{status: 401}, continuationContext{
 		currentAttempts:      func() int { return 1 },
 		hasReselectCandidate: func() bool { return true },
-		currentSuspended:     func() bool { return rt.isSuspended(t1, op, "gpt-4o") },
+		currentBlock:         func() (time.Duration, bool) { return rt.targetBlockRemaining(t1, op, "gpt-4o", time.Now()) },
 	})
 	if next == nil || next.plan.Action != policy.Reselect {
 		t.Fatalf("expected failover to skip RetrySame and Reselect when suspended, got %+v", next)

@@ -220,7 +220,7 @@ func (r *Runtime) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	entryBudget := newPolicyUnitBudget()
 	for index, program := range profile.entryPolicies {
 		var requested *string
-		req, body, requested, err = preparePolicy(req, op, body, inspection, query, program, originalModel, model, "entry", entryMemory, index, nil, nil, entryBudget)
+		req, body, requested, err = preparePolicy(req, op, body, inspection, query, program, originalModel, model, "entry", entryMemory, index, nil, nil, nil, entryBudget)
 		if err != nil {
 			diag := diagnosticPolicy{text: profile.routing.SavePolicyErrorText, secret: []string{material}, attachments: profile.entryMemory, active: activeReq}
 			if errors.Is(err, policy.ErrUnitBudget) {
@@ -499,15 +499,41 @@ func (r *Runtime) prepareSend(w http.ResponseWriter, req *http.Request, key data
 	if entryMemory != nil {
 		memoryOffset = len(entryMemory.attachments)
 	}
+	selKey := securityKey(selected.target, op, selectedModel)
+	countRemainingCandidates := func() int {
+		count := 0
+		for _, candidate := range candidates {
+			ck := securityKey(candidate.target, op, candidate.wire)
+			if ck == selKey || attempted[ck] > 0 {
+				continue
+			}
+			if r.permitted(key, candidate.target) && r.available(candidate.target, op, candidate.wire) {
+				count++
+			}
+		}
+		return count
+	}
+	maxAttempts := profile.routing.AttemptLimit()
 	targetBudget := newPolicyUnitBudget()
 	for index, program := range selected.policies {
 		var requested *string
 		memoryIndex := index + memoryOffset
 		var targetHealth *policy.RuntimeHealthView
+		var targetFacts map[string]any
 		if program.Has(policy.PrepareRequest) {
 			targetHealth = r.targetHealthView(selected.target, op, wireModel)
+			sameTargetAttempts := 1
+			if attempted != nil {
+				sameTargetAttempts = attempted[selKey] + 1
+			}
+			targetFacts = map[string]any{
+				"attempt":              attemptNum,
+				"max_attempts":         maxAttempts,
+				"same_target_attempts": sameTargetAttempts,
+				"remaining_candidates": countRemainingCandidates(),
+			}
 		}
-		req, body, requested, err = preparePolicy(req, op, body, inspection, query, program, originalModel, wireModel, "target", memory, memoryIndex, previous, targetHealth, targetBudget)
+		req, body, requested, err = preparePolicy(req, op, body, inspection, query, program, originalModel, wireModel, "target", memory, memoryIndex, previous, targetHealth, targetFacts, targetBudget)
 		if err != nil {
 			diag := diagnosticPolicy{
 				text:        profile.routing.SavePolicyErrorText,
@@ -632,15 +658,22 @@ func (r *Runtime) prepareSend(w http.ResponseWriter, req *http.Request, key data
 			attemptReasoningEffort = inspectReasoningEffort(req, op, body)
 		}
 	}
-	policies := responsePolicy{runtime: r, selected: selected.target, logger: reqLogger, attempt: attemptNum, upstreamID: selected.upstream.ID, credentialID: selected.credential.ID,
+	wireKey := securityKey(selected.target, op, wireModel)
+	policies := responsePolicy{runtime: r, selected: selected.target, logger: reqLogger, attempt: attemptNum, maxAttempts: maxAttempts,
+		sameTargetAttempts: func() int {
+			if attempted == nil {
+				return 1
+			}
+			return max(attempted[selKey], 1)
+		},
+		remainingCandidates: countRemainingCandidates,
+		upstreamID:          selected.upstream.ID, credentialID: selected.credential.ID,
 		streamingRequest: streamingReq,
 		programs:         responsePolicyPrograms(profile, selected.target), op: op, model: selected.wire, reasoningEffort: attemptReasoningEffort,
 		selectedModel: selectedModel, originalModel: originalModel, replay: replay, memory: memory, record: record,
 		responseCandidates: responseCandidates,
 		previous:           previous,
 		diagnostics:        diagnosticPolicy{text: profile.routing.SavePolicyErrorText, secret: targetSecrets(clientMaterial, selected.target), attachments: attachments, active: activeReq}}
-	selKey := securityKey(selected.target, op, selectedModel)
-	wireKey := securityKey(selected.target, op, wireModel)
 	contCtx := continuationContext{
 		currentAttempts: func() int {
 			if attempted == nil {
@@ -649,18 +682,10 @@ func (r *Runtime) prepareSend(w http.ResponseWriter, req *http.Request, key data
 			return attempted[selKey]
 		},
 		hasReselectCandidate: func() bool {
-			for _, candidate := range candidates {
-				if attempted[securityKey(candidate.target, op, candidate.wire)] > 0 {
-					continue
-				}
-				if r.permitted(key, candidate.target) && r.available(candidate.target, op, candidate.wire) {
-					return true
-				}
-			}
-			return false
+			return countRemainingCandidates() > 0
 		},
-		currentSuspended: func() bool {
-			return r.isSuspended(selected.target, op, selectedModel)
+		currentBlock: func() (time.Duration, bool) {
+			return r.targetBlockRemaining(selected.target, op, selectedModel, time.Now())
 		},
 	}
 	next := r.send(w, req, key, selected.target, outbound, strict, func() {
@@ -697,6 +722,9 @@ func (r *Runtime) send(w http.ResponseWriter, request *http.Request, key databas
 			attemptNum = len(record.Attempts) + 1
 		}
 		policies.attempt = attemptNum
+	}
+	if policies.maxAttempts <= 0 {
+		policies.maxAttempts = routing.AttemptLimit()
 	}
 	reqLogger := policies.logger
 	if reqLogger == nil {
