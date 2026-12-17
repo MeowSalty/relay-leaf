@@ -515,3 +515,236 @@ func jsonString(t *testing.T, s string) string {
 	}
 	return string(b)
 }
+
+func intPtr(v int) *int { return &v }
+
+func TestRoutingRetryRulesValidationAndNormalization(t *testing.T) {
+	t.Run("valid rules normalize idempotently without mutating input", func(t *testing.T) {
+		origStatuses := []int{503, 429, 503, 500}
+		origTransport := []string{"timeout", "connect", "timeout", "response"}
+		routing := Routing{
+			AllowRetries:           true,
+			MaxAttempts:            6,
+			SameTargetRetry:        true,
+			SameTargetMaxAttempts:  2,
+			SameTargetRetryDelayMs: 500,
+			RetryRules: []RetryRule{
+				{
+					Statuses:               origStatuses,
+					TransportErrors:        origTransport,
+					Mode:                   RetryModeSameTargetFirst,
+					SameTargetMaxAttempts:  4,
+					SameTargetRetryDelayMs: intPtr(0),
+				},
+				{
+					Statuses:        []int{502},
+					Mode:            RetryModeFailoverOnly,
+				},
+				{
+					TransportErrors:        []string{"write", "other"},
+					Mode:                   RetryModeSameTargetOnly,
+					SameTargetRetryDelayMs: intPtr(30000),
+				},
+				{
+					Statuses: []int{408},
+					Mode:     RetryModeFailoverFirst,
+				},
+			},
+		}
+
+		raw1, err := encodeRouting(routing)
+		if err != nil {
+			t.Fatalf("encodeRouting failed: %v", err)
+		}
+		// Caller's input slices must not have been mutated.
+		if origStatuses[0] != 503 || len(origStatuses) != 4 {
+			t.Fatalf("input Statuses mutated: %v", origStatuses)
+		}
+		if len(origTransport) != 4 || origTransport[2] != "timeout" {
+			t.Fatalf("input TransportErrors mutated: %v", origTransport)
+		}
+
+		// Explicit delay_ms: 0 must be present in JSON; omitted nil must not.
+		if !strings.Contains(string(raw1), `"same_target_retry_delay_ms":0`) {
+			t.Fatalf("expected explicit 0 delay to serialize in JSON, got %s", raw1)
+		}
+
+		decoded, err := decodeRouting(raw1)
+		if err != nil {
+			t.Fatalf("decodeRouting failed: %v", err)
+		}
+		raw2, err := encodeRouting(decoded)
+		if err != nil {
+			t.Fatalf("re-encode failed: %v", err)
+		}
+		if string(raw1) != string(raw2) {
+			t.Fatalf("encodeRouting not idempotent:\nfirst:  %s\nsecond: %s", raw1, raw2)
+		}
+
+		if len(decoded.RetryRules) != 4 {
+			t.Fatalf("decoded rules len = %d, want 4", len(decoded.RetryRules))
+		}
+		r0 := decoded.RetryRules[0]
+		if len(r0.Statuses) != 3 || r0.Statuses[0] != 429 || r0.Statuses[1] != 500 || r0.Statuses[2] != 503 {
+			t.Fatalf("rule 0 statuses = %v, want [429 500 503]", r0.Statuses)
+		}
+		if len(r0.TransportErrors) != 3 || r0.TransportErrors[0] != "timeout" || r0.TransportErrors[1] != "connect" || r0.TransportErrors[2] != "response" {
+			t.Fatalf("rule 0 transport_errors = %v, want [timeout connect response]", r0.TransportErrors)
+		}
+		if r0.SameTargetRetryDelayMs == nil || *r0.SameTargetRetryDelayMs != 0 {
+			t.Fatalf("rule 0 delay = %v, want *0", r0.SameTargetRetryDelayMs)
+		}
+		if decoded.RetryRules[3].SameTargetRetryDelayMs != nil {
+			t.Fatalf("rule 3 omitted delay = %v, want nil", decoded.RetryRules[3].SameTargetRetryDelayMs)
+		}
+
+		// Effective helpers: explicit 0 overrides top-level 500; nil inherits top-level 500.
+		if got := decoded.EffectiveSameTargetRetryDelayMs(r0); got != 0 {
+			t.Fatalf("EffectiveSameTargetRetryDelayMs(explicit 0) = %d, want 0", got)
+		}
+		if got := decoded.EffectiveSameTargetRetryDelayMs(decoded.RetryRules[3]); got != 500 {
+			t.Fatalf("EffectiveSameTargetRetryDelayMs(nil) = %d, want 500", got)
+		}
+		if got := decoded.EffectiveSameTargetMaxAttempts(r0); got != 4 {
+			t.Fatalf("EffectiveSameTargetMaxAttempts(4, max=6) = %d, want 4", got)
+		}
+		if got := decoded.EffectiveSameTargetMaxAttempts(decoded.RetryRules[3]); got != 2 {
+			t.Fatalf("EffectiveSameTargetMaxAttempts(0, top=2) = %d, want 2", got)
+		}
+		clamped := Routing{MaxAttempts: 3}
+		if got := clamped.EffectiveSameTargetMaxAttempts(RetryRule{SameTargetMaxAttempts: 10}); got != 3 {
+			t.Fatalf("EffectiveSameTargetMaxAttempts clamped = %d, want 3", got)
+		}
+	})
+
+	t.Run("max 16 rules allowed and preserved when same_target_retry or allow_retries is false", func(t *testing.T) {
+		rules := make([]RetryRule, maxRetryRules)
+		for i := range rules {
+			rules[i] = RetryRule{
+				Statuses:               []int{400 + i},
+				Mode:                   RetryModeSameTargetOnly,
+				SameTargetMaxAttempts:  2,
+				SameTargetRetryDelayMs: intPtr(100),
+			}
+		}
+		raw, err := encodeRouting(Routing{
+			AllowRetries:           false,
+			SameTargetRetry:        false,
+			RetryOrder:             RetryOrderSameTargetFirst,
+			SameTargetMaxAttempts:  2,
+			SameTargetRetryDelayMs: 500,
+			RetryRules:             rules,
+		})
+		if err != nil {
+			t.Fatalf("encodeRouting 16 rules failed: %v", err)
+		}
+		decoded, err := decodeRouting(raw)
+		if err != nil {
+			t.Fatalf("decodeRouting 16 rules failed: %v", err)
+		}
+		if len(decoded.RetryRules) != maxRetryRules {
+			t.Fatalf("expected %d rules preserved, got %d", maxRetryRules, len(decoded.RetryRules))
+		}
+		if decoded.RetryOrder != "" || decoded.SameTargetMaxAttempts != 0 || decoded.SameTargetRetryDelayMs != 0 {
+			t.Fatalf("expected top-level same-target fields cleared, got %+v", decoded)
+		}
+		if decoded.RetryRules[0].SameTargetMaxAttempts != 2 || decoded.RetryRules[0].SameTargetRetryDelayMs == nil || *decoded.RetryRules[0].SameTargetRetryDelayMs != 100 {
+			t.Fatalf("rule overrides were cleared unexpectedly: %+v", decoded.RetryRules[0])
+		}
+	})
+
+	t.Run("invalid retry rules rejected", func(t *testing.T) {
+		tooMany := make([]RetryRule, maxRetryRules+1)
+		for i := range tooMany {
+			tooMany[i] = RetryRule{Statuses: []int{429}, Mode: RetryModeFailoverOnly}
+		}
+		cases := []struct {
+			name    string
+			routing Routing
+		}{
+			{name: "17 rules exceeds max", routing: Routing{RetryRules: tooMany}},
+			{name: "empty match", routing: Routing{RetryRules: []RetryRule{{Mode: RetryModeFailoverOnly}}}},
+			{name: "status below 400", routing: Routing{RetryRules: []RetryRule{{Statuses: []int{399}, Mode: RetryModeFailoverOnly}}}},
+			{name: "status above 599", routing: Routing{RetryRules: []RetryRule{{Statuses: []int{600}, Mode: RetryModeFailoverOnly}}}},
+			{name: "invalid transport error", routing: Routing{RetryRules: []RetryRule{{TransportErrors: []string{"dns"}, Mode: RetryModeFailoverOnly}}}},
+			{name: "empty mode", routing: Routing{RetryRules: []RetryRule{{Statuses: []int{429}}}}},
+			{name: "unknown mode", routing: Routing{RetryRules: []RetryRule{{Statuses: []int{429}, Mode: "always"}}}},
+			{name: "same_target_max_attempts negative", routing: Routing{RetryRules: []RetryRule{{Statuses: []int{429}, Mode: RetryModeSameTargetOnly, SameTargetMaxAttempts: -1}}}},
+			{name: "same_target_max_attempts > 32", routing: Routing{RetryRules: []RetryRule{{Statuses: []int{429}, Mode: RetryModeSameTargetOnly, SameTargetMaxAttempts: 33}}}},
+			{name: "same_target_retry_delay_ms negative", routing: Routing{RetryRules: []RetryRule{{Statuses: []int{429}, Mode: RetryModeSameTargetOnly, SameTargetRetryDelayMs: intPtr(-1)}}}},
+			{name: "same_target_retry_delay_ms > 30000", routing: Routing{RetryRules: []RetryRule{{Statuses: []int{429}, Mode: RetryModeSameTargetOnly, SameTargetRetryDelayMs: intPtr(30001)}}}},
+			{name: "failover_only with max attempts", routing: Routing{RetryRules: []RetryRule{{Statuses: []int{502}, Mode: RetryModeFailoverOnly, SameTargetMaxAttempts: 2}}}},
+			{name: "failover_only with non-zero delay", routing: Routing{RetryRules: []RetryRule{{Statuses: []int{502}, Mode: RetryModeFailoverOnly, SameTargetRetryDelayMs: intPtr(100)}}}},
+			{name: "failover_only with explicit zero delay", routing: Routing{RetryRules: []RetryRule{{Statuses: []int{502}, Mode: RetryModeFailoverOnly, SameTargetRetryDelayMs: intPtr(0)}}}},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				if _, err := encodeRouting(tc.routing); !errors.Is(err, ErrInvalidRequestProfile) {
+					t.Fatalf("encodeRouting returned %v, want ErrInvalidRequestProfile", err)
+				}
+			})
+		}
+
+		// decodeRouting rejects invalid stored JSON with ErrUnverifiedDatabase.
+		badRaw := []byte(`{"retry_rules":[{"statuses":[502],"mode":"failover_only","same_target_retry_delay_ms":0}]}`)
+		if _, err := decodeRouting(badRaw); !errors.Is(err, ErrUnverifiedDatabase) {
+			t.Fatalf("decodeRouting returned %v, want ErrUnverifiedDatabase", err)
+		}
+	})
+
+	t.Run("store create and edit mark round-trip", func(t *testing.T) {
+		ctx := t.Context()
+		store, err := Open(ctx, Config{SQLitePath: filepath.Join(t.TempDir(), "retry_rules.db")}, ReadWriteCreate)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = store.Close() })
+		if err := store.Initialize(ctx, "admin", []byte("password")); err != nil {
+			t.Fatal(err)
+		}
+		profileID, err := store.CreateRequestProfile(ctx, NewRequestProfile{
+			AllowNativePassthrough: true,
+			TargetSelection: &NewTargetSelection{
+				Upstream:   NewTargetRange{AllowMode: TargetAllowAll},
+				Credential: NewTargetRange{AllowMode: TargetAllowAll},
+			},
+			Routing: Routing{
+				AllowRetries: true,
+				RetryRules: []RetryRule{
+					{Statuses: []int{503, 429}, Mode: RetryModeSameTargetOnly, SameTargetRetryDelayMs: intPtr(0)},
+				},
+			},
+		})
+		if err != nil {
+			t.Fatalf("CreateRequestProfile failed: %v", err)
+		}
+		prof, marks, err := store.GetRequestProfileForEdit(ctx, profileID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(prof.Routing.RetryRules) != 1 || prof.Routing.RetryRules[0].Statuses[0] != 429 ||
+			prof.Routing.RetryRules[0].SameTargetRetryDelayMs == nil || *prof.Routing.RetryRules[0].SameTargetRetryDelayMs != 0 {
+			t.Fatalf("unexpected stored retry_rules: %+v", prof.Routing.RetryRules)
+		}
+		if _, err := store.UpdateRequestProfile(ctx, profileID, RequestProfileEdit{
+			Routing: &FieldEdit[Routing]{
+				Baseline: marks.Routing,
+				Value: Routing{
+					AllowRetries: true,
+					RetryRules: []RetryRule{
+						{TransportErrors: []string{"timeout"}, Mode: RetryModeFailoverFirst},
+					},
+				},
+			},
+		}); err != nil {
+			t.Fatalf("UpdateRequestProfile failed: %v", err)
+		}
+		updated, err := store.GetRequestProfile(ctx, profileID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(updated.Routing.RetryRules) != 1 || updated.Routing.RetryRules[0].Mode != RetryModeFailoverFirst || updated.Routing.RetryRules[0].SameTargetRetryDelayMs != nil {
+			t.Fatalf("unexpected updated retry_rules: %+v", updated.Routing.RetryRules)
+		}
+	})
+}

@@ -5,17 +5,32 @@ import (
 	"fmt"
 	"net/http"
 	"relay-leaf/backend/internal/sessionkey"
+	"slices"
 	"time"
 )
 
 const (
 	RetryOrderFailoverFirst           = "failover_first"
 	RetryOrderSameTargetFirst         = "same_target_first"
+	RetryModeFailoverOnly             = "failover_only"
+	RetryModeSameTargetOnly           = "same_target_only"
+	RetryModeFailoverFirst            = RetryOrderFailoverFirst
+	RetryModeSameTargetFirst          = RetryOrderSameTargetFirst
 	ModelListModeDisabled             = "disabled"
 	ModelListModePublicOnly           = "public_only"
 	ModelListModePublicAndPassthrough = "public_and_passthrough_models"
 	maxUpstreamTimeoutSec             = 3600
+	maxRetryRules                     = 16
 )
+
+// RetryRule defines a per-error-class retry dispatch rule evaluated in order.
+type RetryRule struct {
+	Statuses               []int    `json:"statuses,omitempty"`
+	TransportErrors        []string `json:"transport_errors,omitempty"`
+	Mode                   string   `json:"mode"`
+	SameTargetMaxAttempts  int      `json:"same_target_max_attempts,omitempty"`
+	SameTargetRetryDelayMs *int     `json:"same_target_retry_delay_ms,omitempty"`
+}
 
 // Routing contains optional policy decisions attached to a request profile.
 type Routing struct {
@@ -43,6 +58,7 @@ type Routing struct {
 	RetryOrder                       string              `json:"retry_order,omitempty"`
 	SameTargetMaxAttempts            int                 `json:"same_target_max_attempts,omitempty"`
 	SameTargetRetryDelayMs           int                 `json:"same_target_retry_delay_ms,omitempty"`
+	RetryRules                       []RetryRule         `json:"retry_rules,omitempty"`
 	SSEKeepAliveIntervalSec          int                 `json:"sse_keepalive_interval_sec,omitempty"`
 	SSEKeepAlivePrecommit            bool                `json:"sse_keepalive_precommit,omitempty"`
 	SSEKeepAlivePrecommitDelaySec    int                 `json:"sse_keepalive_precommit_delay_sec,omitempty"`
@@ -115,6 +131,96 @@ func (routing Routing) PerTargetAttemptLimit() int {
 	return min(routing.SameTargetMaxAttempts, routing.AttemptLimit())
 }
 
+func (routing Routing) EffectiveSameTargetMaxAttempts(rule RetryRule) int {
+	if rule.SameTargetMaxAttempts > 0 {
+		return min(rule.SameTargetMaxAttempts, routing.AttemptLimit())
+	}
+	return routing.PerTargetAttemptLimit()
+}
+
+func (routing Routing) EffectiveSameTargetRetryDelayMs(rule RetryRule) int {
+	if rule.SameTargetRetryDelayMs != nil {
+		return *rule.SameTargetRetryDelayMs
+	}
+	return routing.SameTargetRetryDelayMs
+}
+
+func validTransportErrorCategory(category string) bool {
+	switch category {
+	case "connect", "write", "timeout", "response", "other":
+		return true
+	default:
+		return false
+	}
+}
+
+func normalizeRetryRules(rules []RetryRule) ([]RetryRule, error) {
+	if len(rules) == 0 {
+		return nil, nil
+	}
+	if len(rules) > maxRetryRules {
+		return nil, fmt.Errorf("%w: too many retry rules", ErrInvalidRequestProfile)
+	}
+	out := make([]RetryRule, len(rules))
+	for i, rule := range rules {
+		if len(rule.Statuses) == 0 && len(rule.TransportErrors) == 0 {
+			return nil, fmt.Errorf("%w: retry rule must match at least one status or transport error", ErrInvalidRequestProfile)
+		}
+		var statuses []int
+		if len(rule.Statuses) > 0 {
+			statuses = slices.Clone(rule.Statuses)
+			for _, status := range statuses {
+				if status < 400 || status > 599 {
+					return nil, fmt.Errorf("%w: invalid retry rule status", ErrInvalidRequestProfile)
+				}
+			}
+			slices.Sort(statuses)
+			statuses = slices.Compact(statuses)
+		}
+		var transportErrors []string
+		if len(rule.TransportErrors) > 0 {
+			seen := make(map[string]struct{}, len(rule.TransportErrors))
+			transportErrors = make([]string, 0, len(rule.TransportErrors))
+			for _, category := range rule.TransportErrors {
+				if !validTransportErrorCategory(category) {
+					return nil, fmt.Errorf("%w: invalid retry rule transport error category", ErrInvalidRequestProfile)
+				}
+				if _, dup := seen[category]; !dup {
+					seen[category] = struct{}{}
+					transportErrors = append(transportErrors, category)
+				}
+			}
+		}
+		switch rule.Mode {
+		case RetryModeFailoverOnly, RetryModeSameTargetOnly, RetryModeFailoverFirst, RetryModeSameTargetFirst:
+		default:
+			return nil, fmt.Errorf("%w: invalid retry rule mode", ErrInvalidRequestProfile)
+		}
+		if rule.SameTargetMaxAttempts < 0 || rule.SameTargetMaxAttempts > 32 {
+			return nil, fmt.Errorf("%w: invalid retry rule per-target attempt limit", ErrInvalidRequestProfile)
+		}
+		var delayPtr *int
+		if rule.SameTargetRetryDelayMs != nil {
+			delay := *rule.SameTargetRetryDelayMs
+			if delay < 0 || delay > 30000 {
+				return nil, fmt.Errorf("%w: invalid retry rule same-target retry delay", ErrInvalidRequestProfile)
+			}
+			delayPtr = &delay
+		}
+		if rule.Mode == RetryModeFailoverOnly && (rule.SameTargetMaxAttempts != 0 || delayPtr != nil) {
+			return nil, fmt.Errorf("%w: failover_only retry rule cannot set same-target overrides", ErrInvalidRequestProfile)
+		}
+		out[i] = RetryRule{
+			Statuses:               statuses,
+			TransportErrors:        transportErrors,
+			Mode:                   rule.Mode,
+			SameTargetMaxAttempts:  rule.SameTargetMaxAttempts,
+			SameTargetRetryDelayMs: delayPtr,
+		}
+	}
+	return out, nil
+}
+
 func encodeRouting(routing Routing) (json.RawMessage, error) {
 	if err := sessionkey.Validate(routing.SessionSources); err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrInvalidRequestProfile, err)
@@ -129,13 +235,16 @@ func encodeRouting(routing Routing) (json.RawMessage, error) {
 	}
 	for _, categories := range [][]string{routing.FailoverTransportErrors, routing.FailoverDuplicateTransportErrors} {
 		for _, category := range categories {
-			switch category {
-			case "connect", "write", "timeout", "response", "other":
-			default:
+			if !validTransportErrorCategory(category) {
 				return nil, fmt.Errorf("%w: invalid transport failure category", ErrInvalidRequestProfile)
 			}
 		}
 	}
+	normalizedRules, err := normalizeRetryRules(routing.RetryRules)
+	if err != nil {
+		return nil, err
+	}
+	routing.RetryRules = normalizedRules
 	if routing.RetryOrder != "" && routing.RetryOrder != RetryOrderFailoverFirst && routing.RetryOrder != RetryOrderSameTargetFirst {
 		return nil, fmt.Errorf("%w: invalid retry order", ErrInvalidRequestProfile)
 	}
