@@ -20,6 +20,7 @@ const (
 // Routing contains optional policy decisions attached to a request profile.
 type Routing struct {
 	SoftAffinity                     bool                `json:"soft_affinity,omitempty"`
+	DynamicTiering                   bool                `json:"dynamic_tiering,omitempty"`
 	SessionSources                   []sessionkey.Source `json:"session_sources,omitempty"`
 	SavePolicyErrorText              bool                `json:"save_policy_error_text,omitempty"`
 	SaveUpstreamErrorText            bool                `json:"save_upstream_error_text,omitempty"`

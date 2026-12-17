@@ -4,6 +4,7 @@ import (
 	"math/rand/v2"
 	"relay-leaf/backend/internal/database"
 	"slices"
+	"time"
 )
 
 type candidateModel struct {
@@ -88,6 +89,54 @@ func participatingCandidates(candidates []candidateModel, routing database.Routi
 		}
 		return effectiveCredentialPriority(candidate.credential, routing) != maxCredPriorityByUpstream[candidate.upstream.ID]
 	})
+}
+
+func filterHealthyCandidates(candidates []candidateModel, native database.NativeInterface, tracker *dynamicHealthTracker, now time.Time) []candidateModel {
+	if tracker == nil || len(candidates) <= 1 {
+		return candidates
+	}
+	healthy := make([]candidateModel, 0, len(candidates))
+	for _, c := range candidates {
+		k := dynamicHealthKey{credentialID: c.credential.ID, native: native, wireModel: c.wire}
+		if _, degraded := tracker.targetSnapshot(k, now); !degraded {
+			healthy = append(healthy, c)
+		}
+	}
+	if len(healthy) > 0 {
+		return healthy
+	}
+	return candidates
+}
+
+func selectCandidateDynamic(candidates []candidateModel, routing database.Routing, native database.NativeInterface, tracker *dynamicHealthTracker, now time.Time) (candidateModel, bool) {
+	if len(candidates) == 1 {
+		return candidates[0], true
+	}
+	if len(candidates) == 0 || routing.Selection == "" {
+		return candidateModel{}, false
+	}
+	pool := participatingCandidates(candidates, routing)
+	if !routing.DynamicTiering || tracker == nil {
+		return selectCandidate(pool, routing)
+	}
+	pool = filterHealthyCandidates(pool, native, tracker, now)
+	if len(pool) == 1 {
+		return pool[0], true
+	}
+	tiers := tracker.classifyPoolTiers(pool, native, now)
+	for _, want := range []string{HealthTierFast, HealthTierNormal, HealthTierSlow} {
+		var tierPool []candidateModel
+		for _, c := range pool {
+			k := dynamicHealthKey{credentialID: c.credential.ID, native: native, wireModel: c.wire}
+			if tiers[k] == want {
+				tierPool = append(tierPool, c)
+			}
+		}
+		if len(tierPool) > 0 {
+			return selectCandidate(tierPool, routing)
+		}
+	}
+	return selectCandidate(pool, routing)
 }
 
 func weightedGroup(groups map[int64][]candidateModel, weightOf func(id int64, group []candidateModel) int) []candidateModel {
