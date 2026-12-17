@@ -5,13 +5,14 @@ import {
 } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import {
-  APIError, api, fetchRuntimeInFlightDiagnostics, formatDurationMs, formatSuccessRate, listQuery, runtimeInFlightQuery,
+  APIError, api, formatDurationMs, formatSuccessRate, listQuery, runtimeInFlightQuery,
   type AttemptBreakdown, type DiagnosticItem, type InFlightAttempt, type InFlightCompletedAttempt, type InFlightRequest, type LatencySummary, type MutationResult, type OutcomeCounts,
 } from "./api";
 import {
   nameOf, protocols, type Credential, type GatewayKey, type Item, type Protocol, type Upstream,
 } from "./configuration";
 import { classifyBlockingProblem, notifyError, ProblemModal, toast, useProblemModal } from "./feedback";
+import { RequestDetailDrawer, type DrawerHelpers } from "./request-detail-drawer";
 import { useOperation } from "./resources";
 import {
   Badge, Button, Confirm, DateTime, Empty, ErrorNotice, Field, IdPill, Loading,
@@ -100,10 +101,9 @@ type Observation = {
   error_status?: number;
   delivery?: DeliveryFact;
   attempts?: Attempt[];
+  diagnostics?: DiagnosticItem[];
   usage_views?: UsageViews;
 };
-
-type Diagnostic = DiagnosticItem;
 
 type CoverageGap = {
   since: string;
@@ -142,7 +142,6 @@ type ClearResult = MutationResult & {
 
 type TimePresetKey = "15m" | "1h" | "24h" | "7d" | "all";
 type ActiveTimeMode = TimePresetKey | "custom";
-type DrawerTab = "usage" | "attempts" | "diagnostics";
 
 const DEFAULT_TIME_PRESET: TimePresetKey = "15m";
 const pageSizeOptions = ["20", "50", "100", "200"] as const;
@@ -588,6 +587,7 @@ function AttemptStatusBadges({ status, state, transportError, transportErrorDeta
   upstreamErrorCode?: string;
 }) {
   const mappedState = state ? attemptStateLabels[state] : undefined;
+  const showStateBadge = Boolean(state) && !(state === "ended" && status != null);
   const stateTone = mappedState
     ? (state === "ended" && status && status >= 400 ? "neutral" : mappedState.tone)
     : "neutral";
@@ -595,11 +595,13 @@ function AttemptStatusBadges({ status, state, transportError, transportErrorDeta
   const errorCodeTone: "warn" | "danger" = status != null && status >= 500 ? "danger" : "warn";
   return <div className="flex flex-wrap items-center gap-1.5">
     {status != null && (
-      <Badge tone={httpStatusTone(status)} dot={false} className="mono-num">
-        HTTP {status}
-      </Badge>
+      <span title={state ? `HTTP ${status} · 传输状态：${mappedState?.label ?? state}` : `HTTP ${status}`}>
+        <Badge tone={httpStatusTone(status)} dot={false} className="mono-num">
+          HTTP {status}
+        </Badge>
+      </span>
     )}
-    {state && (
+    {showStateBadge && state && (
       <Badge tone={stateTone}>
         {mappedState?.label ?? state}
       </Badge>
@@ -616,7 +618,7 @@ function AttemptStatusBadges({ status, state, transportError, transportErrorDeta
         {transportInfo.text}
       </span>
     )}
-    {status == null && !state && !upstreamErrorCode && !transportInfo && (
+    {status == null && !showStateBadge && !upstreamErrorCode && !transportInfo && (
       <span className="text-muted-foreground">—</span>
     )}
   </div>;
@@ -1020,7 +1022,6 @@ export function ObservationsPage() {
   const [attemptCursors, setAttemptCursors] = useState<(string | undefined)[]>([undefined]);
 
   const [selection, setSelection] = useState<string>();
-  const [drawerTab, setDrawerTab] = useState<DrawerTab>("usage");
   const [byAttempt, setByAttempt] = useState(false);
   const [onlyInFlight, setOnlyInFlight] = useState(false);
   const [autoRefresh, setAutoRefresh] = useState(false);
@@ -1037,9 +1038,7 @@ export function ObservationsPage() {
   const clearProblemModal = useProblemModal(clear.error);
 
   const drawerHeadingRef = useRef<HTMLHeadingElement>(null);
-  const inFlightDiagRef = useRef<HTMLDivElement>(null);
   const pendingFocusDrawer = useRef(false);
-  const [inFlightDiagRequest, setInFlightDiagRequest] = useState<{ id: string; seq: number }>();
   const tabsBaseId = useId();
 
   const requestPage = requestCursors.length;
@@ -2233,613 +2232,18 @@ export function ObservationsPage() {
         </Panel>
       )}
 
-      {selectedInFlight && (
-        <>
-          <div
-            aria-hidden="true"
-            className="fixed inset-0 z-40 bg-black/30 backdrop-blur-[1px]"
-            onClick={() => setSelection(undefined)}
-          />
-          <aside
-            aria-label={`在途请求 #${selectedInFlight.id} 快照`}
-            className="fixed inset-y-0 right-0 z-50 flex w-full max-w-xl flex-col border-l border-border bg-card"
-            style={{ boxShadow: "var(--shadow)" }}
-          >
-            <div className="border-b border-border px-5 py-4">
-              <div className="flex items-start justify-between gap-2">
-                <div className="min-w-0">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <h2
-                      ref={drawerHeadingRef}
-                      tabIndex={-1}
-                      title={`#${selectedInFlight.id}`}
-                      className="mono-num truncate text-[14.5px] font-semibold outline-none"
-                    >
-                      请求 #{selectedInFlight.id}
-                    </h2>
-                    <Badge tone="good">
-                      进行中 · {resolveInFlightRequestLabel(selectedInFlight)}
-                    </Badge>
-                  </div>
-                  <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
-                    <DateTime value={selectedInFlight.started_at} />
-                    {selectedInFlight.operation && <span>{formatOperationLabel(selectedInFlight.operation)}</span>}
-                    {selectedInFlight.model && <code>{selectedInFlight.model}</code>}
-                    <ReasoningEffortBadge value={selectedInFlight.reasoning_effort ?? selectedInFlight.current_attempt?.reasoning_effort} />
-                    <span className="mono-num">已耗时 {formatDurationMs(selectedInFlight.elapsed_ms)}</span>
-                  </div>
-                </div>
-                <Button
-                  variant="outline"
-                  className="!min-h-7.5 shrink-0 !px-2.5 !py-1 !text-xs"
-                  aria-label="关闭详情"
-                  onClick={() => setSelection(undefined)}
-                >
-                  关闭 <X size={13} />
-                </Button>
-              </div>
-
-              <div className="mt-2.5 flex flex-wrap items-center gap-2 text-xs">
-                {selectedInFlight.caller_id && (
-                  gatewayKeysQuery.data?.some((k) => k.id === selectedInFlight.caller_id)
-                    ? <ResourceReference category="gateway-keys" id={selectedInFlight.caller_id} prefix="调用方:" chip />
-                    : <span className="id-pill">调用方: Key #{selectedInFlight.caller_id}</span>
-                )}
-                {selectedInFlight.request_profile_id && (
-                  !profilesQuery.data || profilesQuery.data.some((p) => p.id === selectedInFlight.request_profile_id)
-                    ? <ResourceReference category="request-profiles" id={selectedInFlight.request_profile_id} prefix="请求配置:" chip />
-                    : <span className="id-pill">请求配置 #{selectedInFlight.request_profile_id}</span>
-                )}
-              </div>
-            </div>
-
-            <div className="min-w-0 flex-1 overflow-y-auto p-5">
-              {(() => {
-                const completedAttempts = [...(selectedInFlight.completed_attempts ?? [])]
-                  .sort((a, b) => a.ordinal - b.ordinal);
-                const diagCount = selectedInFlight.diagnostic_count ?? 0;
-                const showDiagCard = diagCount > 0 || !!selectedInFlight.has_diagnostic_text;
-                const activeOrdinal = selectedInFlight.current_attempt?.ordinal;
-                const activePhaseText = selectedInFlight.current_attempt
-                  ? `正执行 #${activeOrdinal} · ${resolveInFlightPhaseLabel(selectedInFlight.current_attempt.phase)}`
-                  : selectedInFlight.stage === "waiting_retry"
-                    ? "等待下次重试"
-                    : "等待发起尝试";
-                return (
-                  <div className="grid gap-4">
-                    <div
-                      role="status"
-                      className="rounded-[8px] border border-border bg-muted/40 px-3.5 py-2.5 text-xs leading-relaxed text-muted-foreground"
-                    >
-                      当前展示的是进程内存中的只读运行态快照，实时包含当前活跃尝试、历史重试记录与结构化错误信息，不计入上方统计与保存覆盖；若已开启错误诊断文本采集，可在下方按需加载在途诊断片段。请求结束落库后仍可无缝继续查看。
-                    </div>
-
-                    <div className={showDiagCard ? "grid grid-cols-1 gap-2.5 text-xs sm:grid-cols-3" : "grid grid-cols-2 gap-2.5 text-xs"}>
-                      <div className="rounded-[8px] border border-border bg-muted/25 px-3 py-2">
-                        <div className="text-muted-foreground">当前阶段</div>
-                        <div className="mt-1 font-medium text-foreground">
-                          {inFlightStageLabels[selectedInFlight.stage] || selectedInFlight.stage}
-                        </div>
-                      </div>
-                      <div className="rounded-[8px] border border-border bg-muted/25 px-3 py-2">
-                        <div className="text-muted-foreground">尝试进度</div>
-                        <div className="mt-1 flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5">
-                          <span className="mono-num font-medium text-foreground">
-                            已完成 {selectedInFlight.attempts_completed} 次
-                          </span>
-                          <span className="text-[11px] text-muted-foreground">{activePhaseText}</span>
-                        </div>
-                      </div>
-                      {showDiagCard && (
-                        <div className="rounded-[8px] border border-border bg-muted/25 px-3 py-2">
-                          <div className="text-muted-foreground">在途诊断</div>
-                          <div className="mt-1 flex flex-wrap items-center gap-1.5">
-                            <span className="mono-num font-medium text-foreground">{diagCount} 条</span>
-                            {selectedInFlight.has_diagnostic_text && (
-                              <Badge tone="warn" dot={false}>含诊断文本</Badge>
-                            )}
-                          </div>
-                        </div>
-                      )}
-                    </div>
-
-                    {selectedInFlight.current_attempt ? (
-                      <section className="grid gap-2" aria-label="当前活跃尝试">
-                        <div className="flex items-center justify-between gap-2">
-                          <h3 className="text-xs font-semibold text-foreground">当前活跃尝试</h3>
-                          <span className="mono-num text-[11px] text-muted-foreground">
-                            开始于 <DateTime value={selectedInFlight.current_attempt.started_at} />
-                          </span>
-                        </div>
-                        <article
-                          className="grid gap-2.5 rounded-[8px] border border-border p-3.5"
-                          style={{ background: "color-mix(in srgb, var(--good-bg) 35%, transparent)" }}
-                        >
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <div className="flex flex-wrap items-center gap-2">
-                              <span className="id-pill">#{selectedInFlight.current_attempt.ordinal}</span>
-                              <Badge tone="good">
-                                进行中 · {resolveInFlightPhaseLabel(selectedInFlight.current_attempt.phase)}
-                              </Badge>
-                              {(() => {
-                                const modeInfo = responseModeLabel(selectedInFlight.current_attempt.response_mode);
-                                return modeInfo ? <Badge tone={modeInfo.tone} dot={false}>{modeInfo.label}</Badge> : null;
-                              })()}
-                            </div>
-                            {selectedInFlight.current_attempt.status ? (
-                              <Badge tone={httpStatusTone(selectedInFlight.current_attempt.status)} dot={false} className="mono-num">
-                                HTTP {selectedInFlight.current_attempt.status}
-                              </Badge>
-                            ) : null}
-                          </div>
-
-                          <div className="mono-num flex flex-wrap items-center gap-x-3 gap-y-1 rounded-[6px] border border-border/70 bg-card/70 px-2.5 py-1.5 text-xs text-muted-foreground">
-                            <span>已耗时 <strong className="text-foreground">{formatDurationMs(selectedInFlight.current_attempt.elapsed_ms)}</strong></span>
-                            {selectedInFlight.current_attempt.ttfb_ms != null && (
-                              <span>TTFB <strong className="text-foreground">{formatDurationMs(selectedInFlight.current_attempt.ttfb_ms)}</strong></span>
-                            )}
-                            {selectedInFlight.current_attempt.response_mode === "sse" && selectedInFlight.current_attempt.ttft_ms != null && (
-                              <span>TTFT <strong className="text-foreground">{formatDurationMs(selectedInFlight.current_attempt.ttft_ms)}</strong></span>
-                            )}
-                          </div>
-
-                          <div className="grid gap-1.5 text-xs sm:grid-cols-2">
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              <span className="text-muted-foreground">上游：</span>
-                              <ResourceReference category="upstreams" id={selectedInFlight.current_attempt.upstream_id} />
-                            </div>
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              <span className="text-muted-foreground">凭据：</span>
-                              <ResourceReference category="credentials" id={selectedInFlight.current_attempt.credential_id} />
-                            </div>
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              <span className="text-muted-foreground">出站 model：</span>
-                              {selectedInFlight.current_attempt.wire_model ? <code>{selectedInFlight.current_attempt.wire_model}</code> : <span>—</span>}
-                              <ReasoningEffortBadge value={selectedInFlight.current_attempt.reasoning_effort} />
-                            </div>
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              <span className="text-muted-foreground">原生接口：</span>
-                              <span>
-                                {formatOperationLabel(
-                                  `${selectedInFlight.current_attempt.native}/${selectedInFlight.current_attempt.version}/${selectedInFlight.current_attempt.operation}`,
-                                )}
-                              </span>
-                            </div>
-                          </div>
-                        </article>
-                      </section>
-                    ) : completedAttempts.length > 0 ? (
-                      <div className="rounded-[8px] border border-dashed border-border bg-muted/20 px-3.5 py-2.5 text-xs text-muted-foreground">
-                        当前处于重试间隔或收尾阶段，暂无正在执行的上游尝试。
-                      </div>
-                    ) : (
-                      <Empty>该请求尚未发起或正处于两次上游尝试的间隔阶段</Empty>
-                    )}
-
-                    {completedAttempts.length > 0 && (
-                      <section className="grid gap-2.5" aria-label="历史重试尝试">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <h3 className="text-xs font-semibold text-foreground">
-                            历史重试尝试 ({completedAttempts.length})
-                          </h3>
-                          <span className="text-[11px] text-muted-foreground">按执行顺序 #1 → #{completedAttempts[completedAttempts.length - 1].ordinal}</span>
-                        </div>
-                        <div className="grid gap-2.5">
-                          {completedAttempts.map((attempt) => {
-                            const modeInfo = responseModeLabel(attempt.response_mode);
-                            return (
-                              <article
-                                key={attempt.ordinal}
-                                className="grid gap-2.5 rounded-[8px] border border-border bg-muted/25 p-3.5"
-                              >
-                                <div className="flex flex-wrap items-center justify-between gap-2">
-                                  <div className="flex flex-wrap items-center gap-2">
-                                    <span className="id-pill">#{attempt.ordinal}</span>
-                                    {modeInfo && <Badge tone={modeInfo.tone} dot={false}>{modeInfo.label}</Badge>}
-                                    <span className="text-xs text-muted-foreground">
-                                      <DateTime value={attempt.started_at} />
-                                    </span>
-                                  </div>
-                                  <AttemptStatusBadges
-                                    status={attempt.status}
-                                    state={attempt.state}
-                                    transportError={attempt.transport_error}
-                                    transportErrorDetail={attempt.transport_error_detail}
-                                    upstreamErrorCode={attempt.upstream_error_code}
-                                  />
-                                </div>
-
-                                <div className="mono-num flex flex-wrap items-center gap-x-3 gap-y-1 rounded-[6px] border border-border/70 bg-card/70 px-2.5 py-1.5 text-xs text-muted-foreground">
-                                  <span>耗时 <strong className="text-foreground">{formatDurationMs(attempt.elapsed_ms)}</strong></span>
-                                  {attempt.ttfb_ms != null && (
-                                    <span>TTFB <strong className="text-foreground">{formatDurationMs(attempt.ttfb_ms)}</strong></span>
-                                  )}
-                                  {attempt.response_mode === "sse" && attempt.ttft_ms != null && (
-                                    <span>TTFT <strong className="text-foreground">{formatDurationMs(attempt.ttft_ms)}</strong></span>
-                                  )}
-                                </div>
-
-                                <div className="grid gap-1.5 text-xs sm:grid-cols-2">
-                                  <div className="flex flex-wrap items-center gap-1.5">
-                                    <span className="text-muted-foreground">上游：</span>
-                                    <ResourceReference category="upstreams" id={attempt.upstream_id} />
-                                  </div>
-                                  <div className="flex flex-wrap items-center gap-1.5">
-                                    <span className="text-muted-foreground">凭据：</span>
-                                    <ResourceReference category="credentials" id={attempt.credential_id} />
-                                  </div>
-                                  <div className="flex flex-wrap items-center gap-1.5">
-                                    <span className="text-muted-foreground">出站 model：</span>
-                                    {attempt.wire_model ? <code>{attempt.wire_model}</code> : <span>—</span>}
-                                    <ReasoningEffortBadge value={attempt.reasoning_effort} />
-                                  </div>
-                                  <div className="flex flex-wrap items-center gap-1.5">
-                                    <span className="text-muted-foreground">原生接口：</span>
-                                    <span>
-                                      {formatOperationLabel(`${attempt.native}/${attempt.version}/${attempt.operation}`)}
-                                    </span>
-                                  </div>
-                                </div>
-
-                                {attempt.has_diagnostic_text && (
-                                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/70 pt-2">
-                                    <Badge tone="warn" dot={false}>已采集错误文本</Badge>
-                                    <Button
-                                      variant="outline"
-                                      className="!min-h-7 !px-2.5 !py-0.5 !text-xs"
-                                      onClick={() => {
-                                        setInFlightDiagRequest((prev) => ({ id: selectedInFlight.id, seq: (prev?.seq ?? 0) + 1 }));
-                                        inFlightDiagRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
-                                      }}
-                                    >
-                                      查看在途诊断
-                                    </Button>
-                                  </div>
-                                )}
-                              </article>
-                            );
-                          })}
-                        </div>
-                      </section>
-                    )}
-
-                    <section
-                      ref={inFlightDiagRef}
-                      aria-label="在途诊断与错误"
-                      className="grid gap-2.5 rounded-[8px] border border-border bg-muted/20 p-3.5"
-                    >
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <h3 className="text-xs font-semibold text-foreground">在途诊断与错误文本</h3>
-                          {diagCount > 0 && (
-                            <Badge tone="neutral" dot={false} className="mono-num">
-                              {diagCount} 条
-                            </Badge>
-                          )}
-                          {selectedInFlight.has_diagnostic_text && (
-                            <Badge tone="warn" dot={false}>含诊断文本</Badge>
-                          )}
-                        </div>
-                      </div>
-                      <Diagnostics
-                        key={selectedInFlight.id}
-                        id={selectedInFlight.id}
-                        inFlight
-                        autoLoadSeq={inFlightDiagRequest?.id === selectedInFlight.id ? inFlightDiagRequest.seq : 0}
-                      />
-                    </section>
-                  </div>
-                );
-              })()}
-            </div>
-          </aside>
-        </>
-      )}
-
-      {selected && (
-        <>
-          <div
-            aria-hidden="true"
-            className="fixed inset-0 z-40 bg-black/30 backdrop-blur-[1px]"
-            onClick={() => setSelection(undefined)}
-          />
-          <aside
-            aria-label={`请求 #${selected.id} 详情`}
-            className="fixed inset-y-0 right-0 z-50 flex w-full max-w-xl flex-col border-l border-border bg-card"
-            style={{ boxShadow: "var(--shadow)" }}
-          >
-            <div className="border-b border-border px-5 py-4">
-              <div className="flex items-start justify-between gap-2">
-                <div className="min-w-0">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <h2
-                      ref={drawerHeadingRef}
-                      tabIndex={-1}
-                      title={`#${selected.id}`}
-                      className="mono-num truncate text-[14.5px] font-semibold outline-none"
-                    >
-                      请求 #{selected.id}
-                    </h2>
-                    <Badge tone={resolveRequestStage(selected).tone}>
-                      {resolveRequestStage(selected).label}
-                    </Badge>
-                  </div>
-                  <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
-                    <DateTime value={selected.started_at} />
-                    {selected.operation && <span>{formatOperationLabel(selected.operation)}</span>}
-                    {selected.model && <code>{selected.model}</code>}
-                    <ReasoningEffortBadge value={selected.reasoning_effort} />
-                    {(() => {
-                      const totalMs = requestTotalMs(selected);
-                      const primary = resolvePrimaryAttempt(selected);
-                      const tpsLabel = primary ? formatTokensPerSec(computeDerivedTokensPerSec(primary)) : undefined;
-                      if (totalMs == null && !tpsLabel) return null;
-                      return (
-                        <span className="mono-num">
-                          {totalMs != null ? `总耗时 ${formatDurationMs(totalMs)}` : ""}
-                          {totalMs != null && tpsLabel ? " · " : ""}
-                          {tpsLabel ?? ""}
-                        </span>
-                      );
-                    })()}
-                  </div>
-                </div>
-                <Button
-                  variant="outline"
-                  className="!min-h-7.5 shrink-0 !px-2.5 !py-1 !text-xs"
-                  aria-label="关闭详情"
-                  onClick={() => setSelection(undefined)}
-                >
-                  关闭 <X size={13} />
-                </Button>
-              </div>
-
-              <div className="mt-2.5 flex flex-wrap items-center gap-2 text-xs">
-                {selected.caller_id && (
-                  gatewayKeysQuery.data?.some((k) => k.id === selected.caller_id)
-                    ? <ResourceReference category="gateway-keys" id={selected.caller_id} prefix="调用方:" chip />
-                    : <span className="id-pill">调用方: Key #{selected.caller_id}</span>
-                )}
-                {selected.request_profile_id && (
-                  !profilesQuery.data || profilesQuery.data.some((p) => p.id === selected.request_profile_id)
-                    ? <ResourceReference category="request-profiles" id={selected.request_profile_id} prefix="请求配置:" chip />
-                    : <span className="id-pill">请求配置 #{selected.request_profile_id}</span>
-                )}
-              </div>
-
-              {(() => {
-                const gwErr = resolveGatewayErrorInfo(selected);
-                if (!gwErr) return null;
-                return (
-                  <div
-                    role="status"
-                    className="mt-2.5 flex flex-wrap items-center gap-1.5 rounded-[7px] border px-2.5 py-1.5 text-xs"
-                    style={gwErr.tone === "warn"
-                      ? { background: "var(--warn-bg)", borderColor: "var(--warn-border)", color: "var(--warn-fg)" }
-                      : { background: "var(--danger-bg)", borderColor: "var(--danger-border)", color: "var(--danger-fg)" }}
-                  >
-                    <CircleAlert size={13} className="shrink-0" />
-                    <span className="font-medium">{gwErr.label}</span>
-                    <code className="rounded bg-black/[0.06] px-1.5 py-0.5 text-[11px] dark:bg-white/[0.08]">
-                      {gwErr.code}
-                    </code>
-                    {gwErr.status != null && (
-                      <span className="mono-num text-[11.5px] opacity-90">HTTP {gwErr.status}</span>
-                    )}
-                  </div>
-                );
-              })()}
-            </div>
-
-            <div className="setup-tabs px-5 pt-1.5" role="tablist" aria-label="请求详情视图">
-              <button
-                type="button"
-                role="tab"
-                id={tabsBaseId + "-tab-usage"}
-                aria-controls={tabsBaseId + "-panel-usage"}
-                aria-selected={drawerTab === "usage"}
-                onClick={() => setDrawerTab("usage")}
-              >
-                双视图用量
-              </button>
-              <button
-                type="button"
-                role="tab"
-                id={tabsBaseId + "-tab-attempts"}
-                aria-controls={tabsBaseId + "-panel-attempts"}
-                aria-selected={drawerTab === "attempts"}
-                onClick={() => setDrawerTab("attempts")}
-              >
-                Attempts ({selected.attempts?.length ?? 0})
-              </button>
-              <button
-                type="button"
-                role="tab"
-                id={tabsBaseId + "-tab-diagnostics"}
-                aria-controls={tabsBaseId + "-panel-diagnostics"}
-                aria-selected={drawerTab === "diagnostics"}
-                onClick={() => setDrawerTab("diagnostics")}
-              >
-                诊断与错误
-              </button>
-            </div>
-
-            <div className="min-w-0 flex-1 overflow-y-auto">
-              {drawerTab === "usage" && (
-                <div
-                  role="tabpanel"
-                  id={tabsBaseId + "-panel-usage"}
-                  aria-labelledby={tabsBaseId + "-tab-usage"}
-                >
-                  {selected.usage_views ? (
-                    <RequestUsage
-                      value={selected.usage_views}
-                      delivery={selected.delivery}
-                      deliveredObservation={resolvePrimaryAttempt(selected)?.report?.observation}
-                    />
-                  ) : (
-                    <Empty>该请求暂无双视图用量数据</Empty>
-                  )}
-                </div>
-              )}
-
-              {drawerTab === "attempts" && (
-                <div
-                  role="tabpanel"
-                  id={tabsBaseId + "-panel-attempts"}
-                  aria-labelledby={tabsBaseId + "-tab-attempts"}
-                  className="grid gap-3 p-5"
-                >
-                  {!selected.attempts?.length && <Empty>暂无本请求的已保存发送尝试</Empty>}
-                  {selected.attempts?.map((attempt, index) => {
-                    const ordinal = attempt.ordinal ?? index + 1;
-                    const isDelivered = selected.delivery?.attempt === ordinal && selected.delivery.state !== "unknown";
-                    const modelDrift = !!attempt.reported_model && !!attempt.wire_model && attempt.reported_model !== attempt.wire_model;
-                    return (
-                      <article
-                        key={ordinal}
-                        className="grid gap-2.5 rounded-[8px] border border-border p-3.5"
-                        style={{ background: isDelivered ? "var(--brand-soft)" : "var(--subtle)" }}
-                      >
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span className="id-pill">#{ordinal}</span>
-                            {isDelivered && (
-                              <Badge tone={selected.delivery?.state === "partial" ? "warn" : "good"}>
-                                {selected.delivery?.state === "partial" ? "部分交付尝试" : "实际交付尝试"}
-                              </Badge>
-                            )}
-                            {(() => {
-                              const modeInfo = responseModeLabel(attempt.response_mode);
-                              return modeInfo ? <Badge tone={modeInfo.tone} dot={false}>{modeInfo.label}</Badge> : null;
-                            })()}
-                            {attempt.report?.observation === "not_applicable" && (
-                              <span title="二进制媒体流或无标准用量报告的操作已跳过正文缓冲">
-                                <Badge tone="neutral" dot={false}>
-                                  观测：{observationStateLabels.not_applicable}
-                                </Badge>
-                              </span>
-                            )}
-                            {attempt.canceled && <Badge tone="warn" dot={false}>客户端取消</Badge>}
-                            {attempt.started_at && (
-                              <span className="text-xs text-muted-foreground">
-                                <DateTime value={attempt.started_at} />
-                              </span>
-                            )}
-                          </div>
-                          <AttemptStatusBadges
-                            status={attempt.status}
-                            state={attempt.state}
-                            transportError={attempt.transport_error}
-                            transportErrorDetail={attempt.transport_error_detail}
-                            upstreamErrorCode={attempt.upstream_error_code}
-                          />
-                        </div>
-
-                        {(() => {
-                          const totalMs = attemptTotalMs(attempt);
-                          const tpsLabel = formatTokensPerSec(computeDerivedTokensPerSec(attempt));
-                          const hasTiming = attempt.ttfb_ms != null || attempt.ttft_ms != null || totalMs != null || !!tpsLabel;
-                          if (!hasTiming) return null;
-                          return (
-                            <div className="mono-num flex flex-wrap items-center gap-x-3 gap-y-1 rounded-[6px] border border-border/70 bg-card/70 px-2.5 py-1.5 text-xs text-muted-foreground">
-                              <span>TTFB <strong className="text-foreground">{formatDurationMs(attempt.ttfb_ms)}</strong></span>
-                              {attempt.response_mode === "sse" && (
-                                <span>TTFT <strong className="text-foreground">{formatDurationMs(attempt.ttft_ms)}</strong></span>
-                              )}
-                              <span>总耗时 <strong className="text-foreground">{formatDurationMs(totalMs)}</strong></span>
-                              {tpsLabel && (
-                                <span title="客户端基于可靠输出 Token 数与 (总耗时 - TTFT) 派生估算，不写入原始报告">
-                                  派生输出速率 <strong className="text-foreground">{tpsLabel}</strong>
-                                </span>
-                              )}
-                            </div>
-                          );
-                        })()}
-
-                        <div className="grid gap-1.5 text-xs sm:grid-cols-2">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="text-muted-foreground">上游：</span>
-                            {attempt.upstream_id ? (
-                              <ResourceReference category="upstreams" id={attempt.upstream_id} />
-                            ) : (
-                              <span className="text-muted-foreground">—</span>
-                            )}
-                          </div>
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="text-muted-foreground">凭据：</span>
-                            {attempt.credential_id ? (
-                              <ResourceReference category="credentials" id={attempt.credential_id} />
-                            ) : (
-                              <span className="text-muted-foreground">—</span>
-                            )}
-                          </div>
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="text-muted-foreground">出站 model：</span>
-                            {attempt.wire_model ? <code>{attempt.wire_model}</code> : <span>—</span>}
-                            <ReasoningEffortBadge value={attempt.reasoning_effort} />
-                          </div>
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="text-muted-foreground">报告 model：</span>
-                            {attempt.reported_model ? (
-                              <code
-                                style={modelDrift ? { background: "var(--warn-bg)", color: "var(--warn-fg)" } : undefined}
-                              >
-                                {attempt.reported_model}
-                              </code>
-                            ) : (
-                              <span>—</span>
-                            )}
-                          </div>
-                          {attempt.native && attempt.version && attempt.operation && (
-                            <div className="flex flex-wrap items-center gap-1.5 sm:col-span-2">
-                              <span className="text-muted-foreground">原生接口：</span>
-                              <span>{formatOperationLabel(`${attempt.native}/${attempt.version}/${attempt.operation}`)}</span>
-                            </div>
-                          )}
-                        </div>
-
-                        {attempt.usage != null && (
-                          <details className="border-t border-border/70 pt-2">
-                            <summary className="text-xs font-medium text-primary">查看原始用量报告 (JSON)</summary>
-                            <pre className="json-view mt-2">{JSON.stringify(attempt.usage, null, 2)}</pre>
-                          </details>
-                        )}
-
-                        {((attempt.status ?? 0) >= 400 || attempt.report?.terminal === "error" || attempt.report?.terminal === "failed" || !!attempt.upstream_error_code) && (
-                          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/70 pt-2">
-                            <span className="text-xs text-muted-foreground">
-                              {attempt.upstream_error_code
-                                ? `上游错误码：${attempt.upstream_error_code}`
-                                : "该尝试包含错误响应，可查看结构化诊断与错误文本"}
-                            </span>
-                            <Button
-                              variant="outline"
-                              className="!min-h-7 !px-2.5 !py-0.5 !text-xs"
-                              onClick={() => setDrawerTab("diagnostics")}
-                            >
-                              查看诊断 / 错误文本
-                            </Button>
-                          </div>
-                        )}
-                      </article>
-                    );
-                  })}
-                </div>
-              )}
-
-              {drawerTab === "diagnostics" && (
-                <div
-                  role="tabpanel"
-                  id={tabsBaseId + "-panel-diagnostics"}
-                  aria-labelledby={tabsBaseId + "-tab-diagnostics"}
-                >
-                  <Diagnostics key={selected.id} id={selected.id} />
-                </div>
-              )}
-            </div>
-          </aside>
-        </>
+      {(selected || selectedInFlight) && (
+        <RequestDetailDrawer
+          saved={selected}
+          inFlight={selectedInFlight}
+          headingRef={drawerHeadingRef}
+          gatewayKeys={gatewayKeysQuery.data}
+          profiles={profilesQuery.data}
+          copiedId={copiedId}
+          onCopyId={copyRequestId}
+          onClose={() => setSelection(undefined)}
+          helpers={drawerHelpers}
+        />
       )}
 
       {byAttempt && (
@@ -3195,7 +2599,6 @@ export function ObservationsPage() {
                                 onClick={() => {
                                   setByAttempt(false);
                                   selectRequest(req.id);
-                                  setInFlightDiagRequest((prev) => ({ id: req.id, seq: (prev?.seq ?? 0) + 1 }));
                                 }}
                               >
                                 查看诊断
@@ -3433,256 +2836,6 @@ function PaginationBar({
   );
 }
 
-const diagnosticOwnerLabels: Record<string, { label: string; category: "request-profiles" | "upstreams" | "credentials" }> = {
-  request_profile: { label: "请求配置", category: "request-profiles" },
-  upstream: { label: "上游", category: "upstreams" },
-  credential: { label: "凭据", category: "credentials" },
-};
-
-const diagnosticScopeLabels: Record<string, string> = {
-  request_profile: "请求配置",
-  target: "目标准备",
-  response: "响应阶段",
-  request: "请求",
-};
-
-const diagnosticCategoryLabels: Record<string, string> = {
-  upstream_error: "上游错误",
-  upstream_sse_error: "上游流式错误",
-};
-
-const diagnosticWindowLabels: Record<string, string> = {
-  response: "响应阶段",
-  failover_peek: "故障转移窥探",
-  failover: "故障转移窥探",
-};
-
-type DiagnosticsQueryResult = {
-  items: Diagnostic[];
-  fellBackFromInFlight?: boolean;
-};
-
-function Diagnostics({
-  id,
-  inFlight = false,
-  autoLoadSeq = 0,
-}: {
-  id: string;
-  inFlight?: boolean;
-  autoLoadSeq?: number;
-}) {
-  const [text, setText] = useState(false);
-  const [requested, setRequested] = useState(false);
-
-  const query = useQuery({
-    queryKey: ["diagnostics", inFlight ? "in-flight" : "saved", id, text] as const,
-    enabled: requested,
-    queryFn: async ({ signal }): Promise<DiagnosticsQueryResult> => {
-      if (inFlight) {
-        try {
-          const liveRes = await fetchRuntimeInFlightDiagnostics(id, text, signal);
-          return { items: liveRes.items ?? [] };
-        } catch (err) {
-          if (err instanceof APIError && err.status === 404) {
-            const savedRes = await api<{ items: Diagnostic[] }>(
-              "/observations/" + encodeURIComponent(id) + "/diagnostics" + (text ? "?text=true" : ""),
-              { signal },
-            );
-            return { items: savedRes.items ?? [], fellBackFromInFlight: true };
-          }
-          throw err;
-        }
-      }
-      const res = await api<{ items: Diagnostic[] }>(
-        "/observations/" + encodeURIComponent(id) + "/diagnostics" + (text ? "?text=true" : ""),
-        { signal },
-      );
-      return { items: res.items ?? [] };
-    },
-    gcTime: 0,
-  });
-
-  const refetchRef = useRef(query.refetch);
-  refetchRef.current = query.refetch;
-  const requestedRef = useRef(requested);
-  requestedRef.current = requested;
-
-  useEffect(() => {
-    if (!autoLoadSeq) return;
-    if (!requestedRef.current) {
-      setRequested(true);
-    } else {
-      void refetchRef.current();
-    }
-  }, [autoLoadSeq]);
-
-  return <section
-    className={inFlight ? "grid min-w-0 grid-cols-[minmax(0,1fr)] gap-3" : "form"}
-    aria-label={inFlight ? "在途诊断与错误" : "诊断与错误"}
-  >
-    <div className="form-actions">
-      <Button
-        variant="outline"
-        onClick={() => {
-          setText(false);
-          if (!requested) setRequested(true);
-          else if (!text) void query.refetch();
-        }}
-      >
-        读取结构化诊断
-      </Button>
-      {text ? (
-        <Button
-          variant="outline"
-          onClick={() => setText(false)}
-        >
-          隐藏诊断文本
-        </Button>
-      ) : (
-        <Confirm
-          label="读取诊断文本"
-          title="读取诊断文本"
-          description="诊断文本（含策略诊断与上游错误片段）可能包含业务敏感内容，确认继续读取？"
-          dangerous={false}
-          onConfirm={() => {
-            setRequested(true);
-            setText(true);
-          }}
-        />
-      )}
-    </div>
-
-    {!requested && (
-      <p className="text-xs text-muted-foreground">
-        {inFlight
-          ? "按需读取当前在途请求的策略与上游错误诊断；结构化元数据与脱敏错误文本分离读取。若请求刚好结束，将自动回退读取已落库诊断。"
-          : "按需加载本请求的策略执行与上游错误诊断记录；结构化元数据与敏感诊断文本分离读取。"}
-      </p>
-    )}
-    {query.data?.fellBackFromInFlight && (
-      <p className="rounded-[6px] border border-border bg-muted/40 px-2.5 py-1.5 text-xs text-muted-foreground">
-        该请求已离开在途内存，已自动从持久化观测记录读取诊断数据。
-      </p>
-    )}
-    {query.isLoading && <Loading />}
-    {query.error && <ErrorNotice error={query.error} reload={() => void query.refetch()} />}
-    {query.data?.items.length === 0 && (
-      <Empty>{inFlight ? "当前在途请求暂无诊断记录" : "本请求暂无已保存诊断记录"}</Empty>
-    )}
-
-    {!!query.data?.items.length && (
-      <div className="grid gap-2.5">
-        {query.data.items.map((item, index) => {
-          const isUpstream = item.source === "upstream"
-            || item.category === "upstream_error"
-            || item.category === "upstream_sse_error";
-          const isScoped = !isUpstream && (!!item.scope || !item.policy_id);
-          const owner = item.owner_kind ? diagnosticOwnerLabels[item.owner_kind] : undefined;
-          const categoryLabel = diagnosticCategoryLabels[item.category] ?? item.category;
-          const windowLabel = item.window ? (diagnosticWindowLabels[item.window] ?? item.window) : undefined;
-          const sourceTone: "warn" | "danger" = item.status != null && item.status >= 400 && item.status < 500 ? "warn" : "danger";
-          return (
-            <article key={index} className="grid gap-1.5 rounded-[8px] border border-border bg-muted/35 p-3.5 text-xs">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <Badge tone={isUpstream ? sourceTone : "neutral"} dot={false}>
-                    {isUpstream ? "上游" : "策略"}
-                  </Badge>
-                  <strong className="break-words text-[13px] text-foreground" title={item.category}>
-                    {categoryLabel}
-                  </strong>
-                  {windowLabel && (
-                    <span title={item.window}>
-                      <Badge dot={false}>{windowLabel}</Badge>
-                    </span>
-                  )}
-                  {item.attempt != null && item.attempt > 0 && <span className="id-pill">尝试 #{item.attempt}</span>}
-                  {item.status != null && (
-                    <Badge tone={httpStatusTone(item.status)} dot={false} className="mono-num">
-                      HTTP {item.status}
-                    </Badge>
-                  )}
-                  {item.error_code && (
-                    <span title={`错误码: ${item.error_code}`}>
-                      <Badge
-                        tone={item.status != null && item.status >= 500 ? "danger" : "warn"}
-                        dot={false}
-                        className="mono-num max-w-52 overflow-hidden"
-                      >
-                        <span className="truncate">{item.error_code}</span>
-                      </Badge>
-                    </span>
-                  )}
-                </div>
-                {item.at && <DateTime value={item.at} />}
-              </div>
-
-              {!isUpstream && (isScoped ? (
-                item.scope && (
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="text-muted-foreground">范围：</span>
-                    <Badge tone="warn" dot={false}>
-                      {diagnosticScopeLabels[item.scope] ?? item.scope}
-                    </Badge>
-                  </div>
-                )
-              ) : (
-                <>
-                  {(item.owner_kind || item.owner_id || (item.position != null && item.position > 0)) && (
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="text-muted-foreground">挂接位置：</span>
-                      {item.owner_kind && <span>{owner?.label ?? item.owner_kind}</span>}
-                      {item.owner_id && (owner ? (
-                        <ResourceReference category={owner.category} id={item.owner_id} />
-                      ) : (
-                        <IdPill id={item.owner_id} />
-                      ))}
-                      {item.position != null && item.position > 0 && (
-                        <span className="mono-num text-muted-foreground">
-                          {(item.owner_kind || item.owner_id) ? "· " : ""}第 {item.position} 项
-                        </span>
-                      )}
-                    </div>
-                  )}
-                  {item.policy_id && (
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="text-muted-foreground">策略：</span>
-                      <ResourceReference category="policies" id={item.policy_id} />
-                      {item.revision && (
-                        <>
-                          <span className="text-muted-foreground">· 版本</span>
-                          <code className="break-all">{item.revision}</code>
-                        </>
-                      )}
-                    </div>
-                  )}
-                </>
-              ))}
-
-              {item.text && <pre className="json-view mt-1">{item.text}</pre>}
-              {!text && (item.text_state === "recorded" || item.text_state === "available") && (
-                <p className="text-muted-foreground">已记录诊断文本，可点击上方「读取诊断文本」按需查看。</p>
-              )}
-              {text && item.text_state === "policy_excluded" && (
-                <p className="text-muted-foreground">诊断文本已按保留规则退出或过期清理。</p>
-              )}
-              {text && item.text_state === "unavailable" && (
-                <p className="text-muted-foreground">未能提取可读错误文本（可能为空、二进制或窥探超时）。</p>
-              )}
-              {text && item.text_state === "omitted" && (
-                <p className="text-muted-foreground">超出单请求诊断文本总预算，已省略保存。</p>
-              )}
-              {text && item.truncated && (
-                <p className="text-muted-foreground">诊断文本超出单条预算，已截断保存。</p>
-              )}
-            </article>
-          );
-        })}
-      </div>
-    )}
-  </section>;
-}
-
 const countLabels: Record<string, string> = {
   input: "输入",
   output: "输出",
@@ -3811,72 +2964,29 @@ function CountTable({ counts }: { counts?: Record<string, Counter> }) {
   </div>;
 }
 
-function RequestUsage({ value, delivery, deliveredObservation }: {
-  value: UsageViews;
-  delivery?: DeliveryFact;
-  deliveredObservation?: string;
-}) {
-  const reports = value.delivery?.counters;
-  const hasDeliveryCounters = !!reports && Object.keys(reports).length > 0;
-  const deliveryCompleteness = value.delivery?.completeness;
-
-  return <div className="grid gap-4 p-4.5">
-    <div className="grid gap-2.5">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="text-[13.5px] font-semibold">实际交付尝试用量</h3>
-        <div className="flex flex-wrap items-center gap-1.5">
-          {delivery?.attempt != null && delivery.attempt > 0 && value.delivery_state !== "unknown" && (
-            <span className="id-pill">尝试 #{delivery.attempt}</span>
-          )}
-          {hasDeliveryCounters && deliveryCompleteness && (
-            <Badge
-              tone={deliveryCompleteness === "complete" ? "good" : deliveryCompleteness === "unfinalized" ? "neutral" : "warn"}
-              title={deliveryCompleteness === "unfinalized" ? "传输与观测完整，但协议未提供显式终结帧，按最近有效用量快照记录" : undefined}
-            >
-              {completenessLabels[deliveryCompleteness] ?? deliveryCompleteness}
-            </Badge>
-          )}
-          {!hasDeliveryCounters && deliveredObservation === "not_applicable" && (
-            <Badge tone="neutral" dot={false}>
-              观测：{observationStateLabels.not_applicable}
-            </Badge>
-          )}
-        </div>
-      </div>
-      {hasDeliveryCounters ? (
-        <CountTable counts={reports} />
-      ) : (
-        <p className="rounded-[7px] border border-border bg-muted/35 px-3 py-2.5 text-xs text-muted-foreground">
-          {value.delivery_state === "unknown"
-            ? "交付来源待核实，无法归属具体尝试用量。"
-            : deliveredObservation === "not_applicable"
-              ? "正文观测不适用（二进制媒体流或无标准 Token 用量报告，已直接透传响应）。"
-              : "暂无该次实际交付的用量报告。"}
-        </p>
-      )}
-    </div>
-
-    <div className="grid gap-2.5 border-t border-border pt-3.5">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="text-[13.5px] font-semibold">全部尝试已知小计</h3>
-        {!!value.unclassified && (
-          <Badge tone="warn">{value.unclassified} 次尝试计量语义待核实</Badge>
-        )}
-      </div>
-      {!value.groups?.length && (
-        <p className="rounded-[7px] border border-border bg-muted/35 px-3 py-2.5 text-xs text-muted-foreground">
-          暂无可归组的全部尝试小计。
-        </p>
-      )}
-      {value.groups?.map((group) => (
-        <div className="grid gap-2" key={group.semantics}>
-          <h4 className="text-xs font-medium text-muted-foreground">{groupLabels[group.semantics] ?? group.semantics}</h4>
-          <CountTable counts={group.counters} />
-        </div>
-      ))}
-    </div>
-  </div>;
-}
+const drawerHelpers: DrawerHelpers = {
+  formatOperationLabel,
+  resolveRequestStage,
+  resolveGatewayErrorInfo,
+  resolveInFlightRequestLabel,
+  resolveInFlightPhaseLabel,
+  inFlightStageLabels,
+  httpStatusTone,
+  responseModeLabel,
+  attemptStateLabels,
+  formatTransportError,
+  durationMsBetween,
+  attemptTotalMs,
+  requestTotalMs,
+  resolvePrimaryAttempt,
+  computeDerivedTokensPerSec,
+  formatTokensPerSec,
+  computeDerivedCacheHitRate,
+  countLabels,
+  completenessLabels,
+  observationStateLabels,
+  groupLabels,
+};
 
 const gapReasonLabels: Record<string, string> = {
   queue_full: "保存队列已满",
