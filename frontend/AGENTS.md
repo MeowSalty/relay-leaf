@@ -1,4 +1,4 @@
-# relay-leaf 管理界面
+# RelayLeaf 管理界面
 
 - 页面从同源 /admin/ 加载，调用[共享管理 API](../api/management.md)。服务端负责授权和结果判定。界面区分持久保存、运行生效和提交未知，未知创建由管理员查询核实后决定是否重试。
 - 使用 React 19、TypeScript 5.9、Vite 7、Tailwind CSS 4、TanStack Router 和 Query。组件源代码随仓库维护，确认框使用 Radix 无头组件，图标使用 Lucide。项目依赖的确切版本见 pnpm-lock.yaml。
@@ -17,6 +17,7 @@
 ## 品牌标识与微动效
 
 - 品牌标识采用「穿门轻叶」几何图形（开口网关环 + 斜穿细叶），由共享 `<BrandMark />` 组件与 [index.html](index.html) 内联 SVG Favicon 承载，不再套用通用 Lucide 图标。
+- **品牌名规范**：产品展示名统一写作 `RelayLeaf`（无衬线粗体），CLI 命令示例与浏览器存储键等技术标识保持 `relay-leaf` / `relay-leaf-*`。
 - **内外配色分工**：浏览器 Favicon 固定深墨底（`#1c1917` + 暖白环 + `#44c093` 亮松绿叶），保证 16px 浅/深色标签栏辨识度；控制台内 `<BrandMark />` 通过 `--brand-mark-*` 语义 token 随主题自适应（浅色暖纸底 `#fcfbf9` + 墨灰环 + `#156c50` 深松绿叶，深色深炭底 `#22211e` + 暖白环 + `#44c093` 亮松绿叶）。两者为有意搭配，调整主题时保留此分工。
 - **双态微动效边界**：常态保持静止；鼠标悬停或点击品牌标触发单次穿门反馈（740ms 播完归静，不循环）；`busy` 态（外环 180° 精密慢旋、叶片居中锚定）仅用于首次会话读取、登录验证及工作区在飞操作/耗时查询（由 `useActiveOperations` 与排除 `session` 后台轮询的防抖查询态驱动）。不以品牌标承载常驻告警闪烁，且在 `prefers-reduced-motion: reduce` 下彻底停动。
 

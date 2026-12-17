@@ -90,7 +90,7 @@ function Brand({ busy = false }: { busy?: boolean }) {
   };
   return <Link className="brand" to="/" onMouseEnter={triggerRelay} onClick={triggerRelay}>
     <BrandMark busy={busy} relayKey={relayKey} />
-    <span><span className="brand-name">relay-leaf</span><span className="brand-label">AI 网关控制台</span></span>
+    <span><span className="brand-name">RelayLeaf</span><span className="brand-label">AI 网关控制台</span></span>
   </Link>;
 }
 

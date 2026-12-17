@@ -201,7 +201,7 @@
   }
   .boot-screen { @apply grid min-h-dvh place-items-center px-4; }
   .boot-status { @apply flex flex-col items-center gap-3 text-xs text-muted-foreground; }
-  .brand-name { @apply block font-mono text-sm font-semibold tracking-tight; }
+  .brand-name { @apply block text-sm font-semibold tracking-tight; }
   .brand-label { @apply block text-[11.5px] font-normal text-muted-foreground; }
   .rail-brand { @apply px-4 pt-5 pb-4; }
   .rail-links { @apply flex-1 px-2.5 pb-4; }
