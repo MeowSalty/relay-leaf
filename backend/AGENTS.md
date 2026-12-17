@@ -29,7 +29,7 @@ Models.dev 的完整 JSON 保存在本地专用目录，SQLite 默认在数据�
 
 管理 JSON 入口上限 2 MiB。需要检查的原生请求体缓冲上限 16 MiB，读取等待上限 30 秒，并受更早的请求或策略截止约束。Gemini 生成操作在无需正文信息时直接转发原流；显式读取、Gemini 双模型位置（`countTokens`、`embedContent`、`batchEmbedContents`）及其他必要检查仍适用读取预算。
 
-Starlark 默认每次回调的输入与输出额度各为 256 KiB。显式申请的响应预读与严格 Responses 的首个 ID 必要观察各有 5 秒等待上限。续试按请求配置的总尝试数和合计 60 秒纯退避等待上限执行。总尝试数含首次，缺省 3 次，可设为 1 到 32。请求配置另可显式设置单次 attempt 的流式首包、流式空闲与非流式超时（0–3600 秒，默认 0 关闭）；确认的流式请求包括 Gemini `streamGenerateContent?alt=sse`、`openai/responses` / `openai/chat_completions` / `openai/images_generations` / `anthropic/messages` 请求体顶层 `"stream": true` 与 `openai/audio_speech` 请求体顶层 `"stream_format": "sse"`，非流式请求含其余所有非流式操作及返回二进制音频流的 `audio_speech`。回调约定和配置字段见[管理 API](../api/management.md#starlark-回调输入与预提交窗口)。
+Starlark 默认每次回调的输入与输出额度各为 256 KiB；单步 `continue.delay_ms` 上限为 30 秒（30000 ms），与内置同渠道退避重试（单步间隔上限 30000 ms、分错误规则 `retry_rules` 上限 16 条）共享单请求合计 60 秒纯退避等待上限。显式申请的响应预读与严格 Responses 的首个 ID 必要观察各有 5 秒等待上限。续试按请求配置的总尝试数执行，含首次，缺省 3 次，可设为 1 到 32。请求配置另可显式设置单次 attempt 的流式首包、流式空闲与非流式超时（0–3600 秒，默认 0 关闭）；确认的流式请求包括 Gemini `streamGenerateContent?alt=sse`、`openai/responses` / `openai/chat_completions` / `openai/images_generations` / `anthropic/messages` 请求体顶层 `"stream": true` 与 `openai/audio_speech` 请求体顶层 `"stream_format": "sse"`，非流式请求含其余所有非流式操作及返回二进制音频流的 `audio_speech`。回调输入（含目标准备与响应/尝试窗口的只读进度事实及后继窗口只读 `ctx.headers`）和配置字段见[管理 API](../api/management.md#starlark-回调输入与预提交窗口)。
 
 默认使用当前工作目录的 `relay-leaf.db`。部署可通过 `RELAY_LEAF_SQLITE_PATH` 指定文件路径，父目录须已存在。PostgreSQL 部署设置 `RELAY_LEAF_DB_ENGINE=postgres`，并从部署环境通过 `RELAY_LEAF_POSTGRES_DSN` 提供含单一主机及库名的 PostgreSQL URL，使用专用空数据库，连接角色须具备 `public` 中的建表及读写权限。
 
