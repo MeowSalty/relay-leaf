@@ -77,6 +77,34 @@ func fieldProtected(key string, protected func(string) bool, header bool) bool {
 	}
 }
 
+func runtimeHealthValue(view *RuntimeHealthView, b *byteBudget) (starlark.Value, error) {
+	if view == nil {
+		return starlark.None, nil
+	}
+	m := map[string]any{
+		"error_rate":       view.ErrorRate,
+		"smoothed_ttfb_ms": nil,
+		"tokens_per_sec":   nil,
+		"in_flight":        view.InFlight,
+		"tier":             view.Tier,
+		"cooldown":         view.Cooldown,
+		"suspended":        view.Suspended,
+		"sample_count":     view.SampleCount,
+	}
+	if view.SmoothedTTFBMs != nil {
+		m["smoothed_ttfb_ms"] = *view.SmoothedTTFBMs
+	}
+	if view.TokensPerSec != nil {
+		m["tokens_per_sec"] = *view.TokensPerSec
+	}
+	val, err := goDict(m, b, 0)
+	if err != nil {
+		return nil, err
+	}
+	val.Freeze()
+	return val, nil
+}
+
 func goValue(value any, b *byteBudget, depth int) (starlark.Value, error) {
 	if depth > maxDepth {
 		return nil, fmt.Errorf("%w: input exceeds nesting limit", ErrInput)

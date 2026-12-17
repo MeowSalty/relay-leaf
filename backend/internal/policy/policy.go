@@ -99,6 +99,25 @@ type Input struct {
 	Memory          json.RawMessage
 	TargetMemory    json.RawMessage
 	PendingMemory   *MemoryProposal
+	RuntimeHealth   *RuntimeHealthView
+}
+
+type RuntimeHealthView struct {
+	ErrorRate      float64
+	SmoothedTTFBMs *int64
+	TokensPerSec   *float64
+	InFlight       int
+	Tier           string
+	Cooldown       bool
+	Suspended      bool
+	SampleCount    int
+}
+
+type IsolateAction struct {
+	Scope      string
+	Mode       string
+	DurationMs int64
+	Reason     string
 }
 
 type BodyEdit struct {
@@ -147,6 +166,7 @@ type Result struct {
 	Memory          *MemoryProposal
 	ConfirmMemory   *bool
 	UseTargetMemory bool
+	Isolate         *IsolateAction
 }
 
 var (
@@ -476,6 +496,11 @@ func makeContext(ctx context.Context, window Window, input Input, budget *byteBu
 	}
 	values["previous_failure"] = previousFailure
 	values["previous_text"], values["previous_json"] = bodyViews(ctx, input.PreviousBody, budget, false)
+	runtimeHealth, err := runtimeHealthValue(input.RuntimeHealth, budget)
+	if err != nil {
+		return nil, err
+	}
+	values["runtime_health"] = runtimeHealth
 	if window == PrepareRequest || window == ResponseHeaders {
 		headers, err := goValue(visibleFields(input.Headers, input.ProtectedHeader, true), budget, 0)
 		if err != nil {

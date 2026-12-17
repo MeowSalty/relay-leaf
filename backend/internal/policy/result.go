@@ -23,7 +23,7 @@ func readResult(window Window, input Input, limits Limits, maxBufferBytes int, c
 		return Result{}, 0, resultError("hook must return a dict or None")
 	}
 	budget := byteBudget{remaining: limits.OutputBytes, unitCapped: cappedOutput}
-	if dict.Len() > 10 {
+	if dict.Len() > 12 {
 		return Result{}, 0, resultError("too many result fields")
 	}
 	var result Result
@@ -74,6 +74,8 @@ func readResult(window Window, input Input, limits Limits, maxBufferBytes int, c
 			} else {
 				result.UseTargetMemory = bool(used)
 			}
+		case key == "isolate" && window != PrepareRequest:
+			result.Isolate, err = readIsolate(value, &budget)
 		default:
 			err = resultError("result field is unavailable in this window")
 		}
@@ -88,6 +90,91 @@ func readResult(window Window, input Input, limits Limits, maxBufferBytes int, c
 }
 
 func resultError(message string) error { return fmt.Errorf("%w: %s", ErrOutput, message) }
+
+const maxIsolateDurationMs = 3600000
+const maxIsolateReasonLen = 64
+
+func readIsolate(value starlark.Value, b *byteBudget) (*IsolateAction, error) {
+	if value == starlark.None {
+		return nil, nil
+	}
+	dict, ok := value.(*starlark.Dict)
+	if !ok {
+		return nil, resultError("isolate must be a dictionary or None")
+	}
+	var action IsolateAction
+	var hasDuration bool
+	for _, entry := range dict.Items() {
+		key, ok := starlark.AsString(entry[0])
+		if !ok {
+			return nil, resultError("invalid isolate field")
+		}
+		if err := b.spend(len(key)); err != nil {
+			return nil, err
+		}
+		switch key {
+		case "scope":
+			s, err := boundedString(entry[1], b)
+			if err != nil {
+				return nil, err
+			}
+			action.Scope = s
+		case "mode":
+			s, err := boundedString(entry[1], b)
+			if err != nil {
+				return nil, err
+			}
+			action.Mode = s
+		case "reason":
+			s, err := boundedString(entry[1], b)
+			if err != nil {
+				return nil, err
+			}
+			action.Reason = s
+		case "duration_ms":
+			if entry[1] == starlark.None {
+				continue
+			}
+			v, ok := entry[1].(starlark.Int)
+			if !ok {
+				return nil, resultError("isolate duration_ms must be an integer")
+			}
+			ms, ok := v.Int64()
+			if !ok {
+				return nil, resultError("isolate duration_ms out of range")
+			}
+			action.DurationMs = ms
+			hasDuration = true
+		default:
+			return nil, resultError("unknown isolate field")
+		}
+	}
+	switch action.Scope {
+	case "target", "credential", "upstream":
+	default:
+		return nil, resultError("isolate scope must be target, credential, or upstream")
+	}
+	if action.Reason == "" || len(action.Reason) > maxIsolateReasonLen {
+		return nil, resultError("isolate reason must be a nonempty string up to 64 bytes")
+	}
+	switch action.Mode {
+	case "cooldown":
+		if !hasDuration || action.DurationMs <= 0 {
+			return nil, resultError("isolate cooldown requires positive duration_ms")
+		}
+		if action.DurationMs > maxIsolateDurationMs {
+			action.DurationMs = maxIsolateDurationMs
+		}
+	case "suspend":
+		if hasDuration && action.DurationMs != 0 {
+			return nil, resultError("isolate suspend does not accept non-zero duration_ms")
+		}
+		action.DurationMs = 0
+	default:
+		return nil, resultError("isolate mode must be cooldown or suspend")
+	}
+	return &action, nil
+}
 
 func boundedString(value starlark.Value, b *byteBudget) (string, error) {
 	text, ok := starlark.AsString(value)
