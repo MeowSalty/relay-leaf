@@ -29,21 +29,27 @@ type RuntimeHealth struct {
 }
 
 type UpstreamHealth struct {
-	UpstreamID       int64          `json:"upstream_id,string"`
-	InFlight         int            `json:"in_flight"`
-	ConcurrencyLimit int            `json:"concurrency_limit"`
-	ActiveCooldowns  int            `json:"active_cooldowns"`
-	Window           HealthWindow   `json:"window"`
-	Buckets          []HealthBucket `json:"buckets,omitempty"`
+	UpstreamID        int64               `json:"upstream_id,string"`
+	InFlight          int                 `json:"in_flight"`
+	ConcurrencyLimit  int                 `json:"concurrency_limit"`
+	ActiveCooldowns   int                 `json:"active_cooldowns"`
+	ActiveSuspensions int                 `json:"active_suspensions"`
+	HealthTier        string              `json:"health_tier"`
+	ShortWindow       *ShortWindowSummary `json:"short_window,omitempty"`
+	Window            HealthWindow        `json:"window"`
+	Buckets           []HealthBucket      `json:"buckets,omitempty"`
 }
 
 type CredentialHealth struct {
-	CredentialID     int64        `json:"credential_id,string"`
-	UpstreamID       int64        `json:"upstream_id,string"`
-	InFlight         int          `json:"in_flight"`
-	ConcurrencyLimit int          `json:"concurrency_limit"`
-	ActiveCooldowns  int          `json:"active_cooldowns"`
-	Window           HealthWindow `json:"window"`
+	CredentialID      int64               `json:"credential_id,string"`
+	UpstreamID        int64               `json:"upstream_id,string"`
+	InFlight          int                 `json:"in_flight"`
+	ConcurrencyLimit  int                 `json:"concurrency_limit"`
+	ActiveCooldowns   int                 `json:"active_cooldowns"`
+	ActiveSuspensions int                 `json:"active_suspensions"`
+	HealthTier        string              `json:"health_tier"`
+	ShortWindow       *ShortWindowSummary `json:"short_window,omitempty"`
+	Window            HealthWindow        `json:"window"`
 }
 
 type HealthWindow struct {
@@ -66,16 +72,20 @@ type HealthBucket struct {
 }
 
 type ActiveCooldown struct {
-	UpstreamID      int64     `json:"upstream_id,string"`
-	CredentialID    int64     `json:"credential_id,string"`
-	NativeInterface string    `json:"native_interface"`
-	Version         string    `json:"version"`
-	Operation       string    `json:"operation"`
-	WireModel       string    `json:"wire_model"`
-	Trigger         string    `json:"trigger"`
-	TriggerStatus   int       `json:"trigger_status,omitempty"`
-	Until           time.Time `json:"until"`
-	RemainingMs     int64     `json:"remaining_ms"`
+	Kind            string     `json:"kind"`
+	Scope           string     `json:"scope"`
+	UpstreamID      int64      `json:"upstream_id,string"`
+	CredentialID    int64      `json:"credential_id,string,omitempty"`
+	NativeInterface string     `json:"native_interface,omitempty"`
+	Version         string     `json:"version,omitempty"`
+	Operation       string     `json:"operation,omitempty"`
+	WireModel       string     `json:"wire_model,omitempty"`
+	Trigger         string     `json:"trigger"`
+	Reason          string     `json:"reason,omitempty"`
+	TriggerStatus   int        `json:"trigger_status,omitempty"`
+	Level           int        `json:"level,omitempty"`
+	Until           *time.Time `json:"until,omitempty"`
+	RemainingMs     int64      `json:"remaining_ms"`
 }
 
 type CooldownClearSelector struct {
@@ -291,6 +301,10 @@ func (r *Runtime) Health(now time.Time, upstreamID int64) RuntimeHealth {
 	credInFlight := make(map[int64]int)
 	upstreamCooldowns := make(map[int64]int)
 	credCooldowns := make(map[int64]int)
+	upstreamSuspensions := make(map[int64]int)
+	credSuspensions := make(map[int64]int)
+	upstreamSuspended := make(map[int64]bool)
+	credSuspended := make(map[int64]bool)
 
 	for id, limit := range r.limits {
 		switch id.Kind {
@@ -320,29 +334,65 @@ func (r *Runtime) Health(now time.Time, upstreamID int64) RuntimeHealth {
 
 	cooldowns := make([]ActiveCooldown, 0, len(r.cooldowns))
 	for key, state := range r.cooldowns {
-		if !now.Before(state.until) {
-			delete(r.cooldowns, key)
+		if _, active := r.isEntryActiveLocked(key, now); !active {
 			continue
 		}
+		kind := state.kind
+		if kind == "" {
+			kind = CooldownKindCooldown
+		}
+		scope := key.scope
+		if scope == "" {
+			scope = CooldownScopeTarget
+		}
 		uid := state.upstreamID
-		if uid == 0 {
+		if uid == 0 && scope == CooldownScopeUpstream {
+			uid = key.upstream
+		}
+		if uid == 0 && key.credential > 0 {
 			if t, ok := r.currentTargets[key.credential]; ok {
 				uid = t.upstream.ID
 			}
 		}
 		if uid > 0 {
 			upstreamSet[uid] = struct{}{}
-			if _, ok := credUpstream[key.credential]; !ok {
-				credUpstream[key.credential] = uid
+			if key.credential > 0 {
+				if _, ok := credUpstream[key.credential]; !ok {
+					credUpstream[key.credential] = uid
+				}
 			}
-			upstreamCooldowns[uid]++
+			if kind == CooldownKindSuspend {
+				upstreamSuspensions[uid]++
+				if scope == CooldownScopeUpstream {
+					upstreamSuspended[uid] = true
+				}
+			} else {
+				upstreamCooldowns[uid]++
+			}
 		}
-		credCooldowns[key.credential]++
+		if key.credential > 0 {
+			if kind == CooldownKindSuspend {
+				credSuspensions[key.credential]++
+				if scope == CooldownScopeCredential {
+					credSuspended[key.credential] = true
+				}
+			} else {
+				credCooldowns[key.credential]++
+			}
+		}
 		if upstreamID > 0 && uid != upstreamID {
 			continue
 		}
-		remainingMs := max(int64(0), state.until.Sub(now).Milliseconds())
+		var untilPtr *time.Time
+		var remainingMs int64
+		if !state.until.IsZero() {
+			u := state.until.UTC()
+			untilPtr = &u
+			remainingMs = max(int64(0), state.until.Sub(now).Milliseconds())
+		}
 		cooldowns = append(cooldowns, ActiveCooldown{
+			Kind:            kind,
+			Scope:           scope,
 			UpstreamID:      uid,
 			CredentialID:    key.credential,
 			NativeInterface: string(key.native),
@@ -350,13 +400,17 @@ func (r *Runtime) Health(now time.Time, upstreamID int64) RuntimeHealth {
 			Operation:       string(key.endpoint.Operation),
 			WireModel:       key.model,
 			Trigger:         state.trigger,
+			Reason:          state.reason,
 			TriggerStatus:   state.triggerStatus,
-			Until:           state.until.UTC(),
+			Level:           state.level,
+			Until:           untilPtr,
 			RemainingMs:     remainingMs,
 		})
 	}
 	startedAt := r.startedAt
 	r.mu.Unlock()
+
+	upShort, credShort := r.dynamicHealth.aggregate(now)
 
 	upstreams := make([]UpstreamHealth, 0, len(upstreamSet))
 	credentials := make([]CredentialHealth, 0, len(credUpstream))
@@ -386,13 +440,28 @@ func (r *Runtime) Health(now time.Time, upstreamID int64) RuntimeHealth {
 			series = r.health.upstreams[uid]
 		}
 		window, buckets := series.snapshot(currentSlot, upstreamID > 0)
+		tier := HealthTierNormal
+		var shortPtr *ShortWindowSummary
+		if agg, ok := upShort[uid]; ok {
+			s := agg.summary
+			shortPtr = &s
+			if agg.degraded {
+				tier = HealthTierDegraded
+			}
+		}
+		if upstreamSuspended[uid] || upstreamSuspensions[uid] > 0 {
+			tier = HealthTierSuspended
+		}
 		upstreams = append(upstreams, UpstreamHealth{
-			UpstreamID:       uid,
-			InFlight:         upstreamInFlight[uid],
-			ConcurrencyLimit: upstreamLimit[uid],
-			ActiveCooldowns:  upstreamCooldowns[uid],
-			Window:           window,
-			Buckets:          buckets,
+			UpstreamID:        uid,
+			InFlight:          upstreamInFlight[uid],
+			ConcurrencyLimit:  upstreamLimit[uid],
+			ActiveCooldowns:   upstreamCooldowns[uid],
+			ActiveSuspensions: upstreamSuspensions[uid],
+			HealthTier:        tier,
+			ShortWindow:       shortPtr,
+			Window:            window,
+			Buckets:           buckets,
 		})
 	}
 	for cid, uid := range credUpstream {
@@ -404,13 +473,28 @@ func (r *Runtime) Health(now time.Time, upstreamID int64) RuntimeHealth {
 			series = r.health.credentials[cid]
 		}
 		window, _ := series.snapshot(currentSlot, false)
+		tier := HealthTierNormal
+		var shortPtr *ShortWindowSummary
+		if agg, ok := credShort[cid]; ok {
+			s := agg.summary
+			shortPtr = &s
+			if agg.degraded {
+				tier = HealthTierDegraded
+			}
+		}
+		if credSuspended[cid] || credSuspensions[cid] > 0 || upstreamSuspended[uid] {
+			tier = HealthTierSuspended
+		}
 		credentials = append(credentials, CredentialHealth{
-			CredentialID:     cid,
-			UpstreamID:       uid,
-			InFlight:         credInFlight[cid],
-			ConcurrencyLimit: credLimit[cid],
-			ActiveCooldowns:  credCooldowns[cid],
-			Window:           window,
+			CredentialID:      cid,
+			UpstreamID:        uid,
+			InFlight:          credInFlight[cid],
+			ConcurrencyLimit:  credLimit[cid],
+			ActiveCooldowns:   credCooldowns[cid],
+			ActiveSuspensions: credSuspensions[cid],
+			HealthTier:        tier,
+			ShortWindow:       shortPtr,
+			Window:            window,
 		})
 	}
 	if r.health != nil {
@@ -429,6 +513,7 @@ func (r *Runtime) Health(now time.Time, upstreamID int64) RuntimeHealth {
 	slices.SortFunc(cooldowns, func(a, b ActiveCooldown) int {
 		return cmp.Or(
 			cmp.Compare(a.UpstreamID, b.UpstreamID),
+			cmp.Compare(a.Scope, b.Scope),
 			cmp.Compare(a.CredentialID, b.CredentialID),
 			cmp.Compare(a.NativeInterface, b.NativeInterface),
 			cmp.Compare(a.Version, b.Version),
@@ -454,17 +539,18 @@ func (r *Runtime) ClearCooldowns(selector CooldownClearSelector) int {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
-	for key, state := range r.cooldowns {
-		if !now.Before(state.until) {
-			delete(r.cooldowns, key)
-		}
+	for key := range r.cooldowns {
+		r.isEntryActiveLocked(key, now)
 	}
 
 	if selector.UpstreamID > 0 {
 		cleared := 0
 		for key, state := range r.cooldowns {
 			uid := state.upstreamID
-			if uid == 0 {
+			if uid == 0 && key.scope == CooldownScopeUpstream {
+				uid = key.upstream
+			}
+			if uid == 0 && key.credential > 0 {
 				if t, ok := r.currentTargets[key.credential]; ok {
 					uid = t.upstream.ID
 				}
@@ -474,10 +560,32 @@ func (r *Runtime) ClearCooldowns(selector CooldownClearSelector) int {
 				cleared++
 			}
 		}
+		for key := range r.failureStreaks {
+			if t, ok := r.currentTargets[key.credential]; ok && t.upstream.ID == selector.UpstreamID {
+				delete(r.failureStreaks, key)
+			}
+		}
+		return cleared
+	}
+
+	if selector.CredentialID > 0 && selector.NativeInterface == "" && selector.Version == "" && selector.Operation == "" && selector.WireModel == "" {
+		cleared := 0
+		for key := range r.cooldowns {
+			if key.credential == selector.CredentialID {
+				delete(r.cooldowns, key)
+				cleared++
+			}
+		}
+		for key := range r.failureStreaks {
+			if key.credential == selector.CredentialID {
+				delete(r.failureStreaks, key)
+			}
+		}
 		return cleared
 	}
 
 	key := cooldownKey{
+		scope:      CooldownScopeTarget,
 		credential: selector.CredentialID,
 		native:     selector.NativeInterface,
 		endpoint: database.NativeEndpoint{
@@ -486,6 +594,7 @@ func (r *Runtime) ClearCooldowns(selector CooldownClearSelector) int {
 		},
 		model: selector.WireModel,
 	}
+	delete(r.failureStreaks, key)
 	if _, exists := r.cooldowns[key]; exists {
 		delete(r.cooldowns, key)
 		return 1

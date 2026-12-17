@@ -77,6 +77,7 @@ func (s *Server) runtimeInFlightDiagnostics(req *http.Request, id string) respon
 
 func (s *Server) clearCooldowns(w http.ResponseWriter, req *http.Request, auth database.AdminAuthorization) response {
 	var input struct {
+		Scope           string `json:"scope"`
 		UpstreamID      string `json:"upstream_id"`
 		CredentialID    string `json:"credential_id"`
 		NativeInterface string `json:"native_interface"`
@@ -90,20 +91,30 @@ func (s *Server) clearCooldowns(w http.ResponseWriter, req *http.Request, auth d
 
 	var selector gateway.CooldownClearSelector
 	hasUpstream := input.UpstreamID != ""
-	hasTargetField := input.CredentialID != "" || input.NativeInterface != "" || input.Version != "" || input.Operation != "" || input.WireModel != ""
+	hasCred := input.CredentialID != ""
+	hasTargetTuple := strings.TrimSpace(input.NativeInterface) != "" ||
+		strings.TrimSpace(input.Version) != "" ||
+		strings.TrimSpace(input.Operation) != "" ||
+		strings.TrimSpace(input.WireModel) != ""
+	hasFullTargetTuple := strings.TrimSpace(input.NativeInterface) != "" &&
+		strings.TrimSpace(input.Version) != "" &&
+		strings.TrimSpace(input.Operation) != "" &&
+		strings.TrimSpace(input.WireModel) != ""
 
 	switch {
-	case hasUpstream && !hasTargetField:
+	case hasUpstream && !hasCred && !hasTargetTuple && (input.Scope == "" || input.Scope == gateway.CooldownScopeUpstream):
 		id, err := parseID(input.UpstreamID)
 		if err != nil {
 			return response{err: errInvalidInput}
 		}
 		selector.UpstreamID = id
-	case !hasUpstream && input.CredentialID != "" &&
-		strings.TrimSpace(input.NativeInterface) != "" &&
-		strings.TrimSpace(input.Version) != "" &&
-		strings.TrimSpace(input.Operation) != "" &&
-		strings.TrimSpace(input.WireModel) != "":
+	case !hasUpstream && hasCred && !hasTargetTuple && (input.Scope == "" || input.Scope == gateway.CooldownScopeCredential):
+		id, err := parseID(input.CredentialID)
+		if err != nil {
+			return response{err: errInvalidInput}
+		}
+		selector.CredentialID = id
+	case !hasUpstream && hasCred && hasFullTargetTuple && (input.Scope == "" || input.Scope == gateway.CooldownScopeTarget):
 		id, err := parseID(input.CredentialID)
 		if err != nil {
 			return response{err: errInvalidInput}

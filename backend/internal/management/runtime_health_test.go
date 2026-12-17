@@ -401,3 +401,155 @@ func TestRuntimeInFlightEndpointLifecycle(t *testing.T) {
 		time.Sleep(15 * time.Millisecond)
 	}
 }
+
+func TestRuntimeCooldownsClearScopesAndAutoSuspend(t *testing.T) {
+	ctx := t.Context()
+	store, err := database.Open(ctx, database.Config{SQLitePath: filepath.Join(t.TempDir(), "relay.db")}, database.ReadWriteCreate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	if err := store.Initialize(ctx, "keeper", []byte("keeper-password")); err != nil {
+		t.Fatal(err)
+	}
+	runtime := gateway.NewRuntime(store)
+	if err := runtime.Refresh(ctx); err != nil {
+		t.Fatal(err)
+	}
+	admin := New(store, runtime)
+
+	var mode atomic.Int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		switch mode.Load() {
+		case 0:
+			// Streaming response with >= 16 output tokens so GET /runtime/health exposes short_window.tokens_per_sec.
+			w.Header().Set("Content-Type", "text/event-stream")
+			w.WriteHeader(http.StatusOK)
+			_, _ = io.WriteString(w, "event: message_start\ndata: {\"message\":{\"model\":\"wire\",\"usage\":{\"input_tokens\":5,\"output_tokens\":0}}}\n\n")
+			if f, ok := w.(http.Flusher); ok {
+				f.Flush()
+			}
+			time.Sleep(30 * time.Millisecond)
+			_, _ = io.WriteString(w, "event: message_delta\ndata: {\"usage\":{\"output_tokens\":32}}\n\n")
+			_, _ = io.WriteString(w, "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n")
+		case 1:
+			// 429 -> target cooldown
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusTooManyRequests)
+			_, _ = io.WriteString(w, `{"error":"rate_limited"}`)
+		case 2:
+			// 401 -> credential-scoped suspend
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = io.WriteString(w, `{"error":"invalid_api_key"}`)
+		}
+	}))
+	t.Cleanup(upstream.Close)
+
+	login := adminCall(admin, http.MethodPost, "/session", `{"username":"keeper","password":"keeper-password"}`, nil)
+	if login.Code != http.StatusOK {
+		t.Fatalf("login failed: %d %s", login.Code, login.Body)
+	}
+	cookie := login.Result().Cookies()[0]
+
+	created := adminCall(admin, http.MethodPost, "/minimal-access", `{
+"upstream":{"connections":{"anthropic":{"base_url":"`+upstream.URL+`/vendor","endpoints":{"v1/messages":"/messages"}}},"runtime_settings":{"cooldown_ms":60000,"cooldown_statuses":[429]}},
+"credential":{"authentication":{"anthropic":{"mode":"bearer"}},"material":"secret","model_access":{"anthropic":{"mode":"discovery","models":["wire","wire2"]}}},
+"allow_native_passthrough":true}`, cookie)
+	if created.Code != http.StatusCreated {
+		t.Fatalf("minimal-access failed: %d %s", created.Code, created.Body)
+	}
+	var cfg struct {
+		UpstreamID   string `json:"upstream_id"`
+		CredentialID string `json:"credential_id"`
+		Material     string `json:"material"`
+	}
+	if err := json.Unmarshal(created.Body.Bytes(), &cfg); err != nil {
+		t.Fatal(err)
+	}
+
+	callGateway := func(model string, wantStatus int) {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(`{"model":"`+model+`","stream":true}`))
+		req.Header.Set("x-api-key", cfg.Material)
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		runtime.ServeHTTP(rec, req)
+		if rec.Code != wantStatus {
+			t.Fatalf("gateway(%s) status = %d, want %d: %s", model, rec.Code, wantStatus, rec.Body)
+		}
+	}
+
+	// 1. Real SSE call populates short_window.tokens_per_sec in GET /runtime/health.
+	mode.Store(0)
+	callGateway("wire", http.StatusOK)
+	healthResp := adminCall(admin, http.MethodGet, "/runtime/health?upstream_id="+cfg.UpstreamID, "", cookie)
+	if healthResp.Code != http.StatusOK {
+		t.Fatalf("runtime health failed: %d %s", healthResp.Code, healthResp.Body)
+	}
+	var health gateway.RuntimeHealth
+	if err := json.Unmarshal(healthResp.Body.Bytes(), &health); err != nil {
+		t.Fatal(err)
+	}
+	if len(health.Upstreams) != 1 || health.Upstreams[0].ShortWindow == nil || health.Upstreams[0].ShortWindow.TokensPerSec == nil || *health.Upstreams[0].ShortWindow.TokensPerSec <= 0 {
+		t.Fatalf("expected short_window.tokens_per_sec > 0 in GET /runtime/health, got %+v", health.Upstreams)
+	}
+	if len(health.Credentials) != 1 || health.Credentials[0].ShortWindow == nil || health.Credentials[0].ShortWindow.TokensPerSec == nil || *health.Credentials[0].ShortWindow.TokensPerSec <= 0 {
+		t.Fatalf("expected credential short_window.tokens_per_sec > 0, got %+v", health.Credentials)
+	}
+
+	// 2. Scope mismatch / invalid scope payloads must return 400.
+	invalidPayloads := []string{
+		`{"scope":"invalid","upstream_id":"` + cfg.UpstreamID + `"}`,
+		`{"scope":"credential","upstream_id":"` + cfg.UpstreamID + `"}`,
+		`{"scope":"upstream","credential_id":"` + cfg.CredentialID + `"}`,
+		`{"scope":"target","credential_id":"` + cfg.CredentialID + `"}`,
+		`{"scope":"credential","credential_id":"` + cfg.CredentialID + `","native_interface":"anthropic","version":"v1","operation":"messages","wire_model":"wire"}`,
+		`{"credential_id":"` + cfg.CredentialID + `","native_interface":"anthropic","version":"v1"}`,
+	}
+	for _, body := range invalidPayloads {
+		if bad := adminCall(admin, http.MethodPost, "/runtime/cooldowns/clear", body, cookie); bad.Code != http.StatusBadRequest {
+			t.Fatalf("expected 400 for payload %s, got %d: %s", body, bad.Code, bad.Body)
+		}
+	}
+
+	// 3. Trigger target cooldown (429 on wire) then explicit scope:"target" clear.
+	mode.Store(1)
+	callGateway("wire", http.StatusTooManyRequests)
+	clearTarget := adminCall(admin, http.MethodPost, "/runtime/cooldowns/clear",
+		`{"scope":"target","credential_id":"`+cfg.CredentialID+`","native_interface":"anthropic","version":"v1","operation":"messages","wire_model":"wire"}`, cookie)
+	if clearTarget.Code != http.StatusOK || !strings.Contains(clearTarget.Body.String(), `"cleared":1`) {
+		t.Fatalf("explicit scope=target clear failed: %d %s", clearTarget.Code, clearTarget.Body)
+	}
+
+	// 4. Trigger target cooldown (429 on wire) + credential suspend (401 on wire2), then clear by credential_id (explicit scope:"credential" & implicit scope:"").
+	mode.Store(1)
+	callGateway("wire", http.StatusTooManyRequests)
+	mode.Store(2)
+	callGateway("wire2", http.StatusUnauthorized)
+
+	clearCred := adminCall(admin, http.MethodPost, "/runtime/cooldowns/clear",
+		`{"scope":"credential","credential_id":"`+cfg.CredentialID+`"}`, cookie)
+	if clearCred.Code != http.StatusOK || !strings.Contains(clearCred.Body.String(), `"cleared":2`) {
+		t.Fatalf("explicit scope=credential clear failed: %d %s", clearCred.Code, clearCred.Body)
+	}
+	// Idempotent repeat without explicit scope.
+	clearCredAgain := adminCall(admin, http.MethodPost, "/runtime/cooldowns/clear",
+		`{"credential_id":"`+cfg.CredentialID+`"}`, cookie)
+	if clearCredAgain.Code != http.StatusOK || !strings.Contains(clearCredAgain.Body.String(), `"cleared":0`) {
+		t.Fatalf("idempotent credential clear failed: %d %s", clearCredAgain.Code, clearCredAgain.Body)
+	}
+
+	// 5. Trigger credential suspend again and clear with explicit scope:"upstream".
+	mode.Store(2)
+	callGateway("wire", http.StatusUnauthorized)
+	clearUpstream := adminCall(admin, http.MethodPost, "/runtime/cooldowns/clear",
+		`{"scope":"upstream","upstream_id":"`+cfg.UpstreamID+`"}`, cookie)
+	if clearUpstream.Code != http.StatusOK || !strings.Contains(clearUpstream.Body.String(), `"cleared":1`) {
+		t.Fatalf("explicit scope=upstream clear failed: %d %s", clearUpstream.Code, clearUpstream.Body)
+	}
+
+	// Confirm gateway traffic succeeds again after clearing suspend.
+	mode.Store(0)
+	callGateway("wire", http.StatusOK)
+}
