@@ -220,7 +220,7 @@ func (r *Runtime) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	entryBudget := newPolicyUnitBudget()
 	for index, program := range profile.entryPolicies {
 		var requested *string
-		req, body, requested, err = preparePolicy(req, op, body, inspection, query, program, originalModel, model, "entry", entryMemory, index, nil, entryBudget)
+		req, body, requested, err = preparePolicy(req, op, body, inspection, query, program, originalModel, model, "entry", entryMemory, index, nil, nil, entryBudget)
 		if err != nil {
 			diag := diagnosticPolicy{text: profile.routing.SavePolicyErrorText, secret: []string{material}, attachments: profile.entryMemory, active: activeReq}
 			if errors.Is(err, policy.ErrUnitBudget) {
@@ -301,7 +301,7 @@ func (r *Runtime) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	if affinity.unlock != nil {
 		defer affinity.unlock()
 	}
-	selected, ok := r.selectWithAffinity(affinity, available, profile.routing)
+	selected, ok := r.selectWithAffinity(affinity, available, profile.routing, op.native)
 	if !ok {
 		gatewayError(w, http.StatusServiceUnavailable, "selection_unavailable", "multiple targets require an explicit selection policy")
 		return
@@ -374,7 +374,7 @@ func (r *Runtime) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 					remaining = append(remaining, candidate)
 				}
 			}
-			selected, ok = selectCandidate(remaining, profile.routing)
+			selected, ok = selectCandidateDynamic(remaining, profile.routing, op.native, r.dynamicHealth, time.Now().UTC())
 			if !ok {
 				gatewayError(w, 503, "continuation_unavailable", "no currently eligible continuation target")
 				return
@@ -503,7 +503,11 @@ func (r *Runtime) prepareSend(w http.ResponseWriter, req *http.Request, key data
 	for index, program := range selected.policies {
 		var requested *string
 		memoryIndex := index + memoryOffset
-		req, body, requested, err = preparePolicy(req, op, body, inspection, query, program, originalModel, wireModel, "target", memory, memoryIndex, previous, targetBudget)
+		var targetHealth *policy.RuntimeHealthView
+		if program.Has(policy.PrepareRequest) {
+			targetHealth = r.targetHealthView(selected.target, op, wireModel)
+		}
+		req, body, requested, err = preparePolicy(req, op, body, inspection, query, program, originalModel, wireModel, "target", memory, memoryIndex, previous, targetHealth, targetBudget)
 		if err != nil {
 			diag := diagnosticPolicy{
 				text:        profile.routing.SavePolicyErrorText,
@@ -628,7 +632,7 @@ func (r *Runtime) prepareSend(w http.ResponseWriter, req *http.Request, key data
 			attemptReasoningEffort = inspectReasoningEffort(req, op, body)
 		}
 	}
-	policies := responsePolicy{logger: reqLogger, attempt: attemptNum, upstreamID: selected.upstream.ID, credentialID: selected.credential.ID,
+	policies := responsePolicy{runtime: r, selected: selected.target, logger: reqLogger, attempt: attemptNum, upstreamID: selected.upstream.ID, credentialID: selected.credential.ID,
 		streamingRequest: streamingReq,
 		programs:         responsePolicyPrograms(profile, selected.target), op: op, model: selected.wire, reasoningEffort: attemptReasoningEffort,
 		selectedModel: selectedModel, originalModel: originalModel, replay: replay, memory: memory, record: record,
@@ -654,6 +658,9 @@ func (r *Runtime) prepareSend(w http.ResponseWriter, req *http.Request, key data
 				}
 			}
 			return false
+		},
+		currentSuspended: func() bool {
+			return r.isSuspended(selected.target, op, selectedModel)
 		},
 	}
 	next := r.send(w, req, key, selected.target, outbound, strict, func() {
@@ -774,6 +781,7 @@ func (r *Runtime) send(w http.ResponseWriter, request *http.Request, key databas
 			record.Attempts = append(record.Attempts, attempt)
 		}
 		r.health.record(attempt)
+		r.dynamicHealth.record(attempt)
 	}()
 	if onStart != nil {
 		onStart()
@@ -990,6 +998,7 @@ func (r *Runtime) send(w http.ResponseWriter, request *http.Request, key databas
 				extracted = observed.capture.UpstreamError()
 			}
 			attempt.UpstreamErrorCode = extracted.Code
+			r.noteUpstreamErrorCode(selected, policies.op, policies.model, response.StatusCode, extracted.Code)
 			attempt.State = "incomplete"
 			if observed.complete {
 				attempt.State = "ended"

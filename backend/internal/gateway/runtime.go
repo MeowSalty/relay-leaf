@@ -35,6 +35,7 @@ var (
 type Runtime struct {
 	startedAt                     time.Time
 	health                        *healthTracker
+	dynamicHealth                 *dynamicHealthTracker
 	inFlight                      *inFlightTracker
 	logger                        *slog.Logger
 	loggers                       atomic.Pointer[runtimeLoggers]
@@ -69,6 +70,7 @@ type Runtime struct {
 	occupied                      map[database.Restriction]int
 	currentTargets                map[int64]target
 	cooldowns                     map[cooldownKey]cooldownState
+	failureStreaks                map[cooldownKey]int
 	referenceLocks                [256]sync.Mutex
 	invalidReferences             map[invalidReferenceKey]time.Time
 	verifiedReferences            map[referenceKey][]database.ResponseBinding
@@ -134,6 +136,7 @@ func NewRuntime(store *database.Store) *Runtime {
 	runtime := &Runtime{
 		startedAt:          time.Now().UTC(),
 		health:             newHealthTracker(),
+		dynamicHealth:      newDynamicHealthTracker(),
 		inFlight:           newInFlightTracker(),
 		logger:             discard,
 		throttler:          logging.NewThrottler(30 * time.Second),
@@ -149,6 +152,7 @@ func NewRuntime(store *database.Store) *Runtime {
 		observations:       make(chan observation.Request, 256),
 		occupied:           make(map[database.Restriction]int),
 		cooldowns:          make(map[cooldownKey]cooldownState),
+		failureStreaks:     make(map[cooldownKey]int),
 		memory:             recovery.New(),
 		invalidReferences:  make(map[invalidReferenceKey]time.Time),
 		verifiedReferences: make(map[referenceKey][]database.ResponseBinding),
@@ -755,10 +759,27 @@ func (r *Runtime) refresh(ctx context.Context) error {
 			delete(r.catalogStatuses, key)
 		}
 	}
+	activeUpstreams := make(map[int64]bool, len(currentTargets))
+	for _, t := range currentTargets {
+		activeUpstreams[t.upstream.ID] = true
+	}
 	for key, cooldown := range r.cooldowns {
-		current, ok := currentTargets[key.credential]
-		if !ok || current.upstream.RuntimeSettings.CooldownMilliseconds == 0 || transportIdentity(current, key.native, key.endpoint) != cooldown.transport {
-			delete(r.cooldowns, key)
+		switch key.scope {
+		case CooldownScopeUpstream:
+			if !activeUpstreams[key.upstream] {
+				delete(r.cooldowns, key)
+			}
+		case CooldownScopeCredential:
+			current, ok := currentTargets[key.credential]
+			if !ok || (cooldown.materialHash != [sha256.Size]byte{} && credentialMaterialHash(current.credential) != cooldown.materialHash) {
+				delete(r.cooldowns, key)
+			}
+		default:
+			current, ok := currentTargets[key.credential]
+			if !ok || transportIdentity(current, key.native, key.endpoint) != cooldown.transport ||
+				(cooldown.kind != CooldownKindSuspend && cooldown.trigger != "policy_isolate" && current.upstream.RuntimeSettings.CooldownMilliseconds == 0) {
+				delete(r.cooldowns, key)
+			}
 		}
 	}
 	r.permissions = permissions
@@ -996,8 +1017,9 @@ func (r *Runtime) available(selected target, op operation, model string) bool {
 	defer r.mu.Unlock()
 	upstream := database.Restriction{Kind: database.RestrictUpstream, ID: selected.upstream.ID}
 	credential := database.Restriction{Kind: database.RestrictCredential, ID: selected.credential.ID}
+	blocked, _ := r.targetBlockedLocked(selected, op, model, time.Now())
 	return r.eligible(upstream, selected.upstream.Generation) && r.eligible(credential, selected.credential.Generation) &&
-		r.hasCapacity(upstream) && r.hasCapacity(credential) && !r.cooling(securityKey(selected, op, model))
+		r.hasCapacity(upstream) && r.hasCapacity(credential) && !blocked
 }
 
 func (r *Runtime) permitted(key database.ExecutionKey, selected target) bool {
@@ -1019,8 +1041,9 @@ func (r *Runtime) begin(ctx context.Context, key database.ExecutionKey, selected
 	if ctx.Err() != nil {
 		return nil, nil, ctx.Err()
 	}
+	blocked, _ := r.targetBlockedLocked(selected, op, model, time.Now())
 	if !r.eligible(ids[0], key.Generation) || !r.eligible(ids[1], selected.upstream.Generation) || !r.eligible(ids[2], selected.credential.Generation) ||
-		!r.hasCapacity(ids[1]) || !r.hasCapacity(ids[2]) || r.cooling(securityKey(selected, op, model)) {
+		!r.hasCapacity(ids[1]) || !r.hasCapacity(ids[2]) || blocked {
 		return nil, nil, ErrRestricted
 	}
 	ctx, cancel := context.WithCancel(ctx)

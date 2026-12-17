@@ -27,6 +27,8 @@ func responsePolicyPrograms(profile *plan, selected target) []*policy.Program {
 }
 
 type responsePolicy struct {
+	runtime            *Runtime
+	selected           target
 	logger             *slog.Logger
 	attempt            int
 	upstreamID         int64
@@ -88,6 +90,9 @@ func (p responsePolicy) run(ctx context.Context, window policy.Window, response 
 		input := policy.Input{
 			Facts:   facts,
 			Headers: headers, ProtectedHeader: protectedHeader,
+		}
+		if p.runtime != nil && p.selected.credential.ID > 0 && p.model != "" {
+			input.RuntimeHealth = p.runtime.targetHealthView(p.selected, p.op, p.model)
 		}
 		if body != nil {
 			input.Body = func(context.Context) ([]byte, error) { return body, nil }
@@ -157,6 +162,12 @@ func (p responsePolicy) run(ctx context.Context, window policy.Window, response 
 				combined.Buffer = &policy.BufferRequest{MaxBytes: min(combined.Buffer.MaxBytes, result.Buffer.MaxBytes),
 					AllowPassthrough: combined.Buffer.AllowPassthrough && result.Buffer.AllowPassthrough}
 			}
+		}
+		if result.Isolate != nil {
+			if p.runtime != nil {
+				p.runtime.installPolicyIsolation(p.selected, p.op, p.model, result.Isolate)
+			}
+			combined.Isolate = result.Isolate
 		}
 		if dropped {
 			return combined, nil
@@ -239,7 +250,7 @@ func (p responsePolicy) transformFrames(ctx context.Context, w http.ResponseWrit
 	}
 }
 
-func preparePolicy(req *http.Request, op operation, body []byte, inspection *requestInspection, query url.Values, program *policy.Program, original modelFact, model, scope string, memory *policyMemory, index int, previous *failureFacts, unit *policy.UnitBudget) (*http.Request, []byte, *string, error) {
+func preparePolicy(req *http.Request, op operation, body []byte, inspection *requestInspection, query url.Values, program *policy.Program, original modelFact, model, scope string, memory *policyMemory, index int, previous *failureFacts, runtimeHealth *policy.RuntimeHealthView, unit *policy.UnitBudget) (*http.Request, []byte, *string, error) {
 	if !program.Has(policy.PrepareRequest) {
 		return req, body, nil, nil
 	}
@@ -270,6 +281,7 @@ func preparePolicy(req *http.Request, op operation, body []byte, inspection *req
 			return policyBody(req.Header, body)
 		},
 		ProtectedHeader: protectedHeader, ProtectedQuery: protectedQuery,
+		RuntimeHealth: runtimeHealth,
 	}
 	previous.into(&input)
 	slot := memory.input(index, &input)

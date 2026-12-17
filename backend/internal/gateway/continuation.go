@@ -170,6 +170,7 @@ func isConnResetError(err error) bool {
 type continuationContext struct {
 	currentAttempts      func() int
 	hasReselectCandidate func() bool
+	currentSuspended     func() bool
 }
 
 func acceptedContinuation(routing database.Routing, decision policy.Result, failure attemptFailure, ctx continuationContext) *continuation {
@@ -205,7 +206,8 @@ func acceptedContinuation(routing database.Routing, decision policy.Result, fail
 	if ctx.currentAttempts != nil {
 		attempts = ctx.currentAttempts()
 	}
-	canRetrySame := attempts < routing.PerTargetAttemptLimit()
+	canRetrySame := attempts < routing.PerTargetAttemptLimit() &&
+		(ctx.currentSuspended == nil || !ctx.currentSuspended())
 	retrySamePlan := func() *continuation {
 		return &continuation{
 			plan:   policy.ContinuePlan{Action: policy.RetrySame, Delay: delay},
