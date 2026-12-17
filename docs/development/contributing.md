@@ -1,0 +1,85 @@
+# 本地开发与文档协作
+
+本页面向希望参与 RelayLeaf 二次开发、源码调试或完善用户文档的开发者。
+
+## 1. 仓库结构
+
+```text
+relay-leaf/
+├── api/          # 管理 API 共享契约说明（management.md）
+├── backend/      # Go 服务端模块（数据面、管理 API、ent Schema、Starlark 宿主、内嵌前端打包）
+├── frontend/     # React 19 + TypeScript + Vite 7 + Tailwind CSS v4 管理台源码
+├── docs/         # VitePress 用户文档站源码（本站点）
+├── Taskfile.yml  # 统一构建、开发、测试与文档任务入口
+└── README.md     # 项目门面说明
+```
+
+各子目录均附有对应的工程约定文件（`backend/AGENTS.md`、`frontend/AGENTS.md`、`docs/AGENTS.md`），修改对应目录前建议先快速阅读。
+
+## 2. 环境与依赖恢复
+
+本地开发需已安装：
+- **Go `1.26`**（项目 Task 命令固定 `GOTOOLCHAIN=local`）
+- **Node.js `20.19+` 或 `22.12+`** 与 **`pnpm 10.34.5`**
+- **[Task v3](https://taskfile.dev/)** 与 **PowerShell 7（`pwsh`）**
+
+在仓库根目录恢复依赖：
+
+```powershell
+# 恢复后端 Go 模块与前端管理台依赖
+task deps
+
+# 如需本地预览或构建文档站，另行恢复文档依赖
+task docs:deps
+```
+
+## 3. 常用开发与验证命令
+
+执行 `task` 或 `task --list` 可列出全部任务。
+
+::: tip 关于 PowerShell 下的 `'--'` 参数分隔符
+在 PowerShell 中，若 `task` 是经 npm/pnpm 包装的 `task.ps1`，未加引号的 `--` 会被 PowerShell 解析消耗，因此示例统一写作 `'--'`；原生二进制 `task` 可直接使用 `--`。
+:::
+
+| 命令 | 说明 |
+| --- | --- |
+| `task backend:dev` | 从源码运行后端服务，缺省监听 `127.0.0.1:8080` |
+| `task frontend:dev` | 在另一终端启动 Vite 开发服务器，访问 `/admin/`（可通过 `RELAY_LEAF_DEV_BACKEND` 指定后端地址） |
+| `task build` | 构建前端并嵌入生成 `backend/relay-leaf`（Windows 为 `.exe`）；已有构建产物可加 `'--' -UseExistingAssets` |
+| `task admin '--' init --username admin` | 从源码初始化开发库与首位管理员 |
+| `task test` | 执行后端测试（`'--'` 后可指定定向包和用例，如 `task test '--' ./internal/gateway -count=1`） |
+| `task vet` / `task frontend:check` | 后端 `go vet` / 前端 TypeScript 类型检查 |
+| `task check` | 依次运行后端测试、`go vet` 与前端类型检查 |
+| `task generate` | 修改 `backend/internal/database/ent/schema` 后重新生成 ent 代码 |
+| `task docs:dev` | 启动 VitePress 文档站热重载本地预览 |
+| `task docs:build` | 构建文档站静态产物到 `docs/.vitepress/dist` 并执行死链检查 |
+| `task docs:preview` | 本地预览 `docs/.vitepress/dist` 生产产物 |
+
+### 定向运行 PostgreSQL 测试
+
+默认 `go test` 仅运行 SQLite 用例；设置 `RELAY_LEAF_TEST_POSTGRES_DSN`（连接角色须具备 `CREATEDB` 权限，测试自动建库并回收）即可运行 PostgreSQL 定向测试：
+
+```powershell
+$env:RELAY_LEAF_TEST_POSTGRES_DSN = "postgres://postgres:replace-me@127.0.0.1:5432/postgres?sslmode=disable"
+task test '--' ./internal/database -run '^TestMinimalAccess$/^postgres$' -count=1
+```
+
+## 4. 文档编写与同步更新规范
+
+为了避免文档与代码逐渐脱节，修改代码或文档时请遵循 `docs/AGENTS.md` 中的约定：
+
+1. **只写代码已实现的事实**：CLI 参数、环境变量、数据面端点、默认值与 Starlark 回调字段须对照 `backend/` 源码与 `api/management.md` 核实；未实现能力不写入可用功能说明。
+2. **代码与文档联动更新**：
+   - 改动 `backend/cmd/relay-leaf/`（CLI / 环境变量 / 日志）→ 同步更新 [快速开始](/guide/quick-start)、[部署与运维](/guide/deployment) 与根目录 `README.md`；
+   - 改动 `backend/internal/gateway/` 或 `database/`（端点 / 路由 / 超时 / 健康 / 观测）→ 同步更新 [数据面原生接口](/reference/data-plane)、[核心概念与配置](/guide/concepts)、[路由、粘性与故障转移](/guide/routing) 或 [用量与观测诊断](/guide/observability)；
+   - 改动 `backend/internal/policy/` 或 `recovery/` → 同步更新 [Starlark 策略脚本](/policies/) 章节；
+   - 改动 `api/management.md` 接口分组或通用语义 → 同步更新 [管理 API 概览](/reference/management-api)。
+3. **脱敏与构建验收**：示例严禁包含真实密钥或生产内网地址；提交前运行 `task docs:build` 确认零死链与编译通过。
+
+## 5. GitHub Pages 自动部署
+
+仓库已内置 `.github/workflows/docs.yml`，在 `docs/**` 推送到 `main` 分支（或手动触发 `workflow_dispatch`）时自动构建并发布到 GitHub Pages：
+
+- **默认项目页模式**：自动将站点路径 `VITEPRESS_BASE` 设为 `/<仓库名>/`；
+- **自定义根域名模式**：在 GitHub 仓库的 **Settings → Secrets and variables → Actions → Variables** 中新增变量 `DOCS_BASE`，值为 `/` 即可。
+- 开源仓库地址确定后，可在 `docs/.vitepress/config.mts` 中取消注释 `socialLinks` 与 `editLink` 并填入实际仓库地址。

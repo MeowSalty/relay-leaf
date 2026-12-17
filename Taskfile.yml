@@ -96,3 +96,27 @@ tasks:
     dir: backend
     cmds:
       - GOTOOLCHAIN=local go generate ./internal/database/ent
+
+  docs:deps:
+    desc: 按 docs/pnpm-lock.yaml 恢复文档站依赖
+    dir: docs
+    cmds:
+      - pnpm install --frozen-lockfile
+
+  docs:dev:
+    desc: 启动文档站本地开发预览（可在 '--' 后传 VitePress 参数）
+    dir: docs
+    cmds:
+      - pnpm run dev {{.CLI_ARGS}}
+
+  docs:build:
+    desc: 构建文档站静态产物到 docs/.vitepress/dist
+    dir: docs
+    cmds:
+      - pnpm run build {{.CLI_ARGS}}
+
+  docs:preview:
+    desc: 预览已构建的文档站静态产物
+    dir: docs
+    cmds:
+      - pnpm run preview {{.CLI_ARGS}}

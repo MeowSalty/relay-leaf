@@ -1,0 +1,319 @@
+/*
+ * RelayLeaf 文档站主题样式
+ * 与内嵌管理台（frontend/src/styles.css）共享同一套语义色彩体系：
+ * - 浅色：暖纸砂岩底 + 深墨高对比主操作 + 深松绿品牌强调
+ * - 深色：深炭底 + 暖白正文 + 亮松绿品牌强调
+ */
+
+:root {
+  --vp-font-family-base: Inter, -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+  --vp-font-family-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+  /* 浅色表面与边框 */
+  --vp-c-bg: #f6f5f1;
+  --vp-c-bg-alt: #efede7;
+  --vp-c-bg-elv: #fcfbf9;
+  --vp-c-bg-soft: #eceae3;
+
+  --vp-c-border: #e3e0d8;
+  --vp-c-divider: #e3e0d8;
+  --vp-c-gutter: #e3e0d8;
+
+  /* 浅色文字层级 */
+  --vp-c-text-1: #181816;
+  --vp-c-text-2: #44423d;
+  --vp-c-text-3: #737068;
+
+  /* 品牌强调色：深松绿 */
+  --vp-c-brand-1: #156c50;
+  --vp-c-brand-2: #116147;
+  --vp-c-brand-3: #156c50;
+  --vp-c-brand-soft: #e4f3ec;
+
+  /* 语义状态色 */
+  --vp-c-tip-1: #116147;
+  --vp-c-tip-2: #b9e3ce;
+  --vp-c-tip-3: #156c50;
+  --vp-c-tip-soft: #e7f5ee;
+
+  --vp-c-warning-1: #9a580e;
+  --vp-c-warning-2: #f5d89e;
+  --vp-c-warning-3: #9a580e;
+  --vp-c-warning-soft: #fef6e6;
+
+  --vp-c-danger-1: #b92b27;
+  --vp-c-danger-2: #f6c2bf;
+  --vp-c-danger-3: #b92b27;
+  --vp-c-danger-soft: #fdeeed;
+
+  --vp-c-note-1: #44423d;
+  --vp-c-note-2: #d1cec4;
+  --vp-c-note-3: #737068;
+  --vp-c-note-soft: #efede7;
+
+  /* 按钮：高对比深墨主 CTA + 克制次级按钮 */
+  --vp-button-brand-border: transparent;
+  --vp-button-brand-text: #fafaf9;
+  --vp-button-brand-bg: #1c1917;
+  --vp-button-brand-hover-border: transparent;
+  --vp-button-brand-hover-text: #fafaf9;
+  --vp-button-brand-hover-bg: #292524;
+  --vp-button-brand-active-border: transparent;
+  --vp-button-brand-active-text: #fafaf9;
+  --vp-button-brand-active-bg: #181816;
+
+  --vp-button-alt-border: #d1cec4;
+  --vp-button-alt-text: #181816;
+  --vp-button-alt-bg: #fcfbf9;
+  --vp-button-alt-hover-border: #b8b4a8;
+  --vp-button-alt-hover-text: #181816;
+  --vp-button-alt-hover-bg: #efede7;
+
+  /* 首页标题：保持纯色克制，不使用霓虹渐变 */
+  --vp-home-hero-name-color: #181816;
+  --vp-home-hero-name-background: none;
+  --vp-home-hero-image-background-image: none;
+  --vp-home-hero-image-filter: none;
+
+  /* 代码块与导航表面 */
+  --vp-code-bg: #eceae3;
+  --vp-code-color: #181816;
+  --vp-code-block-bg: #fcfbf9;
+  --vp-code-tab-bg: #efede7;
+  --vp-code-tab-divider: #e3e0d8;
+  --vp-code-copy-code-bg: #f3f1ec;
+  --vp-code-copy-code-hover-bg: #e3e0d8;
+  --vp-code-copy-code-border-color: #e3e0d8;
+
+  --vp-nav-bg-color: rgba(246, 245, 241, 0.92);
+  --vp-sidebar-bg-color: #efede7;
+  --vp-local-nav-bg-color: rgba(246, 245, 241, 0.94);
+
+  --vp-custom-block-tip-bg: #e7f5ee;
+  --vp-custom-block-tip-border: #b9e3ce;
+  --vp-custom-block-tip-text: #181816;
+  --vp-custom-block-tip-title: #116147;
+
+  --vp-custom-block-warning-bg: #fef6e6;
+  --vp-custom-block-warning-border: #f5d89e;
+  --vp-custom-block-warning-text: #181816;
+  --vp-custom-block-warning-title: #9a580e;
+
+  --vp-custom-block-danger-bg: #fdeeed;
+  --vp-custom-block-danger-border: #f6c2bf;
+  --vp-custom-block-danger-text: #181816;
+  --vp-custom-block-danger-title: #b92b27;
+
+  --vp-custom-block-info-bg: #efede7;
+  --vp-custom-block-info-border: #d1cec4;
+  --vp-custom-block-info-text: #181816;
+  --vp-custom-block-info-title: #44423d;
+}
+
+.dark {
+  /* 深色表面与边框 */
+  --vp-c-bg: #121210;
+  --vp-c-bg-alt: #161614;
+  --vp-c-bg-elv: #1b1a18;
+  --vp-c-bg-soft: #201f1c;
+
+  --vp-c-border: #2e2c28;
+  --vp-c-divider: #2e2c28;
+  --vp-c-gutter: #2e2c28;
+
+  /* 深色文字层级 */
+  --vp-c-text-1: #f4f3ef;
+  --vp-c-text-2: #c9c6be;
+  --vp-c-text-3: #969288;
+
+  /* 品牌强调色：亮松绿 */
+  --vp-c-brand-1: #44c093;
+  --vp-c-brand-2: #5ed0a7;
+  --vp-c-brand-3: #44c093;
+  --vp-c-brand-soft: rgba(68, 192, 147, 0.14);
+
+  /* 语义状态色 */
+  --vp-c-tip-1: #7ce0ba;
+  --vp-c-tip-2: rgba(68, 192, 147, 0.28);
+  --vp-c-tip-3: #44c093;
+  --vp-c-tip-soft: rgba(68, 192, 147, 0.13);
+
+  --vp-c-warning-1: #fcd34d;
+  --vp-c-warning-2: rgba(245, 158, 11, 0.28);
+  --vp-c-warning-3: #fcd34d;
+  --vp-c-warning-soft: rgba(245, 158, 11, 0.13);
+
+  --vp-c-danger-1: #fca5a5;
+  --vp-c-danger-2: rgba(239, 68, 68, 0.30);
+  --vp-c-danger-3: #fca5a5;
+  --vp-c-danger-soft: rgba(239, 68, 68, 0.14);
+
+  --vp-c-note-1: #c9c6be;
+  --vp-c-note-2: #3f3c37;
+  --vp-c-note-3: #969288;
+  --vp-c-note-soft: #1b1a18;
+
+  /* 深色按钮 */
+  --vp-button-brand-border: transparent;
+  --vp-button-brand-text: #141412;
+  --vp-button-brand-bg: #f4f3ef;
+  --vp-button-brand-hover-border: transparent;
+  --vp-button-brand-hover-text: #141412;
+  --vp-button-brand-hover-bg: #e4e2dc;
+  --vp-button-brand-active-border: transparent;
+  --vp-button-brand-active-text: #141412;
+  --vp-button-brand-active-bg: #d7d4cc;
+
+  --vp-button-alt-border: #3f3c37;
+  --vp-button-alt-text: #f4f3ef;
+  --vp-button-alt-bg: #1b1a18;
+  --vp-button-alt-hover-border: #524e47;
+  --vp-button-alt-hover-text: #f4f3ef;
+  --vp-button-alt-hover-bg: #262521;
+
+  --vp-home-hero-name-color: #f4f3ef;
+
+  /* 深色代码块与导航 */
+  --vp-code-bg: #22211e;
+  --vp-code-color: #f4f3ef;
+  --vp-code-block-bg: #181715;
+  --vp-code-tab-bg: #1b1a18;
+  --vp-code-tab-divider: #2e2c28;
+  --vp-code-copy-code-bg: #201f1c;
+  --vp-code-copy-code-hover-bg: #2e2c28;
+  --vp-code-copy-code-border-color: #2e2c28;
+
+  --vp-nav-bg-color: rgba(18, 18, 16, 0.92);
+  --vp-sidebar-bg-color: #161614;
+  --vp-local-nav-bg-color: rgba(18, 18, 16, 0.94);
+
+  --vp-custom-block-tip-bg: rgba(68, 192, 147, 0.11);
+  --vp-custom-block-tip-border: rgba(68, 192, 147, 0.28);
+  --vp-custom-block-tip-text: #f4f3ef;
+  --vp-custom-block-tip-title: #7ce0ba;
+
+  --vp-custom-block-warning-bg: rgba(245, 158, 11, 0.11);
+  --vp-custom-block-warning-border: rgba(245, 158, 11, 0.28);
+  --vp-custom-block-warning-text: #f4f3ef;
+  --vp-custom-block-warning-title: #fcd34d;
+
+  --vp-custom-block-danger-bg: rgba(239, 68, 68, 0.12);
+  --vp-custom-block-danger-border: rgba(239, 68, 68, 0.30);
+  --vp-custom-block-danger-text: #f4f3ef;
+  --vp-custom-block-danger-title: #fca5a5;
+
+  --vp-custom-block-info-bg: #1b1a18;
+  --vp-custom-block-info-border: #3f3c37;
+  --vp-custom-block-info-text: #f4f3ef;
+  --vp-custom-block-info-title: #c9c6be;
+}
+
+/* 细边框开发者工具质感 */
+.VPNavBar {
+  backdrop-filter: blur(8px);
+}
+
+.VPNavBarTitle .logo {
+  height: 28px;
+  width: 28px;
+  border-radius: 7px;
+}
+
+.VPFeature {
+  background-color: var(--vp-c-bg-elv) !important;
+  border: 1px solid var(--vp-c-border) !important;
+  border-radius: 10px !important;
+  box-shadow: 0 1px 2px rgba(24, 24, 22, 0.04);
+  transition: border-color 0.2s ease, background-color 0.2s ease;
+}
+
+.VPFeature:hover {
+  border-color: var(--vp-c-brand-1) !important;
+}
+
+.dark .VPFeature {
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
+}
+
+.VPHomeHero .image-src {
+  max-width: 220px;
+  max-height: 220px;
+}
+
+.VPButton.medium {
+  border-radius: 8px;
+  font-weight: 500;
+}
+
+/* 代码块描边，避免浅色卡片与背景融成一片 */
+.vp-doc div[class*="language-"] {
+  border: 1px solid var(--vp-c-border);
+  border-radius: 8px;
+}
+
+.vp-doc .vp-code-group .tabs {
+  border: 1px solid var(--vp-c-border);
+  border-bottom: none;
+  border-radius: 8px 8px 0 0;
+}
+
+.vp-doc .vp-code-group .blocks div[class*="language-"] {
+  border-radius: 0 0 8px 8px;
+}
+
+/* 表格与等宽数字 */
+.vp-doc code,
+.vp-doc pre {
+  font-variant-numeric: tabular-nums;
+}
+
+.vp-doc table {
+  display: block;
+  overflow-x: auto;
+  border-collapse: collapse;
+  font-size: 13.5px;
+}
+
+@media (min-width: 769px) {
+  .rl-home-summary table {
+    display: table;
+    width: 100%;
+  }
+}
+
+.vp-doc th {
+  background-color: var(--vp-c-bg-soft);
+  color: var(--vp-c-text-1);
+  font-weight: 600;
+}
+
+.vp-doc td,
+.vp-doc th {
+  border-color: var(--vp-c-border);
+}
+
+.vp-doc tr:nth-child(2n) {
+  background-color: var(--vp-c-bg-elv);
+}
+
+/* 提示框边框收紧 */
+.vp-doc .custom-block {
+  border-width: 1px;
+  border-radius: 8px;
+}
+
+/* 首页补充概览区 */
+.rl-home-summary {
+  margin-top: 2.5rem;
+  padding-top: 2rem;
+  border-top: 1px solid var(--vp-c-border);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
+}

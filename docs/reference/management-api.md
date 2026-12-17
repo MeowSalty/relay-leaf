@@ -1,0 +1,65 @@
+# 管理 API 概览
+
+RelayLeaf 的所有控制面能力均通过同源 REST JSON 接口 **`/api/admin/v1`** 暴露，内嵌管理台（`/admin/`）也是该接口的标准客户端。完整字段定义与精确请求/响应 Schema 以仓库内的 `api/management.md` 为准，本页提供面向自动化集成与运维脚本的核心约定与端点索引。
+
+## 1. 基础约定与安全机制
+
+- **前缀与格式**：固定前缀 `/api/admin/v1`，UTF-8 `application/json`，**严格拒绝未知字段**与多余尾部数据；单请求 JSON 体积上限 **`2 MiB`**，服务端处理超时 **`30 秒`**；所有响应均附带 `Cache-Control: no-store` 与 `X-Content-Type-Options: nosniff`。
+- **资源 ID 格式**：业务对象与子成员 ID 为正十进制数字字符串（如 `"1"`、`"2"`）；管理员账号 `account.id` 为不透明字符串。
+- **会话认证**：
+  - `POST /api/admin/v1/session` 提交 `{"username", "password"}` 登录后下发 `HttpOnly; SameSite=Strict` 的 `relay_leaf_admin` Cookie（`Path=/api/admin/v1`，非本地回环地址自动启用 `Secure`）；
+  - 会话保存在进程内存中，固定有效期 **`12 小时`**（最多 `1024` 并发会话）；服务重启或改密后自动失效；
+  - 除 `POST /session`、`DELETE /session` 和仅返回初始化状态的 `GET /status` 外，其余所有接口必须携带有效登录会话（未登录返回 `401 authentication_required`）。
+- **CSRF / Origin 校验**：非 `GET`/`HEAD` 请求会拒绝 `Sec-Fetch-Site: cross-site`，若存在 `Origin` 头则校验其主机与协议与当前请求匹配（不通过返回 `403 forbidden`）。CLI 脚本直接调用时省略 `Origin` 头即可正常通过。
+
+## 2. 统一错误信封、乐观编辑与提交语义
+
+### 错误格式
+
+```json
+{
+  "error": {
+    "code": "invalid_input",
+    "message": "human readable message",
+    "field": "policy_bindings.0.policy_id",
+    "line": 12,
+    "column": 5,
+    "details": {}
+  }
+}
+```
+
+- `line` / `column` 为 1-based 源码坐标，在 Starlark 策略保存编译失败时返回；
+- 常见错误码：`400 invalid_input`、`401 authentication_required`、`403 forbidden`、`404 not_found`、`409 conflict`、`409 edit_baseline`、`409 commit_unknown`、`502/504/408 catalog_fetch_failed`、`503 unavailable` / `incompatible_database`。
+
+### 字段级乐观并发（`marks` 与 `edit_baseline`）
+
+- 读取详情（`GET /<resource>/{id}`）会同时返回 `item` 与字段基线标记 `marks`；
+- 局部更新（`PATCH /<resource>/{id}`）只提交本次改动字段，并携带对应基线：`{"baseline": "<mark>", "value": <new_value>}`；启停接口（`POST /<resource>/{id}/state`）同样要求回传 `marks.enabled`；
+- 若期间数据已被其他会话修改，服务端拒绝写入并返回 `409 edit_baseline`，调用方须重新读取最新详情后再提交。
+
+### 保存、运行应用与提交未知
+
+- 变更成功返回 `"result": {"persistence": "saved", "application": "applied" | "pending" | "failed" | "not_applicable"}`，明确区分持久落库与数据面热生效结果；
+- 若数据库提交边界发生 I/O 异常无法确认是否落盘，接口返回 **`409 commit_unknown`**——**自动化脚本切勿对创建类请求盲目重试 `POST`**，应先查询列表/详情核实实际状态。
+
+## 3. 核心端点分组速查
+
+以下所有路径均省略 `/api/admin/v1` 前缀：
+
+| 资源分组 | 端点列表 | 主要职责 |
+| --- | --- | --- |
+| **状态、会话与管理员** | `GET /status`<br>`POST /session` · `GET /session` · `DELETE /session`<br>`POST /session/password`<br>`GET /accounts` · `POST /accounts`<br>`POST /accounts/{id}/state` | 检查初始化与发布就绪态；登录、查看会话、登出与自行改密；列举、新建与启停其他管理员账号（禁止停用最后一个活跃管理员） |
+| **上游与组合接入** | `GET /upstreams` · `POST /upstreams`<br>`GET /upstreams/{id}` · `PATCH /upstreams/{id}` · `DELETE /upstreams/{id}`<br>`POST /upstreams/{id}/state` · `GET /upstreams/{id}/credentials`<br>`POST /upstream-access` · `POST /minimal-access`<br>`POST /labels/rename-preview` · `POST /labels/rename` | 维护上游地址、接口连接、默认认证、代理绑定与运行设置；组合原子创建（上游+多凭据 / 四对象最小接入）；标签改名预览与原子执行 |
+| **上游凭据** | `GET /credentials` · `POST /credentials`<br>`GET /credentials/{id}` · `PATCH /credentials/{id}` · `DELETE /credentials/{id}`<br>`GET /credentials/{id}/secret` · `POST /credentials/{id}/state`<br>`POST /credentials/{id}/replace` · `GET /credentials/{id}/qualification` | 维护凭据认证（继承/覆盖）、模型名单与策略；显式查看密钥原文；启停（可附 `abort: true`）；原子新建并替换引用；查看配置资格与认证缺口 |
+| **出站代理** | `GET /proxies` · `POST /proxies`<br>`GET /proxies/{id}` · `PATCH /proxies/{id}` · `DELETE /proxies/{id}`<br>`GET /proxies/{id}/secret` | 管理 `http` / `https` / `socks5` 出站代理与认证口令；查看被引用上游列表（被引用时拒绝删除） |
+| **请求配置** | `GET /request-profiles` · `POST /request-profiles`<br>`GET /request-profiles/{id}` · `PATCH /request-profiles/{id}` · `DELETE /request-profiles/{id}` | 维护目标筛选、模型直通、路由/重试/超时/保活/粘性/动态健康/诊断开关与入口策略挂接（仍被 Key 引用时拒绝删除） |
+| **Gateway Key** | `GET /gateway-keys` · `POST /gateway-keys`<br>`GET /gateway-keys/{id}` · `PATCH /gateway-keys/{id}` · `DELETE /gateway-keys/{id}`<br>`GET /gateway-keys/{id}/secret` · `POST /gateway-keys/{id}/state` | 签发、改绑、启停（可附 `abort: true`）、删除与显式查看数据面调用方 Key |
+| **模型与目录同步** | `GET /models` · `POST /models`<br>`GET /models/{id}` · `PATCH /models/{id}` · `DELETE /models/{id}`<br>`POST /models/{id}/rules` · `PATCH /models/{id}/rules/{rule_id}` · `DELETE /models/{id}/rules/{rule_id}`<br>`GET /catalog` · `POST /catalog/refresh`<br>`GET /credentials/{id}/catalog-models` · `GET /credentials/{id}/catalog-status` · `POST /credentials/{id}/refresh-models`<br>`POST /upstream-models/preview` · `POST /upstream-models/filter-preview` | 维护公开模型与映射规则；检索/刷新本地 `Models.dev` 目录；预览、筛选与刷新上游凭据模型目录 |
+| **Starlark 策略** | `GET /policies` · `POST /policies`<br>`GET /policies/{id}` · `PATCH /policies/{id}` · `DELETE /policies/{id}` | 维护策略源码并即时编译校验；查询引用对象与活跃状态（仍被挂接引用时拒绝删除） |
+| **发布与实时运行态** | `GET /publication`<br>`GET /runtime/health`<br>`GET /runtime/in-flight` · `GET /runtime/in-flight/{id}/diagnostics`<br>`POST /runtime/cooldowns/clear` | 查看各请求配置活动发布态；查询 1h 滚动健康、60s 短窗口指标、活跃冷却/隔离与在途请求；按上游/凭据/目标手动解除冷却与隔离 |
+| **历史观测与统计** | `GET /observations` · `GET /observations/stats`<br>`GET /observations/attempts` · `GET /observations/attempts/stats`<br>`GET /observations/{id}/diagnostics`<br>`POST /observations/clear` | 游标分页查询请求与尝试历史（含 `coverage` 缺口）；请求级与多维分组统计；查看结构化与可选脱敏诊断文本；按时间点清理主记录或诊断文本 |
+
+::: tip 查看完整字段契约
+如需每个请求体与响应体的逐字段类型说明，请直接查阅代码仓库中的 `api/management.md`。
+:::
