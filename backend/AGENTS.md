@@ -15,9 +15,9 @@ go run ./cmd/relay-leaf admin recover --username admin
 go run ./cmd/relay-leaf serve --listen 127.0.0.1:8080
 ```
 
-`admin recover` 重置指定已有账号的密码，`--enable` 显式启用已停用账号。恢复提交与已有会话的授权交付共同排序，在线恢复可用。普通管理账号可在有会话时自行改密，并可管理其他账号的启用状态。会话有效期为 12 小时，服务重启后要求重新登录。
+`admin recover` 重置指定已有账号的密码，`--enable` 显式启用已停用账号。恢复提交与已有会话的授权交付共同排序，在线恢复可用。普通管理账号可在有会话时自行改密（可选同步吊销名下管理 API 令牌），并可管理其他账号的启用状态。密码会话有效期为 12 小时，服务重启后要求重新登录。受控管理 API 令牌使用 `rlm_` 前缀（持久化存储 SHA-256 摘要，重启后保持有效，支持 `read` 与 `config:write` 作用域，不依赖 Cookie 故免除跨站 Origin 校验且带 `Authorization` 头时绝不回退 Cookie），到期、显式吊销/删除或所属账号停用后立即失效且账号重新启用不复活旧令牌。
 
-`serve` 监听地址缺省为 `127.0.0.1:8080`。可用 `RELAY_LEAF_LISTEN` 覆盖缺省值，`--listen` 指定本次地址。`serve` 进程使用 Go 标准库 `log/slog` 将结构化运维日志输出到 `stderr`（同时保留 `stdout` 的 `"Listening on <addr>"` 兼容行），支持 `RELAY_LEAF_LOG_LEVEL` / `--log-level`（`debug`/`info`/`warn`/`error`，默认 `info`）、`RELAY_LEAF_LOG_FORMAT` / `--log-format`（`text`/`json`，默认 `text`）与 `RELAY_LEAF_LOG_SOURCE`（`true`/`false`，默认 `false`）；非法参数以退出码 2 拒绝启动。`admin` 子命令默认静默，不输出结构化日志。日志绝不记录密码、Gateway Key、上游凭据材料、Session Cookie、PostgreSQL DSN 密码、请求/响应正文或会话键原文。开发运行提供 `/api/admin/v1/` 和原生数据面。通过 `./build-admin.ps1` 生成带 `/admin/` 静态资源的本地二进制。已有 `frontend/dist` 时可用 `-UseExistingAssets`。在项目规定环境恢复前端依赖后运行构建。
+`serve` 监听地址缺省为 `127.0.0.1:8080`。可用 `RELAY_LEAF_LISTEN` 覆盖缺省值，`--listen` 指定本次地址。`serve` 进程使用 Go 标准库 `log/slog` 将结构化运维日志输出到 `stderr`（同时保留 `stdout` 的 `"Listening on <addr>"` 兼容行），支持 `RELAY_LEAF_LOG_LEVEL` / `--log-level`（`debug`/`info`/`warn`/`error`，默认 `info`）、`RELAY_LEAF_LOG_FORMAT` / `--log-format`（`text`/`json`，默认 `text`）与 `RELAY_LEAF_LOG_SOURCE`（`true`/`false`，默认 `false`）；非法参数以退出码 2 拒绝启动。`admin` 子命令默认静默，不输出结构化日志。日志绝不记录密码、Gateway Key、上游凭据材料、管理 API 令牌（`rlm_` 原文与 `Authorization` 请求头）、Session Cookie、PostgreSQL DSN 密码、请求/响应正文或会话键原文。开发运行提供 `/api/admin/v1/` 和原生数据面。通过 `./build-admin.ps1` 生成带 `/admin/` 静态资源的本地二进制。已有 `frontend/dist` 时可用 `-UseExistingAssets`。在项目规定环境恢复前端依赖后运行构建。
 
 Models.dev 的完整 JSON 保存在本地专用目录，SQLite 默认在数据库文件路径后加 `.catalog`（默认 `relay-leaf.db.catalog/`），PostgreSQL 默认使用工作目录下的 `relay-leaf.catalog/`。可通过 `RELAY_LEAF_CATALOG_CACHE_DIR` 指定独立的持久目录，每套数据库使用自己的目录。刷新时自动创建目录，需要读写权限。
 

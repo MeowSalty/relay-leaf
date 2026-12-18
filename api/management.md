@@ -2,11 +2,17 @@
 
 共享实现约定。服务正在实现。管理界面与命令行 HTTP 客户端使用同一会话；浏览器从同源 `/admin/` 调用 `/api/admin/v1`。本文路径都相对于 API 前缀。
 
-## HTTP 与会话
+## HTTP、会话与管理 API 令牌
 
-- 请求与响应采用 UTF-8 JSON。对象及独立成员编号为十进制字符串，管理账号编号为不透明字符串。资源的普通读取均需会话，返回 `Cache-Control: no-store`。
-- `POST /session` 接受 `{username,password}`，返回 `{account:{id,username,enabled},expires_at}` 并设置 HttpOnly、SameSite=Strict 会话 Cookie。API 客户端保留同一 Cookie。会话有固定期限，重启后须重新登录。`GET /session` 返回相同结构，`DELETE /session` 注销当前会话，成功返回 204。浏览器修改请求应带同源 Origin（浏览器自动发送）。
-- `GET /status` 返回 `{initialization:"initialized"|"uninitialized",publication:"not_configured"|"ready"|"pending"|"unavailable"}`。未登录时只返回可核实的初始化状态。`not_configured` 表示已初始化的数据库中没有保存的请求配置。存在请求配置时，有活动配置返回 `ready`，已有发布记录但无活动配置返回 `pending`，无发布记录返回 `unavailable`。`ready` 和 `pending` 表示本地发布状态，上游可达性需要独立核实。数据库状态无法核实时返回服务错误。
+- 请求与响应采用 UTF-8 JSON。对象及独立成员编号为十进制字符串，管理账号编号为不透明字符串。资源的普通读取均需有效管理认证（Cookie 会话或管理 API 令牌），返回 `Cache-Control: no-store`。
+- **浏览器/密码会话**：`POST /session` 接受 `{username,password}`，返回 `{account:{id,username,enabled},expires_at}` 并设置 HttpOnly、SameSite=Strict 会话 Cookie。API 客户端可保留同一 Cookie。会话有固定期限（12 小时），重启后须重新登录。`GET /session` 返回相同结构，`DELETE /session` 注销当前会话，成功返回 204。Cookie 鉴权与登录/登出修改请求须通过同源 Origin / `Sec-Fetch-Site` 校验（浏览器自动发送）。
+- **受控管理 API 令牌**：自动化脚本或外部集成可在请求头传递 `Authorization: Bearer rlm_<token>`（`rlm_` 前缀加 32 字节密码学随机无填充 base64url）。只要请求携带 `Authorization` 头即走令牌鉴权路径，绝不回退到 Cookie；令牌鉴权不依赖 Cookie，故免除浏览器 CSRF 同源 Origin 校验。令牌持久化存储 SHA-256 摘要，服务重启后保持有效，直至到期、显式吊销/删除或所属管理账号被停用。
+- **令牌作用域与红线**：令牌创建时显式选择作用域子集（正交枚举：`read`、`config:write`，至少选一项）。有效令牌访问未获授权或禁止接口返回 `403 forbidden`；无效、过期或已吊销令牌返回 `401 authentication_required`：
+  - `GET /status` 与 `GET /admin-tokens/current`：任意有效令牌均可调用（用于连通性与作用域自检）。
+  - `read`：允许读取配置列表/详情（`/upstreams`、`/credentials`、`/request-profiles`、`/gateway-keys`、`/proxies`、`/models`、`/policies`、`/catalog`、资格/目录状态查询）、发布与运行态（`/publication`、`/runtime/health`、`/runtime/in-flight*`）、观测与诊断（`GET /observations*`）以及只读无出网预览（`POST /upstream-models/filter-preview`、`POST /labels/rename-preview`）。
+  - `config:write`：允许维护业务配置与运行态运维（`/upstreams*`、`/credentials*` 除 `/secret`、`/upstream-access`、`/minimal-access`、`/request-profiles*`、`/gateway-keys*` 除 `/secret`、`/proxies*` 除 `/secret`、`/models*`、`/labels/rename`、`/catalog/refresh`、`/upstream-models/preview`、`/runtime/cooldowns/clear`）。
+  - **永久禁止（仅密码会话）**：`GET /credentials/{id}/secret`、`GET /gateway-keys/{id}/secret`、`GET /proxies/{id}/secret`；`/policies` 写操作（`POST`/`PATCH`/`DELETE`）；`/accounts*`；`/session*`；`/admin-tokens` 列表/创建/吊销/删除；`POST /observations/clear`。
+- `GET /status` 返回 `{initialization:"initialized"|"uninitialized",publication:"not_configured"|"ready"|"pending"|"unavailable"}`。未认证时只返回可核实的初始化状态。`not_configured` 表示已初始化的数据库中没有保存的请求配置。存在请求配置时，有活动配置返回 `ready`，已有发布记录但无活动配置返回 `pending`，无发布记录返回 `unavailable`。`ready` 和 `pending` 表示本地发布状态，上游可达性需要独立核实。数据库状态无法核实时返回服务错误。
 - HTTP 错误统一为 `{error:{code,message,field?,line?,column?,details?}}`。`line` 和 `column` 是从 1 起计的策略源码位置，附在校验失败返回上。`details` 可携带 `gateway_key_ids` 等当前冲突证据。常用错误码为 `invalid_input`（400）、`authentication_required`（401）、`forbidden`（403）、`not_found`（404）、`conflict`/`edit_baseline`/`commit_unknown`（409）、`unavailable`（503）。`commit_unknown` 表示不能判断持久结果，客户端读取当前状态供人工核实，避免自动重发创建。
 - 创建/更新返回 `{result:{persistence:"saved",application:"applied"|"pending"|"failed"|"not_applicable"}, ...}`。创建另含 `id`，多对象创建各自返回编号。删除采用同一结果回报格式。明确未保存与提交未知采用不同错误。`application` 指本次已知应用状态，列表/详情和发布查询显示当前状态。`failed` 可随后在自动准备恢复后转为 `applied`。
 - 列表返回 `{items:[...]}`。详情与编辑读取使用 `GET /资源/{id}`，返回 `{item,marks}`。`marks` 是按逻辑字段组织的不透明内容标记。`PATCH /资源/{id}` 仅提交本次变动字段，每项为 `{baseline,value}`，用 `null` 清除可选值。缺省省略该字段。对需维护的数组成员有独立编号的资源，PATCH 附带显式增加、修改与删除操作。`edit_baseline` 需要重新读取。
@@ -17,9 +23,9 @@
 | --- | --- |
 | `/upstreams` | `id`, `display_name`, `labels`, `default_base_url`, `proxy_id`, `connections`, `runtime_settings`, `policy_bindings`。连接以接口族为键，内容为 `{base_url,default_authentication?,endpoints}`，`default_authentication` 为可选接口级默认认证（`{mode:"bearer"}` 或 `{mode:"header",header_name,prefix}`，省略或 `null` 表示未设），`endpoints` 以 `版本/operation` 为键并使用路径值。`proxy_id` 为可选出站代理编号字符串，`null` 或省略表示直连。POST 创建，GET 列表或详情，PATCH 逐字段，DELETE 删除。 |
 | `/proxies` | `id`, `display_name`, `url`, `username`, `password_set`。列表项另含 `upstream_count`；详情返回 `{item,marks,references:[{upstream_id,display_name?,enabled}]}`。POST 及 PATCH 可提交 `password`（`null` 表示清除），普通 GET 仅返回 `password_set` 不回显密码。`GET /proxies/{id}/secret` 返回 `{password}`。DELETE 遇到仍有上游引用（含停用项）时返回 `409 conflict`，`details` 包含 `upstream_ids`。 |
-| `/credentials` | `id`, `upstream_id`, `display_name`, `labels`, `authentication`, `effective_authentication`, `model_access`, `policy_bindings`, `enabled`。`authentication` 以接口族为键，键存在表示显式绑定该接口，值为 `{mode:"inherit"}`（继承所属上游该接口默认认证）、`{mode:"bearer"}` 或 `{mode:"header",header_name,prefix}`（单独覆盖）；键缺省或 PATCH 提交 `null` 表示未绑定。`effective_authentication` 为只读回读视图，按已绑定接口返回 `{inherited,resolved,mode?,header_name?,prefix?,issue?}`。POST 及替换材料可提交 `material`。GET 列表或详情返回 `material_set`。`GET /credentials/{id}/secret` 返回 `{material}`。POST、PATCH、DELETE、GET 沿资源操作。 |
+| `/credentials` | `id`, `upstream_id`, `display_name`, `labels`, `authentication`, `effective_authentication`, `model_access`, `policy_bindings`, `enabled`, `material_set`, `material_hint?`, `material_fingerprint`。`authentication` 以接口族为键，键存在表示显式绑定该接口，值为 `{mode:"inherit"}`（继承所属上游该接口默认认证）、`{mode:"bearer"}` 或 `{mode:"header",header_name,prefix}`（单独覆盖）；键缺省或 PATCH 提交 `null` 表示未绑定。`effective_authentication` 为只读回读视图，按已绑定接口返回 `{inherited,resolved,mode?,header_name?,prefix?,issue?}`。POST 及替换材料可提交 `material`。普通 GET 列表或详情永不回显原文，返回 `material_set:true`、只读截断指纹 `material_fingerprint`（`sha256:<原材料 UTF-8 SHA-256 前 8 字节 16 位小写十六进制>`，供外部脚本/插件无明文精确查重）及可选安全首尾掩码 `material_hint`（Unicode 字符数 `<12` 省略；`12–19` 留首 2 尾 2；`20–27` 留首 4 尾 4；`>=28` 留首 6 尾 4，中间以 `...` 连接）。`GET /credentials/{id}/secret`（仅密码会话）返回 `{material}`。POST、PATCH、DELETE、GET 沿资源操作。 |
 | `/request-profiles` | `id`, `display_name`, `target_selection`, `native_passthrough_mode`, `routing`, `policy_bindings`。POST、GET、PATCH、DELETE 沿资源操作。目标声明及成员编辑见下文。 |
-| `/gateway-keys` | `id`, `display_name`, `request_profile_id`, `enabled`。POST 生成材料，在成功响应另附 `material`。GET 列表或详情省略材料。`GET /gateway-keys/{id}/secret` 返回 `{material}`。支持绑定和显示名编辑及删除。 |
+| `/gateway-keys` | `id`, `display_name`, `request_profile_id`, `enabled`, `material_hint?`。POST 生成材料，在成功响应另附 `material`。普通 GET 列表或详情省略明文材料，返回按同一掩码规则计算的可选 `material_hint`。`GET /gateway-keys/{id}/secret`（仅密码会话）返回 `{material}`。支持绑定和显示名编辑及删除。 |
 | `/minimal-access` | POST `{upstream,credential,request_profile_display_name?,gateway_key_display_name?,native_passthrough_mode?}`。`native_passthrough_mode` 省略时默认 `"disabled"`。凭据按新建凭据输入，归属由组合操作赋予。提交后返回 `{upstream_id,credential_id,request_profile_id,gateway_key_id,material,result}`。 |
 | `/upstream-access` | POST `{upstream,credentials:[...]}` 在同一事务创建上游与零至多份凭据。归属由组合操作赋予。提交后返回 `{upstream_id,credential_ids,result,qualifications}`，凭据编号按输入顺序返回。 |
 | `/upstreams/{id}/credentials` | GET 返回此上游所属凭据的普通列表 `{items:[...]}`。 |
@@ -79,8 +85,11 @@
 | 接口 | 请求和响应 |
 | --- | --- |
 | `GET /accounts`、`POST /accounts` | 列表显示 `{id,username,enabled}`。创建接受 `{username,password}`，返回编号。 |
-| `POST /accounts/{id}/state` | `{enabled}`。停用失败可回 `conflict`。 |
-| `POST /session/password` | `{current_password,new_password}`，成功后当前及其他旧会话全部失效。 |
+| `POST /accounts/{id}/state` | `{enabled}`。停用失败可回 `conflict`；停用成功在同一事务内同步吊销目标账号名下全部有效管理 API 令牌（后续重新启用不复活旧令牌）。 |
+| `POST /session/password` | `{current_password,new_password,revoke_tokens?}`，成功后当前及其他旧密码会话全部失效；`revoke_tokens` 默认 `false`，显式传 `true` 时同事务吊销当前账号名下全部有效管理 API 令牌。 |
+| `GET /admin-tokens`、`POST /admin-tokens` | 仅密码会话。列表返回 `{items:[{id,account_id,account_username,display_name,token_prefix,scopes,created_at,expires_at?,last_used_at?,revoked_at?}]}`（按创建时间倒序、编号倒序）。POST 接受 `{display_name,scopes,expires_at?}`（`display_name` 去除首尾空白后 1–128 UTF-8 字节；`scopes` 为 `read` / `config:write` 非空去重子集；`expires_at` 可选 RFC3339 未来时刻或 `null` 表示永不过期），返回 201 `{id,item,token,result}`，其中完整 `token`（`rlm_...`）仅此一次交付且不可回读。 |
+| `POST /admin-tokens/{id}/revoke`、`DELETE /admin-tokens/{id}` | 仅密码会话。`revoke` 不可逆地设置 `revoked_at`（已吊销时幂等成功）并返回 `{item,result}`；`DELETE` 永久删除记录（若仍有效同步立即失效）并返回 `{result}`。目标不存在返回 `404 not_found`。 |
+| `GET /admin-tokens/current` | 仅有效管理 API 令牌（任意合法作用域均可调用，密码会话调用返回 `403 forbidden`）。返回 `{account:{id,username,enabled},token:{id,account_id,account_username,display_name,token_prefix,scopes,created_at,expires_at?,last_used_at?}}`，供外部脚本或插件做连通性与权限自检。 |
 | `GET /publication` | 返回 `{items:[{request_profile_id,application,active,message?}]}`。`application` 取通用结果的应用状态，`active` 表示已有可用的活动输入。 |
 | `/models` | 列表及详情返回 `{id,request_name,display_name,catalog_id,follow_catalog,rules}`，每条规则为 `{id,mode,pattern,ignore_case,enabled}`。POST 创建时可同时提供无编号的 `rules`。PATCH 改名及维护显示名走各自字段标记。`DELETE /models/{id}` 在同一事务删除指定公开模型及其所属规则并触发重发布。`POST /models/{id}/rules` 新规则，`PATCH /models/{id}/rules/{rule_id}` 编辑 `match:{baseline,value:{mode,pattern,ignore_case}}` 和/或 `enabled`，`DELETE` 删除指定规则。详情的 `marks.rules[rule_id]` 返回两个字段标记。 |
 | `/policies` | 列表返回 `{id,display_name,line_count,upstream_count,credential_count,request_profile_count}`（引用数计入停用项）。详情返回 `{item:{id,display_name,source},marks:{display_name,source},references:[{owner_kind,owner_id,display_name?,position,enabled,recovery_memory,runtime_active}]}`。POST 接受 `{display_name,source}`，PATCH 用两个字段自己的 `{baseline,value}`。源码校验错误使用统一位置格式。 |

@@ -5,12 +5,20 @@ RelayLeaf 的所有控制面能力均通过同源 REST JSON 接口 **`/api/admin
 ## 1. 基础约定与安全机制
 
 - **前缀与格式**：固定前缀 `/api/admin/v1`，UTF-8 `application/json`，**严格拒绝未知字段**与多余尾部数据；单请求 JSON 体积上限 **`2 MiB`**，服务端处理超时 **`30 秒`**；所有响应均附带 `Cache-Control: no-store` 与 `X-Content-Type-Options: nosniff`。
-- **资源 ID 格式**：业务对象与子成员 ID 为正十进制数字字符串（如 `"1"`、`"2"`）；管理员账号 `account.id` 为不透明字符串。
-- **会话认证**：
+- **资源 ID 格式**：业务对象、管理令牌与子成员 ID 为正十进制数字字符串（如 `"1"`、`"2"`）；管理员账号 `account.id` 为不透明字符串。
+- **密码会话认证（网页管理）**：
   - `POST /api/admin/v1/session` 提交 `{"username", "password"}` 登录后下发 `HttpOnly; SameSite=Strict` 的 `relay_leaf_admin` Cookie（`Path=/api/admin/v1`，非本地回环地址自动启用 `Secure`）；
   - 会话保存在进程内存中，固定有效期 **`12 小时`**（最多 `1024` 并发会话）；服务重启或改密后自动失效；
-  - 除 `POST /session`、`DELETE /session` 和仅返回初始化状态的 `GET /status` 外，其余所有接口必须携带有效登录会话（未登录返回 `401 authentication_required`）。
-- **CSRF / Origin 校验**：非 `GET`/`HEAD` 请求会拒绝 `Sec-Fetch-Site: cross-site`，若存在 `Origin` 头则校验其主机与协议与当前请求匹配（不通过返回 `403 forbidden`）。CLI 脚本直接调用时省略 `Origin` 头即可正常通过。
+  - 除 `POST /session`、`DELETE /session` 和仅返回初始化状态的 `GET /status` 外，其余所有接口必须携带有效管理认证（未认证返回 `401 authentication_required`）。
+- **受控管理 API 令牌（自动化脚本与外部集成）**：
+  - 管理员可在管理台「系统管理 → 管理令牌」签发持久化 Bearer 令牌（格式 `rlm_<43位随机字符>`，数据库仅保存 SHA-256 摘要，完整原文仅在创建成功时展示一次），通过请求头 `Authorization: Bearer <token>` 调用 `/api/admin/v1`；
+  - 请求一旦携带 `Authorization` 头即严格走令牌路径且绝不回退到 Cookie，免除浏览器 CSRF 同源 `Origin` 校验，服务重启后依然有效，直至到期、手动吊销/删除或所属管理账号被停用（停用账号会同事务吊销名下全部令牌且重新启用不复活）；
+  - 令牌按正交作用域（`read`、`config:write`）受限：
+    - `GET /status` 与 `GET /admin-tokens/current`：任意有效令牌均可调用（用于连通性与作用域自检）；
+    - `read`：允许读取配置元数据、发布与运行态、模型目录、观测与诊断及只读无出网预览（不含明文秘密）；
+    - `config:write`：允许维护上游、凭据、组合接入、代理、请求配置、Gateway Key、公开模型、标签改名、目录刷新、模型探测与运行态冷却解除；
+    - **永久红线（仅密码会话）**：任何令牌均禁止调用 `/secret` 读明文、增删改 Starlark 策略 `/policies`、访问 `/accounts*` / `/session*`、管理 `/admin-tokens` 或执行 `POST /observations/clear`（越权返回 `403 forbidden`）。
+- **CSRF / Origin 校验**：Cookie 会话与登录/登出的非 `GET`/`HEAD` 请求会拒绝 `Sec-Fetch-Site: cross-site`，若存在 `Origin` 头则校验其主机与协议与当前请求匹配（不通过返回 `403 forbidden`）。CLI 脚本直接调用时省略 `Origin` 头或改用 Bearer 管理令牌即可正常通过。
 
 ## 2. 统一错误信封、乐观编辑与提交语义
 
@@ -49,12 +57,13 @@ RelayLeaf 的所有控制面能力均通过同源 REST JSON 接口 **`/api/admin
 
 | 资源分组 | 端点列表 | 主要职责 |
 | --- | --- | --- |
-| **状态、会话与管理员** | `GET /status`<br>`POST /session` · `GET /session` · `DELETE /session`<br>`POST /session/password`<br>`GET /accounts` · `POST /accounts`<br>`POST /accounts/{id}/state` | 检查初始化与发布就绪态；登录、查看会话、登出与自行改密；列举、新建与启停其他管理员账号（禁止停用最后一个活跃管理员） |
+| **状态、会话与管理员** | `GET /status`<br>`POST /session` · `GET /session` · `DELETE /session`<br>`POST /session/password`<br>`GET /accounts` · `POST /accounts`<br>`POST /accounts/{id}/state` | 检查初始化与发布就绪态；登录、查看会话、登出与自行改密（可选 `revoke_tokens: true` 一并吊销本人管理令牌）；列举、新建与启停其他管理员账号（禁止停用最后一个活跃管理员；停用同步吊销目标名下全部管理令牌） |
+| **管理 API 令牌** | `GET /admin-tokens` · `POST /admin-tokens`<br>`POST /admin-tokens/{id}/revoke` · `DELETE /admin-tokens/{id}`<br>`GET /admin-tokens/current` | 密码会话创建（一次性返回 `rlm_...` 明文）、列举、吊销与删除受控 Bearer 管理令牌；有效令牌通过 `/current` 自检归属账号与已授作用域 |
 | **上游与组合接入** | `GET /upstreams` · `POST /upstreams`<br>`GET /upstreams/{id}` · `PATCH /upstreams/{id}` · `DELETE /upstreams/{id}`<br>`POST /upstreams/{id}/state` · `GET /upstreams/{id}/credentials`<br>`POST /upstream-access` · `POST /minimal-access`<br>`POST /labels/rename-preview` · `POST /labels/rename` | 维护上游地址、接口连接、默认认证、代理绑定与运行设置；组合原子创建（上游+多凭据 / 四对象最小接入）；标签改名预览与原子执行 |
-| **上游凭据** | `GET /credentials` · `POST /credentials`<br>`GET /credentials/{id}` · `PATCH /credentials/{id}` · `DELETE /credentials/{id}`<br>`GET /credentials/{id}/secret` · `POST /credentials/{id}/state`<br>`POST /credentials/{id}/replace` · `GET /credentials/{id}/qualification` | 维护凭据认证（继承/覆盖）、模型名单与策略；显式查看密钥原文；启停（可附 `abort: true`）；原子新建并替换引用；查看配置资格与认证缺口 |
-| **出站代理** | `GET /proxies` · `POST /proxies`<br>`GET /proxies/{id}` · `PATCH /proxies/{id}` · `DELETE /proxies/{id}`<br>`GET /proxies/{id}/secret` | 管理 `http` / `https` / `socks5` 出站代理与认证口令；查看被引用上游列表（被引用时拒绝删除） |
+| **上游凭据** | `GET /credentials` · `POST /credentials`<br>`GET /credentials/{id}` · `PATCH /credentials/{id}` · `DELETE /credentials/{id}`<br>`GET /credentials/{id}/secret` · `POST /credentials/{id}/state`<br>`POST /credentials/{id}/replace` · `GET /credentials/{id}/qualification` | 维护凭据认证（继承/覆盖）、模型名单与策略；普通列表/详情返回只读脱敏掩码 `material_hint` 与截断指纹 `material_fingerprint` 便于无明文辨识与查重；显式查看密钥原文（仅密码会话）；启停（可附 `abort: true`）；原子新建并替换引用；查看配置资格与认证缺口 |
+| **出站代理** | `GET /proxies` · `POST /proxies`<br>`GET /proxies/{id}` · `PATCH /proxies/{id}` · `DELETE /proxies/{id}`<br>`GET /proxies/{id}/secret` | 管理 `http` / `https` / `socks5` 出站代理与认证口令（查看口令仅密码会话）；查看被引用上游列表（被引用时拒绝删除） |
 | **请求配置** | `GET /request-profiles` · `POST /request-profiles`<br>`GET /request-profiles/{id}` · `PATCH /request-profiles/{id}` · `DELETE /request-profiles/{id}` | 维护目标筛选、三态模型直通（`native_passthrough_mode`）、路由/重试/超时/保活/粘性/动态健康/诊断开关与入口策略挂接（仍被 Key 引用时拒绝删除） |
-| **Gateway Key** | `GET /gateway-keys` · `POST /gateway-keys`<br>`GET /gateway-keys/{id}` · `PATCH /gateway-keys/{id}` · `DELETE /gateway-keys/{id}`<br>`GET /gateway-keys/{id}/secret` · `POST /gateway-keys/{id}/state` | 签发、改绑、启停（可附 `abort: true`）、删除与显式查看数据面调用方 Key |
+| **Gateway Key** | `GET /gateway-keys` · `POST /gateway-keys`<br>`GET /gateway-keys/{id}` · `PATCH /gateway-keys/{id}` · `DELETE /gateway-keys/{id}`<br>`GET /gateway-keys/{id}/secret` · `POST /gateway-keys/{id}/state` | 签发、改绑、启停（可附 `abort: true`）、删除与显式查看数据面调用方 Key（普通列表/详情返回只读脱敏掩码 `material_hint`，查看原文仅密码会话） |
 | **模型与目录同步** | `GET /models` · `POST /models`<br>`GET /models/{id}` · `PATCH /models/{id}` · `DELETE /models/{id}`<br>`POST /models/{id}/rules` · `PATCH /models/{id}/rules/{rule_id}` · `DELETE /models/{id}/rules/{rule_id}`<br>`GET /catalog` · `POST /catalog/refresh`<br>`GET /credentials/{id}/catalog-models` · `GET /credentials/{id}/catalog-status` · `POST /credentials/{id}/refresh-models`<br>`POST /upstream-models/preview` · `POST /upstream-models/filter-preview` | 维护公开模型与映射规则；检索/刷新本地 `Models.dev` 目录；预览、筛选与刷新上游凭据模型目录 |
 | **Starlark 策略** | `GET /policies` · `POST /policies`<br>`GET /policies/{id}` · `PATCH /policies/{id}` · `DELETE /policies/{id}` | 维护策略源码并即时编译校验；查询引用对象与活跃状态（仍被挂接引用时拒绝删除） |
 | **发布与实时运行态** | `GET /publication`<br>`GET /runtime/health`<br>`GET /runtime/in-flight` · `GET /runtime/in-flight/{id}/diagnostics`<br>`POST /runtime/cooldowns/clear` | 查看各请求配置活动发布态；查询 1h 滚动健康、60s 短窗口指标、活跃冷却/隔离与在途请求；按上游/凭据/目标手动解除冷却与隔离 |
