@@ -69,7 +69,7 @@ RelayLeaf 直接承接 OpenAI、Anthropic 与 Gemini 三大原生协议族的无
 4. 其余默认判为 `openai`。
 
 ### 暴露模式（`routing.model_list_mode`）
-- **`public_and_passthrough_models`（默认）**：返回已命中当前配置目标的公开模型；若 Request Profile 同时开启 `allow_native_passthrough: true`，合并 eligible 凭据在对应协议族下的可用 `wire_model`（并排除与任何已登记公开模型重名的条目，防止影子覆盖）。
+- **`public_and_passthrough_models`（默认）**：返回已命中当前配置目标的公开模型；当 Request Profile 的 `native_passthrough_mode` 为 `credential_models` 或 `any`（即非 `disabled`）时，合并当前接口族与版本下合法目标凭据已采纳名单中的原始模型 ID（去重并排除与任何已登记公开模型重名的条目，防止影子覆盖）。在 `credential_models` 模式下，列表展示的直通集合与实际可调用直通集合严格一致；在 `any` 模式下，列表仅表达可发现名单，不限制调用未列出的原始模型 ID。
 - **`public_only`**：仅返回已命中当前配置目标的公开模型。
 - **`disabled`**：鉴权通过后直接返回 `404 model_list_disabled`。
 

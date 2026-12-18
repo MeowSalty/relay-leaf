@@ -9,7 +9,7 @@ RelayLeaf 的所有调度策略都在 **Request Profile** 的 `routing` 字段�
 1. **硬约束与准入过滤**：
    - 满足 Request Profile 的 `target_selection`（上游与凭据两维允许/排除）；
    - 目标上游配置了对应 `native` 与 `version/operation` 端点，凭据具备有效认证；
-   - 满足公开模型映射（或显式开启的未登记模型直通）；
+   - 满足公开模型映射（命中已登记公开模型时只走映射，零命中直接返回 `503 no_target`，绝不回退直通），或按 `native_passthrough_mode` 满足未登记模型直通（`credential_models` 仅按原字符串区分大小写精确匹配各合法目标凭据在对应接口族的已采纳名单，`any` 直接纳入全部满足目标筛选与接口/认证准入的目标，`disabled` 拒绝未登记模型）；
    - 若请求携带 `previous_response_id` 且存在未过期的 Responses 绑定，仅保留绑定范围内的目标；
    - 排除处于并发上限、被动冷却（`cooldown`）或隔离挂起（`suspend`）的目标。
 2. **静态优先级收敛（仅 `selection: "priority"`）**：

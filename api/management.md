@@ -18,9 +18,9 @@
 | `/upstreams` | `id`, `display_name`, `labels`, `default_base_url`, `proxy_id`, `connections`, `runtime_settings`, `policy_bindings`。连接以接口族为键，内容为 `{base_url,default_authentication?,endpoints}`，`default_authentication` 为可选接口级默认认证（`{mode:"bearer"}` 或 `{mode:"header",header_name,prefix}`，省略或 `null` 表示未设），`endpoints` 以 `版本/operation` 为键并使用路径值。`proxy_id` 为可选出站代理编号字符串，`null` 或省略表示直连。POST 创建，GET 列表或详情，PATCH 逐字段，DELETE 删除。 |
 | `/proxies` | `id`, `display_name`, `url`, `username`, `password_set`。列表项另含 `upstream_count`；详情返回 `{item,marks,references:[{upstream_id,display_name?,enabled}]}`。POST 及 PATCH 可提交 `password`（`null` 表示清除），普通 GET 仅返回 `password_set` 不回显密码。`GET /proxies/{id}/secret` 返回 `{password}`。DELETE 遇到仍有上游引用（含停用项）时返回 `409 conflict`，`details` 包含 `upstream_ids`。 |
 | `/credentials` | `id`, `upstream_id`, `display_name`, `labels`, `authentication`, `effective_authentication`, `model_access`, `policy_bindings`, `enabled`。`authentication` 以接口族为键，键存在表示显式绑定该接口，值为 `{mode:"inherit"}`（继承所属上游该接口默认认证）、`{mode:"bearer"}` 或 `{mode:"header",header_name,prefix}`（单独覆盖）；键缺省或 PATCH 提交 `null` 表示未绑定。`effective_authentication` 为只读回读视图，按已绑定接口返回 `{inherited,resolved,mode?,header_name?,prefix?,issue?}`。POST 及替换材料可提交 `material`。GET 列表或详情返回 `material_set`。`GET /credentials/{id}/secret` 返回 `{material}`。POST、PATCH、DELETE、GET 沿资源操作。 |
-| `/request-profiles` | `id`, `display_name`, `target_selection`, `allow_native_passthrough`, `routing`, `policy_bindings`。POST、GET、PATCH、DELETE 沿资源操作。目标声明及成员编辑见下文。 |
+| `/request-profiles` | `id`, `display_name`, `target_selection`, `native_passthrough_mode`, `routing`, `policy_bindings`。POST、GET、PATCH、DELETE 沿资源操作。目标声明及成员编辑见下文。 |
 | `/gateway-keys` | `id`, `display_name`, `request_profile_id`, `enabled`。POST 生成材料，在成功响应另附 `material`。GET 列表或详情省略材料。`GET /gateway-keys/{id}/secret` 返回 `{material}`。支持绑定和显示名编辑及删除。 |
-| `/minimal-access` | POST `{upstream,credential,request_profile_display_name?,gateway_key_display_name?,allow_native_passthrough}`。凭据按新建凭据输入，归属由组合操作赋予。提交后返回 `{upstream_id,credential_id,request_profile_id,gateway_key_id,material,result}`。 |
+| `/minimal-access` | POST `{upstream,credential,request_profile_display_name?,gateway_key_display_name?,native_passthrough_mode?}`。`native_passthrough_mode` 省略时默认 `"disabled"`。凭据按新建凭据输入，归属由组合操作赋予。提交后返回 `{upstream_id,credential_id,request_profile_id,gateway_key_id,material,result}`。 |
 | `/upstream-access` | POST `{upstream,credentials:[...]}` 在同一事务创建上游与零至多份凭据。归属由组合操作赋予。提交后返回 `{upstream_id,credential_ids,result,qualifications}`，凭据编号按输入顺序返回。 |
 | `/upstreams/{id}/credentials` | GET 返回此上游所属凭据的普通列表 `{items:[...]}`。 |
 | `/credentials/{id}/qualification` | GET 查询已保存目标对的配置资格，返回 `{state,request_profiles,gaps}`。 |
@@ -47,7 +47,7 @@
 
 条件为 `{id?,object_mode,object_ids:[],labels}`。`object_mode` 取 `none`、`ids` 或仅适用于凭据的 `by_upstream`。`labels` 为 `null` 或 `{mode,values:[]}`，`mode` 取 `all` 或 `any`。
 
-请求配置 PATCH 可提交 `display_name`、`upstream_allow_mode`、`credential_allow_mode`、`allow_native_passthrough`、`routing`、`policy_bindings`，以及 `add_conditions:[{dimension,effect,input}]`、`edit_conditions:{[id]:{objects?,labels?}}`、`delete_conditions:[id]`。`objects` 的值形如 `{mode,ids}`。
+请求配置 PATCH 可提交 `display_name`、`upstream_allow_mode`、`credential_allow_mode`、`native_passthrough_mode`、`routing`、`policy_bindings`，以及 `add_conditions:[{dimension,effect,input}]`、`edit_conditions:{[id]:{objects?,labels?}}`、`delete_conditions:[id]`。`objects` 的值形如 `{mode,ids}`。
 
 `marks` 的字段如下，`m` 表示实际不透明字符串。接口返回尚未配置的连接或认证字段标记。
 
@@ -56,10 +56,15 @@
 | 上游 | `{enabled:m,display_name:m,labels:m,default_base_url:m,proxy_id:m,runtime_settings:m,policy_bindings:m,connections:{openai:{base_url:m,default_authentication:m,endpoints:{"v1/responses":m,"v1/chat_completions":m,...}},...}}` |
 | 出站代理 | `{display_name:m,url:m,username:m,password:m}` |
 | 凭据 | `{enabled:m,display_name:m,labels:m,material:m,concurrency_limit:m,weight:m,priority:m,policy_bindings:m,authentication:{openai:m,anthropic:m,gemini:m},model_access:m}`。认证 PATCH 按接口提交各自标记，标记仅覆盖凭据自身声明源值（不含上游默认认证解析结果）。`model_access` 与 `policy_bindings` 各自作为整体编辑字段。 |
-| 请求配置 | `{display_name:m,upstream_allow_mode:m,credential_allow_mode:m,allow_native_passthrough:m,routing:m,policy_bindings:m,conditions:{[id]:{objects:m,labels:m}}}` |
+| 请求配置 | `{display_name:m,upstream_allow_mode:m,credential_allow_mode:m,native_passthrough_mode:m,routing:m,policy_bindings:m,conditions:{[id]:{objects:m,labels:m}}}` |
 | 网关 Key | `{enabled:m,display_name:m,request_profile_id:m}` |
 
-`allow_native_passthrough` 显式开启未登记模型直通，缺省为 `false`。即使凭据的模型名单为空或未配置，直通仍按请求配置、接口及其他资格核验。已登记公开名按公开映射查找匹配候选。
+`native_passthrough_mode` 控制未登记模型的原生直通模式（创建时省略默认 `"disabled"`；非法取值返回 `400 invalid_input`，`error.field` 为 `"native_passthrough_mode"`）：
+- `"disabled"`（默认）：关闭未登记模型直通，仅允许已登记公开模型。
+- `"credential_models"`：仅凭据已采纳名单直通——未登记模型按协议解码后原字符串区分大小写完整精确匹配各合法目标凭据在对应原生接口族的已采纳名单（手工 M ∪ 筛选后的 D），仅命中的目标参与统一选路，无人包含返回 `503 no_target`；目标准备策略改写 `wire_model` 后仍须存在于所选凭据对应接口族的已采纳名单中，否则返回 `400 policy_failure`。
+- `"any"`：任意模型直通——不检查凭据模型名单（名单为空或未配置均不限制），直接将当前请求配置下所有满足目标筛选、原生接口/端点与认证准入的合法目标纳入候选并按统一选路策略选择；目标准备策略允许改写为非空原始模型。
+
+已登记公开模型始终优先且仅走公开模型映射规则，零命中返回 `503 no_target`，无论 `native_passthrough_mode` 为何值均不回退直通。`routing.allow_model_independent`（不适用于 Gemini）为独立原生分支，与 `native_passthrough_mode` 解耦。
 
 `POST /credentials/{id}/replace` 接受 `{credential,references:[{request_profile_id,condition_id,objects_baseline}]}`，原子新建同上游凭据并替换明确选择的引用。引用由 `GET /request-profiles` 的目标声明定位，选定后用请求配置详情的 `marks.conditions[id].objects` 提交。
 
@@ -117,7 +122,7 @@
 - `routing.stream_idle_timeout_sec`：仅对进入读取阶段的 SSE 响应生效，限制两次从上游读取响应体数据的最大静默间隔（仅计阻塞读上游耗时，不被网关发送的 `: keep-alive` 重置，也不因慢客户端写背压误触发）。超时立即中断上游释放并发占用、不透明重试、记录 `incomplete`/`partial` 与 `transport_error: "timeout"`，并触发上游 `cooldown_transport_failure`。
 - `routing.non_stream_timeout_sec`：对非流式请求（含其余全部非流式操作及返回二进制音频流的 `openai/audio_speech`）生效，限制单次 attempt 从发起到响应读取完成的总时间。响应头前超时按 `timeout` 参与冷却与获准重试（无重试时返回 `504 upstream_timeout`）；响应头到达后读正文超时则中断传输、释放并发占用、记录 `incomplete`/`timeout` 并触发 `cooldown_transport_failure`（未向客户端提交时返回 `504 upstream_timeout`）。客户端取消与管理强中止优先级高于网关配置超时，绝不归类为 `timeout`。
 
-`routing.model_list_mode` 控制数据面本地合成标准模型列表与单模型查询（`GET /v1/models`、`GET /v1/models/{model}`、`GET /v1beta/models`、`GET /v1beta/models/{model}`）的暴露策略，合法枚举为 `disabled`（认证并取得活动配置后返回 `404`）、`public_only`（仅返回当前接口族与版本下至少存在 1 个合法目标候选的已登记公开模型）与 `public_and_passthrough_models`（默认值，省略或未设置时生效；包含上述可访问公开模型，若同时启用 `allow_native_passthrough`，再合并当前接口族与版本下合法目标凭据已采纳名单中的原始模型 ID 并去重，且与任一已登记公开模型重名的原始 ID 不得补入）。非法取值返回 `400 invalid_input`。
+`routing.model_list_mode` 控制数据面本地合成标准模型列表与单模型查询（`GET /v1/models`、`GET /v1/models/{model}`、`GET /v1beta/models`、`GET /v1beta/models/{model}`）的暴露策略，合法枚举为 `disabled`（认证并取得活动配置后返回 `404`）、`public_only`（仅返回当前接口族与版本下至少存在 1 个合法目标候选的已登记公开模型）与 `public_and_passthrough_models`（默认值，省略或未设置时生效；包含上述可访问公开模型，当 `native_passthrough_mode` 为 `credential_models` 或 `any` 时，再合并当前接口族与版本下合法目标凭据已采纳名单中的原始模型 ID 并去重，且与任一已登记公开模型重名的原始 ID 不得补入；在 `credential_models` 下列表展示的直通集合与实际可调用直通集合严格一致，在 `any` 下列表仅表达可发现名单，不限制调用未列出的原始模型 ID）。非法取值返回 `400 invalid_input`。
 
 `GET /catalog?q=...&limit=...` 查询 Models.dev 本地目录索引，返回 `{items:[{id,name}],fetched_at?,unavailable?}`。首次拉取前返回空列表。数据库已记录版本但缺少可用索引且对应文件无法读取或核验时，返回空列表和 `unavailable:true`，省略 `fetched_at`。此时无法核查基准，已采纳的跟随范围保留。
 
@@ -136,7 +141,7 @@
 | `{mode:"selected",selected:[...]}` | 已选择的完整 ID 与完整快照的交集。空选择产生空结果，暂缺 ID 保留在声明中。 |
 | `{mode:"regex",include?,exclude?}` | 先保留 `include` 命中的 ID，再删除 `exclude` 命中的 ID。两个条件分别可空。Go 正则默认对原始 ID 进行区分大小写的局部搜索，`(?i)` 可忽略大小写。无效表达式返回 `400 invalid_input`。 |
 
-先从筛选结果扣除 `catalog_exclude`，再与手工 `models` 取并集。手工填写的同一 ID 仍参与公开映射。开启 `auto_update` 须保存明确的 `catalog_filter`，关闭时保留最近完整目录及其贡献。
+先从筛选结果扣除 `catalog_exclude`，再与手工 `models` 取并集。手工填写的同一 ID 仍保留在已采纳名单中（参与公开映射与 `credential_models` 直通匹配）。开启 `auto_update` 须保存明确的 `catalog_filter`，关闭时保留最近完整目录及其贡献。
 
 有效凭据启用自动更新后，后台安排首次获取，随后每小时更新。服务启动时也安排已启用凭据的首轮获取。保存回复独立于后台获取结果。
 

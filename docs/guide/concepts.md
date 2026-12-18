@@ -7,7 +7,7 @@ RelayLeaf 的所有转发与管理行为都围绕几类职责清晰的对象展�
 ```text
 客户端请求 (携带 Gateway Key)
   └─▶ Gateway Key（调用方身份 caller_id）
-        └─▶ Request Profile（请求配置：目标筛选、模型直通、路由/重试/超时/粘性、入口策略）
+        └─▶ Request Profile（请求配置：目标筛选、三态模型直通、路由/重试/超时/粘性、入口策略）
               ├─▶ Public Model（公开模型名 ──规则/目录──▶ 上游 wire model）
               └─▶ 匹配到的目标组合 (Upstream + Credential)
                     ├─▶ Upstream（公共地址、按原生接口的端点与默认认证、出站代理、冷却/并发、上游策略）
@@ -71,14 +71,23 @@ RelayLeaf 的所有转发与管理行为都围绕几类职责清晰的对象展�
 - **Models.dev 目录辅助（`catalog_id` + `follow_catalog`）**：可直接检索本地 `Models.dev` 索引并绑定规范模型 ID；开启跟随后，后台每小时刷新时自动同步对应供应商模型成员。
 
 ::: warning 公开模型优先于直通
-如果客户端请求的模型名已经登记为公开模型，网关**只会**走该公开模型的映射规则；即使映射结果在当前请求配置下命中为 0，也直接返回 `503 no_target`，**绝不会**绕过映射回退到未登记模型直通。
+如果客户端请求的模型名已经登记为公开模型，网关**只会**走该公开模型的映射规则；即使映射结果在当前请求配置下命中为 0，也直接返回 `503 no_target`，无论 `native_passthrough_mode` 取何值都**绝不会**绕过映射回退到未登记模型直通。
 :::
 
 ## 5. 请求配置（Request Profile）
 
 **Request Profile** 定义了一类调用方可用的全部业务规则：
 - **目标筛选（`target_selection`）**：同时在 `upstream` 和 `credential` 两个维度设置 `allow`（`all` 或 `matching`）与 `exclude` 条件（支持按对象 ID、按所属上游、按标签 `all` / `any` 筛选），**排除优先**。
-- **模型策略**：是否开启 `allow_native_passthrough`（未登记模型直通）、`routing.allow_model_independent`（允许缺模型请求，不适用于 Gemini）、以及 `routing.model_list_mode`（控制 `/v1/models` 等本地模型发现端点的暴露范围）。
+- **模型策略**：
+  - `native_passthrough_mode`（三态未登记模型直通模式，默认 `disabled`，详见下表）；
+  - `routing.allow_model_independent`（允许缺失/无效模型请求按独立原生分支透传，不适用于 Gemini，与 `native_passthrough_mode` 解耦）；
+  - `routing.model_list_mode`（控制 `/v1/models` 等本地模型发现端点的暴露范围）。
+
+| `native_passthrough_mode` | 未登记模型路由行为 | 适用场景 |
+| --- | --- | --- |
+| `disabled`（默认） | 关闭未登记模型直通，仅允许已登记公开模型 | 严格通过公开模型名对外暴露、隔离上游原始模型名 |
+| `credential_models` | 仅按协议解码后原字符串区分大小写完整精确匹配各合法目标凭据在对应原生接口族的已采纳名单（`M ∪ (filter(D) − X)`），仅命中的目标参与统一选路；无人包含返回 `503 no_target` | 多异构上游共存、无需建立公开模型即可精准路由，且与 `/v1/models` 列表严格对齐 |
+| `any` | 不检查凭据模型名单，直接将当前请求配置下所有满足目标筛选、原生接口/端点与认证准入的合法目标纳入候选 | 单上游、同构上游池、无 `/models` 接口或带动态后缀的模型 |
 - **路由与韧性策略**：选择策略（`weighted` / `priority`）、权重与优先级覆盖、粘性会话、Responses 追踪、超时、SSE 保活、重试规则、动态健康分层与诊断文本开关（详见 [路由、粘性与故障转移](/guide/routing)）。
 - **入口策略挂接**：按序挂接最多 `8` 份 Starlark 策略脚本。
 

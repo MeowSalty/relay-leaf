@@ -102,7 +102,7 @@
 | --- | --- | --- | --- |
 | `"headers"` | `prepare_request`、`response_headers` | `dict[str, list[str] \| tuple[str, ...] \| None]` | 替换对应头部的全部值（非空列表/元组），值为 `None` 时删除该头；禁止写空列表 `[]`、受保护头或含控制字符的值 |
 | `"query"` | `prepare_request` | `dict[str, list[str] \| tuple[str, ...] \| None]` | 替换对应查询参数（非空列表/元组），值为 `None` 时删除；禁止修改受保护查询键 |
-| `"model"` | `prepare_request` | 非空 `str` | 改写路由模型（`entry`）或合法候选范围内的 `wire_model`（`target`）；**同一钩子返回中不可与 `"body"` 同时出现** |
+| `"model"` | `prepare_request` | 非空 `str` | 改写路由模型（`entry`）或合法候选范围内的 `wire_model`（`target`：未登记直通下，`any` 模式允许改写为非空原始模型，`credential_models` 模式改写结果仍须存在于所选凭据对应接口族已采纳名单中，否则以 `400 policy_failure` 拒绝）；**同一钩子返回中不可与 `"body"` 同时出现** |
 | `"body"` | `prepare_request`、`response_body`、`response_frame` | `None` 或单键字典：<br>`{"text": str}`<br>`{"json": <val>}`<br>`{"drop": True}`（仅 `response_frame`） | 替换正文并清除 `Content-Length`/`Content-Encoding`。<br>在 `response_frame` 中：`{"text": ...}` 必须是以 `\n\n` 结尾的单条完整 SSE 帧；`{"json": ...}` 仅替换 `data:` 行并保留 `event:` / `id:` / `retry:` 与注释；`{"drop": True}` 丢弃该帧并跳过本帧后续策略。<br>开启 `track_responses` 时不得篡改 OpenAI Responses 的 `id`。 |
 | `"buffer"` | `response_headers` | `{"max_bytes": int, "allow_passthrough": bool}` | 申请预提交缓冲以进入 `response_body`（非 SSE/非二进制）或预提交 `response_frame`（SSE）；`max_bytes` 范围 `1`–`262144`（256 KiB），最长等待 `5 s` |
 | `"continue"` | `response_headers`、`response_body`、`response_frame`（仅预提交）、`attempt_result` | `{"action": "stop" \| "retry_same" \| "reselect", "delay_ms"?: int}` | 提议续试动作：`"stop"` 禁止非零 `delay_ms`；`"retry_same"` / `"reselect"` 的 `delay_ms` 范围 `0`–`30000`。最终受 `allow_retries`、`max_attempts`、`allow_possible_duplicate` 及 `60s` 累计等待上限约束 |

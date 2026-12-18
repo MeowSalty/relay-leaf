@@ -26,7 +26,7 @@ features:
   - title: 单二进制与双数据库支持
     details: Go 单进程交付数据面、管理 API 与内嵌中文管理界面（/admin/），运行时无 Node 依赖；默认内置纯 Go SQLite，也支持接入 PostgreSQL。
   - title: 精细模型治理与独立出口
-    details: 支持公开模型映射、Models.dev 目录辅助、上游模型自动发现与筛选、显式直通开关，以及按上游绑定的独立 HTTP/HTTPS/SOCKS5 出站代理与强制直连。
+    details: 支持公开模型映射、Models.dev 目录辅助、上游模型自动发现与筛选、三态原生模型直通，以及按上游绑定的独立 HTTP/HTTPS/SOCKS5 出站代理与强制直连。
   - title: 粘性会话与受控故障转移
     details: 提供客户会话软粘性与 OpenAI Responses 严格引用追踪、分错误类型重试规则、单次尝试超时、SSE 保活、动态健康档位分层及分级自动隔离。
   - title: Starlark 进程内可编程策略
