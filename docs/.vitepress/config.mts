@@ -72,14 +72,13 @@ export default defineConfig({
       },
     ],
 
-    // 开源仓库地址确定后，可取消注释并替换为实际地址：
-    // socialLinks: [
-    //   { icon: 'github', link: 'https://github.com/<owner>/<repo>' },
-    // ],
-    // editLink: {
-    //   pattern: 'https://github.com/<owner>/<repo>/edit/main/docs/:path',
-    //   text: '在 GitHub 上编辑此页',
-    // },
+    socialLinks: [
+      { icon: 'github', link: 'https://github.com/MeowSalty/relay-leaf' },
+    ],
+    editLink: {
+      pattern: 'https://github.com/MeowSalty/relay-leaf/edit/main/docs/:path',
+      text: '在 GitHub 上编辑此页',
+    },
 
     search: {
       provider: 'local',
