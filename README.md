@@ -50,6 +50,16 @@ flowchart LR
 
 ## 快速开始
 
+### 一键二进制安装（Linux / macOS）
+
+支持主流 Linux（自动配置 `systemd`）、Alpine（自动配置 `OpenRC`）以及 macOS / 无服务管理器环境（自动降级为仅安装二进制）：
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/MeowSalty/relay-leaf/main/scripts/install.sh | sudo sh
+```
+
+支持通过 `--version`、`--mirror`、`--binary-only`、`--uninstall` 等参数自定义安装、升级与卸载，完整说明与手动服务模板（`deploy/systemd/`、`deploy/openrc/`）见 [部署与运维](docs/guide/deployment.md#二进制一键安装与服务管理)。
+
 ### 从源码构建
 
 构建带内嵌管理台的单文件二进制需要 **Go 1.26**、**Node.js 20.19+ / 22.12+**、**pnpm 10.34.5**、**[Task v3](https://taskfile.dev/)** 和 **PowerShell 7（`pwsh`）**（Node 仅用于前端打包，部署运行只需最终二进制）。

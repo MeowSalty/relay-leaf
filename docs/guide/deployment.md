@@ -9,6 +9,7 @@ relay-leaf serve [--listen ADDRESS] [--log-level LEVEL] [--log-format FORMAT]
 relay-leaf admin status
 relay-leaf admin init --username NAME
 relay-leaf admin recover --username NAME [--enable]
+relay-leaf version
 ```
 
 ### `serve` — 启动网关服务
@@ -70,6 +71,60 @@ printf '%s\n' "$ADMIN_PASSWORD" | relay-leaf admin init --username admin
 | `1` | 运行时错误、参数内容校验失败、数据库不可达/缺失/结构不兼容、端口占用或环境变量非法 |
 | `2` | CLI 用法错误、未知参数、缺少必填参数，或日志参数（`--log-level` / `--log-format` / `RELAY_LEAF_LOG_*`）非法 |
 | `130` | 交互模式下按 `Ctrl+C` 取消密码输入 |
+
+### `version` — 查看构建版本信息
+
+```bash
+relay-leaf version
+```
+
+- 同时支持 `relay-leaf --version` 与 `relay-leaf -v`；
+- 向 `stdout` 输出 `relay-leaf <version> (<commit> <build_date>)`（例如 `relay-leaf v0.1.0 (abc1234 2026-04-01T12:00:00Z)`），退出码为 `0`；
+- 传入多余参数时返回用法错误（退出码 `2`）。
+
+## 二进制一键安装与服务管理
+
+对于不使用 Docker 的 Linux / macOS 主机，仓库提供了 POSIX `sh` 脚本 `scripts/install.sh` 与独立服务模板（`deploy/systemd/`、`deploy/openrc/`）：
+
+- **自动识别系统与架构**：支持 `linux` / `darwin` 的 `amd64` 与 `arm64`，自动校验 GitHub Releases 的 `checksums.txt`（SHA-256）；
+- **自动适配服务管理器**：检测到 `systemd` 时配置 `systemd` 服务，检测到 `OpenRC`（Alpine）时配置 `/etc/init.d/relay-leaf`，其余环境（如 macOS、容器内）自动退化为仅安装/更新二进制；
+- **平滑升级与数据保护**：升级前自动比对 `relay-leaf version` 避免同版本重复下载，升级时**不覆盖**既有环境文件与数据库，服务原本在运行时自动重启。
+
+```sh
+# 安装或升级到最新正式版
+curl -fsSL https://raw.githubusercontent.com/MeowSalty/relay-leaf/main/scripts/install.sh | sudo sh
+
+# 指定版本或使用自定义镜像前缀
+curl -fsSL https://raw.githubusercontent.com/MeowSalty/relay-leaf/main/scripts/install.sh | sudo sh -s -- --version v0.1.0 --mirror https://gh-proxy.com/
+
+# 仅安装/更新二进制（不注册系统服务）
+curl -fsSL https://raw.githubusercontent.com/MeowSalty/relay-leaf/main/scripts/install.sh | sh -s -- --binary-only --bin-dir "$HOME/.local/bin"
+
+# 卸载服务与二进制（默认保留 /etc/relay-leaf 与 /var/lib/relay-leaf；加 --purge 一并删除）
+curl -fsSL https://raw.githubusercontent.com/MeowSalty/relay-leaf/main/scripts/install.sh | sudo sh -s -- --uninstall
+```
+
+常用脚本参数（均可通过 `scripts/install.sh --help` 查看，也支持同名环境变量覆盖）：
+
+| 参数 | 默认值 | 说明 |
+| --- | --- | --- |
+| `--version <tag>` | 最新正式版 | 指定要安装的 Release 版本号（如 `v0.1.0`） |
+| `--mirror <url-prefix>` | 空 | 自定义 GitHub 下载镜像/代理前缀 |
+| `--bin-dir <dir>` | `/usr/local/bin` | 二进制安装目录 |
+| `--data-dir <dir>` | `/var/lib/relay-leaf` | SQLite 数据库与模型目录缓存所在目录 |
+| `--config-dir <dir>` | `/etc/relay-leaf` | 环境文件 `relay-leaf.env` 所在目录 |
+| `--service-user <user>` | `relay-leaf` | 系统服务运行用户 |
+| `--binary-only` | 关闭 | 仅安装/升级二进制，跳过服务配置 |
+| `--force` | 关闭 | 即使与当前版本一致也强制重新下载安装 |
+| `--uninstall` / `--purge` | 关闭 | 卸载服务与二进制；附加 `--purge` 同时删除配置与数据目录 |
+
+::: tip 首次安装后的初始化
+脚本不会自动设置管理员密码。首次安装完成后，请按脚本末尾提示加载 `/etc/relay-leaf/relay-leaf.env` 执行 `relay-leaf admin init --username admin`，再启动服务（`systemctl enable --now relay-leaf` 或 `rc-update add relay-leaf default && rc-service relay-leaf start`）。
+:::
+
+若希望手动配置服务而非执行安装脚本，可直接参考仓库中的模板文件：
+- `systemd`：`deploy/systemd/relay-leaf.service` 与 `deploy/systemd/relay-leaf.env.example`
+- `OpenRC`（Alpine）：`deploy/openrc/relay-leaf`
 
 ## 环境变量全表
 
