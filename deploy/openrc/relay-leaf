@@ -1,0 +1,33 @@
+#!/sbin/openrc-run
+
+name="relay-leaf"
+description="RelayLeaf AI API Gateway"
+
+command="/usr/local/bin/relay-leaf"
+command_args="serve"
+command_user="relay-leaf:relay-leaf"
+command_background="yes"
+pidfile="/run/relay-leaf.pid"
+directory="/var/lib/relay-leaf"
+
+output_log="/var/log/relay-leaf.log"
+error_log="/var/log/relay-leaf.log"
+
+env_file="/etc/relay-leaf/relay-leaf.env"
+
+depend() {
+    need net
+    after firewall
+}
+
+start_pre() {
+    checkpath -d -m 0750 -o "${command_user}" "${directory}"
+    checkpath -f -m 0640 -o "${command_user}" "${output_log}"
+
+    if [ -f "${env_file}" ]; then
+        set -a
+        # shellcheck disable=SC1090
+        . "${env_file}"
+        set +a
+    fi
+}
