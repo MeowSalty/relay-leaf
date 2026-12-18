@@ -5,148 +5,66 @@ import {
 import { useEffect, useMemo, useState, type RefObject } from "react";
 import {
   APIError, api, fetchRuntimeInFlightDiagnostics, formatDurationMs,
-  type DiagnosticItem, type InFlightAttempt, type InFlightCompletedAttempt, type InFlightRequest,
+  type Attempt, type AttemptState, type DeliveryFact, type DiagnosticCategory,
+  type DiagnosticItem, type DiagnosticScope, type DiagnosticTextState, type DiagnosticWindow,
+  type GatewayErrorCode, type InFlightAttempt, type InFlightCompletedAttempt,
+  type InFlightPhase, type InFlightRequest, type InFlightStage, type Observation,
+  type ObservationState, type PolicyOwnerKind, type ResponseMode, type TransportError,
+  type TransportErrorDetail, type UsageCompleteness, type UsageCounter, type UsageSemantics,
+  type UsageViews,
 } from "./api";
 import type { GatewayKey, Item } from "./configuration";
 import { toast } from "./toast";
 import { Badge, Button, DateTime, Empty, ErrorNotice, IdPill, ResourceReference } from "./ui";
 
-export type DrawerCounter = {
-  value?: string;
-  completeness?: string;
-  source?: string;
-  event?: number;
-  incomplete?: boolean;
-};
-
-export type DrawerUsageGroup = {
-  semantics: string;
-  counters?: Record<string, DrawerCounter>;
-};
-
-export type DrawerUsageViews = {
-  delivery_state: string;
-  delivery?: { counters?: Record<string, DrawerCounter>; completeness: string };
-  groups?: DrawerUsageGroup[];
-  unclassified?: number;
-  competing?: boolean;
-};
-
-export type DrawerDeliveryFact = {
-  attempt?: number;
-  state: string;
-};
-
-export type DrawerAttemptReport = {
-  native?: string;
-  operation?: string;
-  model?: string;
-  model_source?: string;
-  model_event?: number;
-  usage?: unknown;
-  terminal?: string;
-  observation?: string;
-  issue?: string;
-};
-
-export type DrawerAttempt = {
-  request_id?: string;
-  ordinal?: number;
-  started_at?: string;
-  finished_at?: string;
-  sending?: string;
-  transport_error?: string;
-  transport_error_detail?: string;
-  upstream_error_code?: string;
-  upstream_id?: string;
-  credential_id?: string;
-  native?: string;
-  version?: string;
-  operation?: string;
-  wire_model?: string;
-  reported_model?: string;
-  reasoning_effort?: string;
-  status?: number;
-  state?: string;
-  response_mode?: "sse" | "non_stream" | "none" | string;
-  ttfb_ms?: number;
-  ttft_ms?: number;
-  canceled?: boolean;
-  usage?: unknown;
-  report?: DrawerAttemptReport;
-};
-
-export type DrawerObservation = {
-  id: string;
-  started_at: string;
-  finished_at?: string;
-  caller_id?: string;
-  request_profile_id?: string;
-  profile_revision?: string;
-  operation?: string;
-  model?: string;
-  model_state?: string;
-  reasoning_effort?: string;
-  authentication?: string;
-  stage: string;
-  error_code?: string;
-  error_status?: number;
-  delivery?: DrawerDeliveryFact;
-  attempts?: DrawerAttempt[];
-  diagnostics?: DiagnosticItem[];
-  usage_views?: DrawerUsageViews;
-};
-
 export type DrawerHelpers = {
   formatOperationLabel: (operation?: string) => string;
-  resolveRequestStage: (item: DrawerObservation) => { label: string; tone: "good" | "warn" | "danger" | "neutral" };
-  resolveGatewayErrorInfo: (item: DrawerObservation) => {
-    code: string;
+  resolveRequestStage: (item: Observation) => { label: string; tone: "good" | "warn" | "danger" | "neutral" };
+  resolveGatewayErrorInfo: (item: Observation) => {
+    code: GatewayErrorCode;
     label: string;
     status?: number;
     tone: "warn" | "danger";
   } | undefined;
   resolveInFlightRequestLabel: (item: InFlightRequest) => string;
-  resolveInFlightPhaseLabel: (phase?: string) => string;
-  inFlightStageLabels: Record<string, string>;
+  resolveInFlightPhaseLabel: (phase?: InFlightPhase) => string;
+  inFlightStageLabels: Record<InFlightStage, string>;
   httpStatusTone: (status: number) => "good" | "warn" | "danger" | "neutral";
-  responseModeLabel: (mode?: string) => { label: string; tone: "good" | "neutral" } | undefined;
-  attemptStateLabels: Record<string, { label: string; tone: "good" | "warn" | "danger" | "neutral" }>;
-  formatTransportError: (transportError?: string, transportErrorDetail?: string) => { text: string; title: string } | undefined;
+  responseModeLabel: (mode?: ResponseMode) => { label: string; tone: "good" | "neutral" } | undefined;
+  attemptStateLabels: Partial<Record<AttemptState, { label: string; tone: "good" | "warn" | "danger" | "neutral" }>>;
+  formatTransportError: (transportError?: TransportError, transportErrorDetail?: TransportErrorDetail) => { text: string; title: string } | undefined;
   durationMsBetween: (startedAt?: string, finishedAt?: string) => number | undefined;
-  attemptTotalMs: (attempt: Pick<DrawerAttempt, "started_at" | "finished_at">) => number | undefined;
-  requestTotalMs: (item: DrawerObservation) => number | undefined;
-  resolvePrimaryAttempt: (item: DrawerObservation) => DrawerAttempt | undefined;
-  computeDerivedTokensPerSec: (attempt: DrawerAttempt) => number | undefined;
+  attemptTotalMs: (attempt: Pick<Attempt, "started_at" | "finished_at">) => number | undefined;
+  requestTotalMs: (item: Observation) => number | undefined;
+  resolvePrimaryAttempt: (item: Observation) => Attempt | undefined;
+  computeDerivedTokensPerSec: (attempt: Attempt) => number | undefined;
   formatTokensPerSec: (tps?: number) => string | undefined;
-  computeDerivedCacheHitRate: (counts?: Record<string, DrawerCounter>) => { pctText: string; formula: string } | undefined;
+  computeDerivedCacheHitRate: (counts?: Record<string, UsageCounter>) => { pctText: string; formula: string } | undefined;
   countLabels: Record<string, string>;
-  completenessLabels: Record<string, string>;
-  observationStateLabels: Record<string, string>;
-  groupLabels: Record<string, string>;
+  completenessLabels: Record<UsageCompleteness, string>;
+  observationStateLabels: Record<ObservationState, string>;
+  groupLabels: Record<UsageSemantics, string>;
 };
 
-const diagnosticOwnerLabels: Record<string, { label: string; category: "request-profiles" | "upstreams" | "credentials" }> = {
+const diagnosticOwnerLabels: Record<PolicyOwnerKind, { label: string; category: "request-profiles" | "upstreams" | "credentials" }> = {
   request_profile: { label: "请求配置", category: "request-profiles" },
   upstream: { label: "上游", category: "upstreams" },
   credential: { label: "凭据", category: "credentials" },
 };
 
-const diagnosticScopeLabels: Record<string, string> = {
+const diagnosticScopeLabels: Record<DiagnosticScope, string> = {
   request_profile: "请求配置",
   target: "目标准备",
   response: "响应阶段",
-  request: "请求",
 };
 
-const diagnosticCategoryLabels: Record<string, string> = {
+const diagnosticCategoryLabels: Partial<Record<DiagnosticCategory, string>> = {
   upstream_error: "上游错误",
   upstream_sse_error: "上游流式错误",
 };
 
-const diagnosticWindowLabels: Record<string, string> = {
+const diagnosticWindowLabels: Partial<Record<DiagnosticWindow, string>> = {
   response: "响应阶段",
-  failover_peek: "故障转移窥探",
   failover: "故障转移窥探",
 };
 
@@ -181,15 +99,15 @@ function formatNumberDisplay(raw?: string): string {
   return raw;
 }
 
-function parseNumericValue(counter?: DrawerCounter): number {
+function parseNumericValue(counter?: UsageCounter): number {
   if (!counter?.value) return 0;
   const parsed = Number(counter.value);
   return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
 }
 
 function areCountersNumericallyEqual(
-  a?: Record<string, DrawerCounter>,
-  b?: Record<string, DrawerCounter>,
+  a?: Record<string, UsageCounter>,
+  b?: Record<string, UsageCounter>,
 ): boolean {
   const keysA = Object.keys(a ?? {}).filter((k) => (a?.[k]?.value ?? "") !== "");
   const keysB = Object.keys(b ?? {}).filter((k) => (b?.[k]?.value ?? "") !== "");
@@ -235,7 +153,7 @@ function diagnosticKey(item: DiagnosticItem, index: number): string {
 }
 
 function canHaveDiagnosticText(item: DiagnosticItem): boolean {
-  return item.text_state === "recorded" || item.text_state === "available" || item.text_state === "saved" || Boolean(item.text);
+  return item.text_state === "recorded" || item.text_state === "saved" || Boolean(item.text);
 }
 
 type DiagnosticsQueryResult = {
@@ -244,7 +162,7 @@ type DiagnosticsQueryResult = {
 };
 
 type TimelineEntry =
-  | { kind: "saved"; ordinal: number; attempt: DrawerAttempt }
+  | { kind: "saved"; ordinal: number; attempt: Attempt }
   | { kind: "inflight_completed"; ordinal: number; attempt: InFlightCompletedAttempt }
   | { kind: "inflight_active"; ordinal: number; attempt: InFlightAttempt };
 
@@ -271,9 +189,9 @@ function CompactAttemptStatus({
   helpers,
 }: {
   status?: number;
-  state?: string;
-  transportError?: string;
-  transportErrorDetail?: string;
+  state?: AttemptState;
+  transportError?: TransportError;
+  transportErrorDetail?: TransportErrorDetail;
   upstreamErrorCode?: string;
   canceled?: boolean;
   helpers: DrawerHelpers;
@@ -338,7 +256,7 @@ function BlurredTextGate({
   loading: boolean;
   error?: Error | null;
   text?: string;
-  textState?: string;
+  textState?: DiagnosticTextState;
   truncated?: boolean;
   onReveal: () => void;
   onHide: () => void;
@@ -593,10 +511,10 @@ function UnifiedUsageSection({
   deliveredObservation,
   helpers,
 }: {
-  usageViews?: DrawerUsageViews;
-  delivery?: DrawerDeliveryFact;
+  usageViews?: UsageViews;
+  delivery?: DeliveryFact;
   attemptCount: number;
-  deliveredObservation?: string;
+  deliveredObservation?: ObservationState;
   helpers: DrawerHelpers;
 }) {
   const deliveryCounters = usageViews?.delivery?.counters;
@@ -949,7 +867,7 @@ export function RequestDetailDrawer({
   onClose,
   helpers,
 }: {
-  saved?: DrawerObservation;
+  saved?: Observation;
   inFlight?: InFlightRequest;
   headingRef: RefObject<HTMLHeadingElement | null>;
   gatewayKeys?: GatewayKey[];

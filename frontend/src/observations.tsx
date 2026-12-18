@@ -6,7 +6,14 @@ import {
 import { useEffect, useId, useRef, useState } from "react";
 import {
   APIError, api, formatDurationMs, formatSuccessRate, listQuery, runtimeInFlightQuery,
-  type AttemptBreakdown, type DiagnosticItem, type InFlightAttempt, type InFlightCompletedAttempt, type InFlightRequest, type LatencySummary, type MutationResult, type OutcomeCounts,
+  type Attempt, type AttemptBreakdown, type AttemptOutcomeFilter, type AttemptState,
+  type CoverageGap, type CoverageGapReason, type GatewayErrorCode, type GroupByDimension,
+  type InFlightAttempt, type InFlightCompletedAttempt, type InFlightPhase, type InFlightRequest,
+  type InFlightStage, type LatencySummary, type MutationResult, type Observation,
+  type ObservationOutcomeFilter, type ObservationState, type OutcomeCounts,
+  type RequestOutcomeFilter, type RequestStage, type ResponseMode, type TransportError,
+  type TransportErrorDetail, type UsageCompleteness, type UsageCounter, type UsageGroup,
+  type UsageSemantics,
 } from "./api";
 import {
   nameOf, protocols, type Credential, type GatewayKey, type Item, type Protocol, type Upstream,
@@ -19,98 +26,6 @@ import {
   PageHeader, Panel, RefreshButton, ResourceReference,
 } from "./ui";
 
-type Counter = {
-  value?: string;
-  completeness?: string;
-  source?: string;
-  event?: number;
-  incomplete?: boolean;
-};
-
-type UsageGroup = {
-  semantics: string;
-  counters?: Record<string, Counter>;
-};
-
-type UsageViews = {
-  delivery_state: string;
-  delivery?: { counters?: Record<string, Counter>; completeness: string };
-  groups?: UsageGroup[];
-  unclassified?: number;
-  competing?: boolean;
-};
-
-type DeliveryFact = {
-  attempt?: number;
-  state: string;
-};
-
-type AttemptReport = {
-  native?: string;
-  operation?: string;
-  model?: string;
-  model_source?: string;
-  model_event?: number;
-  usage?: unknown;
-  terminal?: string;
-  observation?: string;
-  issue?: string;
-};
-
-type Attempt = {
-  request_id?: string;
-  ordinal?: number;
-  started_at?: string;
-  finished_at?: string;
-  sending?: string;
-  transport_error?: string;
-  transport_error_detail?: string;
-  upstream_error_code?: string;
-  upstream_id?: string;
-  credential_id?: string;
-  native?: string;
-  version?: string;
-  operation?: string;
-  wire_model?: string;
-  reported_model?: string;
-  reasoning_effort?: string;
-  status?: number;
-  state?: string;
-  response_mode?: "sse" | "non_stream" | "none" | string;
-  ttfb_ms?: number;
-  ttft_ms?: number;
-  canceled?: boolean;
-  usage?: unknown;
-  report?: AttemptReport;
-};
-
-type Observation = {
-  id: string;
-  started_at: string;
-  finished_at?: string;
-  caller_id?: string;
-  request_profile_id?: string;
-  profile_revision?: string;
-  operation?: string;
-  model?: string;
-  model_state?: string;
-  reasoning_effort?: string;
-  authentication?: string;
-  stage: string;
-  error_code?: string;
-  error_status?: number;
-  delivery?: DeliveryFact;
-  attempts?: Attempt[];
-  diagnostics?: DiagnosticItem[];
-  usage_views?: UsageViews;
-};
-
-type CoverageGap = {
-  since: string;
-  until: string;
-  reason: string;
-};
-
 type StatsPayload = {
   count: number;
   groups: UsageGroup[];
@@ -120,14 +35,12 @@ type StatsPayload = {
   latency?: LatencySummary;
 };
 
-type GroupByDimension = "upstream" | "credential" | "wire_model" | "caller" | "reasoning_effort";
-
 type Filters = {
   since: string;
   until: string;
   caller_id: string;
   model: string;
-  outcome: string;
+  outcome: ObservationOutcomeFilter;
   limit: string;
   upstream_id: string;
   credential_id: string;
@@ -159,14 +72,14 @@ const emptyFilters: Filters = {
   reasoning_effort: "",
 };
 
-const requestOutcomeOptions = [
+const requestOutcomeOptions: readonly { value: RequestOutcomeFilter; label: string }[] = [
   { value: "", label: "全部" },
   { value: "ok", label: "成功" },
   { value: "failed", label: "失败" },
   { value: "canceled", label: "已取消" },
-] as const;
+];
 
-const attemptOutcomeOptions = [
+const attemptOutcomeOptions: readonly { value: AttemptOutcomeFilter; label: string }[] = [
   { value: "", label: "全部" },
   { value: "ok", label: "2xx 正常" },
   { value: "failed", label: "全部失败" },
@@ -174,10 +87,10 @@ const attemptOutcomeOptions = [
   { value: "client_error", label: "其他 4xx" },
   { value: "server_or_transport_error", label: "5xx / 传输失败" },
   { value: "canceled", label: "客户端取消" },
-] as const;
+];
 
-const validRequestOutcomes = new Set<string>(requestOutcomeOptions.map((o) => o.value));
-const validAttemptOutcomes = new Set<string>(attemptOutcomeOptions.map((o) => o.value));
+const validRequestOutcomes = new Set<ObservationOutcomeFilter>(requestOutcomeOptions.map((o) => o.value));
+const validAttemptOutcomes = new Set<ObservationOutcomeFilter>(attemptOutcomeOptions.map((o) => o.value));
 
 const timePresets: { key: TimePresetKey; label: string; durationMs: number }[] = [
   { key: "15m", label: "近 15 分钟", durationMs: 15 * 60 * 1000 },
@@ -258,7 +171,7 @@ function hasActiveFilter(filters: Filters, timeMode: ActiveTimeMode, byAttempt: 
   return false;
 }
 
-const stageFailureLabels: Record<string, string> = {
+const stageFailureLabels: Partial<Record<RequestStage, string>> = {
   operation: "操作不支持",
   authentication: "认证拦截",
   configuration: "配置不可用",
@@ -267,14 +180,14 @@ const stageFailureLabels: Record<string, string> = {
   attempt: "尝试未交付",
 };
 
-const inFlightPhaseLabels: Record<string, string> = {
+const inFlightPhaseLabels: Record<InFlightPhase, string> = {
   waiting_response: "等待响应",
   response_headers: "已收响应头",
   streaming: "流式输出",
   delivering: "响应交付",
 };
 
-const inFlightStageLabels: Record<string, string> = {
+const inFlightStageLabels: Record<InFlightStage, string> = {
   operation: "入口识别",
   authentication: "认证中",
   configuration: "加载配置",
@@ -285,7 +198,7 @@ const inFlightStageLabels: Record<string, string> = {
   delivery: "响应交付",
 };
 
-function resolveInFlightPhaseLabel(phase?: string): string {
+function resolveInFlightPhaseLabel(phase?: InFlightPhase): string {
   return (phase && inFlightPhaseLabels[phase]) || "处理中";
 }
 
@@ -330,7 +243,7 @@ type AttemptListRow =
   | { kind: "inflight_active"; request: InFlightRequest; attempt: InFlightAttempt }
   | { kind: "inflight_completed"; request: InFlightRequest; attempt: InFlightCompletedAttempt };
 
-const gatewayErrorCodeLabels: Record<string, string> = {
+const gatewayErrorCodeLabels: Record<GatewayErrorCode, string> = {
   operation_not_supported: "操作不支持",
   invalid_query: "查询参数无效",
   authentication_required: "需要有效网关认证",
@@ -356,13 +269,13 @@ const gatewayErrorCodeLabels: Record<string, string> = {
 };
 
 function resolveGatewayErrorInfo(item: Observation): {
-  code: string;
+  code: GatewayErrorCode;
   label: string;
   status?: number;
   tone: "warn" | "danger";
 } | undefined {
-  const code = item.error_code?.trim();
-  if (!code) return undefined;
+  const code = item.error_code;
+  if (!code || !code.trim()) return undefined;
   const status = item.error_status;
   const tone: "warn" | "danger" = status != null && status >= 400 && status < 500 ? "warn" : "danger";
   return {
@@ -402,13 +315,13 @@ function resolveRequestStage(item: Observation): { label: string; tone: "good" |
   return { label: item.stage || "未知阶段", tone: "neutral" };
 }
 
-const attemptStateLabels: Record<string, { label: string; tone: "good" | "warn" | "danger" | "neutral" }> = {
+const attemptStateLabels: Partial<Record<AttemptState, { label: string; tone: "good" | "warn" | "danger" | "neutral" }>> = {
   ended: { label: "已完成", tone: "good" },
   incomplete: { label: "响应未完整", tone: "warn" },
   transport_failure: { label: "传输失败", tone: "danger" },
 };
 
-const transportErrorLabels: Record<string, string> = {
+const transportErrorLabels: Record<TransportError, string> = {
   connect: "连接建立失败",
   write: "请求发送失败",
   timeout: "响应等待超时",
@@ -416,7 +329,7 @@ const transportErrorLabels: Record<string, string> = {
   other: "其他传输错误",
 };
 
-const transportErrorDetailLabels: Record<string, string> = {
+const transportErrorDetailLabels: Record<TransportErrorDetail, string> = {
   dns: "DNS 解析失败",
   tls: "TLS 握手/证书失败",
   connect_refused: "连接被拒绝",
@@ -430,9 +343,9 @@ const transportErrorDetailLabels: Record<string, string> = {
   eof: "上游提前断开 (EOF)",
 };
 
-function formatTransportError(transportError?: string, transportErrorDetail?: string): { text: string; title: string } | undefined {
-  const coarse = transportError?.trim();
-  const detail = transportErrorDetail?.trim();
+function formatTransportError(transportError?: TransportError, transportErrorDetail?: TransportErrorDetail): { text: string; title: string } | undefined {
+  const coarse = transportError && transportError.trim() ? transportError : undefined;
+  const detail = transportErrorDetail && transportErrorDetail.trim() ? transportErrorDetail : undefined;
   if (!coarse && !detail) return undefined;
   const coarseLabel = coarse ? (transportErrorLabels[coarse] ?? coarse) : undefined;
   const detailLabel = detail ? (transportErrorDetailLabels[detail] ?? detail) : undefined;
@@ -502,7 +415,7 @@ function httpStatusTone(status: number): "good" | "warn" | "danger" | "neutral" 
   return "neutral";
 }
 
-function responseModeLabel(mode?: string): { label: string; tone: "good" | "neutral" } | undefined {
+function responseModeLabel(mode?: ResponseMode): { label: string; tone: "good" | "neutral" } | undefined {
   if (mode === "sse") return { label: "SSE", tone: "good" };
   if (mode === "non_stream") return { label: "非流式", tone: "neutral" };
   if (mode === "none") return { label: "无响应", tone: "neutral" };
@@ -526,7 +439,7 @@ function extractAttemptOutputTokens(usage: unknown): number | undefined {
   const obj = usage as Record<string, unknown>;
   const counters = obj.counters;
   if (counters && typeof counters === "object" && !Array.isArray(counters)) {
-    const outputCounter = (counters as Record<string, Counter | undefined>).output;
+    const outputCounter = (counters as Record<string, UsageCounter | undefined>).output;
     if (outputCounter && !outputCounter.incomplete) {
       const parsed = parseCounterNumber(outputCounter);
       if (parsed > 0) return parsed;
@@ -581,9 +494,9 @@ function requestTotalMs(item: Observation): number | undefined {
 
 function AttemptStatusBadges({ status, state, transportError, transportErrorDetail, upstreamErrorCode }: {
   status?: number;
-  state?: string;
-  transportError?: string;
-  transportErrorDetail?: string;
+  state?: AttemptState;
+  transportError?: TransportError;
+  transportErrorDetail?: TransportErrorDetail;
   upstreamErrorCode?: string;
 }) {
   const mappedState = state ? attemptStateLabels[state] : undefined;
@@ -660,7 +573,7 @@ function formatOperationLabel(operation?: string): string {
   return parseOperationParts(operation).fullLabel;
 }
 
-function parseCounterNumber(counter?: Counter): number {
+function parseCounterNumber(counter?: UsageCounter): number {
   if (!counter?.value) return 0;
   const parsed = Number(counter.value);
   return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
@@ -683,7 +596,7 @@ type ParsedUsageSummary = {
   reasoning: number;
 };
 
-function extractUsageSummary(counters?: Record<string, Counter>): ParsedUsageSummary | undefined {
+function extractUsageSummary(counters?: Record<string, UsageCounter>): ParsedUsageSummary | undefined {
   if (!counters) return undefined;
   const input = parseCounterNumber(counters.input) || parseCounterNumber(counters.input_count);
   const output = parseCounterNumber(counters.output);
@@ -721,7 +634,7 @@ function extractUsageSummary(counters?: Record<string, Counter>): ParsedUsageSum
   };
 }
 
-const generationSemantics = new Set([
+const generationSemantics = new Set<UsageSemantics>([
   "openai_generation",
   "anthropic_generation",
   "gemini_generation",
@@ -729,7 +642,7 @@ const generationSemantics = new Set([
 
 function aggregateGenerationStats(groups?: UsageGroup[]): {
   summary?: ParsedUsageSummary;
-  semanticsList: string[];
+  semanticsList: UsageSemantics[];
 } {
   if (!groups?.length) return { semanticsList: [] };
   const genGroups = groups.filter((g) => generationSemantics.has(g.semantics));
@@ -741,7 +654,7 @@ function aggregateGenerationStats(groups?: UsageGroup[]): {
   let cacheRead = 0;
   let freshInput = 0;
   let reasoning = 0;
-  const semanticsList: string[] = [];
+  const semanticsList: UsageSemantics[] = [];
 
   for (const group of genGroups) {
     const s = extractUsageSummary(group.counters);
@@ -789,7 +702,7 @@ function resolveReportedModelMismatch(item: Observation): string | undefined {
   return reported;
 }
 
-function UsageRingCell({ summary, observationState }: { summary?: ParsedUsageSummary; observationState?: string }) {
+function UsageRingCell({ summary, observationState }: { summary?: ParsedUsageSummary; observationState?: ObservationState }) {
   if (!summary) {
     if (observationState === "not_applicable") {
       return (
@@ -1687,7 +1600,7 @@ export function ObservationsPage() {
               <select
                 aria-label="结果"
                 value={draft.outcome}
-                onChange={(event) => setDraft({ ...draft, outcome: event.target.value })}
+                onChange={(event) => setDraft({ ...draft, outcome: event.target.value as ObservationOutcomeFilter })}
               >
                 {(byAttempt ? attemptOutcomeOptions : requestOutcomeOptions).map((opt) => (
                   <option key={opt.value || "__all__"} value={opt.value}>{opt.label}</option>
@@ -2852,16 +2765,15 @@ const countLabels: Record<string, string> = {
   cached_input_count: "预计缓存输入",
 };
 
-const completenessLabels: Record<string, string> = {
+const completenessLabels: Record<UsageCompleteness, string> = {
   complete: "完整",
   unfinalized: "未终结确认",
   partial: "部分",
   unknown: "未知",
   null: "无报告",
-  not_applicable: "不适用",
 };
 
-const observationStateLabels: Record<string, string> = {
+const observationStateLabels: Record<ObservationState, string> = {
   observed: "已观测",
   partial: "部分观测",
   unknown: "未知",
@@ -2869,7 +2781,7 @@ const observationStateLabels: Record<string, string> = {
   not_applicable: "不适用",
 };
 
-const groupLabels: Record<string, string> = {
+const groupLabels: Record<UsageSemantics, string> = {
   openai_generation: "OpenAI 生成",
   anthropic_generation: "Anthropic 生成",
   gemini_generation: "Gemini 生成",
@@ -2884,7 +2796,7 @@ const groupLabels: Record<string, string> = {
   "gemini/embeddings": "Gemini 向量嵌入",
 };
 
-function computeDerivedCacheHitRate(counts?: Record<string, Counter>): {
+function computeDerivedCacheHitRate(counts?: Record<string, UsageCounter>): {
   pctText: string;
   formula: string;
 } | undefined {
@@ -2921,7 +2833,7 @@ function computeDerivedCacheHitRate(counts?: Record<string, Counter>): {
   return undefined;
 }
 
-function CountTable({ counts }: { counts?: Record<string, Counter> }) {
+function CountTable({ counts }: { counts?: Record<string, UsageCounter> }) {
   const entries = Object.entries(counts ?? {});
   const cacheHit = computeDerivedCacheHitRate(counts);
   if (entries.length === 0) {
@@ -2988,7 +2900,7 @@ const drawerHelpers: DrawerHelpers = {
   groupLabels,
 };
 
-const gapReasonLabels: Record<string, string> = {
+const gapReasonLabels: Record<CoverageGapReason, string> = {
   queue_full: "保存队列已满",
   save_failed: "保存失败",
   encoding_failed: "记录编码失败",
