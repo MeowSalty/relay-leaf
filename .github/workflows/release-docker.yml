@@ -44,6 +44,10 @@ jobs:
           DESC="${DESC:-relay-leaf ${TAG:-dev} image (single-instance AI API gateway)}"
           printf 'IMAGE_DESCRIPTION=%s\n' "$DESC" >> "$GITHUB_ENV"
           echo "Image description: $DESC"
+          BUILD_VERSION="${TAG:-dev-${GITHUB_SHA::7}}"
+          BUILD_COMMIT="${GITHUB_SHA::7}"
+          BUILD_DATE="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          printf 'BUILD_VERSION=%s\nBUILD_COMMIT=%s\nBUILD_DATE=%s\n' "$BUILD_VERSION" "$BUILD_COMMIT" "$BUILD_DATE" >> "$GITHUB_ENV"
 
       - name: Extract image metadata
         id: meta
@@ -76,3 +80,7 @@ jobs:
           annotations: ${{ steps.meta.outputs.annotations }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+          build-args: |
+            VERSION=${{ env.BUILD_VERSION }}
+            COMMIT=${{ env.BUILD_COMMIT }}
+            BUILD_DATE=${{ env.BUILD_DATE }}

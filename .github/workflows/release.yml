@@ -78,7 +78,7 @@ jobs:
 
             stage_dir="../dist/relay-leaf_${version}_${goos}_${goarch}"
             mkdir -p "${stage_dir}"
-            GOOS="${goos}" GOARCH="${goarch}" go build -tags adminweb -trimpath -ldflags="-s -w" -o "${stage_dir}/relay-leaf${ext}" ./cmd/relay-leaf
+            GOOS="${goos}" GOARCH="${goarch}" go build -tags adminweb -trimpath -ldflags="-s -w -X main.buildVersion=${version} -X main.buildCommit=${GITHUB_SHA::7} -X main.buildDate=$(date -u +%Y-%m-%dT%H:%M:%SZ)" -o "${stage_dir}/relay-leaf${ext}" ./cmd/relay-leaf
 
             if [[ "${goos}" == "windows" ]]; then
               (cd "${stage_dir}" && zip -q "../relay-leaf_${version}_${goos}_${goarch}.zip" "relay-leaf${ext}")

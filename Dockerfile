@@ -24,9 +24,14 @@ COPY --from=frontend-builder /src/frontend/dist ./internal/adminweb/dist
 
 ARG TARGETOS
 ARG TARGETARCH
+ARG VERSION=dev
+ARG COMMIT=none
+ARG BUILD_DATE=unknown
 
 RUN CGO_ENABLED=0 GOOS="$TARGETOS" GOARCH="$TARGETARCH" \
-    go build -tags adminweb -trimpath -ldflags="-s -w" -o /relay-leaf ./cmd/relay-leaf
+    go build -tags adminweb -trimpath \
+    -ldflags="-s -w -X main.buildVersion=${VERSION} -X main.buildCommit=${COMMIT} -X main.buildDate=${BUILD_DATE}" \
+    -o /relay-leaf ./cmd/relay-leaf
 
 # 运行阶段
 FROM alpine:3.21
