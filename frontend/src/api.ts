@@ -52,9 +52,11 @@ export interface Status {
   initialization: "initialized" | "uninitialized";
   publication?: "ready" | "pending" | "unavailable" | "not_configured";
 }
+export type Protocol = "openai" | "anthropic" | "gemini";
+export type PolicyOwnerKind = "request_profile" | "upstream" | "credential";
 export type Marks = { [key: string]: string | Marks };
 export interface PolicyReference {
-  owner_kind: "request_profile" | "upstream" | "credential";
+  owner_kind: PolicyOwnerKind;
   owner_id: string;
   display_name?: string;
   position: number;
@@ -210,6 +212,148 @@ export interface RuntimeBucket extends OutcomeCounts {
 }
 
 export type HealthTier = "normal" | "degraded" | "suspended";
+export type RuntimeScope = "current_process";
+export type CooldownKind = "cooldown" | "suspend";
+export type CooldownScope = "target" | "credential" | "upstream";
+export type CooldownTrigger =
+  | "status_429"
+  | "status_5xx"
+  | "status_4xx"
+  | "transport_failure"
+  | "auth_failure"
+  | "insufficient_balance"
+  | "model_not_found"
+  | "policy_isolate";
+
+export type RequestStage =
+  | "operation"
+  | "authentication"
+  | "configuration"
+  | "input"
+  | "routing"
+  | "attempt"
+  | "delivery"
+  | "canceled";
+
+export type InFlightStage =
+  | "operation"
+  | "authentication"
+  | "configuration"
+  | "input"
+  | "routing"
+  | "attempt"
+  | "waiting_retry"
+  | "delivery";
+
+export type InFlightPhase =
+  | "waiting_response"
+  | "response_headers"
+  | "streaming"
+  | "delivering";
+
+export type AttemptState = "started" | "ended" | "incomplete" | "transport_failure";
+export type AttemptSendingState = "unknown" | "not_sent" | "sent";
+export type ResponseMode = "sse" | "non_stream" | "none";
+export type DeliveryState = "none" | "committed" | "partial" | "unknown";
+export type UsageCompleteness = "complete" | "unfinalized" | "partial" | "unknown" | "null";
+export type ObservationState = "observed" | "partial" | "unknown" | "missing" | "not_applicable";
+export type AttemptTerminal =
+  | "completed"
+  | "failed"
+  | "incomplete"
+  | "cancelled"
+  | "queued"
+  | "in_progress"
+  | "done"
+  | "stopped"
+  | "error";
+export type TransportError = "connect" | "write" | "timeout" | "response" | "other";
+export type TransportErrorDetail =
+  | "proxy_auth"
+  | "proxy_connect"
+  | "dns"
+  | "tls"
+  | "transport_timeout"
+  | "connect_refused"
+  | "connection_reset"
+  | "eof"
+  | "first_byte_timeout"
+  | "attempt_timeout"
+  | "idle_timeout";
+export type RequestModelState = "available" | "missing" | "invalid" | "ambiguous" | "unavailable";
+export type RequestAuthState = "accepted" | "rejected";
+export type UsageSemantics =
+  | "openai_generation"
+  | "openai/responses_compact"
+  | "openai/responses_input_tokens"
+  | "openai/embeddings"
+  | "openai/images_generations"
+  | "openai/audio_speech"
+  | "openai/moderations"
+  | "anthropic_generation"
+  | "anthropic/count_tokens"
+  | "gemini_generation"
+  | "gemini/count_tokens"
+  | "gemini/embeddings";
+export type CoverageGapReason = "queue_full" | "save_failed" | "encoding_failed";
+export type DiagnosticSource = "policy" | "upstream";
+export type DiagnosticCategory =
+  | "budget"
+  | "invalid_output"
+  | "invalid_input"
+  | "policy_error"
+  | "upstream_error"
+  | "upstream_sse_error";
+export type DiagnosticScope = "request_profile" | "target" | "response";
+export type DiagnosticWindow =
+  | "prepare_request"
+  | "response_headers"
+  | "response_body"
+  | "response_frame"
+  | "attempt_result"
+  | "response"
+  | "failover";
+export type DiagnosticTextState =
+  | "disabled"
+  | "unavailable"
+  | "recorded"
+  | "omitted"
+  | "policy_excluded"
+  | "saved";
+export type GroupByDimension = "upstream" | "credential" | "wire_model" | "caller" | "reasoning_effort";
+export type RequestOutcomeFilter = "" | "ok" | "failed" | "canceled";
+export type AttemptOutcomeFilter =
+  | ""
+  | "ok"
+  | "failed"
+  | "rate_limited"
+  | "client_error"
+  | "server_or_transport_error"
+  | "canceled";
+export type ObservationOutcomeFilter = RequestOutcomeFilter | AttemptOutcomeFilter;
+export type GatewayErrorCode =
+  | "operation_not_supported"
+  | "invalid_query"
+  | "authentication_required"
+  | "configuration_unavailable"
+  | "request_too_large"
+  | "request_timeout"
+  | "invalid_body"
+  | "policy_failure"
+  | "continuation_unavailable"
+  | "model_unavailable"
+  | "no_target"
+  | "selection_unavailable"
+  | "model_mapping_failed"
+  | "invalid_target"
+  | "target_unavailable"
+  | "upstream_aborted"
+  | "upstream_timeout"
+  | "upstream_failure"
+  | "upstream_upgrade"
+  | "upstream_encoding"
+  | "upstream_error"
+  | "unexpected_response_content_type";
 
 export interface ShortWindowSummary {
   sample_count: number;
@@ -243,24 +387,15 @@ export interface RuntimeCredential {
 }
 
 export interface ActiveCooldown {
-  kind?: "cooldown" | "suspend";
-  scope?: "target" | "credential" | "upstream";
+  kind?: CooldownKind;
+  scope?: CooldownScope;
   upstream_id: string;
   credential_id?: string;
-  native_interface?: string;
+  native_interface?: Protocol;
   version?: string;
   operation?: string;
   wire_model?: string;
-  trigger:
-    | "status_429"
-    | "status_5xx"
-    | "status_4xx"
-    | "transport_failure"
-    | "auth_failure"
-    | "insufficient_balance"
-    | "model_not_found"
-    | "policy_isolate"
-    | string;
+  trigger: CooldownTrigger;
   reason?: string;
   trigger_status?: number;
   level?: number;
@@ -269,7 +404,7 @@ export interface ActiveCooldown {
 }
 
 export interface RuntimeHealth {
-  scope: "current_process" | string;
+  scope: RuntimeScope;
   started_at: string;
   window_seconds: number;
   bucket_seconds: number;
@@ -285,14 +420,14 @@ export interface InFlightAttempt {
   elapsed_ms: number;
   upstream_id: string;
   credential_id: string;
-  native: string;
+  native: Protocol;
   version: string;
   operation: string;
   wire_model?: string;
   reasoning_effort?: string;
-  phase: "waiting_response" | "response_headers" | "streaming" | "delivering" | string;
+  phase: InFlightPhase;
   status?: number;
-  response_mode?: "sse" | "non_stream" | "none" | string;
+  response_mode?: ResponseMode;
   ttfb_ms?: number;
   ttft_ms?: number;
 }
@@ -304,17 +439,17 @@ export type InFlightCompletedAttempt = {
   elapsed_ms: number;
   upstream_id: string;
   credential_id: string;
-  native: string;
+  native: Protocol;
   version: string;
   operation: string;
   wire_model?: string;
   reasoning_effort?: string;
   status?: number;
-  state: string;
-  transport_error?: string;
-  transport_error_detail?: string;
+  state: AttemptState;
+  transport_error?: TransportError;
+  transport_error_detail?: TransportErrorDetail;
   upstream_error_code?: string;
-  response_mode?: "sse" | "non_stream" | "none" | string;
+  response_mode?: ResponseMode;
   ttfb_ms?: number;
   ttft_ms?: number;
   has_diagnostic_text?: boolean;
@@ -329,7 +464,7 @@ export interface InFlightRequest {
   operation?: string;
   model?: string;
   reasoning_effort?: string;
-  stage: string;
+  stage: InFlightStage;
   attempts_completed: number;
   current_attempt?: InFlightAttempt;
   completed_attempts?: InFlightCompletedAttempt[];
@@ -338,26 +473,26 @@ export interface InFlightRequest {
 }
 
 export interface DiagnosticItem {
-  source?: "policy" | "upstream" | string;
+  source?: DiagnosticSource;
   attempt?: number;
   policy_id?: string;
   revision?: string;
-  window?: string;
-  category: string;
-  owner_kind?: "request_profile" | "upstream" | "credential";
+  window?: DiagnosticWindow;
+  category: DiagnosticCategory;
+  owner_kind?: PolicyOwnerKind;
   owner_id?: string;
   position?: number;
-  scope?: string;
+  scope?: DiagnosticScope;
   status?: number;
   error_code?: string;
   at?: string;
   text?: string;
-  text_state?: string;
+  text_state?: DiagnosticTextState;
   truncated?: boolean;
 }
 
 export interface InFlightSnapshot {
-  scope: "current_process" | string;
+  scope: RuntimeScope;
   captured_at: string;
   total: number;
   truncated: boolean;
@@ -372,20 +507,109 @@ export interface InFlightQueryParams {
   limit?: number;
 }
 
+export interface UsageCounter {
+  value?: string;
+  completeness?: UsageCompleteness;
+  source?: string;
+  event?: number;
+  incomplete?: boolean;
+}
+
+export interface UsageGroup {
+  semantics: UsageSemantics;
+  counters?: Record<string, UsageCounter>;
+}
+
+export interface UsageViews {
+  delivery_state: DeliveryState;
+  delivery?: { counters?: Record<string, UsageCounter>; completeness: UsageCompleteness };
+  groups?: UsageGroup[];
+  unclassified?: number;
+  competing?: boolean;
+}
+
+export interface DeliveryFact {
+  attempt?: number;
+  state: DeliveryState;
+}
+
+export interface AttemptReport {
+  native?: Protocol;
+  operation?: string;
+  model?: string;
+  model_source?: string;
+  model_event?: number;
+  usage?: unknown;
+  terminal?: AttemptTerminal;
+  observation?: ObservationState;
+  issue?: string;
+}
+
+export interface Attempt {
+  request_id?: string;
+  ordinal?: number;
+  started_at?: string;
+  finished_at?: string;
+  sending?: AttemptSendingState;
+  transport_error?: TransportError;
+  transport_error_detail?: TransportErrorDetail;
+  upstream_error_code?: string;
+  upstream_id?: string;
+  credential_id?: string;
+  native?: Protocol;
+  version?: string;
+  operation?: string;
+  wire_model?: string;
+  reported_model?: string;
+  reasoning_effort?: string;
+  status?: number;
+  state?: AttemptState;
+  response_mode?: ResponseMode;
+  ttfb_ms?: number;
+  ttft_ms?: number;
+  canceled?: boolean;
+  usage?: unknown;
+  report?: AttemptReport;
+}
+
+export interface Observation {
+  id: string;
+  started_at: string;
+  finished_at?: string;
+  caller_id?: string;
+  request_profile_id?: string;
+  profile_revision?: string;
+  operation?: string;
+  model?: string;
+  model_state?: RequestModelState;
+  reasoning_effort?: string;
+  authentication?: RequestAuthState;
+  stage: RequestStage;
+  error_code?: GatewayErrorCode;
+  error_status?: number;
+  delivery?: DeliveryFact;
+  attempts?: Attempt[];
+  diagnostics?: DiagnosticItem[];
+  usage_views?: UsageViews;
+}
+
+export interface CoverageGap {
+  since: string;
+  until: string;
+  reason: CoverageGapReason;
+}
+
 export interface AttemptBreakdownItem {
   key: string;
   count: number;
   outcomes: OutcomeCounts;
   latency: LatencySummary;
-  groups: {
-    semantics: string;
-    counters?: Record<string, { value?: string; completeness?: string; source?: string; event?: number; incomplete?: boolean }>;
-  }[];
+  groups: UsageGroup[];
   unclassified: number;
 }
 
 export interface AttemptBreakdown {
-  group_by: "upstream" | "credential" | "wire_model" | "caller" | "reasoning_effort" | string;
+  group_by: GroupByDimension;
   items: AttemptBreakdownItem[];
 }
 
@@ -443,7 +667,7 @@ export type ClearCooldownBody =
   | {
       scope?: "target";
       credential_id: string;
-      native_interface: string;
+      native_interface: Protocol;
       version: string;
       operation: string;
       wire_model: string;
@@ -510,7 +734,7 @@ export function healthTierLabel(tier?: HealthTier): string {
   }
 }
 
-export function blockScopeLabel(scope?: string): string {
+export function blockScopeLabel(scope?: CooldownScope): string {
   switch (scope) {
     case "upstream":
       return "上游";
@@ -522,7 +746,7 @@ export function blockScopeLabel(scope?: string): string {
   }
 }
 
-export function cooldownTriggerLabel(trigger: string, status?: number): string {
+export function cooldownTriggerLabel(trigger: CooldownTrigger, status?: number): string {
   switch (trigger) {
     case "status_429":
       return status ? `429 限流 (HTTP ${status})` : "429 限流";
