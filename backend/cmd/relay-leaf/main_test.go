@@ -214,3 +214,57 @@ func TestLeaveSQLiteJournal(t *testing.T) {
 	// Leave the connection and transaction open for SQLite to recover.
 	os.Exit(42)
 }
+
+func TestVersionCommand(t *testing.T) {
+	origVersion, origCommit, origDate := buildVersion, buildCommit, buildDate
+	defer func() {
+		buildVersion, buildCommit, buildDate = origVersion, origCommit, origDate
+	}()
+
+	ctx := context.Background()
+	cfg := database.Config{}
+	noPrompt := func() ([]byte, error) {
+		t.Fatal("unexpected password read")
+		return nil, nil
+	}
+
+	for _, cmd := range []string{"version", "--version", "-v"} {
+		var stdout, stderr bytes.Buffer
+		code := run(ctx, []string{cmd}, cfg, noPrompt, &stdout, &stderr)
+		want := "relay-leaf dev (none unknown)\n"
+		if code != 0 || stdout.String() != want || stderr.Len() != 0 {
+			t.Fatalf("%q: exit = %d, stdout = %q, stderr = %q; want exit 0, stdout %q", cmd, code, stdout.String(), stderr.String(), want)
+		}
+		fields := strings.Fields(stdout.String())
+		if len(fields) < 2 || fields[1] != "dev" {
+			t.Fatalf("%q: second field = %v; want %q", cmd, fields, "dev")
+		}
+	}
+
+	for _, args := range [][]string{
+		{"version", "extra"},
+		{"--version", "extra"},
+		{"-v", "extra"},
+	} {
+		var stdout, stderr bytes.Buffer
+		code := run(ctx, args, cfg, noPrompt, &stdout, &stderr)
+		if code != 2 || stdout.Len() != 0 || stderr.String() != usage+"\n" {
+			t.Fatalf("%v: exit = %d, stdout = %q, stderr = %q; want exit 2 with usage", args, code, stdout.String(), stderr.String())
+		}
+	}
+
+	buildVersion = "v1.2.3"
+	buildCommit = "abc1234"
+	buildDate = "2026-04-01T12:00:00Z"
+
+	var stdout, stderr bytes.Buffer
+	code := run(ctx, []string{"version"}, cfg, noPrompt, &stdout, &stderr)
+	want := "relay-leaf v1.2.3 (abc1234 2026-04-01T12:00:00Z)\n"
+	if code != 0 || stdout.String() != want || stderr.Len() != 0 {
+		t.Fatalf("injected version: exit = %d, stdout = %q, stderr = %q; want exit 0, stdout %q", code, stdout.String(), stderr.String(), want)
+	}
+	fields := strings.Fields(stdout.String())
+	if len(fields) < 2 || fields[1] != "v1.2.3" {
+		t.Fatalf("injected version: second field = %v; want %q", fields, "v1.2.3")
+	}
+}
