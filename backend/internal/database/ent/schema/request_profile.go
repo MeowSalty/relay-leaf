@@ -26,7 +26,7 @@ func (RequestProfile) Fields() []ent.Field {
 		field.Text("display_name").Optional().Nillable(),
 		field.Enum("upstream_allow_mode").Values("all", "matching"),
 		field.Enum("credential_allow_mode").Values("all", "matching"),
-		field.Bool("allow_native_passthrough").Default(false),
+		field.Enum("native_passthrough_mode").Values("disabled", "credential_models", "any").Default("disabled"),
 		field.JSON("routing", json.RawMessage{}).Optional(),
 	}
 }

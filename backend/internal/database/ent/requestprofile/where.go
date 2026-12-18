@@ -58,11 +58,6 @@ func DisplayName(v string) predicate.RequestProfile {
 	return predicate.RequestProfile(sql.FieldEQ(FieldDisplayName, v))
 }
 
-// AllowNativePassthrough applies equality check predicate on the "allow_native_passthrough" field. It's identical to AllowNativePassthroughEQ.
-func AllowNativePassthrough(v bool) predicate.RequestProfile {
-	return predicate.RequestProfile(sql.FieldEQ(FieldAllowNativePassthrough, v))
-}
-
 // DisplayNameEQ applies the EQ predicate on the "display_name" field.
 func DisplayNameEQ(v string) predicate.RequestProfile {
 	return predicate.RequestProfile(sql.FieldEQ(FieldDisplayName, v))
@@ -178,14 +173,24 @@ func CredentialAllowModeNotIn(vs ...CredentialAllowMode) predicate.RequestProfil
 	return predicate.RequestProfile(sql.FieldNotIn(FieldCredentialAllowMode, vs...))
 }
 
-// AllowNativePassthroughEQ applies the EQ predicate on the "allow_native_passthrough" field.
-func AllowNativePassthroughEQ(v bool) predicate.RequestProfile {
-	return predicate.RequestProfile(sql.FieldEQ(FieldAllowNativePassthrough, v))
+// NativePassthroughModeEQ applies the EQ predicate on the "native_passthrough_mode" field.
+func NativePassthroughModeEQ(v NativePassthroughMode) predicate.RequestProfile {
+	return predicate.RequestProfile(sql.FieldEQ(FieldNativePassthroughMode, v))
 }
 
-// AllowNativePassthroughNEQ applies the NEQ predicate on the "allow_native_passthrough" field.
-func AllowNativePassthroughNEQ(v bool) predicate.RequestProfile {
-	return predicate.RequestProfile(sql.FieldNEQ(FieldAllowNativePassthrough, v))
+// NativePassthroughModeNEQ applies the NEQ predicate on the "native_passthrough_mode" field.
+func NativePassthroughModeNEQ(v NativePassthroughMode) predicate.RequestProfile {
+	return predicate.RequestProfile(sql.FieldNEQ(FieldNativePassthroughMode, v))
+}
+
+// NativePassthroughModeIn applies the In predicate on the "native_passthrough_mode" field.
+func NativePassthroughModeIn(vs ...NativePassthroughMode) predicate.RequestProfile {
+	return predicate.RequestProfile(sql.FieldIn(FieldNativePassthroughMode, vs...))
+}
+
+// NativePassthroughModeNotIn applies the NotIn predicate on the "native_passthrough_mode" field.
+func NativePassthroughModeNotIn(vs ...NativePassthroughMode) predicate.RequestProfile {
+	return predicate.RequestProfile(sql.FieldNotIn(FieldNativePassthroughMode, vs...))
 }
 
 // RoutingIsNil applies the IsNil predicate on the "routing" field.

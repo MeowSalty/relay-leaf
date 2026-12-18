@@ -19,8 +19,8 @@ const (
 	FieldUpstreamAllowMode = "upstream_allow_mode"
 	// FieldCredentialAllowMode holds the string denoting the credential_allow_mode field in the database.
 	FieldCredentialAllowMode = "credential_allow_mode"
-	// FieldAllowNativePassthrough holds the string denoting the allow_native_passthrough field in the database.
-	FieldAllowNativePassthrough = "allow_native_passthrough"
+	// FieldNativePassthroughMode holds the string denoting the native_passthrough_mode field in the database.
+	FieldNativePassthroughMode = "native_passthrough_mode"
 	// FieldRouting holds the string denoting the routing field in the database.
 	FieldRouting = "routing"
 	// Table holds the table name of the requestprofile in the database.
@@ -33,7 +33,7 @@ var Columns = []string{
 	FieldDisplayName,
 	FieldUpstreamAllowMode,
 	FieldCredentialAllowMode,
-	FieldAllowNativePassthrough,
+	FieldNativePassthroughMode,
 	FieldRouting,
 }
 
@@ -46,11 +46,6 @@ func ValidColumn(column string) bool {
 	}
 	return false
 }
-
-var (
-	// DefaultAllowNativePassthrough holds the default value on creation for the "allow_native_passthrough" field.
-	DefaultAllowNativePassthrough bool
-)
 
 // UpstreamAllowMode defines the type for the "upstream_allow_mode" enum field.
 type UpstreamAllowMode string
@@ -98,6 +93,33 @@ func CredentialAllowModeValidator(cam CredentialAllowMode) error {
 	}
 }
 
+// NativePassthroughMode defines the type for the "native_passthrough_mode" enum field.
+type NativePassthroughMode string
+
+// NativePassthroughModeDisabled is the default value of the NativePassthroughMode enum.
+const DefaultNativePassthroughMode = NativePassthroughModeDisabled
+
+// NativePassthroughMode values.
+const (
+	NativePassthroughModeDisabled         NativePassthroughMode = "disabled"
+	NativePassthroughModeCredentialModels NativePassthroughMode = "credential_models"
+	NativePassthroughModeAny              NativePassthroughMode = "any"
+)
+
+func (npm NativePassthroughMode) String() string {
+	return string(npm)
+}
+
+// NativePassthroughModeValidator is a validator for the "native_passthrough_mode" field enum values. It is called by the builders before save.
+func NativePassthroughModeValidator(npm NativePassthroughMode) error {
+	switch npm {
+	case NativePassthroughModeDisabled, NativePassthroughModeCredentialModels, NativePassthroughModeAny:
+		return nil
+	default:
+		return fmt.Errorf("requestprofile: invalid enum value for native_passthrough_mode field: %q", npm)
+	}
+}
+
 // OrderOption defines the ordering options for the RequestProfile queries.
 type OrderOption func(*sql.Selector)
 
@@ -121,7 +143,7 @@ func ByCredentialAllowMode(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldCredentialAllowMode, opts...).ToFunc()
 }
 
-// ByAllowNativePassthrough orders the results by the allow_native_passthrough field.
-func ByAllowNativePassthrough(opts ...sql.OrderTermOption) OrderOption {
-	return sql.OrderByField(FieldAllowNativePassthrough, opts...).ToFunc()
+// ByNativePassthroughMode orders the results by the native_passthrough_mode field.
+func ByNativePassthroughMode(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldNativePassthroughMode, opts...).ToFunc()
 }

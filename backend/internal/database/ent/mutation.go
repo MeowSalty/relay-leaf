@@ -6138,19 +6138,19 @@ func (m *RequestObservationMutation) ResetEdge(name string) error {
 // RequestProfileMutation represents an operation that mutates the RequestProfile nodes in the graph.
 type RequestProfileMutation struct {
 	config
-	op                       Op
-	typ                      string
-	id                       *int64
-	display_name             *string
-	upstream_allow_mode      *requestprofile.UpstreamAllowMode
-	credential_allow_mode    *requestprofile.CredentialAllowMode
-	allow_native_passthrough *bool
-	routing                  *json.RawMessage
-	appendrouting            json.RawMessage
-	clearedFields            map[string]struct{}
-	done                     bool
-	oldValue                 func(context.Context) (*RequestProfile, error)
-	predicates               []predicate.RequestProfile
+	op                      Op
+	typ                     string
+	id                      *int64
+	display_name            *string
+	upstream_allow_mode     *requestprofile.UpstreamAllowMode
+	credential_allow_mode   *requestprofile.CredentialAllowMode
+	native_passthrough_mode *requestprofile.NativePassthroughMode
+	routing                 *json.RawMessage
+	appendrouting           json.RawMessage
+	clearedFields           map[string]struct{}
+	done                    bool
+	oldValue                func(context.Context) (*RequestProfile, error)
+	predicates              []predicate.RequestProfile
 }
 
 var _ ent.Mutation = (*RequestProfileMutation)(nil)
@@ -6378,40 +6378,40 @@ func (m *RequestProfileMutation) ResetCredentialAllowMode() {
 	m.credential_allow_mode = nil
 }
 
-// SetAllowNativePassthrough sets the "allow_native_passthrough" field.
-func (m *RequestProfileMutation) SetAllowNativePassthrough(b bool) {
-	m.allow_native_passthrough = &b
+// SetNativePassthroughMode sets the "native_passthrough_mode" field.
+func (m *RequestProfileMutation) SetNativePassthroughMode(rpm requestprofile.NativePassthroughMode) {
+	m.native_passthrough_mode = &rpm
 }
 
-// AllowNativePassthrough returns the value of the "allow_native_passthrough" field in the mutation.
-func (m *RequestProfileMutation) AllowNativePassthrough() (r bool, exists bool) {
-	v := m.allow_native_passthrough
+// NativePassthroughMode returns the value of the "native_passthrough_mode" field in the mutation.
+func (m *RequestProfileMutation) NativePassthroughMode() (r requestprofile.NativePassthroughMode, exists bool) {
+	v := m.native_passthrough_mode
 	if v == nil {
 		return
 	}
 	return *v, true
 }
 
-// OldAllowNativePassthrough returns the old "allow_native_passthrough" field's value of the RequestProfile entity.
+// OldNativePassthroughMode returns the old "native_passthrough_mode" field's value of the RequestProfile entity.
 // If the RequestProfile object wasn't provided to the builder, the object is fetched from the database.
 // An error is returned if the mutation operation is not UpdateOne, or the database query fails.
-func (m *RequestProfileMutation) OldAllowNativePassthrough(ctx context.Context) (v bool, err error) {
+func (m *RequestProfileMutation) OldNativePassthroughMode(ctx context.Context) (v requestprofile.NativePassthroughMode, err error) {
 	if !m.op.Is(OpUpdateOne) {
-		return v, errors.New("OldAllowNativePassthrough is only allowed on UpdateOne operations")
+		return v, errors.New("OldNativePassthroughMode is only allowed on UpdateOne operations")
 	}
 	if m.id == nil || m.oldValue == nil {
-		return v, errors.New("OldAllowNativePassthrough requires an ID field in the mutation")
+		return v, errors.New("OldNativePassthroughMode requires an ID field in the mutation")
 	}
 	oldValue, err := m.oldValue(ctx)
 	if err != nil {
-		return v, fmt.Errorf("querying old value for OldAllowNativePassthrough: %w", err)
+		return v, fmt.Errorf("querying old value for OldNativePassthroughMode: %w", err)
 	}
-	return oldValue.AllowNativePassthrough, nil
+	return oldValue.NativePassthroughMode, nil
 }
 
-// ResetAllowNativePassthrough resets all changes to the "allow_native_passthrough" field.
-func (m *RequestProfileMutation) ResetAllowNativePassthrough() {
-	m.allow_native_passthrough = nil
+// ResetNativePassthroughMode resets all changes to the "native_passthrough_mode" field.
+func (m *RequestProfileMutation) ResetNativePassthroughMode() {
+	m.native_passthrough_mode = nil
 }
 
 // SetRouting sets the "routing" field.
@@ -6523,8 +6523,8 @@ func (m *RequestProfileMutation) Fields() []string {
 	if m.credential_allow_mode != nil {
 		fields = append(fields, requestprofile.FieldCredentialAllowMode)
 	}
-	if m.allow_native_passthrough != nil {
-		fields = append(fields, requestprofile.FieldAllowNativePassthrough)
+	if m.native_passthrough_mode != nil {
+		fields = append(fields, requestprofile.FieldNativePassthroughMode)
 	}
 	if m.routing != nil {
 		fields = append(fields, requestprofile.FieldRouting)
@@ -6543,8 +6543,8 @@ func (m *RequestProfileMutation) Field(name string) (ent.Value, bool) {
 		return m.UpstreamAllowMode()
 	case requestprofile.FieldCredentialAllowMode:
 		return m.CredentialAllowMode()
-	case requestprofile.FieldAllowNativePassthrough:
-		return m.AllowNativePassthrough()
+	case requestprofile.FieldNativePassthroughMode:
+		return m.NativePassthroughMode()
 	case requestprofile.FieldRouting:
 		return m.Routing()
 	}
@@ -6562,8 +6562,8 @@ func (m *RequestProfileMutation) OldField(ctx context.Context, name string) (ent
 		return m.OldUpstreamAllowMode(ctx)
 	case requestprofile.FieldCredentialAllowMode:
 		return m.OldCredentialAllowMode(ctx)
-	case requestprofile.FieldAllowNativePassthrough:
-		return m.OldAllowNativePassthrough(ctx)
+	case requestprofile.FieldNativePassthroughMode:
+		return m.OldNativePassthroughMode(ctx)
 	case requestprofile.FieldRouting:
 		return m.OldRouting(ctx)
 	}
@@ -6596,12 +6596,12 @@ func (m *RequestProfileMutation) SetField(name string, value ent.Value) error {
 		}
 		m.SetCredentialAllowMode(v)
 		return nil
-	case requestprofile.FieldAllowNativePassthrough:
-		v, ok := value.(bool)
+	case requestprofile.FieldNativePassthroughMode:
+		v, ok := value.(requestprofile.NativePassthroughMode)
 		if !ok {
 			return fmt.Errorf("unexpected type %T for field %s", value, name)
 		}
-		m.SetAllowNativePassthrough(v)
+		m.SetNativePassthroughMode(v)
 		return nil
 	case requestprofile.FieldRouting:
 		v, ok := value.(json.RawMessage)
@@ -6683,8 +6683,8 @@ func (m *RequestProfileMutation) ResetField(name string) error {
 	case requestprofile.FieldCredentialAllowMode:
 		m.ResetCredentialAllowMode()
 		return nil
-	case requestprofile.FieldAllowNativePassthrough:
-		m.ResetAllowNativePassthrough()
+	case requestprofile.FieldNativePassthroughMode:
+		m.ResetNativePassthroughMode()
 		return nil
 	case requestprofile.FieldRouting:
 		m.ResetRouting()

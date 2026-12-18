@@ -223,7 +223,7 @@ var (
 		{Name: "display_name", Type: field.TypeString, Nullable: true, Size: 2147483647},
 		{Name: "upstream_allow_mode", Type: field.TypeEnum, Enums: []string{"all", "matching"}},
 		{Name: "credential_allow_mode", Type: field.TypeEnum, Enums: []string{"all", "matching"}},
-		{Name: "allow_native_passthrough", Type: field.TypeBool, Default: false},
+		{Name: "native_passthrough_mode", Type: field.TypeEnum, Enums: []string{"disabled", "credential_models", "any"}, Default: "disabled"},
 		{Name: "routing", Type: field.TypeJSON, Nullable: true},
 	}
 	// RelayRequestProfilesTable holds the schema information for the "relay_request_profiles" table.

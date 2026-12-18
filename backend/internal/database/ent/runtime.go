@@ -9,7 +9,6 @@ import (
 	"relay-leaf/backend/internal/database/ent/modelrule"
 	"relay-leaf/backend/internal/database/ent/observationretention"
 	"relay-leaf/backend/internal/database/ent/publicmodel"
-	"relay-leaf/backend/internal/database/ent/requestprofile"
 	"relay-leaf/backend/internal/database/ent/requestprofilepolicybinding"
 	"relay-leaf/backend/internal/database/ent/schema"
 	"relay-leaf/backend/internal/database/ent/upstream"
@@ -104,10 +103,6 @@ func init() {
 	publicmodel.DefaultFollowCatalog = publicmodelDescFollowCatalog.Default.(bool)
 	requestprofileFields := schema.RequestProfile{}.Fields()
 	_ = requestprofileFields
-	// requestprofileDescAllowNativePassthrough is the schema descriptor for allow_native_passthrough field.
-	requestprofileDescAllowNativePassthrough := requestprofileFields[4].Descriptor()
-	// requestprofile.DefaultAllowNativePassthrough holds the default value on creation for the allow_native_passthrough field.
-	requestprofile.DefaultAllowNativePassthrough = requestprofileDescAllowNativePassthrough.Default.(bool)
 	requestprofilepolicybindingFields := schema.RequestProfilePolicyBinding{}.Fields()
 	_ = requestprofilepolicybindingFields
 	// requestprofilepolicybindingDescEnabled is the schema descriptor for enabled field.

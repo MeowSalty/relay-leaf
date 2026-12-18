@@ -160,7 +160,7 @@ func TestCreateRequestProfileRejectsInvalidSameTargetRouting(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err = store.CreateRequestProfile(ctx, NewRequestProfile{
-		AllowNativePassthrough: true,
+		NativePassthroughMode: NativePassthroughAny,
 		TargetSelection: &NewTargetSelection{
 			Upstream:   NewTargetRange{AllowMode: TargetAllowAll},
 			Credential: NewTargetRange{AllowMode: TargetAllowAll},
@@ -356,7 +356,7 @@ func TestRoutingSaveUpstreamErrorTextRoundTripAndEditMark(t *testing.T) {
 	}
 
 	profileID, err := store.CreateRequestProfile(ctx, NewRequestProfile{
-		AllowNativePassthrough: true,
+		NativePassthroughMode: NativePassthroughAny,
 		TargetSelection: &NewTargetSelection{
 			Upstream:   NewTargetRange{AllowMode: TargetAllowAll},
 			Credential: NewTargetRange{AllowMode: TargetAllowAll},
@@ -496,7 +496,7 @@ func TestRoutingModelListModeValidationAndDefaults(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := store.CreateRequestProfile(ctx, NewRequestProfile{
-		AllowNativePassthrough: true,
+		NativePassthroughMode: NativePassthroughAny,
 		TargetSelection: &NewTargetSelection{
 			Upstream:   NewTargetRange{AllowMode: TargetAllowAll},
 			Credential: NewTargetRange{AllowMode: TargetAllowAll},
@@ -703,7 +703,7 @@ func TestRoutingRetryRulesValidationAndNormalization(t *testing.T) {
 			t.Fatal(err)
 		}
 		profileID, err := store.CreateRequestProfile(ctx, NewRequestProfile{
-			AllowNativePassthrough: true,
+			NativePassthroughMode: NativePassthroughAny,
 			TargetSelection: &NewTargetSelection{
 				Upstream:   NewTargetRange{AllowMode: TargetAllowAll},
 				Credential: NewTargetRange{AllowMode: TargetAllowAll},

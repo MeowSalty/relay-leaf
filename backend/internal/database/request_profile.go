@@ -57,13 +57,17 @@ func createRequestProfile(ctx context.Context, tx transaction, input NewRequestP
 	if err != nil {
 		return 0, err
 	}
+	passthroughMode, err := normalizeNativePassthroughMode(input.NativePassthroughMode)
+	if err != nil {
+		return 0, err
+	}
 	routing, err := encodeRouting(input.Routing)
 	if err != nil {
 		return 0, err
 	}
 	root, err := tx.RequestProfile.Create().SetNillableDisplayName(input.DisplayName).
 		SetRouting(routing).
-		SetAllowNativePassthrough(input.AllowNativePassthrough).
+		SetNativePassthroughMode(requestprofile.NativePassthroughMode(passthroughMode)).
 		SetUpstreamAllowMode(requestprofile.UpstreamAllowMode(upstream.AllowMode)).
 		SetCredentialAllowMode(requestprofile.CredentialAllowMode(credential.AllowMode)).Save(ctx)
 	if err != nil {
@@ -159,11 +163,11 @@ func (s *Store) GetRequestProfile(ctx context.Context, id int64) (RequestProfile
 }
 
 type requestProfileRow struct {
-	Routing                []byte  `sql:"routing"`
-	DisplayName            *string `sql:"display_name"`
-	AllowNativePassthrough bool    `sql:"allow_native_passthrough"`
-	UpstreamAllowMode      string  `sql:"upstream_allow_mode"`
-	CredentialAllowMode    string  `sql:"credential_allow_mode"`
+	Routing               []byte  `sql:"routing"`
+	DisplayName           *string `sql:"display_name"`
+	NativePassthroughMode string  `sql:"native_passthrough_mode"`
+	UpstreamAllowMode     string  `sql:"upstream_allow_mode"`
+	CredentialAllowMode   string  `sql:"credential_allow_mode"`
 	ConditionID            *int64  `sql:"condition_id"`
 	Dimension              *string `sql:"dimension"`
 	Effect                 *string `sql:"effect"`
@@ -191,7 +195,7 @@ func readRequestProfile(ctx context.Context, tx transaction, id int64) (RequestP
 			LeftJoin(upstreamTarget).On(upstreamTarget.C(upstream.FieldID), object.C(requestprofileconditionobject.FieldUpstreamID)).
 			LeftJoin(credentialTarget).On(credentialTarget.C(upstreamcredential.FieldID), object.C(requestprofileconditionobject.FieldCredentialID)).
 			LeftJoin(credentialOwner).On(credentialOwner.C(upstream.FieldID), credentialTarget.C(upstreamcredential.FieldUpstreamID)).
-			Select(root.C(requestprofile.FieldDisplayName), root.C(requestprofile.FieldRouting), root.C(requestprofile.FieldAllowNativePassthrough), root.C(requestprofile.FieldUpstreamAllowMode),
+			Select(root.C(requestprofile.FieldDisplayName), root.C(requestprofile.FieldRouting), root.C(requestprofile.FieldNativePassthroughMode), root.C(requestprofile.FieldUpstreamAllowMode),
 				root.C(requestprofile.FieldCredentialAllowMode), condition.C(requestprofilecondition.FieldDimension),
 				condition.C(requestprofilecondition.FieldEffect), condition.C(requestprofilecondition.FieldObjectMode),
 				condition.C(requestprofilecondition.FieldLabelMode), condition.C(requestprofilecondition.FieldLabels),
@@ -210,7 +214,8 @@ func readRequestProfile(ctx context.Context, tx transaction, id int64) (RequestP
 	}
 	upstreamMode := TargetAllowMode(rows[0].UpstreamAllowMode)
 	credentialMode := TargetAllowMode(rows[0].CredentialAllowMode)
-	if !validTargetAllowMode(upstreamMode) || !validTargetAllowMode(credentialMode) || !validDisplayName(rows[0].DisplayName) {
+	passthroughMode := NativePassthroughMode(rows[0].NativePassthroughMode)
+	if !validTargetAllowMode(upstreamMode) || !validTargetAllowMode(credentialMode) || !validNativePassthroughMode(passthroughMode) || !validDisplayName(rows[0].DisplayName) {
 		return RequestProfile{}, fmt.Errorf("%w: stored request profile is invalid", ErrUnverifiedDatabase)
 	}
 	routing, err := decodeRouting(rows[0].Routing)
@@ -224,7 +229,7 @@ func readRequestProfile(ctx context.Context, tx transaction, id int64) (RequestP
 	result := RequestProfile{
 		Routing:        routing,
 		PolicyBindings: bindings,
-		ID:             id, DisplayName: rows[0].DisplayName, AllowNativePassthrough: rows[0].AllowNativePassthrough,
+		ID:             id, DisplayName: rows[0].DisplayName, NativePassthroughMode: passthroughMode,
 		TargetSelection: TargetSelection{
 			Upstream: TargetRange{AllowMode: upstreamMode}, Credential: TargetRange{AllowMode: credentialMode},
 		},

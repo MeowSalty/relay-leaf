@@ -23,8 +23,8 @@ type RequestProfile struct {
 	UpstreamAllowMode requestprofile.UpstreamAllowMode `json:"upstream_allow_mode,omitempty"`
 	// CredentialAllowMode holds the value of the "credential_allow_mode" field.
 	CredentialAllowMode requestprofile.CredentialAllowMode `json:"credential_allow_mode,omitempty"`
-	// AllowNativePassthrough holds the value of the "allow_native_passthrough" field.
-	AllowNativePassthrough bool `json:"allow_native_passthrough,omitempty"`
+	// NativePassthroughMode holds the value of the "native_passthrough_mode" field.
+	NativePassthroughMode requestprofile.NativePassthroughMode `json:"native_passthrough_mode,omitempty"`
 	// Routing holds the value of the "routing" field.
 	Routing      json.RawMessage `json:"routing,omitempty"`
 	selectValues sql.SelectValues
@@ -37,11 +37,9 @@ func (*RequestProfile) scanValues(columns []string) ([]any, error) {
 		switch columns[i] {
 		case requestprofile.FieldRouting:
 			values[i] = new([]byte)
-		case requestprofile.FieldAllowNativePassthrough:
-			values[i] = new(sql.NullBool)
 		case requestprofile.FieldID:
 			values[i] = new(sql.NullInt64)
-		case requestprofile.FieldDisplayName, requestprofile.FieldUpstreamAllowMode, requestprofile.FieldCredentialAllowMode:
+		case requestprofile.FieldDisplayName, requestprofile.FieldUpstreamAllowMode, requestprofile.FieldCredentialAllowMode, requestprofile.FieldNativePassthroughMode:
 			values[i] = new(sql.NullString)
 		default:
 			values[i] = new(sql.UnknownType)
@@ -83,11 +81,11 @@ func (_m *RequestProfile) assignValues(columns []string, values []any) error {
 			} else if value.Valid {
 				_m.CredentialAllowMode = requestprofile.CredentialAllowMode(value.String)
 			}
-		case requestprofile.FieldAllowNativePassthrough:
-			if value, ok := values[i].(*sql.NullBool); !ok {
-				return fmt.Errorf("unexpected type %T for field allow_native_passthrough", values[i])
+		case requestprofile.FieldNativePassthroughMode:
+			if value, ok := values[i].(*sql.NullString); !ok {
+				return fmt.Errorf("unexpected type %T for field native_passthrough_mode", values[i])
 			} else if value.Valid {
-				_m.AllowNativePassthrough = value.Bool
+				_m.NativePassthroughMode = requestprofile.NativePassthroughMode(value.String)
 			}
 		case requestprofile.FieldRouting:
 			if value, ok := values[i].(*[]byte); !ok {
@@ -144,8 +142,8 @@ func (_m *RequestProfile) String() string {
 	builder.WriteString("credential_allow_mode=")
 	builder.WriteString(fmt.Sprintf("%v", _m.CredentialAllowMode))
 	builder.WriteString(", ")
-	builder.WriteString("allow_native_passthrough=")
-	builder.WriteString(fmt.Sprintf("%v", _m.AllowNativePassthrough))
+	builder.WriteString("native_passthrough_mode=")
+	builder.WriteString(fmt.Sprintf("%v", _m.NativePassthroughMode))
 	builder.WriteString(", ")
 	builder.WriteString("routing=")
 	builder.WriteString(fmt.Sprintf("%v", _m.Routing))

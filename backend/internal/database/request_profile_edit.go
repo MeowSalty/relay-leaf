@@ -31,13 +31,13 @@ const (
 )
 
 type RequestProfileEditMarks struct {
-	Routing                EditMark                       `json:"routing"`
-	PolicyBindings         EditMark                       `json:"policy_bindings"`
-	DisplayName            EditMark                       `json:"display_name"`
-	UpstreamAllowMode      EditMark                       `json:"upstream_allow_mode"`
-	CredentialAllowMode    EditMark                       `json:"credential_allow_mode"`
-	AllowNativePassthrough EditMark                       `json:"allow_native_passthrough"`
-	Conditions             map[int64]TargetConditionMarks `json:"conditions"`
+	Routing               EditMark                       `json:"routing"`
+	PolicyBindings        EditMark                       `json:"policy_bindings"`
+	DisplayName           EditMark                       `json:"display_name"`
+	UpstreamAllowMode     EditMark                       `json:"upstream_allow_mode"`
+	CredentialAllowMode   EditMark                       `json:"credential_allow_mode"`
+	NativePassthroughMode EditMark                       `json:"native_passthrough_mode"`
+	Conditions            map[int64]TargetConditionMarks `json:"conditions"`
 }
 
 type TargetConditionMarks struct {
@@ -46,15 +46,15 @@ type TargetConditionMarks struct {
 }
 
 type RequestProfileEdit struct {
-	Routing                *FieldEdit[Routing]
-	PolicyBindings         *FieldEdit[[]PolicyBinding]
-	DisplayName            *FieldEdit[*string]
-	UpstreamAllowMode      *FieldEdit[TargetAllowMode]
-	CredentialAllowMode    *FieldEdit[TargetAllowMode]
-	AllowNativePassthrough *FieldEdit[bool]
-	AddConditions          []NewTargetCondition
-	EditConditions         map[int64]TargetConditionEdit
-	DeleteConditions       []int64
+	Routing               *FieldEdit[Routing]
+	PolicyBindings        *FieldEdit[[]PolicyBinding]
+	DisplayName           *FieldEdit[*string]
+	UpstreamAllowMode     *FieldEdit[TargetAllowMode]
+	CredentialAllowMode   *FieldEdit[TargetAllowMode]
+	NativePassthroughMode *FieldEdit[NativePassthroughMode]
+	AddConditions         []NewTargetCondition
+	EditConditions        map[int64]TargetConditionEdit
+	DeleteConditions      []int64
 }
 
 type NewTargetCondition struct {
@@ -112,7 +112,7 @@ func (s *Store) GetRequestProfileForEdit(ctx context.Context, id int64) (Request
 		DisplayName:            editSigningKey.mark("profile", id, "display_name", current.DisplayName),
 		UpstreamAllowMode:      editSigningKey.mark("profile", id, "upstream_allow_mode", current.TargetSelection.Upstream.AllowMode),
 		CredentialAllowMode:    editSigningKey.mark("profile", id, "credential_allow_mode", current.TargetSelection.Credential.AllowMode),
-		AllowNativePassthrough: editSigningKey.mark("profile", id, "allow_native_passthrough", current.AllowNativePassthrough),
+		NativePassthroughMode: editSigningKey.mark("profile", id, "native_passthrough_mode", current.NativePassthroughMode),
 		Conditions:             make(map[int64]TargetConditionMarks),
 	}
 	for id, condition := range profileConditions(current) {
@@ -196,7 +196,7 @@ func updateProfileFields(ctx context.Context, tx transaction, current RequestPro
 	if err := checkEdit(edit.CredentialAllowMode, "profile", id, "credential_allow_mode", current.TargetSelection.Credential.AllowMode); err != nil {
 		return err
 	}
-	if err := checkEdit(edit.AllowNativePassthrough, "profile", id, "allow_native_passthrough", current.AllowNativePassthrough); err != nil {
+	if err := checkEdit(edit.NativePassthroughMode, "profile", id, "native_passthrough_mode", current.NativePassthroughMode); err != nil {
 		return err
 	}
 	if err := checkEdit(edit.PolicyBindings, "profile", id, "policy_bindings", current.PolicyBindings); err != nil {
@@ -217,7 +217,7 @@ func updateProfileFields(ctx context.Context, tx transaction, current RequestPro
 			return err
 		}
 	}
-	if edit.DisplayName == nil && edit.UpstreamAllowMode == nil && edit.CredentialAllowMode == nil && edit.AllowNativePassthrough == nil && edit.Routing == nil {
+	if edit.DisplayName == nil && edit.UpstreamAllowMode == nil && edit.CredentialAllowMode == nil && edit.NativePassthroughMode == nil && edit.Routing == nil {
 		return nil
 	}
 	update := tx.RequestProfile.UpdateOneID(id)
@@ -228,8 +228,11 @@ func updateProfileFields(ctx context.Context, tx transaction, current RequestPro
 		}
 		update.SetRouting(routing)
 	}
-	if edit.AllowNativePassthrough != nil {
-		update.SetAllowNativePassthrough(edit.AllowNativePassthrough.Value)
+	if edit.NativePassthroughMode != nil {
+		if !validNativePassthroughMode(edit.NativePassthroughMode.Value) {
+			return &FieldInputError{Field: "native_passthrough_mode", Err: fmt.Errorf("%w: invalid native passthrough mode", ErrInvalidRequestProfile)}
+		}
+		update.SetNativePassthroughMode(requestprofile.NativePassthroughMode(edit.NativePassthroughMode.Value))
 	}
 	if edit.DisplayName != nil {
 		if !validDisplayName(edit.DisplayName.Value) {

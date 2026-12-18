@@ -13,7 +13,7 @@ type NewMinimalAccess struct {
 	Credential                NewMinimalAccessCredential
 	RequestProfileDisplayName *string
 	GatewayKeyDisplayName     *string
-	AllowNativePassthrough    bool
+	NativePassthroughMode     NativePassthroughMode
 }
 
 type NewMinimalAccessCredential struct {
@@ -76,8 +76,8 @@ func (s *Store) CreateMinimalAccess(ctx context.Context, input NewMinimalAccess)
 			return prefixFieldError("credential", err)
 		}
 		ids.RequestProfileID, err = createRequestProfile(ctx, tx, NewRequestProfile{
-			DisplayName:            input.RequestProfileDisplayName,
-			AllowNativePassthrough: input.AllowNativePassthrough,
+			DisplayName:           input.RequestProfileDisplayName,
+			NativePassthroughMode: input.NativePassthroughMode,
 			TargetSelection: &NewTargetSelection{
 				Upstream:   allowOnlyTarget(ids.UpstreamID),
 				Credential: allowOnlyTarget(ids.UpstreamCredentialID),

@@ -46,16 +46,16 @@ func (_c *RequestProfileCreate) SetCredentialAllowMode(v requestprofile.Credenti
 	return _c
 }
 
-// SetAllowNativePassthrough sets the "allow_native_passthrough" field.
-func (_c *RequestProfileCreate) SetAllowNativePassthrough(v bool) *RequestProfileCreate {
-	_c.mutation.SetAllowNativePassthrough(v)
+// SetNativePassthroughMode sets the "native_passthrough_mode" field.
+func (_c *RequestProfileCreate) SetNativePassthroughMode(v requestprofile.NativePassthroughMode) *RequestProfileCreate {
+	_c.mutation.SetNativePassthroughMode(v)
 	return _c
 }
 
-// SetNillableAllowNativePassthrough sets the "allow_native_passthrough" field if the given value is not nil.
-func (_c *RequestProfileCreate) SetNillableAllowNativePassthrough(v *bool) *RequestProfileCreate {
+// SetNillableNativePassthroughMode sets the "native_passthrough_mode" field if the given value is not nil.
+func (_c *RequestProfileCreate) SetNillableNativePassthroughMode(v *requestprofile.NativePassthroughMode) *RequestProfileCreate {
 	if v != nil {
-		_c.SetAllowNativePassthrough(*v)
+		_c.SetNativePassthroughMode(*v)
 	}
 	return _c
 }
@@ -107,9 +107,9 @@ func (_c *RequestProfileCreate) ExecX(ctx context.Context) {
 
 // defaults sets the default values of the builder before save.
 func (_c *RequestProfileCreate) defaults() {
-	if _, ok := _c.mutation.AllowNativePassthrough(); !ok {
-		v := requestprofile.DefaultAllowNativePassthrough
-		_c.mutation.SetAllowNativePassthrough(v)
+	if _, ok := _c.mutation.NativePassthroughMode(); !ok {
+		v := requestprofile.DefaultNativePassthroughMode
+		_c.mutation.SetNativePassthroughMode(v)
 	}
 }
 
@@ -131,8 +131,13 @@ func (_c *RequestProfileCreate) check() error {
 			return &ValidationError{Name: "credential_allow_mode", err: fmt.Errorf(`ent: validator failed for field "RequestProfile.credential_allow_mode": %w`, err)}
 		}
 	}
-	if _, ok := _c.mutation.AllowNativePassthrough(); !ok {
-		return &ValidationError{Name: "allow_native_passthrough", err: errors.New(`ent: missing required field "RequestProfile.allow_native_passthrough"`)}
+	if _, ok := _c.mutation.NativePassthroughMode(); !ok {
+		return &ValidationError{Name: "native_passthrough_mode", err: errors.New(`ent: missing required field "RequestProfile.native_passthrough_mode"`)}
+	}
+	if v, ok := _c.mutation.NativePassthroughMode(); ok {
+		if err := requestprofile.NativePassthroughModeValidator(v); err != nil {
+			return &ValidationError{Name: "native_passthrough_mode", err: fmt.Errorf(`ent: validator failed for field "RequestProfile.native_passthrough_mode": %w`, err)}
+		}
 	}
 	return nil
 }
@@ -179,9 +184,9 @@ func (_c *RequestProfileCreate) createSpec() (*RequestProfile, *sqlgraph.CreateS
 		_spec.SetField(requestprofile.FieldCredentialAllowMode, field.TypeEnum, value)
 		_node.CredentialAllowMode = value
 	}
-	if value, ok := _c.mutation.AllowNativePassthrough(); ok {
-		_spec.SetField(requestprofile.FieldAllowNativePassthrough, field.TypeBool, value)
-		_node.AllowNativePassthrough = value
+	if value, ok := _c.mutation.NativePassthroughMode(); ok {
+		_spec.SetField(requestprofile.FieldNativePassthroughMode, field.TypeEnum, value)
+		_node.NativePassthroughMode = value
 	}
 	if value, ok := _c.mutation.Routing(); ok {
 		_spec.SetField(requestprofile.FieldRouting, field.TypeJSON, value)

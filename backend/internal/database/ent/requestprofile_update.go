@@ -79,16 +79,16 @@ func (_u *RequestProfileUpdate) SetNillableCredentialAllowMode(v *requestprofile
 	return _u
 }
 
-// SetAllowNativePassthrough sets the "allow_native_passthrough" field.
-func (_u *RequestProfileUpdate) SetAllowNativePassthrough(v bool) *RequestProfileUpdate {
-	_u.mutation.SetAllowNativePassthrough(v)
+// SetNativePassthroughMode sets the "native_passthrough_mode" field.
+func (_u *RequestProfileUpdate) SetNativePassthroughMode(v requestprofile.NativePassthroughMode) *RequestProfileUpdate {
+	_u.mutation.SetNativePassthroughMode(v)
 	return _u
 }
 
-// SetNillableAllowNativePassthrough sets the "allow_native_passthrough" field if the given value is not nil.
-func (_u *RequestProfileUpdate) SetNillableAllowNativePassthrough(v *bool) *RequestProfileUpdate {
+// SetNillableNativePassthroughMode sets the "native_passthrough_mode" field if the given value is not nil.
+func (_u *RequestProfileUpdate) SetNillableNativePassthroughMode(v *requestprofile.NativePassthroughMode) *RequestProfileUpdate {
 	if v != nil {
-		_u.SetAllowNativePassthrough(*v)
+		_u.SetNativePassthroughMode(*v)
 	}
 	return _u
 }
@@ -155,6 +155,11 @@ func (_u *RequestProfileUpdate) check() error {
 			return &ValidationError{Name: "credential_allow_mode", err: fmt.Errorf(`ent: validator failed for field "RequestProfile.credential_allow_mode": %w`, err)}
 		}
 	}
+	if v, ok := _u.mutation.NativePassthroughMode(); ok {
+		if err := requestprofile.NativePassthroughModeValidator(v); err != nil {
+			return &ValidationError{Name: "native_passthrough_mode", err: fmt.Errorf(`ent: validator failed for field "RequestProfile.native_passthrough_mode": %w`, err)}
+		}
+	}
 	return nil
 }
 
@@ -188,8 +193,8 @@ func (_u *RequestProfileUpdate) sqlSave(ctx context.Context) (_node int, err err
 	if value, ok := _u.mutation.CredentialAllowMode(); ok {
 		_spec.SetField(requestprofile.FieldCredentialAllowMode, field.TypeEnum, value)
 	}
-	if value, ok := _u.mutation.AllowNativePassthrough(); ok {
-		_spec.SetField(requestprofile.FieldAllowNativePassthrough, field.TypeBool, value)
+	if value, ok := _u.mutation.NativePassthroughMode(); ok {
+		_spec.SetField(requestprofile.FieldNativePassthroughMode, field.TypeEnum, value)
 	}
 	if value, ok := _u.mutation.Routing(); ok {
 		_spec.SetField(requestprofile.FieldRouting, field.TypeJSON, value)
@@ -274,16 +279,16 @@ func (_u *RequestProfileUpdateOne) SetNillableCredentialAllowMode(v *requestprof
 	return _u
 }
 
-// SetAllowNativePassthrough sets the "allow_native_passthrough" field.
-func (_u *RequestProfileUpdateOne) SetAllowNativePassthrough(v bool) *RequestProfileUpdateOne {
-	_u.mutation.SetAllowNativePassthrough(v)
+// SetNativePassthroughMode sets the "native_passthrough_mode" field.
+func (_u *RequestProfileUpdateOne) SetNativePassthroughMode(v requestprofile.NativePassthroughMode) *RequestProfileUpdateOne {
+	_u.mutation.SetNativePassthroughMode(v)
 	return _u
 }
 
-// SetNillableAllowNativePassthrough sets the "allow_native_passthrough" field if the given value is not nil.
-func (_u *RequestProfileUpdateOne) SetNillableAllowNativePassthrough(v *bool) *RequestProfileUpdateOne {
+// SetNillableNativePassthroughMode sets the "native_passthrough_mode" field if the given value is not nil.
+func (_u *RequestProfileUpdateOne) SetNillableNativePassthroughMode(v *requestprofile.NativePassthroughMode) *RequestProfileUpdateOne {
 	if v != nil {
-		_u.SetAllowNativePassthrough(*v)
+		_u.SetNativePassthroughMode(*v)
 	}
 	return _u
 }
@@ -363,6 +368,11 @@ func (_u *RequestProfileUpdateOne) check() error {
 			return &ValidationError{Name: "credential_allow_mode", err: fmt.Errorf(`ent: validator failed for field "RequestProfile.credential_allow_mode": %w`, err)}
 		}
 	}
+	if v, ok := _u.mutation.NativePassthroughMode(); ok {
+		if err := requestprofile.NativePassthroughModeValidator(v); err != nil {
+			return &ValidationError{Name: "native_passthrough_mode", err: fmt.Errorf(`ent: validator failed for field "RequestProfile.native_passthrough_mode": %w`, err)}
+		}
+	}
 	return nil
 }
 
@@ -413,8 +423,8 @@ func (_u *RequestProfileUpdateOne) sqlSave(ctx context.Context) (_node *RequestP
 	if value, ok := _u.mutation.CredentialAllowMode(); ok {
 		_spec.SetField(requestprofile.FieldCredentialAllowMode, field.TypeEnum, value)
 	}
-	if value, ok := _u.mutation.AllowNativePassthrough(); ok {
-		_spec.SetField(requestprofile.FieldAllowNativePassthrough, field.TypeBool, value)
+	if value, ok := _u.mutation.NativePassthroughMode(); ok {
+		_spec.SetField(requestprofile.FieldNativePassthroughMode, field.TypeEnum, value)
 	}
 	if value, ok := _u.mutation.Routing(); ok {
 		_spec.SetField(requestprofile.FieldRouting, field.TypeJSON, value)
