@@ -3,7 +3,8 @@ import { useQuery } from "@tanstack/react-query";
 import { Link, useLocation } from "@tanstack/react-router";
 import { AlertCircle, ArrowDown, ArrowUp, Check, CircleAlert, Minus, Plus, Search, Trash2, X } from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { change, detailQuery, listQuery, type Marks, type OutboundProxySummary, type Protocol, type TransportError } from "./api";
+import { api, change, detailQuery, listQuery, type Marks, type OutboundProxySummary, type Protocol, type TransportError } from "./api";
+import { InlineSecretField, SecretInput } from "./secret-field";
 import { Badge, Button, Checkbox, Confirm, Field, IdPill, StringRows, parseConflictDetails, translateErrorMessage } from "./ui";
 import { CredentialCatalogFields } from "./credential-catalog";
 
@@ -119,6 +120,8 @@ export type Credential = ConfigItem & PolicyBound & {
   effective_authentication?: PerProtocol<EffectiveAuthentication>;
   model_access: PerProtocol<ModelAccess>;
   material_set?: boolean;
+  material_hint?: string;
+  material_fingerprint?: string;
   material?: string;
   concurrency_limit?: number;
   weight?: number;
@@ -545,7 +548,10 @@ export type Profile = Item & PolicyBound & {
   native_passthrough_mode: NativePassthroughMode;
   routing?: Routing;
 };
-export type GatewayKey = ConfigItem & { request_profile_id: string };
+export type GatewayKey = ConfigItem & {
+  request_profile_id: string;
+  material_hint?: string;
+};
 
 export const dimensions = { upstream: "上游接入", credential: "上游凭据" } as const;
 export const effects = { allow: "允许条件", exclude: "排除条件" } as const;
@@ -1753,9 +1759,10 @@ export function hasNonEmptyModelConfig(access?: ModelAccess, savedAccess?: Model
   return configured(access) || configured(savedAccess);
 }
 
-export function CredentialFields({ value, saved, onChange, hideUpstream = false, upstream, fixedUpstream, problem, focusInterface }: EditorProps<Credential> & {
+export function CredentialFields({ value, saved, onChange, hideUpstream = false, upstream, fixedUpstream, problem, focusInterface, active = true }: EditorProps<Credential> & {
   hideUpstream?: boolean; upstream?: Upstream; fixedUpstream?: string; saved?: Credential; problem?: FieldProblem;
   focusInterface?: { family: Protocol; seq: number };
+  active?: boolean;
 }) {
   const hash = useLocation({ select: (location) => location.hash });
   const upstreamQuery = useQuery({
@@ -1897,10 +1904,55 @@ export function CredentialFields({ value, saved, onChange, hideUpstream = false,
       <Field label="凭据显示名称">
         <input data-field="display_name" placeholder="例如 axonhub-main" value={value.display_name ?? ""} onChange={(event) => onChange({ ...value, display_name: event.target.value })} />
       </Field>
-      <Field label="认证密钥材料" hint={value.id ? "留空则保留已保存的密钥不变；各接口共用此材料。" : "必填；当前凭据下各原生接口共用此密钥材料。"}>
-        <input data-field="material" type="password" autoComplete="new-password" placeholder={value.id ? "留空保持现有密钥" : "输入上游 API Key / Token"}
-          value={value.material ?? ""} onChange={(event) => onChange({ ...value, material: event.target.value })} />
-      </Field>
+      {value.id ? (
+        <div className="field">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span>认证密钥材料</span>
+            {value.material ? <Badge tone="warn" dot={false}>待保存更换</Badge> : null}
+          </div>
+          <InlineSecretField
+            subjectKey={`credential:${value.id}:${saved?.material_fingerprint ?? ""}:${saved?.material_hint ?? ""}`}
+            active={active}
+            hint={saved?.material_hint ?? value.material_hint}
+            emptyHintBadge="已保存"
+            subjectLabel="凭据密钥材料"
+            fetchSecret={() => api<{ material: string }>("/credentials/" + encodeURIComponent(value.id) + "/secret").then((data) => data.material)}
+            draftValue={value.material}
+            onChangeDraft={(material) => {
+              if (problem) setDismissedProblem(problem);
+              if (material) {
+                onChange({ ...value, material });
+              } else {
+                const { material: _removed, ...rest } = value;
+                onChange(rest);
+              }
+            }}
+            replacePlaceholder="输入新的上游 API Key / Token"
+            dataField="material"
+            invalid={problem !== dismissedProblem && problem?.field === "material"}
+          />
+          <small>各原生接口共用此密钥材料；按需原位查看不修改草稿，点击「更换」输入新值并在保存后生效。</small>
+        </div>
+      ) : (
+        <Field label="认证密钥材料" hint="必填；当前凭据下各原生接口共用此密钥材料。">
+          <SecretInput
+            data-field="material"
+            placeholder="输入上游 API Key / Token"
+            aria-invalid={(problem !== dismissedProblem && problem?.field === "material") || undefined}
+            value={value.material ?? ""}
+            onChange={(event) => {
+              if (problem) setDismissedProblem(problem);
+              const next = event.target.value;
+              if (next) {
+                onChange({ ...value, material: next });
+              } else {
+                const { material: _removed, ...rest } = value;
+                onChange(rest);
+              }
+            }}
+          />
+        </Field>
+      )}
     </div>
     <details className="credential-advanced">
       <summary>标签、权重、并发与策略</summary>
@@ -3673,9 +3725,23 @@ function SessionSources({ value, onChange }: EditorProps<SessionSource[]>) {
   </ProtocolDetails>;
 }
 
-export function GatewayKeyFields({ value, onChange }: EditorProps<GatewayKey>) {
+export function GatewayKeyFields({ value, saved, onChange, active = true }: EditorProps<GatewayKey> & { saved?: GatewayKey; active?: boolean }) {
   return <>
     <Identity value={value} onChange={(item) => onChange({ ...value, ...item })} />
     <ResourcePicker path="/request-profiles" label="绑定请求配置" value={value.request_profile_id} onChange={(request_profile_id) => onChange({ ...value, request_profile_id })} />
+    {value.id && (
+      <div className="field">
+        <span>网关访问 Key</span>
+        <InlineSecretField
+          subjectKey={`gateway-key:${value.id}:${saved?.material_hint ?? ""}`}
+          active={active}
+          hint={saved?.material_hint ?? value.material_hint}
+          emptyHintBadge="已生成"
+          subjectLabel="网关访问 Key"
+          fetchSecret={() => api<{ material: string }>("/gateway-keys/" + encodeURIComponent(value.id) + "/secret").then((data) => data.material)}
+        />
+        <small>客户端调用数据面接口时通过此 Key 认证；完整明文按需临时读取，隐藏或离开页面后立即清除。</small>
+      </div>
+    )}
   </>;
 }

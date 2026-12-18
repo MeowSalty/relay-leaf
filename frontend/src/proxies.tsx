@@ -3,7 +3,8 @@ import {
   api, change, type Change, type Marks, type OutboundProxy, type OutboundProxyReference, type Problem,
 } from "./api";
 import type { Resource } from "./resources";
-import { Badge, Button, Empty, Field, Panel, ResourceReference, translateErrorMessage } from "./ui";
+import { InlineSecretField, SecretInput } from "./secret-field";
+import { Badge, Empty, Field, Panel, ResourceReference, translateErrorMessage } from "./ui";
 
 export type ProxyDraft = OutboundProxy & {
   upstream_count?: number;
@@ -84,11 +85,13 @@ function ProxyFields({
   saved,
   onChange,
   problem,
+  active = true,
 }: {
   value: ProxyDraft;
   saved?: ProxyDraft;
   onChange: (value: ProxyDraft) => void;
   problem?: Problem;
+  active?: boolean;
 }) {
   const urlId = useId();
   const passwordId = useId();
@@ -204,25 +207,35 @@ function ProxyFields({
             />
           </Field>
 
-          {!isEdit ? (
-            <Field
-              label="密码（可选）"
-              hint="可选；留空表示不设置密码。密码仅提交至服务端保存，不会写入浏览器本地存储。"
-              error={passwordError}
-            >
-              <input
+          {!isEdit || !hasSavedPassword ? (
+            <div className="field">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label htmlFor={passwordId}>密码（可选）</label>
+                {isEdit && (
+                  value.password
+                    ? <Badge tone="warn" dot={false}>待保存设置</Badge>
+                    : <Badge tone="neutral" dot={false}>未设置密码</Badge>
+                )}
+              </div>
+              <SecretInput
+                id={passwordId}
                 data-field="password"
-                type="password"
-                autoComplete="new-password"
                 aria-invalid={!!passwordError || undefined}
-                placeholder="留空表示不设置密码"
+                placeholder={isEdit ? "输入代理密码（可选）" : "留空表示不设置密码"}
                 value={value.password ?? ""}
                 onChange={(event) => {
                   clearError();
                   onChange(withPasswordState(value, event.target.value || undefined, undefined));
                 }}
               />
-            </Field>
+              {passwordError ? (
+                <span role="alert" className="field-error">{passwordError}</span>
+              ) : isEdit ? (
+                <small>当前未设置密码；留空保持无密码状态，输入并保存后将启用密码认证。</small>
+              ) : (
+                <small>可选；留空表示不设置密码。密码仅提交至服务端保存，不会写入浏览器本地存储。</small>
+              )}
+            </div>
           ) : (
             <div className="field">
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -230,74 +243,40 @@ function ProxyFields({
                 {value.clear_password ? (
                   <Badge tone="warn" dot={false}>待保存清除</Badge>
                 ) : value.password ? (
-                  <Badge tone="warn" dot={false}>待保存替换</Badge>
-                ) : hasSavedPassword ? (
-                  <Badge tone="good" dot={false}>已设置密码</Badge>
+                  <Badge tone="warn" dot={false}>待保存更换</Badge>
                 ) : (
-                  <Badge tone="neutral" dot={false}>未设置密码</Badge>
+                  <Badge tone="good" dot={false}>已设置密码</Badge>
                 )}
               </div>
 
-              {value.clear_password && hasSavedPassword ? (
-                <div
-                  data-field="password"
-                  tabIndex={-1}
-                  className="flex flex-wrap items-center justify-between gap-2 rounded-[7px] border px-3 py-2 text-xs"
-                  style={{
-                    borderColor: "var(--warn-border)",
-                    background: "var(--warn-bg)",
-                    color: "var(--warn-fg)",
-                  }}
-                >
-                  <span>保存修改后将清除已保存的代理密码。</span>
-                  <Button
-                    variant="outline"
-                    className="!min-h-7 !px-2 !py-0.5 !text-xs"
-                    onClick={() => {
-                      clearError();
-                      onChange(withPasswordState(value, undefined, undefined));
-                    }}
-                  >
-                    取消清除
-                  </Button>
-                </div>
-              ) : (
-                <div className="flex flex-wrap items-center gap-2">
-                  <input
-                    id={passwordId}
-                    data-field="password"
-                    type="password"
-                    autoComplete="new-password"
-                    className="min-w-0 flex-[1_1_12rem]"
-                    aria-invalid={!!passwordError || undefined}
-                    placeholder={hasSavedPassword ? "留空保持现有密码，输入新值则替换" : "输入代理密码（可选）"}
-                    value={value.password ?? ""}
-                    onChange={(event) => {
-                      clearError();
-                      onChange(withPasswordState(value, event.target.value || undefined, undefined));
-                    }}
-                  />
-                  {hasSavedPassword && (
-                    <Button
-                      variant="outline"
-                      className="shrink-0"
-                      onClick={() => {
-                        clearError();
-                        onChange(withPasswordState(value, undefined, true));
-                      }}
-                    >
-                      清除已保存密码
-                    </Button>
-                  )}
-                </div>
-              )}
+              <InlineSecretField
+                subjectKey={`proxy:${value.id}:${hasSavedPassword ? "set" : "unset"}`}
+                active={active}
+                emptyHintBadge="已设置"
+                subjectLabel="代理密码"
+                fetchSecret={() => api<{ password: string }>("/proxies/" + encodeURIComponent(value.id) + "/secret").then((data) => data.password)}
+                draftValue={value.password}
+                onChangeDraft={(nextPassword) => {
+                  clearError();
+                  onChange(withPasswordState(value, nextPassword, undefined));
+                }}
+                replacePlaceholder="输入新的代理密码"
+                dataField="password"
+                inputId={passwordId}
+                invalid={!!passwordError}
+                canClear
+                markedForClear={!!value.clear_password}
+                onChangeMarkedForClear={(clear) => {
+                  clearError();
+                  onChange(withPasswordState(value, undefined, clear || undefined));
+                }}
+                clearNoticeText="保存修改后将清除已保存的代理密码。"
+              />
 
               {passwordError ? (
                 <span role="alert" className="field-error">{passwordError}</span>
-              ) : hasSavedPassword ? (
-                <small>默认不回显已保存密码；留空保持不变，输入新值则替换，或点击「清除已保存密码」。如需核对原文可在下方临时查看。</small>
               ) : (
-                <small>当前未设置密码；留空保持无密码状态，输入并保存后将启用密码认证。</small>
+                <small>默认不回显原文；可按需原位查看、点击「更换」输入新密码，或点击「清除」并在保存后移除密码。</small>
               )}
             </div>
           )}
@@ -368,14 +347,6 @@ export const proxyResource: Resource<ProxyDraft, OutboundProxyReference> = {
   canDelete: true,
   label: (item) => item.display_name?.trim() || item.url || "#" + item.id,
   searchText: (item) => [item.url, item.username ?? ""],
-  secret: {
-    canReveal: (item) => !!item.password_set,
-    panelTitle: "代理密码查看",
-    panelDescription: "默认不回显已保存的代理密码；确认安全环境后将在临时弹窗中展示，关闭弹窗即清除。",
-    triggerLabel: "查看代理密码",
-    subjectLabel: "代理密码",
-    fetchSecret: (path) => api<{ password: string }>(path + "/secret").then((data) => ({ material: data.password })),
-  },
   Columns: [
     {
       title: "代理地址",

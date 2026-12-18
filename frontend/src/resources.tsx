@@ -16,7 +16,7 @@ import {
   type Credential, type Item, type Protocol, type Upstream,
 } from "./configuration";
 import {
-  FloatingSaveBar, ProblemModal, SecretRevealDialog, classifyBlockingProblem, notifyError, notifyMutation, toast,
+  FloatingSaveBar, ProblemModal, classifyBlockingProblem, notifyError, notifyMutation, toast,
   useProblemModal,
 } from "./feedback";
 import {
@@ -42,15 +42,6 @@ export const resourceNames: Record<ResourceCategory, { title: string; noun: stri
   policies: { title: "策略源码", noun: "策略", description: "维护可挂接到请求配置、上游与凭据的 Starlark 请求/响应策略脚本。" },
 };
 
-export interface SecretRevealConfig<T> {
-  canReveal?: (item: T) => boolean;
-  panelTitle?: string;
-  panelDescription?: string;
-  triggerLabel?: string;
-  subjectLabel?: string;
-  fetchSecret: (path: string) => Promise<{ material: string }>;
-}
-
 type Editor<T> = (props: {
   value: T;
   saved?: T;
@@ -60,6 +51,7 @@ type Editor<T> = (props: {
   problem?: Problem;
   focusInterface?: { family: Protocol; seq: number };
   onOpenCredentials?: () => void;
+  active?: boolean;
 }) => ReactNode;
 export interface Resource<T extends Item, R = PolicyReference> {
   category: ResourceCategory;
@@ -69,7 +61,6 @@ export interface Resource<T extends Item, R = PolicyReference> {
   create: (value: T) => unknown;
   patch: (before: T, after: T, marks: Marks) => object;
   getEnabled?: (item: T) => boolean | undefined;
-  secret?: boolean | SecretRevealConfig<T>;
   canDelete?: boolean;
   BeforeForm?: (props: { id: string }) => ReactNode;
   Additional?: (props: { item: T; marks: Marks; references?: R[]; reload: () => Promise<void> }) => ReactNode;
@@ -903,10 +894,21 @@ function CredentialInterfacesCell({ item }: { item: Credential }) {
 
 const credentials: Resource<typeof newCredential> = {
   category: "credentials", initial: newCredential, Editor: CredentialFields, create: credentialPayload, patch: patchCredential,
-  getEnabled: (item) => item.enabled, secret: true,
+  getEnabled: (item) => item.enabled,
+  searchText: (item) => [item.material_hint ?? ""],
   BeforeForm: ({ id }) => <CredentialRuntimePanel id={id} />,
   Columns: [
-    { title: "所属上游", display: (item) => <ResourceReference category="upstreams" id={item.upstream_id} /> },
+    {
+      title: "所属上游",
+      display: (item) => (
+        <div className="grid gap-0.5">
+          <ResourceReference category="upstreams" id={item.upstream_id} />
+          {item.material_hint && (
+            <code className="text-[11px] text-muted-foreground" title="密钥脱敏掩码">{item.material_hint}</code>
+          )}
+        </div>
+      ),
+    },
     { title: "适用接口", display: (item) => <CredentialInterfacesCell item={item} /> },
     {
       title: "标签",
@@ -943,9 +945,20 @@ const profiles: Resource<typeof newProfile> = {
 };
 const keys: Resource<typeof newKey> = {
   category: "gateway-keys", initial: newKey, Editor: GatewayKeyFields, create: keyPayload, patch: patchKey,
-  getEnabled: (item) => item.enabled, secret: true,
+  getEnabled: (item) => item.enabled,
+  searchText: (item) => [item.material_hint ?? ""],
   Columns: [
-    { title: "绑定请求配置", display: (item) => <ResourceReference category="request-profiles" id={item.request_profile_id} /> },
+    {
+      title: "绑定请求配置",
+      display: (item) => (
+        <div className="grid gap-0.5">
+          <ResourceReference category="request-profiles" id={item.request_profile_id} />
+          {item.material_hint && (
+            <code className="text-[11px] text-muted-foreground" title="Key 脱敏掩码">{item.material_hint}</code>
+          )}
+        </div>
+      ),
+    },
     { title: "状态", display: (item) => <Enabled enabled={item.enabled} /> },
   ],
 };
@@ -1002,7 +1015,7 @@ function CredentialDetail({ id }: { id: string }) {
   </>;
 }
 
-function CredentialWorkspace({ upstreamId, initial }: { upstreamId: string; initial?: Credential }) {
+function CredentialWorkspace({ upstreamId, initial, active: workspaceActive = true }: { upstreamId: string; initial?: Credential; active?: boolean }) {
   const query = useQuery(listQuery<Credential>("/upstreams/" + encodeURIComponent(upstreamId) + "/credentials"));
   const upstreamQuery = useQuery(detailQuery<Upstream>("/upstreams/" + encodeURIComponent(upstreamId)));
   const upstream = upstreamQuery.data?.item;
@@ -1057,6 +1070,7 @@ function CredentialWorkspace({ upstreamId, initial }: { upstreamId: string; init
           </span>
           <br />
           <span className="mono-num">#{item.id}</span> · {item.enabled === true ? "启用" : item.enabled === false ? "停用" : "状态未知"}
+          {item.material_hint && <> · <code className="text-[11px]">{item.material_hint}</code></>}
           {entry?.dirty && <span style={{ color: "var(--warn-fg)" }}> · 未保存草稿</span>}
         </>,
       };
@@ -1071,6 +1085,7 @@ function CredentialWorkspace({ upstreamId, initial }: { upstreamId: string; init
           resource={credentials}
           id={id}
           embeddedCredential
+          active={workspaceActive && id === active}
           focusInterface={focusInterface?.id === id ? { family: focusInterface.family, seq: focusInterface.seq } : undefined}
           onDraftChange={(draft, dirty) => {
             setDrafts((current) => current[id]?.credential === draft && current[id]?.dirty === dirty
@@ -1224,8 +1239,8 @@ function ResourceList<T extends Item, R = PolicyReference>({ resource }: { resou
   </>;
 }
 
-function ResourceDetail<T extends Item, R = PolicyReference>({ resource, id, embeddedCredential = false, focusInterface, onDraftChange }: {
-  resource: Resource<T, R>; id: string; embeddedCredential?: boolean;
+function ResourceDetail<T extends Item, R = PolicyReference>({ resource, id, embeddedCredential = false, active = true, focusInterface, onDraftChange }: {
+  resource: Resource<T, R>; id: string; embeddedCredential?: boolean; active?: boolean;
   focusInterface?: { family: Protocol; seq: number };
   onDraftChange?: (draft: T, dirty: boolean) => void;
 }) {
@@ -1253,12 +1268,12 @@ function ResourceDetail<T extends Item, R = PolicyReference>({ resource, id, emb
     {!deleted && query.error && <div className="mb-4"><ErrorNotice error={query.error} reload={() => void query.refetch()} /></div>}
     <ResourceForm resource={resource} original={query.data.item} marks={query.data.marks}
       references={query.data.references} reload={reload} embeddedCredential={embeddedCredential}
-      focusInterface={focusInterface} onDraftChange={onDraftChange}
+      active={active} focusInterface={focusInterface} onDraftChange={onDraftChange}
       onDeleted={() => { deletedRef.current = true; setDeleted(true); }} />
   </>;
 }
 
-function ResourceForm<T extends Item, R = PolicyReference>({ resource, original, marks, references, reload, fixedUpstream, embeddedCredential = false, focusInterface, onDraftChange, onDeleted }: {
+function ResourceForm<T extends Item, R = PolicyReference>({ resource, original, marks, references, reload, fixedUpstream, embeddedCredential = false, active = true, focusInterface, onDraftChange, onDeleted }: {
   resource: Resource<T, R>;
   original: T;
   marks?: Marks;
@@ -1266,6 +1281,7 @@ function ResourceForm<T extends Item, R = PolicyReference>({ resource, original,
   reload?: () => Promise<Detail<T, R> | undefined>;
   fixedUpstream?: string;
   embeddedCredential?: boolean;
+  active?: boolean;
   focusInterface?: { family: Protocol; seq: number };
   onDraftChange?: (draft: T, dirty: boolean) => void;
   onDeleted?: () => void;
@@ -1499,7 +1515,7 @@ function ResourceForm<T extends Item, R = PolicyReference>({ resource, original,
       <Button variant="quiet" aria-pressed={section === "settings"} onClick={() => setSection("settings")}>上游连接与运行设置</Button>
       <Button variant="quiet" aria-pressed={section === "credentials"} onClick={() => setSection("credentials")}>凭据与模型目录</Button>
     </div>}
-    {splitUpstream && !deleted && <div className="min-w-0" hidden={section !== "credentials"}><CredentialWorkspace upstreamId={id} /></div>}
+    {splitUpstream && !deleted && <div className="min-w-0" hidden={section !== "credentials"}><CredentialWorkspace upstreamId={id} active={section === "credentials"} /></div>}
     <div className="section-stack" data-credential-container={credential || undefined} hidden={splitUpstream && section !== "settings"}>
       {embeddedCredential && <div className="credential-editor-heading">
         <div className="flex flex-wrap items-center gap-2">
@@ -1598,6 +1614,7 @@ function ResourceForm<T extends Item, R = PolicyReference>({ resource, original,
             <resource.Editor key={inputVersion} value={draft} saved={baseline.item} onChange={setDraft}
               error={operation.error} fixedUpstream={fixedUpstream} problem={problem}
               focusInterface={focusInterface}
+              active={active && (!splitUpstream || section === "settings")}
               onOpenCredentials={splitUpstream ? () => setSection("credentials") : undefined} />
           </fieldset>
           {!id && !credential && <div className="form-actions">
@@ -1607,31 +1624,6 @@ function ResourceForm<T extends Item, R = PolicyReference>({ resource, original,
         return credential ? form : <Panel title={id ? "配置详情" : "基本设置"}>{form}</Panel>;
       })()}
       {id && !deleted && resource.Additional && baseline.marks && <resource.Additional item={baseline.item} marks={baseline.marks} references={baseline.references} reload={() => updateBaseline(true)} />}
-      {(() => {
-        const secretConfig: SecretRevealConfig<T> | undefined =
-          resource.secret === true
-            ? { fetchSecret: (p) => api<{ material: string }>(p + "/secret") }
-            : resource.secret || undefined;
-        if (!id || deleted || !secretConfig) return null;
-        if (secretConfig.canReveal && !secretConfig.canReveal(baseline.item)) return null;
-        return (
-          <Panel
-            title={secretConfig.panelTitle ?? "密钥材料查看"}
-            description={secretConfig.panelDescription ?? "默认不回显完整原文；确认安全环境后将在临时弹窗中展示，关闭弹窗即清除。"}
-          >
-            <div className="form">
-              <div className="form-actions">
-                <SecretRevealDialog
-                  fetchSecret={() => secretConfig.fetchSecret(path)}
-                  disabled={operation.busy || reading}
-                  triggerLabel={secretConfig.triggerLabel}
-                  subjectLabel={secretConfig.subjectLabel}
-                />
-              </div>
-            </div>
-          </Panel>
-        );
-      })()}
       {id && !deleted && (resource.getEnabled || resource.canDelete !== false) && <Panel title={resource.getEnabled ? "日常启停与危险操作" : "危险操作"}>
         <div className="lifecycle-bar">
           {resource.getEnabled ? <div className="lifecycle-group">

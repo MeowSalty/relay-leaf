@@ -1,16 +1,19 @@
 import * as AlertDialog from "@radix-ui/react-alert-dialog";
-import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { ArrowUpRight, CircleAlert, Eye, KeyRound, RefreshCw, Save } from "lucide-react";
-import { useRef, useState, type ReactNode } from "react";
+import { ArrowUpRight, CircleAlert, RefreshCw, Save } from "lucide-react";
+import { useState, type ReactNode } from "react";
 import { APIError, type MutationResult } from "./api";
+import { InlineSecretField, SecretInput, type InlineSecretFieldProps, type SecretInputProps } from "./secret-field";
 import { toast, ToastViewport, type ToastAction, type ToastInput, type ToastTone } from "./toast";
 import {
-  Button, ConflictReferenceLinks, Confirm, ErrorNotice, SecretValue, applicationLabels,
+  Button, ConflictReferenceLinks, Confirm, applicationLabels,
   hasConflictRefs, parseConflictDetails, translateProblem,
 } from "./ui";
 
-export { toast, ToastViewport, type ToastAction, type ToastInput, type ToastTone };
+export {
+  InlineSecretField, SecretInput, toast, ToastViewport,
+  type InlineSecretFieldProps, type SecretInputProps, type ToastAction, type ToastInput, type ToastTone,
+};
 
 export type BlockingProblemKind = "commit_unknown" | "edit_baseline" | "conflict_refs";
 
@@ -240,142 +243,6 @@ export function ProblemModal({
         </AlertDialog.Content>
       </AlertDialog.Portal>
     </AlertDialog.Root>
-  );
-}
-
-export function SecretRevealDialog({
-  fetchSecret,
-  disabled,
-  triggerLabel = "查看密钥原文",
-  subjectLabel = "密钥材料",
-}: {
-  fetchSecret: () => Promise<{ material: string }>;
-  disabled?: boolean;
-  triggerLabel?: string;
-  subjectLabel?: string;
-}) {
-  const client = useQueryClient();
-  const [open, setOpen] = useState(false);
-  const [stage, setStage] = useState<"confirm" | "loading" | "revealed" | "error">("confirm");
-  const [material, setMaterial] = useState<string>();
-  const [error, setError] = useState<Error>();
-  const tokenRef = useRef(0);
-
-  function close() {
-    tokenRef.current += 1;
-    setOpen(false);
-    setStage("confirm");
-    setMaterial(undefined);
-    setError(undefined);
-  }
-
-  async function reveal() {
-    const token = ++tokenRef.current;
-    setStage("loading");
-    setError(undefined);
-    try {
-      const result = await fetchSecret();
-      if (tokenRef.current !== token) return;
-      setMaterial(result.material);
-      setStage("revealed");
-    } catch (err) {
-      if (tokenRef.current !== token) return;
-      const nextErr = err instanceof Error ? err : new Error(String(err));
-      setError(nextErr);
-      setStage("error");
-      if (nextErr instanceof APIError && nextErr.status === 401) {
-        await client.invalidateQueries({ queryKey: ["session"] });
-      }
-    }
-  }
-
-  return (
-    <>
-      <Button
-        variant="outline"
-        disabled={disabled}
-        onClick={() => {
-          setStage("confirm");
-          setMaterial(undefined);
-          setError(undefined);
-          setOpen(true);
-        }}
-      >
-        <Eye size={15} />{triggerLabel}
-      </Button>
-      <AlertDialog.Root open={open} onOpenChange={(next) => { if (!next) close(); }}>
-        <AlertDialog.Portal>
-          <AlertDialog.Overlay className="dialog-overlay" />
-          <AlertDialog.Content className="dialog-content dialog-wide">
-            <div className="flex items-start gap-3">
-              <span className="dialog-tone-icon" data-tone={stage === "error" ? "danger" : "neutral"} aria-hidden>
-                <KeyRound size={17} />
-              </span>
-              <div className="min-w-0 flex-1">
-                <AlertDialog.Title className="text-base font-semibold text-foreground">
-                  {stage === "confirm" ? `查看${subjectLabel}`
-                    : stage === "loading" ? `正在读取${subjectLabel}`
-                    : stage === "error" ? `未能读取${subjectLabel}`
-                    : `${subjectLabel}原文`}
-                </AlertDialog.Title>
-                <AlertDialog.Description className="mt-1.5 text-[13px] leading-relaxed text-muted-foreground">
-                  {stage === "confirm"
-                    ? `完整${subjectLabel}将临时显示在当前弹窗中，请确认周围环境可安全查看。关闭弹窗后将立即从页面清除。`
-                    : stage === "loading"
-                    ? `正在向服务端请求当前已保存的${subjectLabel}原文…`
-                    : stage === "error"
-                    ? "本次读取未能完成，可重试或关闭弹窗。"
-                    : `请及时复制妥善保存；关闭此弹窗后，${subjectLabel}将立即从当前页面清除。`}
-                </AlertDialog.Description>
-              </div>
-            </div>
-
-            {stage === "loading" && (
-              <div role="status" className="mt-4 flex items-center gap-2 rounded-[8px] border border-border bg-muted/40 px-3.5 py-3 text-xs text-muted-foreground">
-                <RefreshCw size={14} className="animate-spin" />正在读取{subjectLabel}…
-              </div>
-            )}
-
-            {stage === "error" && error && (
-              <div className="mt-4">
-                <ErrorNotice error={error} />
-              </div>
-            )}
-
-            {stage === "revealed" && material !== undefined && (
-              <div className="mt-3">
-                <SecretValue
-                  value={material}
-                  label={subjectLabel}
-                  copiedMessage={`${subjectLabel}已复制到剪贴板`}
-                />
-              </div>
-            )}
-
-            <div className="dialog-actions">
-              {stage === "confirm" && (
-                <>
-                  <Button variant="outline" onClick={close}>取消</Button>
-                  <Button variant="default" onClick={() => void reveal()}>确认查看</Button>
-                </>
-              )}
-              {stage === "loading" && (
-                <Button variant="outline" onClick={close}>取消</Button>
-              )}
-              {stage === "error" && (
-                <>
-                  <Button variant="outline" onClick={close}>关闭</Button>
-                  <Button variant="default" onClick={() => void reveal()}><RefreshCw size={13} />重试</Button>
-                </>
-              )}
-              {stage === "revealed" && (
-                <Button variant="default" onClick={close}>关闭并清除</Button>
-              )}
-            </div>
-          </AlertDialog.Content>
-        </AlertDialog.Portal>
-      </AlertDialog.Root>
-    </>
   );
 }
 
