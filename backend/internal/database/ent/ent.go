@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"relay-leaf/backend/internal/database/ent/adminaccount"
 	"relay-leaf/backend/internal/database/ent/admincredential"
+	"relay-leaf/backend/internal/database/ent/admintoken"
 	"relay-leaf/backend/internal/database/ent/directorysnapshot"
 	"relay-leaf/backend/internal/database/ent/gatewaykey"
 	"relay-leaf/backend/internal/database/ent/initialization"
@@ -97,6 +98,7 @@ func checkColumn(t, c string) error {
 		columnCheck = sql.NewColumnCheck(map[string]func(string) bool{
 			adminaccount.Table:                    adminaccount.ValidColumn,
 			admincredential.Table:                 admincredential.ValidColumn,
+			admintoken.Table:                      admintoken.ValidColumn,
 			directorysnapshot.Table:               directorysnapshot.ValidColumn,
 			gatewaykey.Table:                      gatewaykey.ValidColumn,
 			initialization.Table:                  initialization.ValidColumn,

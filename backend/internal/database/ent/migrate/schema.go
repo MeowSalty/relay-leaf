@@ -42,6 +42,40 @@ var (
 			},
 		},
 	}
+	// RelayAdminTokensColumns holds the columns for the "relay_admin_tokens" table.
+	RelayAdminTokensColumns = []*schema.Column{
+		{Name: "id", Type: field.TypeInt64, Increment: true},
+		{Name: "display_name", Type: field.TypeString, Size: 2147483647},
+		{Name: "token_prefix", Type: field.TypeString, Size: 2147483647},
+		{Name: "token_digest", Type: field.TypeBytes, Unique: true},
+		{Name: "scopes", Type: field.TypeJSON},
+		{Name: "created_at", Type: field.TypeTime},
+		{Name: "expires_at", Type: field.TypeTime, Nullable: true},
+		{Name: "last_used_at", Type: field.TypeTime, Nullable: true},
+		{Name: "revoked_at", Type: field.TypeTime, Nullable: true},
+		{Name: "account_id", Type: field.TypeString, Size: 2147483647},
+	}
+	// RelayAdminTokensTable holds the schema information for the "relay_admin_tokens" table.
+	RelayAdminTokensTable = &schema.Table{
+		Name:       "relay_admin_tokens",
+		Columns:    RelayAdminTokensColumns,
+		PrimaryKey: []*schema.Column{RelayAdminTokensColumns[0]},
+		ForeignKeys: []*schema.ForeignKey{
+			{
+				Symbol:     "relay_admin_tokens_relay_admin_accounts_tokens",
+				Columns:    []*schema.Column{RelayAdminTokensColumns[9]},
+				RefColumns: []*schema.Column{RelayAdminAccountsColumns[0]},
+				OnDelete:   schema.NoAction,
+			},
+		},
+		Indexes: []*schema.Index{
+			{
+				Name:    "admintoken_account_id",
+				Unique:  false,
+				Columns: []*schema.Column{RelayAdminTokensColumns[9]},
+			},
+		},
+	}
 	// RelayDirectorySnapshotsColumns holds the columns for the "relay_directory_snapshots" table.
 	RelayDirectorySnapshotsColumns = []*schema.Column{
 		{Name: "id", Type: field.TypeString, Size: 2147483647},
@@ -645,6 +679,7 @@ var (
 	Tables = []*schema.Table{
 		RelayAdminAccountsTable,
 		RelayAdminCredentialsTable,
+		RelayAdminTokensTable,
 		RelayDirectorySnapshotsTable,
 		RelayGatewayKeysTable,
 		RelayInitializationTable,
@@ -684,6 +719,17 @@ func init() {
 	}
 	RelayAdminCredentialsTable.Annotation.Checks = map[string]string{
 		"relay_admin_password_hash_format": "password_hash LIKE '$argon2id$%'",
+	}
+	RelayAdminTokensTable.ForeignKeys[0].RefTable = RelayAdminAccountsTable
+	RelayAdminTokensTable.Annotation = &entsql.Annotation{
+		Table: "relay_admin_tokens",
+	}
+	RelayAdminTokensTable.Annotation.Checks = map[string]string{
+		"relay_admin_token_account_present": "length(account_id) > 0",
+		"relay_admin_token_digest_length":   "length(token_digest) = 32",
+		"relay_admin_token_id_positive":     "id > 0",
+		"relay_admin_token_name_present":    "length(display_name) > 0",
+		"relay_admin_token_prefix_present":  "length(token_prefix) > 0",
 	}
 	RelayDirectorySnapshotsTable.Annotation = &entsql.Annotation{
 		Table: "relay_directory_snapshots",

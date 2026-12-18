@@ -224,6 +224,35 @@ func HasCredentialWith(preds ...predicate.AdminCredential) predicate.AdminAccoun
 	})
 }
 
+// HasTokens applies the HasEdge predicate on the "tokens" edge.
+func HasTokens() predicate.AdminAccount {
+	return predicate.AdminAccount(func(s *sql.Selector) {
+		step := sqlgraph.NewStep(
+			sqlgraph.From(Table, FieldID),
+			sqlgraph.Edge(sqlgraph.O2M, false, TokensTable, TokensColumn),
+		)
+		schemaConfig := internal.SchemaConfigFromContext(s.Context())
+		step.To.Schema = schemaConfig.AdminToken
+		step.Edge.Schema = schemaConfig.AdminToken
+		sqlgraph.HasNeighbors(s, step)
+	})
+}
+
+// HasTokensWith applies the HasEdge predicate on the "tokens" edge with a given conditions (other predicates).
+func HasTokensWith(preds ...predicate.AdminToken) predicate.AdminAccount {
+	return predicate.AdminAccount(func(s *sql.Selector) {
+		step := newTokensStep()
+		schemaConfig := internal.SchemaConfigFromContext(s.Context())
+		step.To.Schema = schemaConfig.AdminToken
+		step.Edge.Schema = schemaConfig.AdminToken
+		sqlgraph.HasNeighborsWith(s, step, func(s *sql.Selector) {
+			for _, p := range preds {
+				p(s)
+			}
+		})
+	})
+}
+
 // And groups predicates with the AND operator between them.
 func And(predicates ...predicate.AdminAccount) predicate.AdminAccount {
 	return predicate.AdminAccount(sql.AndPredicates(predicates...))

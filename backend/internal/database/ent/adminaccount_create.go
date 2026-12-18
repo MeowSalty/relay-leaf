@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"relay-leaf/backend/internal/database/ent/adminaccount"
 	"relay-leaf/backend/internal/database/ent/admincredential"
+	"relay-leaf/backend/internal/database/ent/admintoken"
 
 	"entgo.io/ent/dialect/sql/sqlgraph"
 	"entgo.io/ent/schema/field"
@@ -69,6 +70,21 @@ func (_c *AdminAccountCreate) SetNillableCredentialID(id *int64) *AdminAccountCr
 // SetCredential sets the "credential" edge to the AdminCredential entity.
 func (_c *AdminAccountCreate) SetCredential(v *AdminCredential) *AdminAccountCreate {
 	return _c.SetCredentialID(v.ID)
+}
+
+// AddTokenIDs adds the "tokens" edge to the AdminToken entity by IDs.
+func (_c *AdminAccountCreate) AddTokenIDs(ids ...int64) *AdminAccountCreate {
+	_c.mutation.AddTokenIDs(ids...)
+	return _c
+}
+
+// AddTokens adds the "tokens" edges to the AdminToken entity.
+func (_c *AdminAccountCreate) AddTokens(v ...*AdminToken) *AdminAccountCreate {
+	ids := make([]int64, len(v))
+	for i := range v {
+		ids[i] = v[i].ID
+	}
+	return _c.AddTokenIDs(ids...)
 }
 
 // Mutation returns the AdminAccountMutation object of the builder.
@@ -183,6 +199,23 @@ func (_c *AdminAccountCreate) createSpec() (*AdminAccount, *sqlgraph.CreateSpec)
 			},
 		}
 		edge.Schema = _c.schemaConfig.AdminCredential
+		for _, k := range nodes {
+			edge.Target.Nodes = append(edge.Target.Nodes, k)
+		}
+		_spec.Edges = append(_spec.Edges, edge)
+	}
+	if nodes := _c.mutation.TokensIDs(); len(nodes) > 0 {
+		edge := &sqlgraph.EdgeSpec{
+			Rel:     sqlgraph.O2M,
+			Inverse: false,
+			Table:   adminaccount.TokensTable,
+			Columns: []string{adminaccount.TokensColumn},
+			Bidi:    false,
+			Target: &sqlgraph.EdgeTarget{
+				IDSpec: sqlgraph.NewFieldSpec(admintoken.FieldID, field.TypeInt64),
+			},
+		}
+		edge.Schema = _c.schemaConfig.AdminToken
 		for _, k := range nodes {
 			edge.Target.Nodes = append(edge.Target.Nodes, k)
 		}

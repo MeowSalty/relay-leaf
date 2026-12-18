@@ -33,9 +33,11 @@ type AdminAccount struct {
 type AdminAccountEdges struct {
 	// Credential holds the value of the credential edge.
 	Credential *AdminCredential `json:"credential,omitempty"`
+	// Tokens holds the value of the tokens edge.
+	Tokens []*AdminToken `json:"tokens,omitempty"`
 	// loadedTypes holds the information for reporting if a
 	// type was loaded (or requested) in eager-loading or not.
-	loadedTypes [1]bool
+	loadedTypes [2]bool
 }
 
 // CredentialOrErr returns the Credential value or an error if the edge
@@ -47,6 +49,15 @@ func (e AdminAccountEdges) CredentialOrErr() (*AdminCredential, error) {
 		return nil, &NotFoundError{label: admincredential.Label}
 	}
 	return nil, &NotLoadedError{edge: "credential"}
+}
+
+// TokensOrErr returns the Tokens value or an error if the edge
+// was not loaded in eager-loading.
+func (e AdminAccountEdges) TokensOrErr() ([]*AdminToken, error) {
+	if e.loadedTypes[1] {
+		return e.Tokens, nil
+	}
+	return nil, &NotLoadedError{edge: "tokens"}
 }
 
 // scanValues returns the types for scanning values from sql.Rows.
@@ -115,6 +126,11 @@ func (_m *AdminAccount) Value(name string) (ent.Value, error) {
 // QueryCredential queries the "credential" edge of the AdminAccount entity.
 func (_m *AdminAccount) QueryCredential() *AdminCredentialQuery {
 	return NewAdminAccountClient(_m.config).QueryCredential(_m)
+}
+
+// QueryTokens queries the "tokens" edge of the AdminAccount entity.
+func (_m *AdminAccount) QueryTokens() *AdminTokenQuery {
+	return NewAdminAccountClient(_m.config).QueryTokens(_m)
 }
 
 // Update returns a builder for updating this AdminAccount.

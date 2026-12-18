@@ -9,6 +9,7 @@ import "context"
 type SchemaConfig struct {
 	AdminAccount                    string // AdminAccount table.
 	AdminCredential                 string // AdminCredential table.
+	AdminToken                      string // AdminToken table.
 	DirectorySnapshot               string // DirectorySnapshot table.
 	GatewayKey                      string // GatewayKey table.
 	Initialization                  string // Initialization table.

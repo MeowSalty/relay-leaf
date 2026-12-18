@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"relay-leaf/backend/internal/database/ent/adminaccount"
 	"relay-leaf/backend/internal/database/ent/admincredential"
+	"relay-leaf/backend/internal/database/ent/admintoken"
 	"relay-leaf/backend/internal/database/ent/internal"
 	"relay-leaf/backend/internal/database/ent/predicate"
 
@@ -98,6 +99,21 @@ func (_u *AdminAccountUpdate) SetCredential(v *AdminCredential) *AdminAccountUpd
 	return _u.SetCredentialID(v.ID)
 }
 
+// AddTokenIDs adds the "tokens" edge to the AdminToken entity by IDs.
+func (_u *AdminAccountUpdate) AddTokenIDs(ids ...int64) *AdminAccountUpdate {
+	_u.mutation.AddTokenIDs(ids...)
+	return _u
+}
+
+// AddTokens adds the "tokens" edges to the AdminToken entity.
+func (_u *AdminAccountUpdate) AddTokens(v ...*AdminToken) *AdminAccountUpdate {
+	ids := make([]int64, len(v))
+	for i := range v {
+		ids[i] = v[i].ID
+	}
+	return _u.AddTokenIDs(ids...)
+}
+
 // Mutation returns the AdminAccountMutation object of the builder.
 func (_u *AdminAccountUpdate) Mutation() *AdminAccountMutation {
 	return _u.mutation
@@ -107,6 +123,27 @@ func (_u *AdminAccountUpdate) Mutation() *AdminAccountMutation {
 func (_u *AdminAccountUpdate) ClearCredential() *AdminAccountUpdate {
 	_u.mutation.ClearCredential()
 	return _u
+}
+
+// ClearTokens clears all "tokens" edges to the AdminToken entity.
+func (_u *AdminAccountUpdate) ClearTokens() *AdminAccountUpdate {
+	_u.mutation.ClearTokens()
+	return _u
+}
+
+// RemoveTokenIDs removes the "tokens" edge to AdminToken entities by IDs.
+func (_u *AdminAccountUpdate) RemoveTokenIDs(ids ...int64) *AdminAccountUpdate {
+	_u.mutation.RemoveTokenIDs(ids...)
+	return _u
+}
+
+// RemoveTokens removes "tokens" edges to AdminToken entities.
+func (_u *AdminAccountUpdate) RemoveTokens(v ...*AdminToken) *AdminAccountUpdate {
+	ids := make([]int64, len(v))
+	for i := range v {
+		ids[i] = v[i].ID
+	}
+	return _u.RemoveTokenIDs(ids...)
 }
 
 // Save executes the query and returns the number of nodes affected by the update operation.
@@ -189,6 +226,54 @@ func (_u *AdminAccountUpdate) sqlSave(ctx context.Context) (_node int, err error
 			},
 		}
 		edge.Schema = _u.schemaConfig.AdminCredential
+		for _, k := range nodes {
+			edge.Target.Nodes = append(edge.Target.Nodes, k)
+		}
+		_spec.Edges.Add = append(_spec.Edges.Add, edge)
+	}
+	if _u.mutation.TokensCleared() {
+		edge := &sqlgraph.EdgeSpec{
+			Rel:     sqlgraph.O2M,
+			Inverse: false,
+			Table:   adminaccount.TokensTable,
+			Columns: []string{adminaccount.TokensColumn},
+			Bidi:    false,
+			Target: &sqlgraph.EdgeTarget{
+				IDSpec: sqlgraph.NewFieldSpec(admintoken.FieldID, field.TypeInt64),
+			},
+		}
+		edge.Schema = _u.schemaConfig.AdminToken
+		_spec.Edges.Clear = append(_spec.Edges.Clear, edge)
+	}
+	if nodes := _u.mutation.RemovedTokensIDs(); len(nodes) > 0 && !_u.mutation.TokensCleared() {
+		edge := &sqlgraph.EdgeSpec{
+			Rel:     sqlgraph.O2M,
+			Inverse: false,
+			Table:   adminaccount.TokensTable,
+			Columns: []string{adminaccount.TokensColumn},
+			Bidi:    false,
+			Target: &sqlgraph.EdgeTarget{
+				IDSpec: sqlgraph.NewFieldSpec(admintoken.FieldID, field.TypeInt64),
+			},
+		}
+		edge.Schema = _u.schemaConfig.AdminToken
+		for _, k := range nodes {
+			edge.Target.Nodes = append(edge.Target.Nodes, k)
+		}
+		_spec.Edges.Clear = append(_spec.Edges.Clear, edge)
+	}
+	if nodes := _u.mutation.TokensIDs(); len(nodes) > 0 {
+		edge := &sqlgraph.EdgeSpec{
+			Rel:     sqlgraph.O2M,
+			Inverse: false,
+			Table:   adminaccount.TokensTable,
+			Columns: []string{adminaccount.TokensColumn},
+			Bidi:    false,
+			Target: &sqlgraph.EdgeTarget{
+				IDSpec: sqlgraph.NewFieldSpec(admintoken.FieldID, field.TypeInt64),
+			},
+		}
+		edge.Schema = _u.schemaConfig.AdminToken
 		for _, k := range nodes {
 			edge.Target.Nodes = append(edge.Target.Nodes, k)
 		}
@@ -286,6 +371,21 @@ func (_u *AdminAccountUpdateOne) SetCredential(v *AdminCredential) *AdminAccount
 	return _u.SetCredentialID(v.ID)
 }
 
+// AddTokenIDs adds the "tokens" edge to the AdminToken entity by IDs.
+func (_u *AdminAccountUpdateOne) AddTokenIDs(ids ...int64) *AdminAccountUpdateOne {
+	_u.mutation.AddTokenIDs(ids...)
+	return _u
+}
+
+// AddTokens adds the "tokens" edges to the AdminToken entity.
+func (_u *AdminAccountUpdateOne) AddTokens(v ...*AdminToken) *AdminAccountUpdateOne {
+	ids := make([]int64, len(v))
+	for i := range v {
+		ids[i] = v[i].ID
+	}
+	return _u.AddTokenIDs(ids...)
+}
+
 // Mutation returns the AdminAccountMutation object of the builder.
 func (_u *AdminAccountUpdateOne) Mutation() *AdminAccountMutation {
 	return _u.mutation
@@ -295,6 +395,27 @@ func (_u *AdminAccountUpdateOne) Mutation() *AdminAccountMutation {
 func (_u *AdminAccountUpdateOne) ClearCredential() *AdminAccountUpdateOne {
 	_u.mutation.ClearCredential()
 	return _u
+}
+
+// ClearTokens clears all "tokens" edges to the AdminToken entity.
+func (_u *AdminAccountUpdateOne) ClearTokens() *AdminAccountUpdateOne {
+	_u.mutation.ClearTokens()
+	return _u
+}
+
+// RemoveTokenIDs removes the "tokens" edge to AdminToken entities by IDs.
+func (_u *AdminAccountUpdateOne) RemoveTokenIDs(ids ...int64) *AdminAccountUpdateOne {
+	_u.mutation.RemoveTokenIDs(ids...)
+	return _u
+}
+
+// RemoveTokens removes "tokens" edges to AdminToken entities.
+func (_u *AdminAccountUpdateOne) RemoveTokens(v ...*AdminToken) *AdminAccountUpdateOne {
+	ids := make([]int64, len(v))
+	for i := range v {
+		ids[i] = v[i].ID
+	}
+	return _u.RemoveTokenIDs(ids...)
 }
 
 // Where appends a list predicates to the AdminAccountUpdate builder.
@@ -407,6 +528,54 @@ func (_u *AdminAccountUpdateOne) sqlSave(ctx context.Context) (_node *AdminAccou
 			},
 		}
 		edge.Schema = _u.schemaConfig.AdminCredential
+		for _, k := range nodes {
+			edge.Target.Nodes = append(edge.Target.Nodes, k)
+		}
+		_spec.Edges.Add = append(_spec.Edges.Add, edge)
+	}
+	if _u.mutation.TokensCleared() {
+		edge := &sqlgraph.EdgeSpec{
+			Rel:     sqlgraph.O2M,
+			Inverse: false,
+			Table:   adminaccount.TokensTable,
+			Columns: []string{adminaccount.TokensColumn},
+			Bidi:    false,
+			Target: &sqlgraph.EdgeTarget{
+				IDSpec: sqlgraph.NewFieldSpec(admintoken.FieldID, field.TypeInt64),
+			},
+		}
+		edge.Schema = _u.schemaConfig.AdminToken
+		_spec.Edges.Clear = append(_spec.Edges.Clear, edge)
+	}
+	if nodes := _u.mutation.RemovedTokensIDs(); len(nodes) > 0 && !_u.mutation.TokensCleared() {
+		edge := &sqlgraph.EdgeSpec{
+			Rel:     sqlgraph.O2M,
+			Inverse: false,
+			Table:   adminaccount.TokensTable,
+			Columns: []string{adminaccount.TokensColumn},
+			Bidi:    false,
+			Target: &sqlgraph.EdgeTarget{
+				IDSpec: sqlgraph.NewFieldSpec(admintoken.FieldID, field.TypeInt64),
+			},
+		}
+		edge.Schema = _u.schemaConfig.AdminToken
+		for _, k := range nodes {
+			edge.Target.Nodes = append(edge.Target.Nodes, k)
+		}
+		_spec.Edges.Clear = append(_spec.Edges.Clear, edge)
+	}
+	if nodes := _u.mutation.TokensIDs(); len(nodes) > 0 {
+		edge := &sqlgraph.EdgeSpec{
+			Rel:     sqlgraph.O2M,
+			Inverse: false,
+			Table:   adminaccount.TokensTable,
+			Columns: []string{adminaccount.TokensColumn},
+			Bidi:    false,
+			Target: &sqlgraph.EdgeTarget{
+				IDSpec: sqlgraph.NewFieldSpec(admintoken.FieldID, field.TypeInt64),
+			},
+		}
+		edge.Schema = _u.schemaConfig.AdminToken
 		for _, k := range nodes {
 			edge.Target.Nodes = append(edge.Target.Nodes, k)
 		}

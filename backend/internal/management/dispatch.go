@@ -17,22 +17,25 @@ var errInvalidInput = errors.New("invalid management input")
 func (s *Server) logConfigChange(ctx context.Context, state gateway.ApplyState, err error) {
 	logger := logging.FromContext(ctx)
 	meta := auditMetaFromContext(ctx)
-	if err != nil {
-		if errors.Is(err, database.ErrCommitOutcomeUnknown) {
-			logger.Warn("management.config.commit_unknown",
-				"account_id", meta.accountID,
-				"method", meta.method,
-				"path", meta.path,
-			)
-		}
-		return
-	}
-	logger.Info("management.config.changed",
+	attrs := []any{
 		"account_id", meta.accountID,
 		"method", meta.method,
 		"path", meta.path,
-		"apply_state", string(state),
-	)
+	}
+	if meta.authKind != "" {
+		attrs = append(attrs, "auth_kind", meta.authKind)
+	}
+	if meta.tokenID != "" {
+		attrs = append(attrs, "token_id", meta.tokenID)
+	}
+	if err != nil {
+		if errors.Is(err, database.ErrCommitOutcomeUnknown) {
+			logger.Warn("management.config.commit_unknown", attrs...)
+		}
+		return
+	}
+	attrs = append(attrs, "apply_state", string(state))
+	logger.Info("management.config.changed", attrs...)
 }
 
 func (s *Server) dispatch(w http.ResponseWriter, req *http.Request, path string, auth database.AdminAuthorization) response {
@@ -97,8 +100,9 @@ func (s *Server) dispatch(w http.ResponseWriter, req *http.Request, path string,
 		return writeResult(http.StatusCreated, map[string]any{"id": id, "result": saved("not_applicable")}, err)
 	case "POST /session/password":
 		var input struct {
-			Current string `json:"current_password"`
-			New     string `json:"new_password"`
+			Current      string `json:"current_password"`
+			New          string `json:"new_password"`
+			RevokeTokens bool   `json:"revoke_tokens"`
 		}
 		if err := decode(w, req, &input); err != nil {
 			return response{err: err}
@@ -110,10 +114,11 @@ func (s *Server) dispatch(w http.ResponseWriter, req *http.Request, path string,
 		current, next := []byte(input.Current), []byte(input.New)
 		defer clear(current)
 		defer clear(next)
-		err := s.store.ChangeAdminPassword(ctx, auth, current, next)
+		err := s.store.ChangeAdminPasswordWithOptions(ctx, auth, current, next, input.RevokeTokens)
 		if err == nil {
 			logging.FromContext(ctx).Info("management.account.password_changed",
 				"account_id", auth.AccountID,
+				"revoke_tokens", input.RevokeTokens,
 			)
 		}
 		return writeResult(http.StatusOK, map[string]any{"result": saved("not_applicable")}, err)
@@ -150,6 +155,8 @@ func (s *Server) dispatch(w http.ResponseWriter, req *http.Request, path string,
 		return writeResult(http.StatusOK, map[string]any{"result": saved("not_applicable")}, err)
 	}
 	switch parts[0] {
+	case "admin-tokens":
+		return s.serveAdminTokens(w, req, parts, auth)
 	case "upstreams", "credentials", "request-profiles", "gateway-keys":
 		return s.serveConfig(w, req, parts)
 	case "proxies":

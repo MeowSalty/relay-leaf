@@ -7,6 +7,7 @@ import (
 	"entgo.io/ent/schema"
 	"entgo.io/ent/schema/edge"
 	"entgo.io/ent/schema/field"
+	"entgo.io/ent/schema/index"
 )
 
 type AdminAccount struct{ ent.Schema }
@@ -32,7 +33,10 @@ func (AdminAccount) Fields() []ent.Field {
 }
 
 func (AdminAccount) Edges() []ent.Edge {
-	return []ent.Edge{edge.To("credential", AdminCredential.Type).Unique().Annotations(entsql.OnDelete(entsql.NoAction))}
+	return []ent.Edge{
+		edge.To("credential", AdminCredential.Type).Unique().Annotations(entsql.OnDelete(entsql.NoAction)),
+		edge.To("tokens", AdminToken.Type).Annotations(entsql.OnDelete(entsql.NoAction)),
+	}
 }
 
 type AdminCredential struct{ ent.Schema }
@@ -78,4 +82,45 @@ func (Initialization) Edges() []ent.Edge {
 	return []ent.Edge{
 		edge.To("first_admin", AdminAccount.Type).Field("first_admin_id").Unique().Required().Immutable().Annotations(entsql.OnDelete(entsql.NoAction)),
 	}
+}
+
+type AdminToken struct{ ent.Schema }
+
+func (AdminToken) Annotations() []schema.Annotation {
+	return []schema.Annotation{
+		entsql.Table("relay_admin_tokens"),
+		entsql.Checks(map[string]string{
+			"relay_admin_token_id_positive":     "id > 0",
+			"relay_admin_token_account_present": "length(account_id) > 0",
+			"relay_admin_token_name_present":    "length(display_name) > 0",
+			"relay_admin_token_prefix_present":  "length(token_prefix) > 0",
+			"relay_admin_token_digest_length":   "length(token_digest) = 32",
+		}),
+	}
+}
+
+func (AdminToken) Fields() []ent.Field {
+	return []ent.Field{
+		field.Int64("id").Immutable(),
+		field.Text("account_id").Immutable(),
+		field.Text("display_name"),
+		field.Text("token_prefix").Immutable(),
+		field.Bytes("token_digest").Unique().Immutable().Sensitive(),
+		field.Strings("scopes"),
+		field.Time("created_at").Immutable(),
+		field.Time("expires_at").Optional().Nillable(),
+		field.Time("last_used_at").Optional().Nillable(),
+		field.Time("revoked_at").Optional().Nillable(),
+	}
+}
+
+func (AdminToken) Edges() []ent.Edge {
+	return []ent.Edge{
+		edge.From("account", AdminAccount.Type).Ref("tokens").Field("account_id").Required().Unique().Immutable().
+			Annotations(entsql.OnDelete(entsql.NoAction)),
+	}
+}
+
+func (AdminToken) Indexes() []ent.Index {
+	return []ent.Index{index.Fields("account_id")}
 }

@@ -13,6 +13,7 @@ import (
 
 	"relay-leaf/backend/internal/database/ent/adminaccount"
 	"relay-leaf/backend/internal/database/ent/admincredential"
+	"relay-leaf/backend/internal/database/ent/admintoken"
 	"relay-leaf/backend/internal/database/ent/directorysnapshot"
 	"relay-leaf/backend/internal/database/ent/gatewaykey"
 	"relay-leaf/backend/internal/database/ent/initialization"
@@ -52,6 +53,8 @@ type Client struct {
 	AdminAccount *AdminAccountClient
 	// AdminCredential is the client for interacting with the AdminCredential builders.
 	AdminCredential *AdminCredentialClient
+	// AdminToken is the client for interacting with the AdminToken builders.
+	AdminToken *AdminTokenClient
 	// DirectorySnapshot is the client for interacting with the DirectorySnapshot builders.
 	DirectorySnapshot *DirectorySnapshotClient
 	// GatewayKey is the client for interacting with the GatewayKey builders.
@@ -107,6 +110,7 @@ func (c *Client) init() {
 	c.Schema = migrate.NewSchema(c.driver)
 	c.AdminAccount = NewAdminAccountClient(c.config)
 	c.AdminCredential = NewAdminCredentialClient(c.config)
+	c.AdminToken = NewAdminTokenClient(c.config)
 	c.DirectorySnapshot = NewDirectorySnapshotClient(c.config)
 	c.GatewayKey = NewGatewayKeyClient(c.config)
 	c.Initialization = NewInitializationClient(c.config)
@@ -224,6 +228,7 @@ func (c *Client) Tx(ctx context.Context) (*Tx, error) {
 		config:                          cfg,
 		AdminAccount:                    NewAdminAccountClient(cfg),
 		AdminCredential:                 NewAdminCredentialClient(cfg),
+		AdminToken:                      NewAdminTokenClient(cfg),
 		DirectorySnapshot:               NewDirectorySnapshotClient(cfg),
 		GatewayKey:                      NewGatewayKeyClient(cfg),
 		Initialization:                  NewInitializationClient(cfg),
@@ -266,6 +271,7 @@ func (c *Client) BeginTx(ctx context.Context, opts *sql.TxOptions) (*Tx, error) 
 		config:                          cfg,
 		AdminAccount:                    NewAdminAccountClient(cfg),
 		AdminCredential:                 NewAdminCredentialClient(cfg),
+		AdminToken:                      NewAdminTokenClient(cfg),
 		DirectorySnapshot:               NewDirectorySnapshotClient(cfg),
 		GatewayKey:                      NewGatewayKeyClient(cfg),
 		Initialization:                  NewInitializationClient(cfg),
@@ -316,10 +322,10 @@ func (c *Client) Close() error {
 // In order to add hooks to a specific client, call: `client.Node.Use(...)`.
 func (c *Client) Use(hooks ...Hook) {
 	for _, n := range []interface{ Use(...Hook) }{
-		c.AdminAccount, c.AdminCredential, c.DirectorySnapshot, c.GatewayKey,
-		c.Initialization, c.ModelRule, c.ObservationRetention, c.OutboundProxy,
-		c.PolicySource, c.PublicModel, c.RequestObservation, c.RequestProfile,
-		c.RequestProfileCondition, c.RequestProfileConditionObject,
+		c.AdminAccount, c.AdminCredential, c.AdminToken, c.DirectorySnapshot,
+		c.GatewayKey, c.Initialization, c.ModelRule, c.ObservationRetention,
+		c.OutboundProxy, c.PolicySource, c.PublicModel, c.RequestObservation,
+		c.RequestProfile, c.RequestProfileCondition, c.RequestProfileConditionObject,
 		c.RequestProfilePolicyBinding, c.ResponseBinding, c.Upstream,
 		c.UpstreamConnection, c.UpstreamCredential, c.UpstreamCredentialAuth,
 		c.UpstreamCredentialPolicyBinding, c.UpstreamEndpoint, c.UpstreamPolicyBinding,
@@ -332,10 +338,10 @@ func (c *Client) Use(hooks ...Hook) {
 // In order to add interceptors to a specific client, call: `client.Node.Intercept(...)`.
 func (c *Client) Intercept(interceptors ...Interceptor) {
 	for _, n := range []interface{ Intercept(...Interceptor) }{
-		c.AdminAccount, c.AdminCredential, c.DirectorySnapshot, c.GatewayKey,
-		c.Initialization, c.ModelRule, c.ObservationRetention, c.OutboundProxy,
-		c.PolicySource, c.PublicModel, c.RequestObservation, c.RequestProfile,
-		c.RequestProfileCondition, c.RequestProfileConditionObject,
+		c.AdminAccount, c.AdminCredential, c.AdminToken, c.DirectorySnapshot,
+		c.GatewayKey, c.Initialization, c.ModelRule, c.ObservationRetention,
+		c.OutboundProxy, c.PolicySource, c.PublicModel, c.RequestObservation,
+		c.RequestProfile, c.RequestProfileCondition, c.RequestProfileConditionObject,
 		c.RequestProfilePolicyBinding, c.ResponseBinding, c.Upstream,
 		c.UpstreamConnection, c.UpstreamCredential, c.UpstreamCredentialAuth,
 		c.UpstreamCredentialPolicyBinding, c.UpstreamEndpoint, c.UpstreamPolicyBinding,
@@ -351,6 +357,8 @@ func (c *Client) Mutate(ctx context.Context, m Mutation) (Value, error) {
 		return c.AdminAccount.mutate(ctx, m)
 	case *AdminCredentialMutation:
 		return c.AdminCredential.mutate(ctx, m)
+	case *AdminTokenMutation:
+		return c.AdminToken.mutate(ctx, m)
 	case *DirectorySnapshotMutation:
 		return c.DirectorySnapshot.mutate(ctx, m)
 	case *GatewayKeyMutation:
@@ -519,6 +527,25 @@ func (c *AdminAccountClient) QueryCredential(_m *AdminAccount) *AdminCredentialQ
 		schemaConfig := _m.schemaConfig
 		step.To.Schema = schemaConfig.AdminCredential
 		step.Edge.Schema = schemaConfig.AdminCredential
+		fromV = sqlgraph.Neighbors(_m.driver.Dialect(), step)
+		return fromV, nil
+	}
+	return query
+}
+
+// QueryTokens queries the tokens edge of a AdminAccount.
+func (c *AdminAccountClient) QueryTokens(_m *AdminAccount) *AdminTokenQuery {
+	query := (&AdminTokenClient{config: c.config}).Query()
+	query.path = func(context.Context) (fromV *sql.Selector, _ error) {
+		id := _m.ID
+		step := sqlgraph.NewStep(
+			sqlgraph.From(adminaccount.Table, adminaccount.FieldID, id),
+			sqlgraph.To(admintoken.Table, admintoken.FieldID),
+			sqlgraph.Edge(sqlgraph.O2M, false, adminaccount.TokensTable, adminaccount.TokensColumn),
+		)
+		schemaConfig := _m.schemaConfig
+		step.To.Schema = schemaConfig.AdminToken
+		step.Edge.Schema = schemaConfig.AdminToken
 		fromV = sqlgraph.Neighbors(_m.driver.Dialect(), step)
 		return fromV, nil
 	}
@@ -699,6 +726,158 @@ func (c *AdminCredentialClient) mutate(ctx context.Context, m *AdminCredentialMu
 		return (&AdminCredentialDelete{config: c.config, hooks: c.Hooks(), mutation: m}).Exec(ctx)
 	default:
 		return nil, fmt.Errorf("ent: unknown AdminCredential mutation op: %q", m.Op())
+	}
+}
+
+// AdminTokenClient is a client for the AdminToken schema.
+type AdminTokenClient struct {
+	config
+}
+
+// NewAdminTokenClient returns a client for the AdminToken from the given config.
+func NewAdminTokenClient(c config) *AdminTokenClient {
+	return &AdminTokenClient{config: c}
+}
+
+// Use adds a list of mutation hooks to the hooks stack.
+// A call to `Use(f, g, h)` equals to `admintoken.Hooks(f(g(h())))`.
+func (c *AdminTokenClient) Use(hooks ...Hook) {
+	c.hooks.AdminToken = append(c.hooks.AdminToken, hooks...)
+}
+
+// Intercept adds a list of query interceptors to the interceptors stack.
+// A call to `Intercept(f, g, h)` equals to `admintoken.Intercept(f(g(h())))`.
+func (c *AdminTokenClient) Intercept(interceptors ...Interceptor) {
+	c.inters.AdminToken = append(c.inters.AdminToken, interceptors...)
+}
+
+// Create returns a builder for creating a AdminToken entity.
+func (c *AdminTokenClient) Create() *AdminTokenCreate {
+	mutation := newAdminTokenMutation(c.config, OpCreate)
+	return &AdminTokenCreate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// CreateBulk returns a builder for creating a bulk of AdminToken entities.
+func (c *AdminTokenClient) CreateBulk(builders ...*AdminTokenCreate) *AdminTokenCreateBulk {
+	return &AdminTokenCreateBulk{config: c.config, builders: builders}
+}
+
+// MapCreateBulk creates a bulk creation builder from the given slice. For each item in the slice, the function creates
+// a builder and applies setFunc on it.
+func (c *AdminTokenClient) MapCreateBulk(slice any, setFunc func(*AdminTokenCreate, int)) *AdminTokenCreateBulk {
+	rv := reflect.ValueOf(slice)
+	if rv.Kind() != reflect.Slice {
+		return &AdminTokenCreateBulk{err: fmt.Errorf("calling to AdminTokenClient.MapCreateBulk with wrong type %T, need slice", slice)}
+	}
+	builders := make([]*AdminTokenCreate, rv.Len())
+	for i := 0; i < rv.Len(); i++ {
+		builders[i] = c.Create()
+		setFunc(builders[i], i)
+	}
+	return &AdminTokenCreateBulk{config: c.config, builders: builders}
+}
+
+// Update returns an update builder for AdminToken.
+func (c *AdminTokenClient) Update() *AdminTokenUpdate {
+	mutation := newAdminTokenMutation(c.config, OpUpdate)
+	return &AdminTokenUpdate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOne returns an update builder for the given entity.
+func (c *AdminTokenClient) UpdateOne(_m *AdminToken) *AdminTokenUpdateOne {
+	mutation := newAdminTokenMutation(c.config, OpUpdateOne, withAdminToken(_m))
+	return &AdminTokenUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOneID returns an update builder for the given id.
+func (c *AdminTokenClient) UpdateOneID(id int64) *AdminTokenUpdateOne {
+	mutation := newAdminTokenMutation(c.config, OpUpdateOne, withAdminTokenID(id))
+	return &AdminTokenUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// Delete returns a delete builder for AdminToken.
+func (c *AdminTokenClient) Delete() *AdminTokenDelete {
+	mutation := newAdminTokenMutation(c.config, OpDelete)
+	return &AdminTokenDelete{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// DeleteOne returns a builder for deleting the given entity.
+func (c *AdminTokenClient) DeleteOne(_m *AdminToken) *AdminTokenDeleteOne {
+	return c.DeleteOneID(_m.ID)
+}
+
+// DeleteOneID returns a builder for deleting the given entity by its id.
+func (c *AdminTokenClient) DeleteOneID(id int64) *AdminTokenDeleteOne {
+	builder := c.Delete().Where(admintoken.ID(id))
+	builder.mutation.id = &id
+	builder.mutation.op = OpDeleteOne
+	return &AdminTokenDeleteOne{builder}
+}
+
+// Query returns a query builder for AdminToken.
+func (c *AdminTokenClient) Query() *AdminTokenQuery {
+	return &AdminTokenQuery{
+		config: c.config,
+		ctx:    &QueryContext{Type: TypeAdminToken},
+		inters: c.Interceptors(),
+	}
+}
+
+// Get returns a AdminToken entity by its id.
+func (c *AdminTokenClient) Get(ctx context.Context, id int64) (*AdminToken, error) {
+	return c.Query().Where(admintoken.ID(id)).Only(ctx)
+}
+
+// GetX is like Get, but panics if an error occurs.
+func (c *AdminTokenClient) GetX(ctx context.Context, id int64) *AdminToken {
+	obj, err := c.Get(ctx, id)
+	if err != nil {
+		panic(err)
+	}
+	return obj
+}
+
+// QueryAccount queries the account edge of a AdminToken.
+func (c *AdminTokenClient) QueryAccount(_m *AdminToken) *AdminAccountQuery {
+	query := (&AdminAccountClient{config: c.config}).Query()
+	query.path = func(context.Context) (fromV *sql.Selector, _ error) {
+		id := _m.ID
+		step := sqlgraph.NewStep(
+			sqlgraph.From(admintoken.Table, admintoken.FieldID, id),
+			sqlgraph.To(adminaccount.Table, adminaccount.FieldID),
+			sqlgraph.Edge(sqlgraph.M2O, true, admintoken.AccountTable, admintoken.AccountColumn),
+		)
+		schemaConfig := _m.schemaConfig
+		step.To.Schema = schemaConfig.AdminAccount
+		step.Edge.Schema = schemaConfig.AdminToken
+		fromV = sqlgraph.Neighbors(_m.driver.Dialect(), step)
+		return fromV, nil
+	}
+	return query
+}
+
+// Hooks returns the client hooks.
+func (c *AdminTokenClient) Hooks() []Hook {
+	return c.hooks.AdminToken
+}
+
+// Interceptors returns the client interceptors.
+func (c *AdminTokenClient) Interceptors() []Interceptor {
+	return c.inters.AdminToken
+}
+
+func (c *AdminTokenClient) mutate(ctx context.Context, m *AdminTokenMutation) (Value, error) {
+	switch m.Op() {
+	case OpCreate:
+		return (&AdminTokenCreate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdate:
+		return (&AdminTokenUpdate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdateOne:
+		return (&AdminTokenUpdateOne{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpDelete, OpDeleteOne:
+		return (&AdminTokenDelete{config: c.config, hooks: c.Hooks(), mutation: m}).Exec(ctx)
+	default:
+		return nil, fmt.Errorf("ent: unknown AdminToken mutation op: %q", m.Op())
 	}
 }
 
@@ -3897,18 +4076,18 @@ func (c *UpstreamPolicyBindingClient) mutate(ctx context.Context, m *UpstreamPol
 // hooks and interceptors per client, for fast access.
 type (
 	hooks struct {
-		AdminAccount, AdminCredential, DirectorySnapshot, GatewayKey, Initialization,
-		ModelRule, ObservationRetention, OutboundProxy, PolicySource, PublicModel,
-		RequestObservation, RequestProfile, RequestProfileCondition,
+		AdminAccount, AdminCredential, AdminToken, DirectorySnapshot, GatewayKey,
+		Initialization, ModelRule, ObservationRetention, OutboundProxy, PolicySource,
+		PublicModel, RequestObservation, RequestProfile, RequestProfileCondition,
 		RequestProfileConditionObject, RequestProfilePolicyBinding, ResponseBinding,
 		Upstream, UpstreamConnection, UpstreamCredential, UpstreamCredentialAuth,
 		UpstreamCredentialPolicyBinding, UpstreamEndpoint,
 		UpstreamPolicyBinding []ent.Hook
 	}
 	inters struct {
-		AdminAccount, AdminCredential, DirectorySnapshot, GatewayKey, Initialization,
-		ModelRule, ObservationRetention, OutboundProxy, PolicySource, PublicModel,
-		RequestObservation, RequestProfile, RequestProfileCondition,
+		AdminAccount, AdminCredential, AdminToken, DirectorySnapshot, GatewayKey,
+		Initialization, ModelRule, ObservationRetention, OutboundProxy, PolicySource,
+		PublicModel, RequestObservation, RequestProfile, RequestProfileCondition,
 		RequestProfileConditionObject, RequestProfilePolicyBinding, ResponseBinding,
 		Upstream, UpstreamConnection, UpstreamCredential, UpstreamCredentialAuth,
 		UpstreamCredentialPolicyBinding, UpstreamEndpoint,

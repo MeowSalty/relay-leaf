@@ -32,6 +32,18 @@ func (f AdminCredentialFunc) Mutate(ctx context.Context, m ent.Mutation) (ent.Va
 	return nil, fmt.Errorf("unexpected mutation type %T. expect *ent.AdminCredentialMutation", m)
 }
 
+// The AdminTokenFunc type is an adapter to allow the use of ordinary
+// function as AdminToken mutator.
+type AdminTokenFunc func(context.Context, *ent.AdminTokenMutation) (ent.Value, error)
+
+// Mutate calls f(ctx, m).
+func (f AdminTokenFunc) Mutate(ctx context.Context, m ent.Mutation) (ent.Value, error) {
+	if mv, ok := m.(*ent.AdminTokenMutation); ok {
+		return f(ctx, mv)
+	}
+	return nil, fmt.Errorf("unexpected mutation type %T. expect *ent.AdminTokenMutation", m)
+}
+
 // The DirectorySnapshotFunc type is an adapter to allow the use of ordinary
 // function as DirectorySnapshot mutator.
 type DirectorySnapshotFunc func(context.Context, *ent.DirectorySnapshotMutation) (ent.Value, error)

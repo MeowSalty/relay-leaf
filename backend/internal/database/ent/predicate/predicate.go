@@ -12,6 +12,9 @@ type AdminAccount func(*sql.Selector)
 // AdminCredential is the predicate function for admincredential builders.
 type AdminCredential func(*sql.Selector)
 
+// AdminToken is the predicate function for admintoken builders.
+type AdminToken func(*sql.Selector)
+
 // DirectorySnapshot is the predicate function for directorysnapshot builders.
 type DirectorySnapshot func(*sql.Selector)
 

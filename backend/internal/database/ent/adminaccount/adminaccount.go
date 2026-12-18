@@ -20,6 +20,8 @@ const (
 	FieldAuthGeneration = "auth_generation"
 	// EdgeCredential holds the string denoting the credential edge name in mutations.
 	EdgeCredential = "credential"
+	// EdgeTokens holds the string denoting the tokens edge name in mutations.
+	EdgeTokens = "tokens"
 	// Table holds the table name of the adminaccount in the database.
 	Table = "relay_admin_accounts"
 	// CredentialTable is the table that holds the credential relation/edge.
@@ -29,6 +31,13 @@ const (
 	CredentialInverseTable = "relay_admin_credentials"
 	// CredentialColumn is the table column denoting the credential relation/edge.
 	CredentialColumn = "admin_id"
+	// TokensTable is the table that holds the tokens relation/edge.
+	TokensTable = "relay_admin_tokens"
+	// TokensInverseTable is the table name for the AdminToken entity.
+	// It exists in this package in order to avoid circular dependency with the "admintoken" package.
+	TokensInverseTable = "relay_admin_tokens"
+	// TokensColumn is the table column denoting the tokens relation/edge.
+	TokensColumn = "account_id"
 )
 
 // Columns holds all SQL columns for adminaccount fields.
@@ -83,10 +92,31 @@ func ByCredentialField(field string, opts ...sql.OrderTermOption) OrderOption {
 		sqlgraph.OrderByNeighborTerms(s, newCredentialStep(), sql.OrderByField(field, opts...))
 	}
 }
+
+// ByTokensCount orders the results by tokens count.
+func ByTokensCount(opts ...sql.OrderTermOption) OrderOption {
+	return func(s *sql.Selector) {
+		sqlgraph.OrderByNeighborsCount(s, newTokensStep(), opts...)
+	}
+}
+
+// ByTokens orders the results by tokens terms.
+func ByTokens(term sql.OrderTerm, terms ...sql.OrderTerm) OrderOption {
+	return func(s *sql.Selector) {
+		sqlgraph.OrderByNeighborTerms(s, newTokensStep(), append([]sql.OrderTerm{term}, terms...)...)
+	}
+}
 func newCredentialStep() *sqlgraph.Step {
 	return sqlgraph.NewStep(
 		sqlgraph.From(Table, FieldID),
 		sqlgraph.To(CredentialInverseTable, FieldID),
 		sqlgraph.Edge(sqlgraph.O2O, false, CredentialTable, CredentialColumn),
+	)
+}
+func newTokensStep() *sqlgraph.Step {
+	return sqlgraph.NewStep(
+		sqlgraph.From(Table, FieldID),
+		sqlgraph.To(TokensInverseTable, FieldID),
+		sqlgraph.Edge(sqlgraph.O2M, false, TokensTable, TokensColumn),
 	)
 }

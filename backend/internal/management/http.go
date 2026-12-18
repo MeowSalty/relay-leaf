@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -43,6 +44,8 @@ type Server struct {
 	logger        *slog.Logger
 	gate          sync.RWMutex
 	sessions      map[string]database.AdminAuthorization
+	tokenTouchMu  sync.Mutex
+	tokenLastUsed map[int64]time.Time
 	passwordSlots chan struct{}
 }
 
@@ -52,6 +55,7 @@ func New(store *database.Store, runtime *gateway.Runtime) *Server {
 		runtime:       runtime,
 		logger:        logging.Discard(),
 		sessions:      make(map[string]database.AdminAuthorization),
+		tokenLastUsed: make(map[int64]time.Time),
 		passwordSlots: make(chan struct{}, 2),
 	}
 }
@@ -74,6 +78,8 @@ type auditMetaKey struct{}
 
 type auditMeta struct {
 	accountID string
+	authKind  string
+	tokenID   string
 	method    string
 	path      string
 }
@@ -141,13 +147,15 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	var (
 		status    int
 		accountID string
+		authKind  string
+		tokenID   string
 		errorCode string
 	)
 	defer func() {
 		if recovered := recover(); recovered != nil {
 			panic(recovered)
 		}
-		attrs := make([]slog.Attr, 0, 6)
+		attrs := make([]slog.Attr, 0, 8)
 		attrs = append(attrs,
 			slog.String("method", req.Method),
 			slog.String("path", req.URL.Path),
@@ -155,6 +163,12 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		)
 		if accountID != "" {
 			attrs = append(attrs, slog.String("account_id", accountID))
+		}
+		if authKind != "" {
+			attrs = append(attrs, slog.String("auth_kind", authKind))
+		}
+		if tokenID != "" {
+			attrs = append(attrs, slog.String("token_id", tokenID))
 		}
 		if errorCode != "" {
 			attrs = append(attrs, slog.String("error_code", errorCode))
@@ -172,43 +186,91 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	}()
 
 	path := strings.TrimPrefix(req.URL.Path, Prefix)
-	if !validOrigin(req) {
-		reqLogger.Warn("management.auth.origin_rejected",
-			"method", req.Method,
-			"path", req.URL.Path,
-			"remote_addr", req.RemoteAddr,
-		)
-		status, errorCode = http.StatusForbidden, "forbidden"
-		writeJSON(w, status, problemBody{Error: problem{Code: errorCode, Message: "request origin is not permitted"}})
-		return
-	}
-	if path == "/session" && req.Method == http.MethodPost {
-		status, accountID, errorCode = s.login(w, req)
-		return
-	}
-	if path == "/session" && req.Method == http.MethodDelete {
-		status, accountID = http.StatusNoContent, s.logout(w, req)
-		return
-	}
-	s.gate.RLock()
-	defer s.gate.RUnlock()
 	var auth database.AdminAuthorization
-	if cookie, err := req.Cookie(sessionCookie); err == nil {
-		auth = s.sessions[cookie.Value]
-	}
-	if auth.AccountID == "" || !time.Now().Before(auth.Expires) {
-		if path == "/status" && req.Method == http.MethodGet {
-			state, err := s.store.InitializationStatus(ctx)
-			status, errorCode = respond(w, req, readResult(map[string]any{"initialization": state}, err))
+	if rawBearer, hasAuthHeader, bearerOK := extractBearerToken(req); hasAuthHeader {
+		authKind = "token"
+		if !bearerOK {
+			reqLogger.Warn("management.auth.token_failed",
+				"reason", "invalid_header",
+				"remote_addr", req.RemoteAddr,
+			)
+			status, errorCode = respond(w, req, response{err: database.ErrAdminAuthentication})
 			return
 		}
-		status, errorCode = respond(w, req, response{err: database.ErrAdminAuthentication})
-		return
+		_, _, tokenAuth, err := s.store.AuthenticateAdminToken(ctx, rawBearer)
+		if err != nil {
+			reason := "internal_error"
+			if errors.Is(err, database.ErrDatabaseUninitialized) {
+				reason = "database_uninitialized"
+				err = database.ErrAdminAuthentication
+			} else if errors.Is(err, database.ErrAdminAuthentication) {
+				reason = "invalid_token"
+			}
+			if errors.Is(err, database.ErrAdminAuthentication) {
+				reqLogger.Warn("management.auth.token_failed",
+					"reason", reason,
+					"remote_addr", req.RemoteAddr,
+				)
+			}
+			status, errorCode = respond(w, req, response{err: err})
+			return
+		}
+		auth = tokenAuth
+		tokenID = strconv.FormatInt(auth.TokenID, 10)
+		s.maybeTouchAdminToken(ctx, auth.TokenID, time.Now().UTC())
+	} else {
+		if !validOrigin(req) {
+			reqLogger.Warn("management.auth.origin_rejected",
+				"method", req.Method,
+				"path", req.URL.Path,
+				"remote_addr", req.RemoteAddr,
+			)
+			status, errorCode = http.StatusForbidden, "forbidden"
+			writeJSON(w, status, problemBody{Error: problem{Code: errorCode, Message: "request origin is not permitted"}})
+			return
+		}
+		if path == "/session" && req.Method == http.MethodPost {
+			authKind = "session"
+			status, accountID, errorCode = s.login(w, req)
+			return
+		}
+		if path == "/session" && req.Method == http.MethodDelete {
+			authKind = "session"
+			status, accountID = http.StatusNoContent, s.logout(w, req)
+			return
+		}
+		s.gate.RLock()
+		defer s.gate.RUnlock()
+		if cookie, err := req.Cookie(sessionCookie); err == nil {
+			auth = s.sessions[cookie.Value]
+		}
+		if auth.AccountID == "" || !time.Now().Before(auth.Expires) {
+			if path == "/status" && req.Method == http.MethodGet {
+				state, err := s.store.InitializationStatus(ctx)
+				status, errorCode = respond(w, req, readResult(map[string]any{"initialization": state}, err))
+				return
+			}
+			status, errorCode = respond(w, req, response{err: database.ErrAdminAuthentication})
+			return
+		}
+		authKind = "session"
 	}
 	accountID = auth.AccountID
+	if !allowAdminRequest(auth, req.Method, path) {
+		if !auth.IsToken() {
+			if err := s.store.DeliverAdmin(ctx, auth, func(database.AdminAccount) error { return nil }); err != nil {
+				status, errorCode = respond(w, req, response{err: err})
+				return
+			}
+		}
+		status, errorCode = respond(w, req, response{err: errForbidden})
+		return
+	}
 	authorized := database.WithAdminAuthorization(ctx, auth)
 	authorized = withAuditMeta(authorized, auditMeta{
 		accountID: auth.AccountID,
+		authKind:  authKind,
+		tokenID:   tokenID,
 		method:    req.Method,
 		path:      req.URL.Path,
 	})
@@ -218,7 +280,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	// A read may have completed while a different administrator revoked this
-	// session. Recheck under the DB transaction lock at the response boundary.
+	// session or token. Recheck under the DB transaction lock at the response boundary.
 	encoded, err := json.Marshal(result.value)
 	if err != nil {
 		status, errorCode = respond(w, req, response{err: err})
@@ -230,10 +292,15 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		return nil
 	}); err != nil {
 		if errors.Is(err, database.ErrAdminAuthentication) {
-			reqLogger.Warn("management.auth.revoked_at_delivery",
+			attrs := []any{
 				"account_id", auth.AccountID,
+				"auth_kind", authKind,
 				"path", req.URL.Path,
-			)
+			}
+			if tokenID != "" {
+				attrs = append(attrs, "token_id", tokenID)
+			}
+			reqLogger.Warn("management.auth.revoked_at_delivery", attrs...)
 		}
 		if result.fallback != nil {
 			if !errors.Is(err, database.ErrAdminAuthentication) {
@@ -455,6 +522,8 @@ func respond(w http.ResponseWriter, req *http.Request, result response) (int, st
 	switch err := result.err; {
 	case errors.Is(err, database.ErrAdminAuthentication):
 		status, code, message = 401, "authentication_required", err.Error()
+	case errors.Is(err, errForbidden):
+		status, code, message = http.StatusForbidden, "forbidden", err.Error()
 	case errors.Is(err, database.ErrEditBaseline):
 		status, code, message = 409, "edit_baseline", err.Error()
 	case errors.Is(err, database.ErrCommitOutcomeUnknown):
@@ -503,7 +572,7 @@ func respond(w http.ResponseWriter, req *http.Request, result response) (int, st
 		errors.Is(err, database.ErrInvalidLabelRename), errors.Is(err, database.ErrInvalidRestriction), errors.Is(err, database.ErrMinimalAccessMissingEndpoint), errors.Is(err, database.ErrModelInvalid), errors.Is(err, database.ErrInvalidPolicy), errors.Is(err, database.ErrInvalidObservationRange):
 		status, code, message = 400, "invalid_input", err.Error()
 	case errors.Is(err, errUnknownRoute), errors.Is(err, errNotFound), errors.Is(err, database.ErrUpstreamNotFound), errors.Is(err, database.ErrOutboundProxyNotFound), errors.Is(err, database.ErrUpstreamCredentialNotFound),
-		errors.Is(err, database.ErrGatewayKeyNotFound), errors.Is(err, database.ErrRequestProfileNotFound), errors.Is(err, database.ErrAdminAccountMissing), errors.Is(err, database.ErrTargetConditionNotFound), errors.Is(err, database.ErrModelMissing), errors.Is(err, database.ErrPolicyNotFound):
+		errors.Is(err, database.ErrGatewayKeyNotFound), errors.Is(err, database.ErrRequestProfileNotFound), errors.Is(err, database.ErrAdminAccountMissing), errors.Is(err, database.ErrAdminTokenMissing), errors.Is(err, database.ErrTargetConditionNotFound), errors.Is(err, database.ErrModelMissing), errors.Is(err, database.ErrPolicyNotFound):
 		status, code, message = 404, "not_found", err.Error()
 	default:
 		logging.FromContext(req.Context()).Error("management.internal_error",

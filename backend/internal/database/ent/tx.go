@@ -16,6 +16,8 @@ type Tx struct {
 	AdminAccount *AdminAccountClient
 	// AdminCredential is the client for interacting with the AdminCredential builders.
 	AdminCredential *AdminCredentialClient
+	// AdminToken is the client for interacting with the AdminToken builders.
+	AdminToken *AdminTokenClient
 	// DirectorySnapshot is the client for interacting with the DirectorySnapshot builders.
 	DirectorySnapshot *DirectorySnapshotClient
 	// GatewayKey is the client for interacting with the GatewayKey builders.
@@ -191,6 +193,7 @@ func (tx *Tx) Client() *Client {
 func (tx *Tx) init() {
 	tx.AdminAccount = NewAdminAccountClient(tx.config)
 	tx.AdminCredential = NewAdminCredentialClient(tx.config)
+	tx.AdminToken = NewAdminTokenClient(tx.config)
 	tx.DirectorySnapshot = NewDirectorySnapshotClient(tx.config)
 	tx.GatewayKey = NewGatewayKeyClient(tx.config)
 	tx.Initialization = NewInitializationClient(tx.config)

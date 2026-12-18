@@ -11,6 +11,7 @@ import (
 	"relay-leaf/backend/internal/database/ent"
 	"relay-leaf/backend/internal/database/ent/adminaccount"
 	"relay-leaf/backend/internal/database/ent/admincredential"
+	"relay-leaf/backend/internal/database/ent/admintoken"
 )
 
 type AdminAccount struct {
@@ -23,6 +24,21 @@ type AdminAuthorization struct {
 	AccountID  string
 	Generation int64
 	Expires    time.Time
+	TokenID    int64
+	Scopes     []string
+}
+
+func (a AdminAuthorization) IsToken() bool {
+	return a.TokenID > 0
+}
+
+func (a AdminAuthorization) HasScope(scope string) bool {
+	for _, s := range a.Scopes {
+		if s == scope {
+			return true
+		}
+	}
+	return false
 }
 
 var (
@@ -44,6 +60,30 @@ func WithoutAdminAuthorization(ctx context.Context) context.Context {
 }
 
 func verifyAdmin(ctx context.Context, tx transaction, auth AdminAuthorization) (AdminAccount, error) {
+	if auth.TokenID > 0 {
+		if auth.AccountID == "" {
+			return AdminAccount{}, ErrAdminAuthentication
+		}
+		tok, err := tx.AdminToken.Get(ctx, auth.TokenID)
+		if ent.IsNotFound(err) {
+			return AdminAccount{}, ErrAdminAuthentication
+		}
+		if err != nil {
+			return AdminAccount{}, dbError("verify administrator token authorization", err)
+		}
+		now := time.Now().UTC()
+		if tok.AccountID != auth.AccountID || tok.RevokedAt != nil || (tok.ExpiresAt != nil && !now.Before(*tok.ExpiresAt)) {
+			return AdminAccount{}, ErrAdminAuthentication
+		}
+		result, err := tx.AdminAccount.Get(ctx, auth.AccountID)
+		if ent.IsNotFound(err) || (err == nil && !result.Enabled) {
+			return AdminAccount{}, ErrAdminAuthentication
+		}
+		if err != nil {
+			return AdminAccount{}, dbError("verify administrator token owner", err)
+		}
+		return accountSummary(result), nil
+	}
 	if !time.Now().Before(auth.Expires) {
 		return AdminAccount{}, ErrAdminAuthentication
 	}
@@ -160,7 +200,7 @@ func (s *Store) CreateAdmin(ctx context.Context, username string, password []byt
 }
 
 func (s *Store) SetAdminEnabled(ctx context.Context, id string, enabled bool) error {
-	return s.maintainConfig(ctx, "commit administrator state", []string{adminaccount.Table}, func(tx transaction) error {
+	return s.maintainConfig(ctx, "commit administrator state", []string{adminaccount.Table, admintoken.Table}, func(tx transaction) error {
 		row, err := tx.AdminAccount.Get(ctx, id)
 		if ent.IsNotFound(err) {
 			return ErrAdminAccountMissing
@@ -185,11 +225,20 @@ func (s *Store) SetAdminEnabled(ctx context.Context, id string, enabled bool) er
 		if err := update.Exec(ctx); err != nil {
 			return dbError("save administrator status", err)
 		}
+		if !enabled {
+			if err := revokeAccountAdminTokens(ctx, tx, id, time.Now().UTC()); err != nil {
+				return err
+			}
+		}
 		return nil
 	})
 }
 
 func (s *Store) ChangeAdminPassword(ctx context.Context, auth AdminAuthorization, current, password []byte) error {
+	return s.ChangeAdminPasswordWithOptions(ctx, auth, current, password, false)
+}
+
+func (s *Store) ChangeAdminPasswordWithOptions(ctx context.Context, auth AdminAuthorization, current, password []byte, revokeTokens bool) error {
 	if admin.ValidatePassword(current) != nil || admin.ValidatePassword(password) != nil {
 		return ErrAdminInvalidInput
 	}
@@ -209,7 +258,11 @@ func (s *Store) ChangeAdminPassword(ctx context.Context, auth AdminAuthorization
 	if err != nil {
 		return err
 	}
-	return s.maintainConfig(ctx, "commit administrator password change", []string{adminaccount.Table, admincredential.Table}, func(tx transaction) error {
+	tables := []string{adminaccount.Table, admincredential.Table}
+	if revokeTokens {
+		tables = append(tables, admintoken.Table)
+	}
+	return s.maintainConfig(ctx, "commit administrator password change", tables, func(tx transaction) error {
 		verifier, err := readAdminPassword(ctx, tx, auth.AccountID)
 		if err != nil {
 			return err
@@ -217,7 +270,15 @@ func (s *Store) ChangeAdminPassword(ctx context.Context, auth AdminAuthorization
 		if old != verifier {
 			return ErrAdminAuthentication
 		}
-		return saveAdminPassword(ctx, tx, auth.AccountID, hash, false)
+		if err := saveAdminPassword(ctx, tx, auth.AccountID, hash, false); err != nil {
+			return err
+		}
+		if revokeTokens {
+			if err := revokeAccountAdminTokens(ctx, tx, auth.AccountID, time.Now().UTC()); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 }
 
