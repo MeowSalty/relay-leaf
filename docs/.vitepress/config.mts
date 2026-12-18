@@ -3,6 +3,7 @@ import { defineConfig } from 'vitepress'
 const rawBase = process.env.VITEPRESS_BASE?.trim() || '/'
 const base = rawBase.endsWith('/') ? rawBase : `${rawBase}/`
 const basePrefix = base === '/' ? '' : base.slice(0, -1)
+const ogImageUrl = 'https://meowsalty.github.io/relay-leaf/social-preview.png'
 
 export default defineConfig({
   lang: 'zh-CN',
@@ -16,6 +17,12 @@ export default defineConfig({
     ['link', { rel: 'icon', type: 'image/svg+xml', href: `${basePrefix}/favicon.svg` }],
     ['meta', { name: 'theme-color', media: '(prefers-color-scheme: light)', content: '#f6f5f1' }],
     ['meta', { name: 'theme-color', media: '(prefers-color-scheme: dark)', content: '#121210' }],
+    ['meta', { property: 'og:type', content: 'website' }],
+    ['meta', { property: 'og:title', content: 'RelayLeaf' }],
+    ['meta', { property: 'og:description', content: '轻量、可控的单实例原生 AI API 网关' }],
+    ['meta', { property: 'og:image', content: ogImageUrl }],
+    ['meta', { name: 'twitter:card', content: 'summary_large_image' }],
+    ['meta', { name: 'twitter:image', content: ogImageUrl }],
   ],
 
   markdown: {
