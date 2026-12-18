@@ -1,0 +1,122 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Build & Publish Binaries
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 'lts/*'
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.x'
+          check-latest: true
+          cache-dependency-path: backend/go.sum
+
+      - name: Build management frontend
+        working-directory: frontend
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm run build
+
+      - name: Stage embedded frontend assets
+        run: |
+          rm -rf backend/internal/adminweb/dist
+          mkdir -p backend/internal/adminweb/dist
+          cp -r frontend/dist/. backend/internal/adminweb/dist/
+
+      - name: Build release archives
+        working-directory: backend
+        env:
+          CGO_ENABLED: '0'
+        run: |
+          mkdir -p ../dist
+          version="${GITHUB_REF_NAME}"
+          if [[ "${GITHUB_REF}" != refs/tags/* ]]; then
+            version="dev-${GITHUB_SHA::7}"
+          fi
+
+          targets=(
+            "linux amd64"
+            "linux arm64"
+            "darwin amd64"
+            "darwin arm64"
+            "windows amd64"
+          )
+
+          for target in "${targets[@]}"; do
+            read -r goos goarch <<< "${target}"
+            ext=""
+            if [[ "${goos}" == "windows" ]]; then
+              ext=".exe"
+            fi
+
+            stage_dir="../dist/relay-leaf_${version}_${goos}_${goarch}"
+            mkdir -p "${stage_dir}"
+            GOOS="${goos}" GOARCH="${goarch}" go build -tags adminweb -trimpath -ldflags="-s -w" -o "${stage_dir}/relay-leaf${ext}" ./cmd/relay-leaf
+
+            if [[ "${goos}" == "windows" ]]; then
+              (cd "${stage_dir}" && zip -q "../relay-leaf_${version}_${goos}_${goarch}.zip" "relay-leaf${ext}")
+            else
+              tar -C "${stage_dir}" -czf "../dist/relay-leaf_${version}_${goos}_${goarch}.tar.gz" "relay-leaf${ext}"
+            fi
+            rm -rf "${stage_dir}"
+          done
+
+          (cd ../dist && sha256sum *.tar.gz *.zip > checksums.txt)
+
+      - name: Resolve release metadata
+        id: release_meta
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: node .github/scripts/generate-release-notes.mjs --metadata
+
+      - name: Generate Release Notes
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          AI_BASE_URL: ${{ secrets.AI_BASE_URL }}
+          AI_API_KEY: ${{ secrets.AI_API_KEY }}
+          AI_MODEL: ${{ vars.AI_MODEL }}
+          AI_MAX_TOKENS: ${{ vars.AI_MAX_TOKENS }}
+          AI_REASONING_EFFORT: ${{ vars.AI_REASONING_EFFORT }}
+          CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
+          CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
+        run: node .github/scripts/generate-release-notes.mjs
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          body_path: release-notes.md
+          draft: true
+          prerelease: ${{ steps.release_meta.outputs.prerelease == 'true' }}
+          files: |
+            dist/*.tar.gz
+            dist/*.zip
+            dist/checksums.txt
