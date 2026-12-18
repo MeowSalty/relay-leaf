@@ -404,7 +404,7 @@ export function CredentialCatalogFields({ id, family, access, savedAccess, onCha
     <div className="credential-catalog-heading">
       <div>
         <h3>模型目录</h3>
-        <p>为公开模型映射提供可发现的实际 model ID；未登记 model 原生直通由请求配置单独授权。</p>
+        <p>为公开模型映射提供可发现的实际 model ID，并作为请求配置「仅凭据已采纳名单」直通模式的精确匹配名单（直通模式由请求配置单独设定：关闭 / 仅凭据名单 / 任意模型）。</p>
       </div>
     </div>
 

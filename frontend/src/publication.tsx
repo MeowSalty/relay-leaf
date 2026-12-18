@@ -172,7 +172,7 @@ export function PublicationPage() {
                 {step2Done && <Badge tone="good" dot={false}>已创建 {profileList?.length}</Badge>}
               </div>
               <p className="text-xs leading-relaxed text-muted-foreground">
-                设定允许命中的上游与凭据范围、是否开启未登记模型原生直通，以及权重分流与重试策略。
+                设定允许命中的上游与凭据范围、未登记模型原生直通模式（关闭 / 仅凭据名单 / 任意模型），以及权重分流与重试策略。
               </p>
             </div>
             <div>

@@ -379,6 +379,9 @@ export function translateErrorMessage(message?: string): string {
   if (/invalid.*(outbound )?proxy/i.test(message)) {
     return "出站代理配置无效，请检查代理地址、协议与认证凭据。";
   }
+  if (/native[_ ]passthrough/i.test(message)) {
+    return "未登记 model 原生直通模式无效，仅支持关闭、仅凭据已采纳名单或任意模型直通。";
+  }
   return message;
 }
 

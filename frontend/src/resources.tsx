@@ -923,9 +923,12 @@ const profiles: Resource<typeof newProfile> = {
   Columns: [
     {
       title: "未登记 model",
-      display: (item) => item.allow_native_passthrough
-        ? <Badge tone="good">允许原生直通</Badge>
-        : <Badge tone="neutral" dot={false}>仅限已登记公开模型</Badge>,
+      display: (item) => {
+        const mode = item.native_passthrough_mode || "disabled";
+        if (mode === "credential_models") return <Badge tone="good">仅凭据名单直通</Badge>;
+        if (mode === "any") return <Badge tone="warn">任意模型直通</Badge>;
+        return <Badge tone="neutral" dot={false}>仅公开模型</Badge>;
+      },
     },
     {
       title: "模型列表",

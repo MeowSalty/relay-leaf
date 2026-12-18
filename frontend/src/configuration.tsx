@@ -486,6 +486,7 @@ const transportFailures = {
 } as const;
 type TransportFailure = keyof typeof transportFailures;
 export type ModelListMode = "public_and_passthrough_models" | "public_only" | "disabled";
+export type NativePassthroughMode = "disabled" | "credential_models" | "any";
 export type RetryRuleMode = "failover_only" | "same_target_only" | "failover_first" | "same_target_first";
 export interface RetryRule {
   statuses?: number[];
@@ -538,7 +539,7 @@ type Routing = {
 type SessionSource = { id: string; kind: "header" | "query" | "json"; name: string; group?: string };
 export type Profile = Item & PolicyBound & {
   target_selection: Record<Dimension, Selection>;
-  allow_native_passthrough: boolean;
+  native_passthrough_mode: NativePassthroughMode;
   routing?: Routing;
 };
 export type GatewayKey = ConfigItem & { request_profile_id: string };
@@ -562,7 +563,7 @@ export const newProfile: Profile = {
     upstream: { allow_mode: "matching", allow: [], exclude: [] },
     credential: { allow_mode: "matching", allow: [], exclude: [] },
   },
-  allow_native_passthrough: false,
+  native_passthrough_mode: "disabled",
 };
 export const newKey: GatewayKey = { id: "", display_name: "", request_profile_id: "" };
 
@@ -787,7 +788,7 @@ export function profilePayload(value: Profile) {
   return {
     display_name: value.display_name,
     target_selection: value.target_selection,
-    allow_native_passthrough: value.allow_native_passthrough,
+    native_passthrough_mode: value.native_passthrough_mode || "disabled",
     policy_bindings: normalizePolicyBindings(value.policy_bindings),
     routing: routingPayload(value.routing),
   };
@@ -819,7 +820,7 @@ export function patchProfile(original: Profile, edited: Profile, marks: Marks) {
     marks.policy_bindings,
   );
   return {
-    ...compare(original, edited, ["display_name", "allow_native_passthrough"], marks),
+    ...compare(original, edited, ["display_name", "native_passthrough_mode"], marks),
     ...(policyBindings ? { policy_bindings: policyBindings } : {}),
     ...(routingChange ? { routing: routingChange } : {}),
     ...Object.fromEntries(dimensionKeys.flatMap((dimension) => {
@@ -2832,6 +2833,31 @@ function ObjectNumberMapEditor({ target, label, kindLabel, min, max = 1_000_000,
 
 export function ProfileFields({ value, saved, onChange, problem }: EditorProps<Profile> & { saved?: Profile; problem?: FieldProblem }) {
   const routing = value.routing ?? {};
+  const containerRef = useRef<HTMLDivElement>(null);
+  const [dismissedProblem, setDismissedProblem] = useState<FieldProblem>();
+  const activeProblem = problem && problem !== dismissedProblem ? problem : undefined;
+  const passthroughMode: NativePassthroughMode = value.native_passthrough_mode || "disabled";
+  const passthroughError = activeProblem?.field === "native_passthrough_mode"
+    ? (translateErrorMessage(activeProblem.message) || "未登记 model 原生直通模式无效，请重新选择。")
+    : undefined;
+  const modelListError = activeProblem?.field === "routing.model_list_mode"
+    ? (translateErrorMessage(activeProblem.message) || "模型列表端点模式无效，请重新选择。")
+    : undefined;
+
+  useEffect(() => {
+    const scope = containerRef.current;
+    const requestedField = activeProblem?.field;
+    if (!requestedField || !scope || scope.closest("[hidden]")) return;
+    if (requestedField === "policy_bindings" || requestedField.startsWith("policy_bindings.")) return;
+    const target = Array.from(scope.querySelectorAll<HTMLElement>("[data-field]"))
+      .find((element) => element.dataset.field === requestedField);
+    if (!target) return;
+    for (let detail = target.closest("details"); detail; detail = detail.parentElement?.closest("details") ?? null) {
+      detail.open = true;
+    }
+    target.focus();
+  }, [activeProblem]);
+
   function updateSelection(dimension: Dimension, selection: Selection) {
     onChange({ ...value, target_selection: property(value.target_selection, dimension, selection) });
   }
@@ -2839,7 +2865,7 @@ export function ProfileFields({ value, saved, onChange, problem }: EditorProps<P
     onChange({ ...value, routing: nextRouting });
   }
 
-  return <div className="grid gap-4">
+  return <div ref={containerRef} className="grid gap-4">
     {/* Base Identity & Policy Bindings */}
     <Field label="请求配置名称">
       <input data-field="display_name" placeholder="例如 默认生产配置" value={value.display_name ?? ""}
@@ -2852,52 +2878,87 @@ export function ProfileFields({ value, saved, onChange, problem }: EditorProps<P
       problem={problem}
     />
 
-    <div className="form-grid">
-      <div className="profile-toggle-row">
-        <div>
-          <strong className="text-[13px]">允许未登记 model 原生直通</strong>
-          <p className="text-xs text-muted-foreground">开启后，未在「公开模型」注册的请求 model 可直接转发给满足准入条件的目标。</p>
-        </div>
-        <input type="checkbox" aria-label="允许未登记 model 原生直通" checked={value.allow_native_passthrough}
-          onChange={(event) => onChange({ ...value, allow_native_passthrough: event.target.checked })} />
+    <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+      <div className="grid content-start gap-2.5 rounded-[8px] border border-border bg-card px-3.5 py-3">
+        <Field
+          label="未登记 model 原生直通"
+          hint="已登记的公开模型始终优先匹配且绝不回退至直通；选「仅凭据已采纳名单」时仅精确路由到名单包含该 ID 的合法目标（与 /v1/models 严格对齐），选「任意模型直通」时不查名单直发全部合法目标。"
+          error={passthroughError}
+        >
+          <select
+            data-field="native_passthrough_mode"
+            aria-invalid={!!passthroughError || undefined}
+            value={passthroughMode}
+            onChange={(event) => {
+              if (problem) setDismissedProblem(problem);
+              onChange({ ...value, native_passthrough_mode: event.target.value as NativePassthroughMode });
+            }}
+          >
+            <option value="disabled">关闭（仅允许已登记公开模型）</option>
+            <option value="credential_models">仅凭据已采纳名单（按凭据名单精准路由，推荐多上游）</option>
+            <option value="any">任意模型直通（不查凭据名单，仅建议单上游或同构上游池）</option>
+          </select>
+        </Field>
+        {passthroughMode === "any" && (
+          <p
+            className="flex items-start gap-1.5 rounded-[7px] border px-2.5 py-2 text-xs leading-relaxed"
+            style={{
+              color: "var(--warn-fg)",
+              background: "var(--warn-bg)",
+              borderColor: "var(--warn-border)",
+            }}
+          >
+            <CircleAlert size={14} className="mt-0.5 shrink-0" />
+            <span>
+              当前为「任意模型直通」：未登记的任意 model ID 将不检查凭据已采纳名单，直接路由给当前配置下所有满足准入条件的合法目标；异构多上游场景可能导致请求发往不支持该模型的上游。
+            </span>
+          </p>
+        )}
       </div>
-      <div className="profile-toggle-row">
-        <div>
-          <strong className="text-[13px]">允许不依赖 model 的操作分支</strong>
-          <p className="text-xs text-muted-foreground">授权无需 model 字段的原生协议操作在此请求配置下路由转发。</p>
-        </div>
-        <input type="checkbox" aria-label="允许不依赖 model 的分支" checked={!!routing.allow_model_independent}
-          onChange={(event) => updateRouting({ ...routing, allow_model_independent: event.target.checked })} />
+
+      <div className="grid content-start gap-2.5 rounded-[8px] border border-border bg-card px-3.5 py-3">
+        <Field
+          label="模型列表端点（/v1/models、/v1beta/models）"
+          hint="所有档位均严格按当前请求配置与接口准入过滤，不会泄露无权限或零命中模型；仅当「未登记 model 原生直通」设为「仅凭据已采纳名单」或「任意模型直通」时，才会合并凭据已采纳名单中的原始模型 ID。"
+          error={modelListError}
+        >
+          <select
+            data-field="routing.model_list_mode"
+            aria-invalid={!!modelListError || undefined}
+            value={routing.model_list_mode || "public_and_passthrough_models"}
+            onChange={(event) => {
+              if (problem) setDismissedProblem(problem);
+              const nextMode = event.target.value as ModelListMode;
+              const savedMode = saved?.routing?.model_list_mode;
+              if (nextMode === "public_and_passthrough_models" && !savedMode) {
+                const { model_list_mode: _modelListMode, ...rest } = routing;
+                const omitRouting = !!saved && saved.routing === undefined && Object.keys(rest).length === 0;
+                onChange({ ...value, routing: omitRouting ? undefined : rest });
+              } else {
+                updateRouting({ ...routing, model_list_mode: nextMode });
+              }
+            }}
+          >
+            <option value="public_and_passthrough_models">可访问的公开模型 + 直通时凭据名单（默认）</option>
+            <option value="public_only">仅可访问的公开模型</option>
+            <option value="disabled">关闭模型列表端点（返回 404）</option>
+          </select>
+        </Field>
       </div>
     </div>
 
-    <div className="rounded-[8px] border border-border bg-card px-3.5 py-3">
-      <Field
-        label="模型列表端点（/v1/models、/v1beta/models）"
-        hint="所有档位均严格按当前请求配置与接口准入过滤，不会泄露无权限或零命中模型；仅当开启「允许未登记 model 原生直通」时才会合并凭据已采纳名单中的原始模型 ID。"
-      >
-        <select
-          data-field="routing.model_list_mode"
-          className="max-w-lg"
-          value={routing.model_list_mode || "public_and_passthrough_models"}
-          onChange={(event) => {
-            const nextMode = event.target.value as ModelListMode;
-            const savedMode = saved?.routing?.model_list_mode;
-            if (nextMode === "public_and_passthrough_models" && !savedMode) {
-              const { model_list_mode: _modelListMode, ...rest } = routing;
-              const omitRouting = !!saved && saved.routing === undefined && Object.keys(rest).length === 0;
-              onChange({ ...value, routing: omitRouting ? undefined : rest });
-            } else {
-              updateRouting({ ...routing, model_list_mode: nextMode });
-            }
-          }}
-        >
-          <option value="public_and_passthrough_models">可访问的公开模型 + 直通时凭据名单（默认）</option>
-          <option value="public_only">仅可访问的公开模型</option>
-          <option value="disabled">关闭模型列表端点（返回 404）</option>
-        </select>
-      </Field>
-    </div>
+    <label className="profile-toggle-row cursor-pointer">
+      <div>
+        <strong className="text-[13px]">允许不依赖 model 的操作分支</strong>
+        <p className="text-xs text-muted-foreground">授权无需 model 字段的原生协议操作在此请求配置下路由转发。</p>
+      </div>
+      <input
+        type="checkbox"
+        aria-label="允许不依赖 model 的分支"
+        checked={!!routing.allow_model_independent}
+        onChange={(event) => updateRouting({ ...routing, allow_model_independent: event.target.checked })}
+      />
+    </label>
 
     {/* Card 1: Candidate Admission Scope (Visual Target Selection) */}
     <section className="profile-section-card">
