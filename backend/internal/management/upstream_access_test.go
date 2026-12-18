@@ -162,7 +162,7 @@ func testDailyUpstreamAccess(t *testing.T, config database.Config) {
 	requireText(previewFilter(`,"models":[]`, http.StatusOK), `"matched_total":0`, `"matched_models":[]`, `"effective_models":["outside"]`)
 
 	var profile, key struct{ ID, Material string }
-	profileResult := call(http.MethodPost, "/request-profiles", `{"display_name":"dynamic","target_selection":{"upstream":{"allow_mode":"all"},"credential":{"allow_mode":"all"}},"allow_native_passthrough":true}`, http.StatusCreated)
+	profileResult := call(http.MethodPost, "/request-profiles", `{"display_name":"dynamic","target_selection":{"upstream":{"allow_mode":"all"},"credential":{"allow_mode":"all"}},"native_passthrough_mode":"any"}`, http.StatusCreated)
 	if err := json.Unmarshal([]byte(profileResult), &profile); err != nil || profile.ID == "" {
 		t.Fatalf("missing profile ID: %v", err)
 	}

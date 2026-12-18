@@ -137,7 +137,7 @@ func TestManagementStructuredLoggingAndRedaction(t *testing.T) {
 	minimalRes := adminCall(admin, http.MethodPost, "/minimal-access?leak="+querySecret, `{
 "upstream":{"connections":{"anthropic":{"base_url":"https://api.example.com/v1","endpoints":{"v1/messages":"/messages"}}}},
 "credential":{"authentication":{"anthropic":{"mode":"bearer"}},"material":"`+upstreamMaterial1+`","model_access":{"anthropic":{"mode":"discovery","models":["claude-test"]}}},
-"allow_native_passthrough":true}`, session)
+"native_passthrough_mode":"any"}`, session)
 	if minimalRes.Code != http.StatusCreated {
 		t.Fatalf("minimal-access status = %d: %s", minimalRes.Code, minimalRes.Body)
 	}

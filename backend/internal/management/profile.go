@@ -66,7 +66,7 @@ func readNewProfile(w http.ResponseWriter, req *http.Request) (database.NewReque
 		Routing                database.Routing         `json:"routing"`
 		DisplayName            *string                  `json:"display_name"`
 		TargetSelection        *selectionInput          `json:"target_selection"`
-		AllowNativePassthrough bool                     `json:"allow_native_passthrough"`
+		NativePassthroughMode database.NativePassthroughMode `json:"native_passthrough_mode"`
 	}
 	if err := decode(w, req, &input); err != nil {
 		return database.NewRequestProfile{}, err
@@ -82,7 +82,7 @@ func readNewProfile(w http.ResponseWriter, req *http.Request) (database.NewReque
 	if err != nil {
 		return database.NewRequestProfile{}, err
 	}
-	return database.NewRequestProfile{Routing: input.Routing, PolicyBindings: input.PolicyBindings, DisplayName: input.DisplayName, AllowNativePassthrough: input.AllowNativePassthrough,
+	return database.NewRequestProfile{Routing: input.Routing, PolicyBindings: input.PolicyBindings, DisplayName: input.DisplayName, NativePassthroughMode: input.NativePassthroughMode,
 		TargetSelection: &database.NewTargetSelection{Upstream: upstream, Credential: credential}}, nil
 }
 
@@ -93,7 +93,7 @@ func readProfileEdit(w http.ResponseWriter, req *http.Request) (database.Request
 		DisplayName            *database.FieldEdit[*string]                  `json:"display_name"`
 		UpstreamAllowMode      *database.FieldEdit[database.TargetAllowMode] `json:"upstream_allow_mode"`
 		CredentialAllowMode    *database.FieldEdit[database.TargetAllowMode] `json:"credential_allow_mode"`
-		AllowNativePassthrough *database.FieldEdit[bool]                     `json:"allow_native_passthrough"`
+		NativePassthroughMode *database.FieldEdit[database.NativePassthroughMode] `json:"native_passthrough_mode"`
 		AddConditions          []struct {
 			Dimension database.TargetDimension `json:"dimension"`
 			Effect    database.TargetEffect    `json:"effect"`
@@ -116,7 +116,7 @@ func readProfileEdit(w http.ResponseWriter, req *http.Request) (database.Request
 		return database.RequestProfileEdit{}, err
 	}
 	result := database.RequestProfileEdit{Routing: input.Routing, PolicyBindings: input.PolicyBindings, DisplayName: input.DisplayName, UpstreamAllowMode: input.UpstreamAllowMode,
-		CredentialAllowMode: input.CredentialAllowMode, AllowNativePassthrough: input.AllowNativePassthrough, DeleteConditions: deleted}
+		CredentialAllowMode: input.CredentialAllowMode, NativePassthroughMode: input.NativePassthroughMode, DeleteConditions: deleted}
 	for _, addition := range input.AddConditions {
 		value, err := addition.Input.declaration()
 		if err != nil {
@@ -147,10 +147,10 @@ func profileItem(profile database.RequestProfile) any {
 		ID                     int64                    `json:"id,string"`
 		DisplayName            *string                  `json:"display_name"`
 		TargetSelection        selectionInput           `json:"target_selection"`
-		AllowNativePassthrough bool                     `json:"allow_native_passthrough"`
+		NativePassthroughMode database.NativePassthroughMode `json:"native_passthrough_mode"`
 	}{profile.PolicyBindings, profile.Routing, profile.ID, profile.DisplayName, selectionInput{
 		Upstream: rangeView(profile.TargetSelection.Upstream), Credential: rangeView(profile.TargetSelection.Credential),
-	}, profile.AllowNativePassthrough}
+	}, profile.NativePassthroughMode}
 }
 
 func rangeView(value database.TargetRange) targetRange {

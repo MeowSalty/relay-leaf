@@ -36,7 +36,7 @@ func TestProfileModelListModeRoundTripAndValidation(t *testing.T) {
 	// 1. Create with invalid model_list_mode -> 400 invalid_input.
 	badCreateBody := `{
 		"display_name": "Bad Mode Profile",
-		"allow_native_passthrough": true,
+		"native_passthrough_mode": "any",
 		"target_selection": {
 			"upstream": {"allow_mode": "all", "allow": [], "exclude": []},
 			"credential": {"allow_mode": "all", "allow": [], "exclude": []}
@@ -53,7 +53,7 @@ func TestProfileModelListModeRoundTripAndValidation(t *testing.T) {
 	// 2. Create with explicit model_list_mode = public_only.
 	createBody := `{
 		"display_name": "Model List Mode Profile",
-		"allow_native_passthrough": true,
+		"native_passthrough_mode": "any",
 		"target_selection": {
 			"upstream": {"allow_mode": "all", "allow": [], "exclude": []},
 			"credential": {"allow_mode": "all", "allow": [], "exclude": []}

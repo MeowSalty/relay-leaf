@@ -34,7 +34,7 @@ func TestProfileUpstreamTimeoutsRoundTripAndValidation(t *testing.T) {
 
 	createBody := `{
 		"display_name": "Timeout Profile",
-		"allow_native_passthrough": true,
+		"native_passthrough_mode": "any",
 		"target_selection": {
 			"upstream": {"allow_mode": "all", "allow": [], "exclude": []},
 			"credential": {"allow_mode": "all", "allow": [], "exclude": []}

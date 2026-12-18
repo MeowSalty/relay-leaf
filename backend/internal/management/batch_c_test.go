@@ -152,7 +152,7 @@ func testBatchCPoliciesAndModelDelete(t *testing.T, config database.Config) {
 		t.Fatalf("GET /policies/{id} must preserve full source and marks: %+v", detailBody)
 	}
 
-	// Create minimal access with allow_native_passthrough=false so data plane requires public model mapping
+	// Create minimal access with native_passthrough_mode="disabled" so data plane requires public model mapping
 	accessCreated := adminCall(admin, http.MethodPost, "/minimal-access", `{
 		"upstream":{
 			"policy_bindings":[{"policy_id":"`+hookPolicyID+`","enabled":true,"recovery_memory":false}],
@@ -164,7 +164,7 @@ func testBatchCPoliciesAndModelDelete(t *testing.T, config database.Config) {
 			"material":"upstream-secret",
 			"model_access":{"anthropic":{"mode":"discovery","models":["wire-v1","wire-v2"]}}
 		},
-		"allow_native_passthrough":false
+		"native_passthrough_mode":"disabled"
 	}`, cookie)
 	if accessCreated.Code != http.StatusCreated {
 		t.Fatalf("minimal access returned %d: %s", accessCreated.Code, accessCreated.Body)

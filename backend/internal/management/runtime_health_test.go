@@ -64,7 +64,7 @@ func TestRuntimeHealthCooldownClearAndGroupedAttemptStats(t *testing.T) {
 	created := adminCall(admin, http.MethodPost, "/minimal-access", `{
 "upstream":{"connections":{"anthropic":{"base_url":"`+upstream.URL+`/vendor","endpoints":{"v1/messages":"/messages"}}},"runtime_settings":{"cooldown_ms":60000,"cooldown_statuses":[429]}},
 "credential":{"authentication":{"anthropic":{"mode":"bearer"}},"material":"secret","model_access":{"anthropic":{"mode":"discovery","models":["wire"]}}},
-"allow_native_passthrough":true}`, cookie)
+"native_passthrough_mode":"any"}`, cookie)
 	if created.Code != http.StatusCreated {
 		t.Fatalf("minimal-access failed: %d %s", created.Code, created.Body)
 	}
@@ -281,7 +281,7 @@ func TestRuntimeInFlightEndpointLifecycle(t *testing.T) {
 	created := adminCall(admin, http.MethodPost, "/minimal-access", `{
 "upstream":{"connections":{"anthropic":{"base_url":"`+upstream.URL+`/vendor","endpoints":{"v1/messages":"/messages"}}}},
 "credential":{"authentication":{"anthropic":{"mode":"bearer"}},"material":"secret","model_access":{"anthropic":{"mode":"discovery","models":["wire"]}}},
-"allow_native_passthrough":true}`, cookie)
+"native_passthrough_mode":"any"}`, cookie)
 	if created.Code != http.StatusCreated {
 		t.Fatalf("minimal-access failed: %d %s", created.Code, created.Body)
 	}
@@ -455,7 +455,7 @@ func TestRuntimeCooldownsClearScopesAndAutoSuspend(t *testing.T) {
 	created := adminCall(admin, http.MethodPost, "/minimal-access", `{
 "upstream":{"connections":{"anthropic":{"base_url":"`+upstream.URL+`/vendor","endpoints":{"v1/messages":"/messages"}}},"runtime_settings":{"cooldown_ms":60000,"cooldown_statuses":[429]}},
 "credential":{"authentication":{"anthropic":{"mode":"bearer"}},"material":"secret","model_access":{"anthropic":{"mode":"discovery","models":["wire","wire2"]}}},
-"allow_native_passthrough":true}`, cookie)
+"native_passthrough_mode":"any"}`, cookie)
 	if created.Code != http.StatusCreated {
 		t.Fatalf("minimal-access failed: %d %s", created.Code, created.Body)
 	}

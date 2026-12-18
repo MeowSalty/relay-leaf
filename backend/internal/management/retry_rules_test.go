@@ -57,7 +57,7 @@ func TestProfileRetryRulesRoundTripAndValidation(t *testing.T) {
 	} {
 		t.Run("post_invalid_"+tc.name, func(t *testing.T) {
 			body := `{
-				"allow_native_passthrough": true,
+				"native_passthrough_mode": "any",
 				"target_selection": {
 					"upstream": {"allow_mode": "all", "allow": [], "exclude": []},
 					"credential": {"allow_mode": "all", "allow": [], "exclude": []}
@@ -74,7 +74,7 @@ func TestProfileRetryRulesRoundTripAndValidation(t *testing.T) {
 	// POST valid retry_rules (with same_target_retry=false, unsorted duplicate statuses, explicit 0 delay & omitted delay)
 	createBody := `{
 		"display_name": "Retry Rules Profile",
-		"allow_native_passthrough": true,
+		"native_passthrough_mode": "any",
 		"target_selection": {
 			"upstream": {"allow_mode": "all", "allow": [], "exclude": []},
 			"credential": {"allow_mode": "all", "allow": [], "exclude": []}

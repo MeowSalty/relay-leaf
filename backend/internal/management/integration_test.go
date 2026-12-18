@@ -185,7 +185,7 @@ func testAdminToNativeForwarding(t *testing.T, databaseConfig database.Config) {
 	created := adminCall(admin, http.MethodPost, "/minimal-access", `{
 "upstream":{"connections":{"anthropic":{"base_url":"`+upstream.URL+`/vendor","endpoints":{"v1/messages":"/messages"}}}},
 "credential":{"authentication":{"anthropic":{"mode":"bearer"}},"material":"upstream-secret","model_access":{"anthropic":{"mode":"discovery","models":["wire"]}}},
-"allow_native_passthrough":true}`, cookie)
+"native_passthrough_mode":"any"}`, cookie)
 	if created.Code != http.StatusCreated {
 		t.Fatalf("minimal access returned %d: %s", created.Code, created.Body)
 	}

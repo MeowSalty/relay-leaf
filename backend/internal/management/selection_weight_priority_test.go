@@ -116,7 +116,7 @@ func TestManagementWeightPriorityAPIs(t *testing.T) {
 
 	// 3. Request profile with credential_priorities.
 	profResp := call(http.MethodPost, "/request-profiles", `{
-		"allow_native_passthrough": true,
+		"native_passthrough_mode": "any",
 		"target_selection": {
 			"upstream": {"allow_mode": "all"},
 			"credential": {"allow_mode": "all"}

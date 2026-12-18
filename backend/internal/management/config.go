@@ -280,7 +280,7 @@ func (s *Server) createMinimalAccess(w http.ResponseWriter, req *http.Request) r
 		Credential                credentialInput         `json:"credential"`
 		RequestProfileDisplayName *string                 `json:"request_profile_display_name"`
 		GatewayKeyDisplayName     *string                 `json:"gateway_key_display_name"`
-		AllowNativePassthrough    bool                    `json:"allow_native_passthrough"`
+		NativePassthroughMode     database.NativePassthroughMode `json:"native_passthrough_mode"`
 	}
 	if err := decode(w, req, &input); err != nil {
 		return response{err: err}
@@ -297,7 +297,7 @@ func (s *Server) createMinimalAccess(w http.ResponseWriter, req *http.Request) r
 			},
 			RequestProfileDisplayName: input.RequestProfileDisplayName,
 			GatewayKeyDisplayName:     input.GatewayKeyDisplayName,
-			AllowNativePassthrough:    input.AllowNativePassthrough,
+			NativePassthroughMode:     input.NativePassthroughMode,
 		})
 		values["upstream_id"] = strconv.FormatInt(ids.UpstreamID, 10)
 		values["credential_id"] = strconv.FormatInt(ids.UpstreamCredentialID, 10)

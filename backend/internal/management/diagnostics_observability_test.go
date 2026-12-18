@@ -94,7 +94,7 @@ func TestProfileSaveUpstreamErrorTextPatchAndInFlightDiagnosticsAPI(t *testing.T
 	// Create profile with save_upstream_error_text=false (default).
 	createProfileBody := `{
 		"display_name": "Diag Profile",
-		"allow_native_passthrough": true,
+		"native_passthrough_mode": "any",
 		"target_selection": {
 			"upstream": {"allow_mode": "all", "allow": [], "exclude": []},
 			"credential": {"allow_mode": "all", "allow": [], "exclude": []}

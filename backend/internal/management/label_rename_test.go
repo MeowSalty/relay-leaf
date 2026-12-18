@@ -42,7 +42,7 @@ func testLabelRenamePreviewIncludesRequestProfileID(t *testing.T, config databas
 
 	profileCreated := adminCall(admin, http.MethodPost, "/request-profiles", `{
 		"display_name":"Production Profile",
-		"allow_native_passthrough":true,
+		"native_passthrough_mode":"any",
 		"target_selection":{
 			"upstream":{"allow_mode":"matching","allow":[{"object_mode":"none","object_ids":[],"labels":{"mode":"any","values":["legacy"]}}],"exclude":[]},
 			"credential":{"allow_mode":"matching","allow":[{"object_mode":"none","object_ids":[],"labels":{"mode":"all","values":["legacy"]}}],"exclude":[]}
