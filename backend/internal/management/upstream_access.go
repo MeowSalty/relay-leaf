@@ -41,6 +41,8 @@ type credentialItem struct {
 	database.UpstreamCredential
 	EffectiveAuthentication map[database.NativeInterface]database.EffectiveUpstreamAuth `json:"effective_authentication,omitempty"`
 	MaterialSet             bool                                                        `json:"material_set"`
+	MaterialHint            string                                                      `json:"material_hint,omitempty"`
+	MaterialFingerprint     string                                                      `json:"material_fingerprint"`
 }
 
 func viewCredential(view database.UpstreamCredentialView) credentialItem {
@@ -48,6 +50,8 @@ func viewCredential(view database.UpstreamCredentialView) credentialItem {
 		UpstreamCredential:      view.UpstreamCredential,
 		EffectiveAuthentication: view.EffectiveAuthentication,
 		MaterialSet:             true,
+		MaterialHint:            view.MaterialHint,
+		MaterialFingerprint:     view.MaterialFingerprint,
 	}
 }
 

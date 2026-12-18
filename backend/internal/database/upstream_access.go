@@ -143,6 +143,8 @@ func (s *Store) UpstreamCredentialViews(ctx context.Context, upstreamID int64) (
 			items = append(items, UpstreamCredentialView{
 				UpstreamCredential:      item,
 				EffectiveAuthentication: ResolveCredentialAuthentication(owner.UpstreamConfig, material, item.Authentication),
+				MaterialHint:            SecretHint(material),
+				MaterialFingerprint:     SecretFingerprint(material),
 			})
 		}
 		return nil

@@ -75,6 +75,8 @@ func (s *Store) GetUpstreamCredentialViewForEdit(ctx context.Context, id int64) 
 		view = UpstreamCredentialView{
 			UpstreamCredential:      credential,
 			EffectiveAuthentication: ResolveCredentialAuthentication(owner.UpstreamConfig, material, credential.Authentication),
+			MaterialHint:            SecretHint(material),
+			MaterialFingerprint:     SecretFingerprint(material),
 		}
 		return nil
 	})

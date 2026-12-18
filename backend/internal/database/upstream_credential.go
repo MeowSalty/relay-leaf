@@ -73,10 +73,13 @@ type EffectiveUpstreamAuth struct {
 }
 
 // UpstreamCredentialView pairs the saved credential source with its
-// read-only effective authentication resolved against its owning upstream.
+// read-only effective authentication resolved against its owning upstream
+// and non-reversible material identifiers.
 type UpstreamCredentialView struct {
 	UpstreamCredential
-	EffectiveAuthentication map[NativeInterface]EffectiveUpstreamAuth
+	EffectiveAuthentication map[NativeInterface]EffectiveUpstreamAuth `json:"effective_authentication,omitempty"`
+	MaterialHint            string                                    `json:"material_hint,omitempty"`
+	MaterialFingerprint     string                                    `json:"material_fingerprint"`
 }
 
 // CreateUpstreamCredential saves the material and the explicit interface modes
@@ -184,6 +187,8 @@ func (s *Store) GetUpstreamCredentialView(ctx context.Context, id int64) (Upstre
 		view = UpstreamCredentialView{
 			UpstreamCredential:      credential,
 			EffectiveAuthentication: ResolveCredentialAuthentication(owner.UpstreamConfig, material, credential.Authentication),
+			MaterialHint:            SecretHint(material),
+			MaterialFingerprint:     SecretFingerprint(material),
 		}
 		return nil
 	})

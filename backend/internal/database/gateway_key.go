@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"unicode/utf8"
 
 	entsql "entgo.io/ent/dialect/sql"
 	"relay-leaf/backend/internal/database/ent/gatewaykey"
@@ -26,6 +27,7 @@ type GatewayKey struct {
 	RequestProfileID int64   `json:"request_profile_id,string"`
 	DisplayName      *string `json:"display_name"`
 	Enabled          bool    `json:"enabled"`
+	MaterialHint     string  `json:"material_hint,omitempty"`
 	Generation       int64   `json:"-"`
 }
 
@@ -99,12 +101,13 @@ func readGatewayKey(ctx context.Context, tx transaction, id int64) (GatewayKey, 
 			DisplayName *string `sql:"display_name"`
 			ProfileID   *int64  `sql:"profile_id"`
 			Enabled     bool    `sql:"enabled"`
+			Material    *string `sql:"material"`
 			Generation  int64   `sql:"restriction_generation"`
 		}
 		err := tx.GatewayKey.Query().Where(gatewaykey.IDEQ(id)).Modify(func(root *entsql.Selector) {
 			profile := entsql.Table(requestprofile.Table).Schema(strings.TrimSuffix(schemaPrefix(tx.Dialect()), "."))
 			root.LeftJoin(profile).On(profile.C(requestprofile.FieldID), root.C(gatewaykey.FieldRequestProfileID)).
-				Select(root.C(gatewaykey.FieldDisplayName), root.C(gatewaykey.FieldEnabled), root.C(gatewaykey.FieldRestrictionGeneration)).
+				Select(root.C(gatewaykey.FieldDisplayName), root.C(gatewaykey.FieldEnabled), root.C(gatewaykey.FieldMaterial), root.C(gatewaykey.FieldRestrictionGeneration)).
 				AppendSelectAs(profile.C(requestprofile.FieldID), "profile_id")
 		}).Scan(ctx, &rows)
 		if err != nil {
@@ -114,10 +117,19 @@ func readGatewayKey(ctx context.Context, tx transaction, id int64) (GatewayKey, 
 			return ErrGatewayKeyNotFound
 		}
 		key := rows[0]
-		if id <= 0 || key.ProfileID == nil || *key.ProfileID <= 0 || !validDisplayName(key.DisplayName) {
+		if id <= 0 || key.ProfileID == nil || *key.ProfileID <= 0 || !validDisplayName(key.DisplayName) ||
+			key.Material == nil || !utf8.ValidString(*key.Material) {
 			return fmt.Errorf("%w: stored gateway key metadata is invalid", ErrUnverifiedDatabase)
 		}
-		result = GatewayKey{ID: id, RequestProfileID: *key.ProfileID, DisplayName: key.DisplayName, Enabled: key.Enabled, Generation: key.Generation}
+		hint := SecretHint(*key.Material)
+		result = GatewayKey{
+			ID:               id,
+			RequestProfileID: *key.ProfileID,
+			DisplayName:      key.DisplayName,
+			Enabled:          key.Enabled,
+			MaterialHint:     hint,
+			Generation:       key.Generation,
+		}
 		return nil
 	}()
 	if err != nil {
