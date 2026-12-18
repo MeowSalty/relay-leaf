@@ -1794,7 +1794,7 @@ function CatalogCandidates({
         base_found: boolean;
         candidates: {
           wire_id: string;
-          matches: { credential_id: string; upstream_id: string; native_interface: string }[];
+          matches: { credential_id: string; upstream_id: string; native_interface: Protocol }[];
         }[];
       }>("/catalog?" + new URLSearchParams({ base_id: baseID ?? "" }), { signal }),
   });
@@ -1949,9 +1949,7 @@ function CatalogCandidates({
                           {candidate.matches.length ? (
                             <div className="grid gap-1.5">
                               {candidate.matches.map((match) => {
-                                const protocolLabel = Object.hasOwn(protocols, match.native_interface)
-                                  ? protocols[match.native_interface as Protocol]
-                                  : match.native_interface;
+                                const protocolLabel = protocols[match.native_interface] ?? match.native_interface;
                                 return (
                                   <div
                                     key={match.credential_id + "-" + match.native_interface}

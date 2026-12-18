@@ -471,7 +471,7 @@ function UpstreamRuntimePanel({ id }: { id: string }) {
                         const scope = item.scope ?? "target";
                         const rowKey = `${item.kind ?? "cooldown"}|${scope}|${item.upstream_id}|${item.credential_id ?? ""}|${item.native_interface ?? ""}|${item.version ?? ""}|${item.operation ?? ""}|${item.wire_model ?? ""}`;
                         const ifaceLabel = item.native_interface
-                          ? (Object.hasOwn(protocols, item.native_interface) ? protocols[item.native_interface as Protocol] : item.native_interface)
+                          ? (protocols[item.native_interface] ?? item.native_interface)
                           : "";
                         const opLabel = item.operation ? (operationNames[item.operation] ?? item.operation) : "";
                         const triggerTone = isSuspend
@@ -742,7 +742,7 @@ function CredentialRuntimePanel({ id }: { id: string }) {
                         const scope = item.scope ?? "target";
                         const rowKey = `${item.kind ?? "cooldown"}|${scope}|${item.upstream_id}|${item.credential_id ?? ""}|${item.native_interface ?? ""}|${item.version ?? ""}|${item.operation ?? ""}|${item.wire_model ?? ""}`;
                         const ifaceLabel = item.native_interface
-                          ? (Object.hasOwn(protocols, item.native_interface) ? protocols[item.native_interface as Protocol] : item.native_interface)
+                          ? (protocols[item.native_interface] ?? item.native_interface)
                           : "";
                         const opLabel = item.operation ? (operationNames[item.operation] ?? item.operation) : "";
                         const triggerTone = isSuspend

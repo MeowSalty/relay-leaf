@@ -3,16 +3,16 @@ import { useQuery } from "@tanstack/react-query";
 import { Link, useLocation } from "@tanstack/react-router";
 import { AlertCircle, ArrowDown, ArrowUp, Check, CircleAlert, Minus, Plus, Search, Trash2, X } from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { change, detailQuery, listQuery, type Marks, type OutboundProxySummary } from "./api";
+import { change, detailQuery, listQuery, type Marks, type OutboundProxySummary, type Protocol, type TransportError } from "./api";
 import { Badge, Button, Checkbox, Confirm, Field, IdPill, StringRows, parseConflictDetails, translateErrorMessage } from "./ui";
 import { CredentialCatalogFields } from "./credential-catalog";
 
-export const protocols = {
+export const protocols: Record<Protocol, string> = {
   openai: "OpenAI",
   anthropic: "Anthropic",
   gemini: "Gemini",
-} as const;
-export type Protocol = keyof typeof protocols;
+};
+export type { Protocol };
 const families = Object.keys(protocols) as Protocol[];
 export const endpointPaths: Record<Protocol, Record<string, string>> = {
   openai: {
@@ -477,20 +477,23 @@ export interface Condition {
 type Selection = { allow_mode: "all" | "matching"; allow: Condition[]; exclude: Condition[] };
 export type Dimension = "upstream" | "credential";
 export type Effect = "allow" | "exclude";
-const transportFailures = {
+const transportFailures: Record<TransportError, string> = {
   connect: "连接建立失败",
   write: "请求发送失败",
   timeout: "响应等待超时",
   response: "读取响应失败",
   other: "其他传输错误",
-} as const;
-type TransportFailure = keyof typeof transportFailures;
+};
+type TransportFailure = TransportError;
+function isTransportFailure(value: string): value is TransportFailure {
+  return Object.hasOwn(transportFailures, value);
+}
 export type ModelListMode = "public_and_passthrough_models" | "public_only" | "disabled";
 export type NativePassthroughMode = "disabled" | "credential_models" | "any";
 export type RetryRuleMode = "failover_only" | "same_target_only" | "failover_first" | "same_target_first";
 export interface RetryRule {
   statuses?: number[];
-  transport_errors?: string[];
+  transport_errors?: TransportFailure[];
   mode: RetryRuleMode;
   same_target_max_attempts?: number;
   same_target_retry_delay_ms?: number;
@@ -720,7 +723,7 @@ function normalizeRetryRule(rule: RetryRule): RetryRule {
     ? Array.from(new Set(rule.statuses.filter((code) => typeof code === "number" && !Number.isNaN(code))))
     : undefined;
   const transportErrors = rule.transport_errors
-    ? Array.from(new Set(rule.transport_errors.map((item) => item.trim()).filter(Boolean)))
+    ? Array.from(new Set(rule.transport_errors.map((item) => item.trim()).filter(isTransportFailure)))
     : undefined;
   const normalized: RetryRule = {
     ...(statuses && statuses.length > 0 ? { statuses } : {}),
@@ -3450,7 +3453,7 @@ function RetryRulesEditor({
             const ruleKey = keysRef.current[index] ?? index;
             const hasNoMatcher = !(rule.statuses?.length) && !(rule.transport_errors?.length);
             const missingDuplicateCategories = (rule.transport_errors ?? []).filter(
-              (kind) => !duplicateTransportErrors.includes(kind as TransportFailure),
+              (kind) => !duplicateTransportErrors.includes(kind),
             );
             return (
               <div
@@ -3526,7 +3529,7 @@ function RetryRulesEditor({
 
                 <TransportFailureFields
                   label="匹配传输失败类别"
-                  value={(rule.transport_errors ?? []) as TransportFailure[]}
+                  value={rule.transport_errors ?? []}
                   onChange={(transport_errors) =>
                     updateRule(index, {
                       ...rule,
@@ -3561,7 +3564,7 @@ function RetryRulesEditor({
                       {missingDuplicateCategories
                         .map((kind) =>
                           Object.hasOwn(transportFailures, kind)
-                            ? `${transportFailures[kind as TransportFailure]}（${kind}）`
+                            ? `${transportFailures[kind]}（${kind}）`
                             : kind,
                         )
                         .join("、")}

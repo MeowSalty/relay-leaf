@@ -5,7 +5,7 @@ import {
   blockScopeLabel, clearBodyForCooldown, clearCooldowns, cooldownTriggerLabel, formatDurationMs, listQuery,
   runtimeHealthQuery, statusQuery, type ActiveCooldown, type Application,
 } from "./api";
-import { nameOf, operationNames, protocols, type Credential, type GatewayKey, type Profile, type Protocol, type Upstream } from "./configuration";
+import { nameOf, operationNames, protocols, type Credential, type GatewayKey, type Profile, type Upstream } from "./configuration";
 import { notifyError, toast } from "./feedback";
 import { useOperation } from "./resources";
 import {
@@ -290,7 +290,7 @@ export function PublicationPage() {
                   const scope = item.scope ?? "target";
                   const rowKey = `${item.kind ?? "cooldown"}|${scope}|${item.upstream_id}|${item.credential_id ?? ""}|${item.native_interface ?? ""}|${item.version ?? ""}|${item.operation ?? ""}|${item.wire_model ?? ""}`;
                   const ifaceLabel = item.native_interface
-                    ? (Object.hasOwn(protocols, item.native_interface) ? protocols[item.native_interface as Protocol] : item.native_interface)
+                    ? (protocols[item.native_interface] ?? item.native_interface)
                     : "";
                   const opLabel = item.operation ? (operationNames[item.operation] ?? item.operation) : "";
                   const triggerTone = isSuspend
