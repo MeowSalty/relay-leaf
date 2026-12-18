@@ -346,6 +346,10 @@ const exactMessageTranslations: Record<string, string> = {
   "public model or rule does not exist": "所请求的公开模型或匹配规则不存在，或已被删除。",
   "public model request name is already registered": "该公开请求名已被其他公开模型占用，请更换名称。",
   "session capacity exceeded": "当前活动管理会话数已达上限，请稍后再试。",
+  "admin token does not exist": "所请求的管理令牌不存在或已被删除。",
+  "management token does not exist": "所请求的管理令牌不存在或已被删除。",
+  "invalid admin token input": "管理令牌参数无效，请检查令牌名称、授权范围与有效期。",
+  "invalid management token input": "管理令牌参数无效，请检查令牌名称、授权范围与有效期。",
 };
 
 export function translateErrorMessage(message?: string): string {

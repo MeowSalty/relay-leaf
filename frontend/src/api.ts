@@ -44,6 +44,27 @@ export interface Account {
   username: string;
   enabled: boolean;
 }
+export type AdminTokenScope = "read" | "config:write";
+export interface AdminToken {
+  id: string;
+  account_id: string;
+  account_username: string;
+  display_name: string;
+  token_prefix: string;
+  scopes: AdminTokenScope[];
+  created_at: string;
+  expires_at?: string | null;
+  last_used_at?: string | null;
+  revoked_at?: string | null;
+}
+export interface AdminTokenCreateResult extends MutationResult {
+  id: string;
+  item: AdminToken;
+  token: string;
+}
+export interface AdminTokenRevokeResult extends MutationResult {
+  item: AdminToken;
+}
 export interface Session {
   account: Account;
   expires_at: string;

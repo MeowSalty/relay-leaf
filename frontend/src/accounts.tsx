@@ -156,9 +156,9 @@ export function AccountsPage() {
                   title={(account.enabled ? "停用管理账号 " : "启用管理账号 ") + account.username}
                   description={account.enabled
                     ? (isSelf
-                      ? "停用当前登录账号后，您的管理会话将立即失效并退出，后续需由其他启用管理员或部署侧命令恢复。"
-                      : "停用后该账号将失去管理权限，其全部现有登录会话将立即失效。")
-                    : "启用后该账号可重新凭有效密码登录建立管理会话。"}
+                      ? "停用当前登录账号后，您的管理会话及名下全部有效管理令牌将立即永久失效并退出，后续需由其他启用管理员或部署侧命令恢复。"
+                      : "停用后该账号将失去管理权限，其全部现有登录会话与有效管理令牌将立即永久失效。")
+                    : "启用后该账号可重新凭有效密码登录建立管理会话（历史已吊销的管理令牌不会恢复）。"}
                   dangerous={account.enabled && isSelf}
                   disabled={operation.busy || operation.blocked || isLastEnabled}
                   onConfirm={() => {
@@ -201,6 +201,7 @@ export function PasswordPage() {
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [confirmation, setConfirmation] = useState("");
+  const [revokeTokens, setRevokeTokens] = useState(false);
 
   const mismatch = confirmation.length > 0 && newPassword !== confirmation;
   const sameAsCurrent = currentPassword.length > 0 && newPassword.length > 0 && currentPassword === newPassword;
@@ -230,12 +231,18 @@ export function PasswordPage() {
         event.preventDefault();
         if (!canSubmit) return;
         void operation.run(() => api("/session/password", { method: "POST", body: {
-          current_password: currentPassword, new_password: newPassword,
+          current_password: currentPassword, new_password: newPassword, revoke_tokens: revokeTokens,
         } }), async () => {
           setCurrentPassword("");
           setNewPassword("");
           setConfirmation("");
-          toast.success("密码已更新，请使用新密码重新登录", { duration: 5000 });
+          setRevokeTokens(false);
+          toast.success(
+            revokeTokens
+              ? "密码已更新并吊销当前账号全部管理令牌，请使用新密码重新登录"
+              : "密码已更新，请使用新密码重新登录",
+            { duration: 5000 },
+          );
           await clearSession(client);
         });
       }}>
@@ -279,6 +286,19 @@ export function PasswordPage() {
             onChange={(event) => setConfirmation(event.target.value)}
           />
         </Field>
+        <label className="profile-toggle-row cursor-pointer">
+          <div className="min-w-0">
+            <strong className="text-[13px]">同时吊销当前账号名下全部管理令牌</strong>
+            <p className="text-xs leading-relaxed text-muted-foreground">
+              默认保留现有管理令牌，以防外部自动化脚本或同步器中断；仅在怀疑账号凭据泄露或需全面轮换时勾选。
+            </p>
+          </div>
+          <input
+            type="checkbox"
+            checked={revokeTokens}
+            onChange={(event) => setRevokeTokens(event.target.checked)}
+          />
+        </label>
         <div className="form-actions pt-1">
           <Button type="submit" disabled={!canSubmit}>
             <KeyRound size={14} />{operation.busy ? "正在验证并更新…" : "修改密码并重新登录"}

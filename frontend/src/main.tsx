@@ -3,13 +3,14 @@ import {
   createRootRoute, createRoute, createRouter, Link, Outlet, RouterProvider, useRouterState,
 } from "@tanstack/react-router";
 import {
-  Activity, ArrowUpRight, Cable, CircleUserRound, CodeXml, Database, GitFork,
+  Activity, ArrowUpRight, Cable, CircleUserRound, CodeXml, Database, GitFork, KeyRound,
   LogOut, Menu, Moon, ScanLine, Settings2, Shuffle, Sun, Users, Waypoints,
 } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { createRoot } from "react-dom/client";
 import { api, APIError, clearPrivateQueries, clearSession, sessionQuery, statusQuery, type Session } from "./api";
 import { AccountsPage, PasswordPage } from "./accounts";
+import { AdminTokensPage } from "./admin-tokens";
 import { notifyError, ToastViewport } from "./feedback";
 import { LabelRenamePage, ReplaceCredentialPage, UpstreamAccessPage } from "./operations";
 import { PublicationPage } from "./publication";
@@ -34,6 +35,7 @@ const groups = [
   ] },
   { label: "系统管理", links: [
     { path: "accounts", title: "管理账号", icon: Users },
+    { path: "admin-tokens", title: "管理令牌", icon: KeyRound },
     { path: "password", title: "修改密码", icon: CircleUserRound },
   ] },
 ];
@@ -65,6 +67,7 @@ function CategoryPage() {
     case "publication": return <PublicationPage />;
     case "label-rename": return <LabelRenamePage />;
     case "accounts": return <AccountsPage />;
+    case "admin-tokens": return <AdminTokensPage />;
     case "observations": return <ObservationsPage />;
     case "password": return <PasswordPage />;
     default: return <NotFound />;
