@@ -231,7 +231,7 @@ func TestServerHandlerDataPlaneDispatch(t *testing.T) {
 		method string
 		path   string
 	}{
-		{http.MethodGet, "/v1/models"},
+		{http.MethodGet, "/v1/files"},
 		{http.MethodPost, "/v1/audio/transcriptions"},
 		{http.MethodPost, "/v1alpha/models/gemini-2.5-flash:generateContent"},
 		{http.MethodPost, "/v2/chat/completions"},
