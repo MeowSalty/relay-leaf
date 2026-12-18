@@ -83,7 +83,7 @@ func TestNativeProtocolMatrix(t *testing.T) {
 	}
 	_, secret, err := store.CreateMinimalAccess(ctx, database.NewMinimalAccess{
 		Upstream:   database.UpstreamConfig{Connections: connections},
-		Credential: database.NewMinimalAccessCredential{Material: "upstream-fixture", Authentication: auth, ModelAccess: access}, AllowNativePassthrough: true,
+		Credential: database.NewMinimalAccessCredential{Material: "upstream-fixture", Authentication: auth, ModelAccess: access}, NativePassthroughMode: database.NativePassthroughAny,
 	})
 	if err != nil {
 		t.Fatal(err)

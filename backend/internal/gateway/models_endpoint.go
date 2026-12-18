@@ -355,7 +355,7 @@ func (r *Runtime) discoverModels(key database.ExecutionKey, profile *plan, nativ
 			})
 		}
 	}
-	if mode == database.ModelListModePublicAndPassthrough && profile.passthrough {
+	if mode == database.ModelListModePublicAndPassthrough && profile.passthroughMode.Effective().AllowsPassthrough() {
 		passthroughIndex := make(map[string]int)
 		for _, et := range targets {
 			for _, wire := range et.models {

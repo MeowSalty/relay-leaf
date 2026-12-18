@@ -407,8 +407,25 @@ func (r *Runtime) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 }
 
 func (r *Runtime) modelCandidates(key database.ExecutionKey, profile *plan, op operation, model string, usable bool) []candidateModel {
+	if !usable {
+		if !profile.routing.AllowModelIndependent || op.native == database.NativeGemini {
+			return nil
+		}
+		var candidates []candidateModel
+		for _, candidate := range profile.targets {
+			if _, ok := candidate.upstream.Connections[op.native].Endpoints[op.endpoint]; !ok {
+				continue
+			}
+			if _, ok := candidate.credential.Authentication[op.native]; !ok || !r.permitted(key, candidate) {
+				continue
+			}
+			candidates = append(candidates, candidateModel{candidate, model})
+		}
+		return candidates
+	}
 	matches, registered := profile.models[model]
-	if !registered && (!profile.passthrough || (!usable && !profile.routing.AllowModelIndependent)) {
+	mode := profile.passthroughMode.Effective()
+	if !registered && mode == database.NativePassthroughDisabled {
 		return nil
 	}
 	var candidates []candidateModel
@@ -420,7 +437,14 @@ func (r *Runtime) modelCandidates(key database.ExecutionKey, profile *plan, op o
 			continue
 		}
 		if !registered {
-			candidates = append(candidates, candidateModel{candidate, model})
+			switch mode {
+			case database.NativePassthroughAny:
+				candidates = append(candidates, candidateModel{candidate, model})
+			case database.NativePassthroughCredentialModels:
+				if slices.Contains(candidate.credential.ModelAccess[op.native].Models, model) {
+					candidates = append(candidates, candidateModel{candidate, model})
+				}
+			}
 			continue
 		}
 		access := candidate.credential.ModelAccess[op.native]
@@ -560,14 +584,26 @@ func (r *Runtime) prepareSend(w http.ResponseWriter, req *http.Request, key data
 	}
 	if wireModel != selected.wire {
 		_, mapped := profile.models[model]
-		passthrough := !mapped && profile.passthrough && (wireModel != "" || profile.routing.AllowModelIndependent)
-		eligible := passthrough
+		passthroughAllowed := false
+		if !mapped {
+			if wireModel == "" {
+				passthroughAllowed = profile.routing.AllowModelIndependent && op.native != database.NativeGemini
+			} else {
+				switch profile.passthroughMode.Effective() {
+				case database.NativePassthroughAny:
+					passthroughAllowed = true
+				case database.NativePassthroughCredentialModels:
+					passthroughAllowed = slices.Contains(selected.credential.ModelAccess[op.native].Models, wireModel)
+				}
+			}
+		}
+		eligible := passthroughAllowed
 		if mapped || previous != nil {
 			eligible = slices.ContainsFunc(candidates, func(candidate candidateModel) bool {
 				return candidate.credential.ID == selected.credential.ID && candidate.wire == wireModel
 			})
 		}
-		if !eligible && passthrough && previous != nil && previous.action == policy.RetrySame {
+		if !eligible && passthroughAllowed && previous != nil && previous.action == policy.RetrySame {
 			eligible = attempted[securityKey(selected.target, op, wireModel)] > 0
 		}
 		if !eligible {

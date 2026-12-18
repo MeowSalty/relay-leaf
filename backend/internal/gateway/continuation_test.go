@@ -102,7 +102,7 @@ func TestBuiltInFailoverUsesSendingFactsAndAttemptLimit(t *testing.T) {
 				primary = noDialID
 			}
 			profileID, err := store.CreateRequestProfile(ctx, database.NewRequestProfile{
-				AllowNativePassthrough: true,
+				NativePassthroughMode: database.NativePassthroughAny,
 				TargetSelection: &database.NewTargetSelection{
 					Upstream:   database.NewTargetRange{AllowMode: database.TargetAllowAll},
 					Credential: database.NewTargetRange{AllowMode: database.TargetAllowAll},
@@ -179,7 +179,7 @@ func TestExplicitContinuation(t *testing.T) {
 		Credential: database.NewMinimalAccessCredential{Material: "fixture token",
 			Authentication: map[database.NativeInterface]database.UpstreamAuth{database.NativeAnthropic: {Mode: database.UpstreamAuthHeader, HeaderName: "X-Api-Key"}},
 			ModelAccess:    map[database.NativeInterface]database.ModelAccess{database.NativeAnthropic: {Mode: database.ModelAccessDiscovery}},
-		}, AllowNativePassthrough: true,
+		}, NativePassthroughMode: database.NativePassthroughAny,
 	})
 	if err != nil {
 		t.Fatal(err)

@@ -329,7 +329,7 @@ def attempt_result(ctx):
 				database.NativeOpenAI: {Mode: database.ModelAccessDiscovery},
 			},
 		},
-		AllowNativePassthrough: true,
+		NativePassthroughMode: database.NativePassthroughAny,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -832,7 +832,7 @@ func TestOpenAIResponsesAndChatCompletionsIsolation(t *testing.T) {
 				database.NativeOpenAI: {Mode: database.ModelAccessDiscovery, ResponseScope: "shared-team"},
 			},
 		},
-		AllowNativePassthrough: true,
+		NativePassthroughMode: database.NativePassthroughAny,
 	})
 	if err != nil {
 		t.Fatal(err)

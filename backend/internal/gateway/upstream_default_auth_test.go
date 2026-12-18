@@ -74,7 +74,7 @@ func TestInheritedAuthForwardingAndUnresolvedIsolation(t *testing.T) {
 	}
 	profileID, err := store.CreateRequestProfile(ctx, database.NewRequestProfile{
 		TargetSelection:        &database.NewTargetSelection{Upstream: exact([]int64{upID}), Credential: exact([]int64{spaceCredID})},
-		AllowNativePassthrough: true,
+		NativePassthroughMode: database.NativePassthroughAny,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -238,7 +238,7 @@ func TestDefaultAuthGranularBatchPublicationIsolation(t *testing.T) {
 		}
 		id, err := store.CreateRequestProfile(ctx, database.NewRequestProfile{
 			TargetSelection:        &database.NewTargetSelection{Upstream: exact(upstreams), Credential: exact(creds)},
-			AllowNativePassthrough: true,
+			NativePassthroughMode: database.NativePassthroughAny,
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -382,7 +382,7 @@ func TestDefaultAuthChangeInvalidatesCooldownAndCatalogStatus(t *testing.T) {
 				},
 			},
 		},
-		AllowNativePassthrough: true,
+		NativePassthroughMode: database.NativePassthroughAny,
 	})
 	if err != nil {
 		t.Fatal(err)

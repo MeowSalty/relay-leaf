@@ -281,7 +281,7 @@ func TestGatewayTransportErrorDetailsEndToEnd(t *testing.T) {
 						Authentication: map[database.NativeInterface]database.UpstreamAuth{database.NativeOpenAI: {Mode: database.UpstreamAuthBearer}},
 						ModelAccess:    map[database.NativeInterface]database.ModelAccess{database.NativeOpenAI: {Mode: database.ModelAccessDiscovery}},
 					},
-					AllowNativePassthrough: true,
+					NativePassthroughMode: database.NativePassthroughAny,
 				})
 				if err != nil {
 					t.Fatal(err)
@@ -570,7 +570,7 @@ func TestUpstreamErrorOptInBoundedFailoverPeekRedactionAndZeroPlaintextLogs(t *t
 			routing.UpstreamPriorities = map[int64]int{primaryID: 10, backupID: 1}
 		}
 		profID, err := store.CreateRequestProfile(ctx, database.NewRequestProfile{
-			AllowNativePassthrough: true,
+			NativePassthroughMode: database.NativePassthroughAny,
 			PolicyBindings:         bindings,
 			TargetSelection: &database.NewTargetSelection{
 				Upstream:   database.NewTargetRange{AllowMode: database.TargetAllowAll},
@@ -782,7 +782,7 @@ func TestInFlightCompletedAttemptsAndDiagnosticsMemoryLifecycle(t *testing.T) {
 	backupID := createTarget(backup.URL)
 
 	profID, err := store.CreateRequestProfile(ctx, database.NewRequestProfile{
-		AllowNativePassthrough: true,
+		NativePassthroughMode: database.NativePassthroughAny,
 		TargetSelection: &database.NewTargetSelection{
 			Upstream:   database.NewTargetRange{AllowMode: database.TargetAllowAll},
 			Credential: database.NewTargetRange{AllowMode: database.TargetAllowAll},

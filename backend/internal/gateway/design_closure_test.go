@@ -34,7 +34,7 @@ func closureRuntime(native database.NativeInterface, ep database.NativeEndpoint,
 		Material: "fixture-upstream-key",
 	}
 	selected := target{upstream: upstream, credential: credential}
-	active := &plan{id: 30, passthrough: true, routing: routing, targets: []target{selected}}
+	active := &plan{id: 30, passthroughMode: database.NativePassthroughAny, routing: routing, targets: []target{selected}}
 	key := database.ExecutionKey{GatewayKey: database.GatewayKey{ID: 40, RequestProfileID: active.id, Enabled: true}}
 	runtime.keys = map[[sha256.Size]byte]database.ExecutionKey{sha256.Sum256([]byte(closureKey)): key}
 	runtime.profiles = map[int64]*plan{active.id: active}

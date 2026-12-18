@@ -36,7 +36,7 @@ func TestColdStartServesIndependentProfileWithInvalidTarget(t *testing.T) {
 			Credential: database.NewMinimalAccessCredential{Material: "fixture-token", Authentication: map[database.NativeInterface]database.UpstreamAuth{
 				database.NativeAnthropic: {Mode: database.UpstreamAuthBearer},
 			}, ModelAccess: map[database.NativeInterface]database.ModelAccess{database.NativeAnthropic: {Mode: database.ModelAccessDiscovery}}},
-			AllowNativePassthrough: true,
+			NativePassthroughMode: database.NativePassthroughAny,
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -203,7 +203,7 @@ func TestDefaultAddressPublishesIndependentlyOfUnrelatedOverride(t *testing.T) {
 		}
 		id, err := store.CreateRequestProfile(ctx, database.NewRequestProfile{
 			TargetSelection:        &database.NewTargetSelection{Upstream: exact(upstreams), Credential: exact(credentials)},
-			AllowNativePassthrough: true,
+			NativePassthroughMode: database.NativePassthroughAny,
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -280,7 +280,7 @@ func TestPinnedConfigurationSurvivesPublication(t *testing.T) {
 		}},
 		Credential: database.NewMinimalAccessCredential{Material: "old-token", Authentication: map[database.NativeInterface]database.UpstreamAuth{
 			database.NativeAnthropic: {Mode: database.UpstreamAuthBearer},
-		}}, AllowNativePassthrough: true,
+		}}, NativePassthroughMode: database.NativePassthroughAny,
 	})
 	if err != nil {
 		t.Fatal(err)

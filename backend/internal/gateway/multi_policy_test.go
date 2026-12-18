@@ -60,7 +60,7 @@ func setupMultiPolicyFixture(t *testing.T, store *database.Store, upstreamURL st
 			Authentication: map[database.NativeInterface]database.UpstreamAuth{database.NativeAnthropic: {Mode: database.UpstreamAuthBearer}},
 			ModelAccess:    map[database.NativeInterface]database.ModelAccess{database.NativeAnthropic: {Mode: database.ModelAccessDiscovery}},
 		},
-		AllowNativePassthrough: true,
+		NativePassthroughMode: database.NativePassthroughAny,
 	})
 	if err != nil {
 		t.Fatal(err)

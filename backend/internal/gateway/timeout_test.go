@@ -134,7 +134,7 @@ func (f *timeoutFixture) createKeyWithRouting(t *testing.T, routing database.Rou
 		bindings = []database.PolicyBinding{{PolicyID: *policyID, Enabled: true}}
 	}
 	profileID, err := f.store.CreateRequestProfile(ctx, database.NewRequestProfile{
-		AllowNativePassthrough: true,
+		NativePassthroughMode: database.NativePassthroughAny,
 		PolicyBindings:         bindings,
 		TargetSelection: &database.NewTargetSelection{
 			Upstream:   database.NewTargetRange{AllowMode: database.TargetAllowAll},

@@ -411,7 +411,7 @@ func setupMinimalProxyTarget(t *testing.T, store *database.Store, baseURL string
 				database.NativeAnthropic: ma,
 			},
 		},
-		AllowNativePassthrough: true,
+		NativePassthroughMode: database.NativePassthroughAny,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -784,7 +784,7 @@ func TestProxyFailuresSafeFailoverAndCooldown(t *testing.T) {
 			}, nil)
 
 			profileID, err := store.CreateRequestProfile(ctx, database.NewRequestProfile{
-				AllowNativePassthrough: true,
+				NativePassthroughMode: database.NativePassthroughAny,
 				TargetSelection: &database.NewTargetSelection{
 					Upstream: database.NewTargetRange{
 						AllowMode: database.TargetAllowMatching,
@@ -1066,7 +1066,7 @@ func TestProxyEditHoldFailedBatchesPreservesOldTransport(t *testing.T) {
 	makeProfile := func(upIDs, credIDs []int64) (int64, string) {
 		t.Helper()
 		id, err := store.CreateRequestProfile(ctx, database.NewRequestProfile{
-			AllowNativePassthrough: true,
+			NativePassthroughMode: database.NativePassthroughAny,
 			TargetSelection: &database.NewTargetSelection{
 				Upstream:   database.NewTargetRange{AllowMode: database.TargetAllowMatching, Allow: []database.TargetConditionInput{{ObjectMode: database.TargetObjectIDs, ObjectIDs: upIDs}}},
 				Credential: database.NewTargetRange{AllowMode: database.TargetAllowMatching, Allow: []database.TargetConditionInput{{ObjectMode: database.TargetObjectIDs, ObjectIDs: credIDs}}},

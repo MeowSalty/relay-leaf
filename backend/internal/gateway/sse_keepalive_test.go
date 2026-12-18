@@ -331,7 +331,7 @@ func TestPrecommitSSEEndToEnd(t *testing.T) {
 	secondID := createTarget(second.URL)
 
 	profileID, err := store.CreateRequestProfile(ctx, database.NewRequestProfile{
-		AllowNativePassthrough: true,
+		NativePassthroughMode: database.NativePassthroughAny,
 		TargetSelection: &database.NewTargetSelection{
 			Upstream:   database.NewTargetRange{AllowMode: database.TargetAllowAll},
 			Credential: database.NewTargetRange{AllowMode: database.TargetAllowAll},
@@ -549,7 +549,7 @@ func TestPrecommitSSECustomDelay(t *testing.T) {
 	}
 
 	profileID, err := store.CreateRequestProfile(ctx, database.NewRequestProfile{
-		AllowNativePassthrough: true,
+		NativePassthroughMode: database.NativePassthroughAny,
 		TargetSelection: &database.NewTargetSelection{
 			Upstream:   database.NewTargetRange{AllowMode: database.TargetAllowAll},
 			Credential: database.NewTargetRange{AllowMode: database.TargetAllowAll},

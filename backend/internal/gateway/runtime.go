@@ -93,9 +93,9 @@ type plan struct {
 	id            int64
 	routing       database.Routing
 	entryPolicies []*policy.Program
-	revision      string
-	passthrough   bool
-	targets       []target
+	revision        string
+	passthroughMode database.NativePassthroughMode
+	targets         []target
 	models        map[string][]func(string) bool
 	publicModels  []compiledPublicModel
 }
@@ -566,7 +566,7 @@ func (r *Runtime) refresh(ctx context.Context) error {
 		if config.ProfileErrors[profile.ID] != nil {
 			unverifiedProfileSelections--
 		}
-		candidate := &plan{id: profile.ID, routing: profile.Routing, passthrough: profile.AllowNativePassthrough, models: models, publicModels: compiledModels,
+		candidate := &plan{id: profile.ID, routing: profile.Routing, passthroughMode: profile.NativePassthroughMode.Effective(), models: models, publicModels: compiledModels,
 			dependencies: make(map[string]string)}
 		profiles[profile.ID] = candidate
 		for _, target := range config.ProfileTargets[profile.ID] {
@@ -859,7 +859,7 @@ func samePlan(a, b *plan) bool {
 	if a == nil || b == nil {
 		return a == b
 	}
-	if a.id != b.id || a.revision != b.revision || a.passthrough != b.passthrough ||
+	if a.id != b.id || a.revision != b.revision || a.passthroughMode != b.passthroughMode ||
 		!maps.Equal(a.dependencies, b.dependencies) ||
 		!samePolicyAttachments(a.entryMemory, b.entryMemory) ||
 		len(a.targets) != len(b.targets) {

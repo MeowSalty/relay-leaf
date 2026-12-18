@@ -123,7 +123,7 @@ func TestModelsEndpointThreeFamiliesAndSingleLookup(t *testing.T) {
 
 	profileID, err := store.CreateRequestProfile(ctx, database.NewRequestProfile{
 		PolicyBindings:         []database.PolicyBinding{{PolicyID: strconv.FormatInt(policyID, 10), Enabled: true}},
-		AllowNativePassthrough: true,
+		NativePassthroughMode: database.NativePassthroughAny,
 		TargetSelection: &database.NewTargetSelection{
 			Upstream:   database.NewTargetRange{AllowMode: database.TargetAllowAll},
 			Credential: database.NewTargetRange{AllowMode: database.TargetAllowAll},
@@ -542,7 +542,7 @@ func TestModelsEndpointAuthConflictsAndInvalidPaths(t *testing.T) {
 			Authentication: map[database.NativeInterface]database.UpstreamAuth{database.NativeOpenAI: {Mode: database.UpstreamAuthBearer}},
 			ModelAccess:    map[database.NativeInterface]database.ModelAccess{database.NativeOpenAI: {Mode: database.ModelAccessDiscovery, Models: []string{"m1"}}},
 		},
-		AllowNativePassthrough: true,
+		NativePassthroughMode: database.NativePassthroughAny,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -746,10 +746,10 @@ func TestModelsEndpointModesPassthroughAndAntiShadowing(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	makeKey := func(passthrough bool, mode string) string {
+	makeKey := func(passthroughMode database.NativePassthroughMode, mode string) string {
 		t.Helper()
 		profileID, err := store.CreateRequestProfile(ctx, database.NewRequestProfile{
-			AllowNativePassthrough: passthrough,
+			NativePassthroughMode: passthroughMode,
 			TargetSelection: &database.NewTargetSelection{
 				Upstream:   database.NewTargetRange{AllowMode: database.TargetAllowAll},
 				Credential: database.NewTargetRange{AllowMode: database.TargetAllowAll},
@@ -766,11 +766,12 @@ func TestModelsEndpointModesPassthroughAndAntiShadowing(t *testing.T) {
 		return secret
 	}
 
-	keyDisabled := makeKey(true, database.ModelListModeDisabled)
-	keyPublicOnly := makeKey(true, database.ModelListModePublicOnly)
-	keyBothExplicit := makeKey(true, database.ModelListModePublicAndPassthrough)
-	keyBothDefault := makeKey(true, "")
-	keyNoPassthrough := makeKey(false, database.ModelListModePublicAndPassthrough)
+	keyDisabled := makeKey(database.NativePassthroughAny, database.ModelListModeDisabled)
+	keyPublicOnly := makeKey(database.NativePassthroughAny, database.ModelListModePublicOnly)
+	keyBothExplicit := makeKey(database.NativePassthroughAny, database.ModelListModePublicAndPassthrough)
+	keyBothDefault := makeKey(database.NativePassthroughAny, "")
+	keyCredModels := makeKey(database.NativePassthroughCredentialModels, database.ModelListModePublicAndPassthrough)
+	keyNoPassthrough := makeKey(database.NativePassthroughDisabled, database.ModelListModePublicAndPassthrough)
 
 	runtime := NewRuntime(store)
 	if err := runtime.Refresh(ctx); err != nil {
@@ -832,9 +833,28 @@ func TestModelsEndpointModesPassthroughAndAntiShadowing(t *testing.T) {
 		t.Fatalf("shadowed-public lookup status=%d body=%s", shadowRec.Code, shadowRec.Body.String())
 	}
 
-	// 4. public_and_passthrough_models with profile AllowNativePassthrough=false -> behaves like public_only.
+	// 4. public_and_passthrough_models with profile NativePassthroughMode=credential_models merges passthrough models,
+	// while NativePassthroughMode=disabled behaves like public_only.
+	if got := listIDs(keyCredModels); !slices.Equal(got, wantWithPassthrough) {
+		t.Fatalf("passthrough=credential_models got=%v, want %v", got, wantWithPassthrough)
+	}
+	// Single query for raw-passthrough under credential_models succeeds, and under disabled returns 404.
+	credSingleReq := httptest.NewRequest(http.MethodGet, "/v1/models/raw-passthrough", nil)
+	credSingleReq.Header.Set("Authorization", "Bearer "+keyCredModels)
+	credSingleRec := httptest.NewRecorder()
+	runtime.ServeHTTP(credSingleRec, credSingleReq)
+	if credSingleRec.Code != http.StatusOK {
+		t.Fatalf("credential_models /v1/models/raw-passthrough status=%d body=%s", credSingleRec.Code, credSingleRec.Body.String())
+	}
+	disabledSingleReq := httptest.NewRequest(http.MethodGet, "/v1/models/raw-passthrough", nil)
+	disabledSingleReq.Header.Set("Authorization", "Bearer "+keyNoPassthrough)
+	disabledSingleRec := httptest.NewRecorder()
+	runtime.ServeHTTP(disabledSingleRec, disabledSingleReq)
+	if disabledSingleRec.Code != http.StatusNotFound || !strings.Contains(disabledSingleRec.Body.String(), `"model_not_found"`) {
+		t.Fatalf("disabled /v1/models/raw-passthrough status=%d body=%s", disabledSingleRec.Code, disabledSingleRec.Body.String())
+	}
 	if got := listIDs(keyNoPassthrough); !slices.Equal(got, []string{"pub-visible"}) {
-		t.Fatalf("passthrough=false got=%v, want [pub-visible]", got)
+		t.Fatalf("passthrough=disabled got=%v, want [pub-visible]", got)
 	}
 
 	// 5. Empty list serialization across all three families uses [] rather than null.
@@ -903,7 +923,7 @@ func TestModelsEndpointRealtimeRestrictionVsCooldownAndConcurrency(t *testing.T)
 	upstreamB, credB := createGroup("model-b")
 
 	profileID, err := store.CreateRequestProfile(ctx, database.NewRequestProfile{
-		AllowNativePassthrough: true,
+		NativePassthroughMode: database.NativePassthroughAny,
 		TargetSelection: &database.NewTargetSelection{
 			Upstream:   database.NewTargetRange{AllowMode: database.TargetAllowAll},
 			Credential: database.NewTargetRange{AllowMode: database.TargetAllowAll},

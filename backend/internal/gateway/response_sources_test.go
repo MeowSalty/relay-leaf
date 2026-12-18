@@ -58,7 +58,7 @@ func TestResponseSourcesUseCurrentLegalCandidates(t *testing.T) {
 	}
 	routing := database.Routing{TrackResponses: true, Selection: "priority", SessionHeader: "X-Session",
 		UpstreamPriorities: map[int64]int{first.UpstreamID: 1, second.UpstreamID: 0}}
-	profileID, err := store.CreateRequestProfile(ctx, database.NewRequestProfile{AllowNativePassthrough: true,
+	profileID, err := store.CreateRequestProfile(ctx, database.NewRequestProfile{NativePassthroughMode: database.NativePassthroughAny,
 		TargetSelection: &database.NewTargetSelection{}, Routing: routing})
 	if err != nil {
 		t.Fatal(err)

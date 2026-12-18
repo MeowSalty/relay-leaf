@@ -148,7 +148,7 @@ func TestGatewayLoggingRequestCorrelationRetryAndStreamAbort(t *testing.T) {
 	liveUpstreamID := createTarget(backup.URL)
 
 	profileID, err := store.CreateRequestProfile(ctx, database.NewRequestProfile{
-		AllowNativePassthrough: true,
+		NativePassthroughMode: database.NativePassthroughAny,
 		TargetSelection: &database.NewTargetSelection{
 			Upstream:   database.NewTargetRange{AllowMode: database.TargetAllowAll},
 			Credential: database.NewTargetRange{AllowMode: database.TargetAllowAll},
@@ -246,7 +246,7 @@ func TestGatewayLoggingRequestCorrelationRetryAndStreamAbort(t *testing.T) {
 	buf.Reset()
 	streamAbort.Store(true)
 	onlyLiveProfile, err := store.CreateRequestProfile(ctx, database.NewRequestProfile{
-		AllowNativePassthrough: true,
+		NativePassthroughMode: database.NativePassthroughAny,
 		TargetSelection: &database.NewTargetSelection{
 			Upstream:   database.NewTargetRange{AllowMode: database.TargetAllowAll},
 			Credential: database.NewTargetRange{AllowMode: database.TargetAllowAll},
@@ -303,7 +303,7 @@ func TestRuntimeRefreshThrottlingRecoveryAndBrokenPolicyLogging(t *testing.T) {
 	policyRef := strconv.FormatInt(policyID, 10)
 	profileID, err := store.CreateRequestProfile(ctx, database.NewRequestProfile{
 		PolicyBindings:         []database.PolicyBinding{{PolicyID: policyRef, Enabled: true}},
-		AllowNativePassthrough: true,
+		NativePassthroughMode: database.NativePassthroughAny,
 		TargetSelection: &database.NewTargetSelection{
 			Upstream:   database.NewTargetRange{AllowMode: database.TargetAllowAll},
 			Credential: database.NewTargetRange{AllowMode: database.TargetAllowAll},
@@ -423,7 +423,7 @@ func TestAsyncObservationCatalogAndResponsesFallbackLogging(t *testing.T) {
 	}
 	credID := created.CredentialIDs[0]
 	profileID, err := store.CreateRequestProfile(ctx, database.NewRequestProfile{
-		AllowNativePassthrough: true,
+		NativePassthroughMode: database.NativePassthroughAny,
 		TargetSelection: &database.NewTargetSelection{
 			Upstream:   database.NewTargetRange{AllowMode: database.TargetAllowAll},
 			Credential: database.NewTargetRange{AllowMode: database.TargetAllowAll},
@@ -628,7 +628,7 @@ def response_frame(ctx):
 
 	profileID, err := store.CreateRequestProfile(ctx, database.NewRequestProfile{
 		PolicyBindings:         []database.PolicyBinding{{PolicyID: policyRef, Enabled: true, RecoveryMemory: true}},
-		AllowNativePassthrough: true,
+		NativePassthroughMode: database.NativePassthroughAny,
 		TargetSelection: &database.NewTargetSelection{
 			Upstream:   database.NewTargetRange{AllowMode: database.TargetAllowAll},
 			Credential: database.NewTargetRange{AllowMode: database.TargetAllowAll},
