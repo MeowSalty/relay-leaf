@@ -235,7 +235,7 @@ func TestSameTargetRetrySingleTargetEnabledAndDisabled(t *testing.T) {
 			AllowRetries:           true,
 			MaxAttempts:            3,
 			FailoverStatuses:       []int{429},
-			SameTargetRetry:        true,
+			RetryMode:              database.RetryModeFailoverFirst,
 			SameTargetRetryDelayMs: 15,
 		}
 		runtime, _, _ := closureRuntime(database.NativeAnthropic, ep, upstream.URL, "/messages", routing)
@@ -261,7 +261,7 @@ func TestSameTargetRetrySingleTargetEnabledAndDisabled(t *testing.T) {
 			AllowRetries:           true,
 			MaxAttempts:            3,
 			FailoverStatuses:       []int{429},
-			SameTargetRetry:        false,
+			RetryMode:              database.RetryModeFailoverOnly,
 			SameTargetRetryDelayMs: 15,
 		}
 		runtime, _, _ := closureRuntime(database.NativeAnthropic, ep, upstream.URL, "/messages", routing)
@@ -323,8 +323,7 @@ func TestSameTargetRetryOrderingFailoverFirstAndSameTargetFirst(t *testing.T) {
 			AllowRetries:           true,
 			MaxAttempts:            4,
 			FailoverStatuses:       []int{429},
-			SameTargetRetry:        true,
-			RetryOrder:             database.RetryOrderFailoverFirst,
+			RetryMode:              database.RetryModeFailoverFirst,
 			SameTargetMaxAttempts:  2,
 			SameTargetRetryDelayMs: 10,
 		})
@@ -343,8 +342,7 @@ func TestSameTargetRetryOrderingFailoverFirstAndSameTargetFirst(t *testing.T) {
 			AllowRetries:           true,
 			MaxAttempts:            4,
 			FailoverStatuses:       []int{429},
-			SameTargetRetry:        true,
-			RetryOrder:             database.RetryOrderSameTargetFirst,
+			RetryMode:              database.RetryModeSameTargetFirst,
 			SameTargetMaxAttempts:  2,
 			SameTargetRetryDelayMs: 10,
 		})
@@ -381,7 +379,7 @@ func TestCumulativeRetryWaitCapAndUpstreamDurationExclusion(t *testing.T) {
 			AllowRetries:           true,
 			MaxAttempts:            5,
 			FailoverStatuses:       []int{429},
-			SameTargetRetry:        true,
+			RetryMode:              database.RetryModeFailoverFirst,
 			SameTargetRetryDelayMs: 20000,
 		}
 		runtime, _, _ := closureRuntime(database.NativeAnthropic, ep, upstream.URL, "/messages", routing)
@@ -409,7 +407,7 @@ func TestCumulativeRetryWaitCapAndUpstreamDurationExclusion(t *testing.T) {
 			AllowRetries:           true,
 			MaxAttempts:            3,
 			FailoverStatuses:       []int{429},
-			SameTargetRetry:        true,
+			RetryMode:              database.RetryModeFailoverFirst,
 			SameTargetRetryDelayMs: 10,
 		}
 		runtime, _, _ := closureRuntime(database.NativeAnthropic, ep, upstream.URL, "/messages", routing)
@@ -446,7 +444,7 @@ func TestSameTargetRetryWithCooldown(t *testing.T) {
 			AllowRetries:           true,
 			MaxAttempts:            3,
 			FailoverStatuses:       []int{429},
-			SameTargetRetry:        true,
+			RetryMode:              database.RetryModeFailoverFirst,
 			SameTargetRetryDelayMs: 25,
 		}
 		runtime, active, _ := closureRuntime(database.NativeAnthropic, ep, upstream.URL, "/messages", routing)
@@ -486,8 +484,7 @@ func TestSameTargetRetryWithCooldown(t *testing.T) {
 			AllowRetries:           true,
 			MaxAttempts:            3,
 			FailoverStatuses:       []int{429},
-			SameTargetRetry:        true,
-			RetryOrder:             database.RetryOrderSameTargetFirst,
+			RetryMode:              database.RetryModeSameTargetFirst,
 			SameTargetMaxAttempts:  2,
 			SameTargetRetryDelayMs: 25,
 		}
@@ -538,7 +535,7 @@ func TestSameTargetRetryWithCooldown(t *testing.T) {
 			AllowRetries:           true,
 			MaxAttempts:            3,
 			FailoverStatuses:       []int{429},
-			SameTargetRetry:        true,
+			RetryMode:              database.RetryModeFailoverFirst,
 			SameTargetRetryDelayMs: 60,
 		}
 		runtime, active, _ := closureRuntime(database.NativeAnthropic, ep, upstream.URL, "/messages", routing)
@@ -601,7 +598,7 @@ func TestSameTargetRetryCancelsImmediatelyOnClientDisconnect(t *testing.T) {
 		AllowRetries:           true,
 		MaxAttempts:            3,
 		FailoverStatuses:       []int{429},
-		SameTargetRetry:        true,
+		RetryMode:              database.RetryModeFailoverFirst,
 		SameTargetRetryDelayMs: 5000,
 	}
 	runtime, _, _ := closureRuntime(database.NativeAnthropic, ep, upstream.URL, "/messages", routing)
@@ -636,13 +633,13 @@ func (timeoutNetError) Timeout() bool   { return true }
 func (timeoutNetError) Temporary() bool { return true }
 
 func TestSameTargetRetryBlocksUnauthorizedTransportDuplicate(t *testing.T) {
-	// Covers A9: transport timeout without failover_duplicate_transport_errors must not retry even with same_target_retry=true.
+	// Covers A9: transport timeout without failover_duplicate_transport_errors must not retry even with same-target retry enabled.
 	ep := database.NativeEndpoint{Version: "v1", Operation: database.OperationMessages}
 	routing := database.Routing{
 		AllowRetries:            true,
 		MaxAttempts:             3,
 		FailoverTransportErrors: []string{"timeout"},
-		SameTargetRetry:         true,
+		RetryMode:               database.RetryModeFailoverFirst,
 		SameTargetRetryDelayMs:  10,
 	}
 	runtime, _, _ := closureRuntime(database.NativeAnthropic, ep, "http://127.0.0.1:1", "/messages", routing)
@@ -674,7 +671,7 @@ func TestPolicyStopOverridesBuiltInSameTargetRetry(t *testing.T) {
 		AllowRetries:           true,
 		MaxAttempts:            3,
 		FailoverStatuses:       []int{429},
-		SameTargetRetry:        true,
+		RetryMode:              database.RetryModeFailoverFirst,
 		SameTargetRetryDelayMs: 10,
 	}
 	runtime, active, selected := closureRuntime(database.NativeAnthropic, ep, upstream.URL, "/messages", routing)
@@ -711,7 +708,7 @@ func TestStreamPrecommitWindowSupportsBuiltInSameTargetRetry(t *testing.T) {
 		AllowRetries:           true,
 		MaxAttempts:            3,
 		FailoverStatuses:       []int{429},
-		SameTargetRetry:        true,
+		RetryMode:              database.RetryModeFailoverFirst,
 		SameTargetRetryDelayMs: 10,
 	}
 	runtime, active, selected := closureRuntime(database.NativeAnthropic, ep, upstream.URL, "/messages", routing)
@@ -752,7 +749,7 @@ func TestRetryRulesDispatchModesOrderingAndOverrides(t *testing.T) {
 		return runtime
 	}
 
-	t.Run("same_target_only self-triggers without failover_statuses or same_target_retry and does not failover", func(t *testing.T) {
+	t.Run("same_target_only self-triggers without failover_statuses or default same-target retry and does not failover", func(t *testing.T) {
 		var mu sync.Mutex
 		var order []string
 		serverA := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -771,9 +768,9 @@ func TestRetryRulesDispatchModesOrderingAndOverrides(t *testing.T) {
 		defer serverB.Close()
 
 		rt := setupTwoTargets(serverA.URL, serverB.URL, database.Routing{
-			AllowRetries:    true,
-			MaxAttempts:     4,
-			SameTargetRetry: false,
+			AllowRetries: true,
+			MaxAttempts:  4,
+			RetryMode:    database.RetryModeFailoverOnly,
 			RetryRules: []database.RetryRule{
 				{
 					Statuses:               []int{429},
@@ -791,7 +788,7 @@ func TestRetryRulesDispatchModesOrderingAndOverrides(t *testing.T) {
 		}
 	})
 
-	t.Run("failover_only switches without same-target retry even when same_target_retry is true", func(t *testing.T) {
+	t.Run("failover_only switches without same-target retry even when default retry_mode allows same-target retry", func(t *testing.T) {
 		var mu sync.Mutex
 		var order []string
 		serverA := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -812,7 +809,7 @@ func TestRetryRulesDispatchModesOrderingAndOverrides(t *testing.T) {
 		rt := setupTwoTargets(serverA.URL, serverB.URL, database.Routing{
 			AllowRetries:           true,
 			MaxAttempts:            4,
-			SameTargetRetry:        true,
+			RetryMode:              database.RetryModeFailoverFirst,
 			SameTargetMaxAttempts:  3,
 			SameTargetRetryDelayMs: 5,
 			RetryRules: []database.RetryRule{
@@ -1030,7 +1027,7 @@ func TestRetryRulesDispatchModesOrderingAndOverrides(t *testing.T) {
 		routing := database.Routing{
 			AllowRetries:           true,
 			MaxAttempts:            4,
-			SameTargetRetry:        true,
+			RetryMode:              database.RetryModeFailoverFirst,
 			SameTargetMaxAttempts:  4,
 			SameTargetRetryDelayMs: 5000,
 			RetryRules: []database.RetryRule{
@@ -1049,6 +1046,131 @@ func TestRetryRulesDispatchModesOrderingAndOverrides(t *testing.T) {
 		}
 		if recordedDelays[1] < 4*time.Second {
 			t.Fatalf("nil delay rule did not inherit 5000ms top-level delay: %v", recordedDelays[1])
+		}
+	})
+}
+
+func TestDefaultRetryModeSameTargetOnly(t *testing.T) {
+	ep := database.NativeEndpoint{Version: "v1", Operation: database.OperationMessages}
+
+	setupTwoTargets := func(urlA, urlB string, routing database.Routing) (*Runtime, *plan) {
+		runtime, active, targetA := closureRuntime(database.NativeAnthropic, ep, urlA, "/messages", routing)
+		targetB := targetA
+		targetB.upstream.ID = targetA.upstream.ID + 1
+		targetB.credential.ID = targetA.credential.ID + 1
+		targetB.upstream.Connections = map[database.NativeInterface]database.UpstreamConnection{
+			database.NativeAnthropic: {BaseURL: urlB, Endpoints: map[database.NativeEndpoint]string{ep: "/messages"}},
+		}
+		runtime.permissions[database.Restriction{Kind: database.RestrictUpstream, ID: targetB.upstream.ID}] = permission{enabled: true}
+		runtime.permissions[database.Restriction{Kind: database.RestrictCredential, ID: targetB.credential.ID}] = permission{enabled: true}
+		active.targets = append(active.targets, targetB)
+		active.routing.Selection = "priority"
+		active.routing.UpstreamPriorities = map[int64]int{targetA.upstream.ID: 2, targetB.upstream.ID: 1}
+		runtime.currentTargets = map[int64]target{
+			targetA.credential.ID: targetA,
+			targetB.credential.ID: targetB,
+		}
+		return runtime, active
+	}
+
+	t.Run("retries same target with fixed interval up to per-target limit and never fails over", func(t *testing.T) {
+		origWait := waitRetryDelay
+		var recordedDelays []time.Duration
+		waitRetryDelay = func(_ context.Context, ready time.Time) bool {
+			recordedDelays = append(recordedDelays, time.Until(ready))
+			return true
+		}
+		defer func() { waitRetryDelay = origWait }()
+
+		var mu sync.Mutex
+		var order []string
+		serverA := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			mu.Lock()
+			order = append(order, "A")
+			mu.Unlock()
+			w.WriteHeader(http.StatusTooManyRequests)
+		}))
+		defer serverA.Close()
+		serverB := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			mu.Lock()
+			order = append(order, "B")
+			mu.Unlock()
+			w.WriteHeader(http.StatusOK)
+		}))
+		defer serverB.Close()
+
+		rt, _ := setupTwoTargets(serverA.URL, serverB.URL, database.Routing{
+			AllowRetries:           true,
+			MaxAttempts:            5,
+			FailoverStatuses:       []int{429},
+			RetryMode:              database.RetryModeSameTargetOnly,
+			SameTargetMaxAttempts:  3,
+			SameTargetRetryDelayMs: 500,
+		})
+		resp := httptest.NewRecorder()
+		rt.ServeHTTP(resp, closureRequest("/v1/messages", strings.NewReader(`{"model":"initial"}`)))
+
+		want := []string{"A", "A", "A"}
+		if resp.Code != http.StatusTooManyRequests || !slices.Equal(order, want) {
+			t.Fatalf("status=%d order=%v, want 429 and %v", resp.Code, order, want)
+		}
+		if len(recordedDelays) != 2 {
+			t.Fatalf("recorded delays len=%d (%v), want 2", len(recordedDelays), recordedDelays)
+		}
+		for i, d := range recordedDelays {
+			if d < 250*time.Millisecond || d > 750*time.Millisecond {
+				t.Fatalf("delay[%d] = %v, want fixed interval ~500ms", i, d)
+			}
+		}
+	})
+
+	t.Run("cooldown longer than delay skips retry without failover", func(t *testing.T) {
+		origWait := waitRetryDelay
+		var waited atomic.Int32
+		waitRetryDelay = func(ctx context.Context, ready time.Time) bool {
+			waited.Add(1)
+			return origWait(ctx, ready)
+		}
+		defer func() { waitRetryDelay = origWait }()
+
+		var mu sync.Mutex
+		var order []string
+		serverA := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			mu.Lock()
+			order = append(order, "A")
+			mu.Unlock()
+			w.WriteHeader(http.StatusTooManyRequests)
+			_, _ = io.WriteString(w, `{"error":"rate_limited"}`)
+		}))
+		defer serverA.Close()
+		serverB := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			mu.Lock()
+			order = append(order, "B")
+			mu.Unlock()
+			w.WriteHeader(http.StatusOK)
+		}))
+		defer serverB.Close()
+
+		rt, active := setupTwoTargets(serverA.URL, serverB.URL, database.Routing{
+			AllowRetries:           true,
+			MaxAttempts:            4,
+			FailoverStatuses:       []int{429},
+			RetryMode:              database.RetryModeSameTargetOnly,
+			SameTargetMaxAttempts:  3,
+			SameTargetRetryDelayMs: 25,
+		})
+		active.targets[0].upstream.RuntimeSettings = database.UpstreamRuntime{
+			CooldownMilliseconds: 5000,
+			CooldownStatuses:     []int{429},
+		}
+		rt.currentTargets[active.targets[0].credential.ID] = active.targets[0]
+
+		resp := httptest.NewRecorder()
+		rt.ServeHTTP(resp, closureRequest("/v1/messages", strings.NewReader(`{"model":"initial"}`)))
+
+		want := []string{"A"}
+		if resp.Code != http.StatusTooManyRequests || !strings.Contains(resp.Body.String(), "rate_limited") || !slices.Equal(order, want) || waited.Load() != 0 {
+			t.Fatalf("status=%d body=%s order=%v waited=%d, want 429 rate_limited, %v, 0 waits", resp.Code, resp.Body, order, waited.Load(), want)
 		}
 	})
 }

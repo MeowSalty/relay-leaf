@@ -313,8 +313,7 @@ func TestEscalatingCooldownAutoSuspendAndClear(t *testing.T) {
 	routing := database.Routing{
 		AllowRetries:          true,
 		FailoverStatuses:      []int{401},
-		SameTargetRetry:       true,
-		RetryOrder:            database.RetryOrderSameTargetFirst,
+		RetryMode:             database.RetryModeSameTargetFirst,
 		SameTargetMaxAttempts: 3,
 	}
 	next := acceptedContinuation(routing, policy.Result{}, attemptFailure{status: 401}, continuationContext{

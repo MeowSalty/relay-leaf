@@ -623,7 +623,7 @@ func TestSkippedHookPreservesEnabledPositionInDiagnostics(t *testing.T) {
 		nil,
 		nil,
 		[]database.PolicyBinding{{PolicyID: c1, Enabled: true}, {PolicyID: c2FailOnAttempt2, Enabled: true}},
-		database.Routing{AllowRetries: true, SameTargetRetry: true, FailoverStatuses: []int{503}},
+		database.Routing{AllowRetries: true, RetryMode: database.RetryModeFailoverFirst, FailoverStatuses: []int{503}},
 	)
 	req = httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(`{"model":"wire"}`))
 	req.Header.Set("Authorization", "Bearer "+secret2)

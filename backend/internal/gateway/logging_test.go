@@ -156,9 +156,9 @@ func TestGatewayLoggingRequestCorrelationRetryAndStreamAbort(t *testing.T) {
 		Routing: database.Routing{
 			Selection:                "priority",
 			UpstreamPriorities:       map[int64]int{deadUpstreamID: 10, liveUpstreamID: 1},
-			AllowRetries:             true,
-			MaxAttempts:              2,
-			FailoverTransportFailure: true,
+			AllowRetries:            true,
+			MaxAttempts:             2,
+			FailoverTransportErrors: []string{"connect"},
 		},
 	})
 	if err != nil {

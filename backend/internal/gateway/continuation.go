@@ -217,21 +217,15 @@ func acceptedContinuation(routing database.Routing, decision policy.Result, fail
 				return nil
 			}
 		} else {
-			if !routing.FailoverTransportFailure && !slices.Contains(routing.FailoverTransportErrors, failure.category) {
+			if !slices.Contains(routing.FailoverTransportErrors, failure.category) {
 				return nil
 			}
 			if !failure.notSent && !slices.Contains(routing.FailoverDuplicateTransportErrors, failure.category) {
 				return nil
 			}
 		}
-		if !routing.SameTargetRetry {
-			mode = database.RetryModeFailoverOnly
-		} else {
-			if routing.RetryOrder == database.RetryOrderSameTargetFirst {
-				mode = database.RetryModeSameTargetFirst
-			} else {
-				mode = database.RetryModeFailoverFirst
-			}
+		mode = routing.EffectiveRetryMode()
+		if mode != database.RetryModeFailoverOnly {
 			perTargetLimit = routing.PerTargetAttemptLimit()
 			delay = time.Duration(routing.SameTargetRetryDelayMs) * time.Millisecond
 		}

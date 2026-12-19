@@ -10,10 +10,14 @@ import (
 )
 
 func TestRoutingSameTargetValidationAndNormalization(t *testing.T) {
-	t.Run("valid configurations", func(t *testing.T) {
+	t.Run("valid configurations normalize cleanly", func(t *testing.T) {
 		for _, tc := range []struct {
-			name    string
-			routing Routing
+			name            string
+			routing         Routing
+			wantMode        string
+			wantEffective   string
+			wantMaxAttempts int
+			wantDelayMs     int
 		}{
 			{
 				name: "default empty",
@@ -21,37 +25,61 @@ func TestRoutingSameTargetValidationAndNormalization(t *testing.T) {
 					AllowRetries:     true,
 					FailoverStatuses: []int{429, 503},
 				},
+				wantMode:      "",
+				wantEffective: RetryModeFailoverOnly,
 			},
 			{
-				name: "same target enabled boundary min",
+				name: "explicit failover_only clears subfields",
+				routing: Routing{
+					AllowRetries:           true,
+					RetryMode:              RetryModeFailoverOnly,
+					SameTargetMaxAttempts:  3,
+					SameTargetRetryDelayMs: 500,
+				},
+				wantMode:      "",
+				wantEffective: RetryModeFailoverOnly,
+			},
+			{
+				name: "explicit failover_first boundary min",
 				routing: Routing{
 					AllowRetries:           true,
 					MaxAttempts:            4,
-					SameTargetRetry:        true,
-					RetryOrder:             RetryOrderFailoverFirst,
+					RetryMode:              RetryModeFailoverFirst,
 					SameTargetMaxAttempts:  1,
 					SameTargetRetryDelayMs: 0,
 				},
+				wantMode:        RetryModeFailoverFirst,
+				wantEffective:   RetryModeFailoverFirst,
+				wantMaxAttempts: 1,
+				wantDelayMs:     0,
 			},
 			{
-				name: "same target enabled boundary max",
+				name: "explicit same_target_first boundary max",
 				routing: Routing{
 					AllowRetries:           true,
 					MaxAttempts:            32,
-					SameTargetRetry:        true,
-					RetryOrder:             RetryOrderSameTargetFirst,
+					RetryMode:              RetryModeSameTargetFirst,
 					SameTargetMaxAttempts:  32,
 					SameTargetRetryDelayMs: 30000,
 				},
+				wantMode:        RetryModeSameTargetFirst,
+				wantEffective:   RetryModeSameTargetFirst,
+				wantMaxAttempts: 32,
+				wantDelayMs:     30000,
 			},
 			{
-				name: "same target enabled empty order and zero per-target limit",
+				name: "explicit same_target_only with zero per-target limit",
 				routing: Routing{
 					AllowRetries:           true,
-					SameTargetRetry:        true,
+					MaxAttempts:            5,
+					RetryMode:              RetryModeSameTargetOnly,
 					SameTargetMaxAttempts:  0,
-					SameTargetRetryDelayMs: 1000,
+					SameTargetRetryDelayMs: 1200,
 				},
+				wantMode:        RetryModeSameTargetOnly,
+				wantEffective:   RetryModeSameTargetOnly,
+				wantMaxAttempts: 0,
+				wantDelayMs:     1200,
 			},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
@@ -63,35 +91,82 @@ func TestRoutingSameTargetValidationAndNormalization(t *testing.T) {
 				if err != nil {
 					t.Fatalf("decodeRouting failed: %v", err)
 				}
-				if decoded.SameTargetRetry != tc.routing.SameTargetRetry ||
-					decoded.RetryOrder != tc.routing.RetryOrder ||
-					decoded.SameTargetMaxAttempts != tc.routing.SameTargetMaxAttempts ||
-					decoded.SameTargetRetryDelayMs != tc.routing.SameTargetRetryDelayMs {
-					t.Fatalf("round-trip mismatch: got %+v, want %+v", decoded, tc.routing)
+				if decoded.RetryMode != tc.wantMode ||
+					decoded.EffectiveRetryMode() != tc.wantEffective ||
+					decoded.SameTargetMaxAttempts != tc.wantMaxAttempts ||
+					decoded.SameTargetRetryDelayMs != tc.wantDelayMs {
+					t.Fatalf("normalized mismatch: got %+v (effective=%q), want mode=%q effective=%q max=%d delay=%d",
+						decoded, decoded.EffectiveRetryMode(), tc.wantMode, tc.wantEffective, tc.wantMaxAttempts, tc.wantDelayMs)
+				}
+				raw2, err := encodeRouting(decoded)
+				if err != nil {
+					t.Fatalf("re-encode failed: %v", err)
+				}
+				if string(raw) != string(raw2) {
+					t.Fatalf("encodeRouting not idempotent:\nfirst:  %s\nsecond: %s", raw, raw2)
 				}
 			})
 		}
 	})
 
-	t.Run("disabled same_target_retry clears subfields", func(t *testing.T) {
+	t.Run("failover_only omits retry_mode and clears subfields", func(t *testing.T) {
+		for _, routing := range []Routing{
+			{
+				AllowRetries:           true,
+				SameTargetMaxAttempts:  2,
+				SameTargetRetryDelayMs: 500,
+			},
+			{
+				AllowRetries:           true,
+				RetryMode:              RetryModeFailoverOnly,
+				SameTargetMaxAttempts:  2,
+				SameTargetRetryDelayMs: 500,
+			},
+		} {
+			raw, err := encodeRouting(routing)
+			if err != nil {
+				t.Fatalf("encodeRouting failed: %v", err)
+			}
+			var obj map[string]any
+			if err := json.Unmarshal(raw, &obj); err != nil {
+				t.Fatal(err)
+			}
+			for _, key := range []string{"retry_mode", "same_target_max_attempts", "same_target_retry_delay_ms"} {
+				if _, exists := obj[key]; exists {
+					t.Fatalf("expected %q to be omitted for failover_only, got %s", key, raw)
+				}
+			}
+		}
+	})
+
+	t.Run("failover transport errors deduplicate without mutating input", func(t *testing.T) {
+		origTransport := []string{"timeout", "connect", "timeout", "response"}
+		origDup := []string{"write", "timeout", "write"}
 		raw, err := encodeRouting(Routing{
-			AllowRetries:           true,
-			SameTargetRetry:        false,
-			RetryOrder:             RetryOrderSameTargetFirst,
-			SameTargetMaxAttempts:  2,
-			SameTargetRetryDelayMs: 500,
+			AllowRetries:                     true,
+			FailoverTransportErrors:          origTransport,
+			FailoverDuplicateTransportErrors: origDup,
 		})
 		if err != nil {
 			t.Fatalf("encodeRouting failed: %v", err)
 		}
-		var obj map[string]any
-		if err := json.Unmarshal(raw, &obj); err != nil {
-			t.Fatal(err)
+		if len(origTransport) != 4 || origTransport[2] != "timeout" {
+			t.Fatalf("input FailoverTransportErrors mutated: %v", origTransport)
 		}
-		for _, key := range []string{"retry_order", "same_target_max_attempts", "same_target_retry_delay_ms"} {
-			if _, exists := obj[key]; exists {
-				t.Fatalf("expected %q to be omitted when same_target_retry=false, got %s", key, raw)
-			}
+		if len(origDup) != 3 || origDup[2] != "write" {
+			t.Fatalf("input FailoverDuplicateTransportErrors mutated: %v", origDup)
+		}
+		decoded, err := decodeRouting(raw)
+		if err != nil {
+			t.Fatalf("decodeRouting failed: %v", err)
+		}
+		wantTransport := []string{"timeout", "connect", "response"}
+		wantDup := []string{"write", "timeout"}
+		if len(decoded.FailoverTransportErrors) != len(wantTransport) || decoded.FailoverTransportErrors[0] != "timeout" || decoded.FailoverTransportErrors[1] != "connect" || decoded.FailoverTransportErrors[2] != "response" {
+			t.Fatalf("FailoverTransportErrors = %v, want %v", decoded.FailoverTransportErrors, wantTransport)
+		}
+		if len(decoded.FailoverDuplicateTransportErrors) != len(wantDup) || decoded.FailoverDuplicateTransportErrors[0] != "write" || decoded.FailoverDuplicateTransportErrors[1] != "timeout" {
+			t.Fatalf("FailoverDuplicateTransportErrors = %v, want %v", decoded.FailoverDuplicateTransportErrors, wantDup)
 		}
 	})
 
@@ -100,19 +175,27 @@ func TestRoutingSameTargetValidationAndNormalization(t *testing.T) {
 			name    string
 			routing Routing
 		}{
-			{name: "same_target_max_attempts negative", routing: Routing{SameTargetRetry: true, SameTargetMaxAttempts: -1}},
-			{name: "same_target_max_attempts too large", routing: Routing{SameTargetRetry: true, SameTargetMaxAttempts: 33}},
-			{name: "same_target_max_attempts too large even when disabled", routing: Routing{SameTargetRetry: false, SameTargetMaxAttempts: 33}},
-			{name: "same_target_retry_delay_ms negative", routing: Routing{SameTargetRetry: true, SameTargetRetryDelayMs: -1}},
-			{name: "same_target_retry_delay_ms too large", routing: Routing{SameTargetRetry: true, SameTargetRetryDelayMs: 30001}},
-			{name: "retry_order invalid", routing: Routing{SameTargetRetry: true, RetryOrder: "invalid"}},
-			{name: "retry_order invalid even when disabled", routing: Routing{SameTargetRetry: false, RetryOrder: "invalid"}},
+			{name: "retry_mode invalid", routing: Routing{RetryMode: "always"}},
+			{name: "retry_mode uppercase invalid", routing: Routing{RetryMode: "FAILOVER_ONLY"}},
+			{name: "retry_mode whitespace invalid", routing: Routing{RetryMode: " "}},
+			{name: "same_target_max_attempts negative", routing: Routing{RetryMode: RetryModeSameTargetOnly, SameTargetMaxAttempts: -1}},
+			{name: "same_target_max_attempts too large", routing: Routing{RetryMode: RetryModeSameTargetOnly, SameTargetMaxAttempts: 33}},
+			{name: "same_target_max_attempts too large even when failover_only", routing: Routing{RetryMode: RetryModeFailoverOnly, SameTargetMaxAttempts: 33}},
+			{name: "same_target_max_attempts too large even when default empty", routing: Routing{SameTargetMaxAttempts: 33}},
+			{name: "same_target_retry_delay_ms negative", routing: Routing{RetryMode: RetryModeSameTargetFirst, SameTargetRetryDelayMs: -1}},
+			{name: "same_target_retry_delay_ms too large", routing: Routing{RetryMode: RetryModeSameTargetFirst, SameTargetRetryDelayMs: 30001}},
+			{name: "same_target_retry_delay_ms too large even when failover_only", routing: Routing{RetryMode: RetryModeFailoverOnly, SameTargetRetryDelayMs: 30001}},
+			{name: "failover_transport_errors invalid", routing: Routing{FailoverTransportErrors: []string{"dns"}}},
+			{name: "failover_duplicate_transport_errors invalid", routing: Routing{FailoverDuplicateTransportErrors: []string{"dns"}}},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				if _, err := encodeRouting(tc.routing); !errors.Is(err, ErrInvalidRequestProfile) {
 					t.Fatalf("expected ErrInvalidRequestProfile, got %v", err)
 				}
 			})
+		}
+		if _, err := decodeRouting([]byte(`{"retry_mode":"always"}`)); !errors.Is(err, ErrUnverifiedDatabase) {
+			t.Fatalf("decodeRouting invalid retry_mode error = %v, want ErrUnverifiedDatabase", err)
 		}
 	})
 }
@@ -167,7 +250,7 @@ func TestCreateRequestProfileRejectsInvalidSameTargetRouting(t *testing.T) {
 		},
 		Routing: Routing{
 			AllowRetries:           true,
-			SameTargetRetry:        true,
+			RetryMode:              RetryModeSameTargetOnly,
 			SameTargetRetryDelayMs: 30001,
 		},
 	})
@@ -525,7 +608,7 @@ func TestRoutingRetryRulesValidationAndNormalization(t *testing.T) {
 		routing := Routing{
 			AllowRetries:           true,
 			MaxAttempts:            6,
-			SameTargetRetry:        true,
+			RetryMode:              RetryModeFailoverFirst,
 			SameTargetMaxAttempts:  2,
 			SameTargetRetryDelayMs: 500,
 			RetryRules: []RetryRule{
@@ -617,7 +700,7 @@ func TestRoutingRetryRulesValidationAndNormalization(t *testing.T) {
 		}
 	})
 
-	t.Run("max 16 rules allowed and preserved when same_target_retry or allow_retries is false", func(t *testing.T) {
+	t.Run("max 16 rules allowed and preserved when failover_only or allow_retries is false", func(t *testing.T) {
 		rules := make([]RetryRule, maxRetryRules)
 		for i := range rules {
 			rules[i] = RetryRule{
@@ -629,8 +712,7 @@ func TestRoutingRetryRulesValidationAndNormalization(t *testing.T) {
 		}
 		raw, err := encodeRouting(Routing{
 			AllowRetries:           false,
-			SameTargetRetry:        false,
-			RetryOrder:             RetryOrderSameTargetFirst,
+			RetryMode:              RetryModeFailoverOnly,
 			SameTargetMaxAttempts:  2,
 			SameTargetRetryDelayMs: 500,
 			RetryRules:             rules,
@@ -645,7 +727,7 @@ func TestRoutingRetryRulesValidationAndNormalization(t *testing.T) {
 		if len(decoded.RetryRules) != maxRetryRules {
 			t.Fatalf("expected %d rules preserved, got %d", maxRetryRules, len(decoded.RetryRules))
 		}
-		if decoded.RetryOrder != "" || decoded.SameTargetMaxAttempts != 0 || decoded.SameTargetRetryDelayMs != 0 {
+		if decoded.RetryMode != "" || decoded.SameTargetMaxAttempts != 0 || decoded.SameTargetRetryDelayMs != 0 {
 			t.Fatalf("expected top-level same-target fields cleared, got %+v", decoded)
 		}
 		if decoded.RetryRules[0].SameTargetMaxAttempts != 2 || decoded.RetryRules[0].SameTargetRetryDelayMs == nil || *decoded.RetryRules[0].SameTargetRetryDelayMs != 100 {

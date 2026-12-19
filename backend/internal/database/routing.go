@@ -10,12 +10,10 @@ import (
 )
 
 const (
-	RetryOrderFailoverFirst           = "failover_first"
-	RetryOrderSameTargetFirst         = "same_target_first"
 	RetryModeFailoverOnly             = "failover_only"
 	RetryModeSameTargetOnly           = "same_target_only"
-	RetryModeFailoverFirst            = RetryOrderFailoverFirst
-	RetryModeSameTargetFirst          = RetryOrderSameTargetFirst
+	RetryModeFailoverFirst            = "failover_first"
+	RetryModeSameTargetFirst          = "same_target_first"
 	ModelListModeDisabled             = "disabled"
 	ModelListModePublicOnly           = "public_only"
 	ModelListModePublicAndPassthrough = "public_and_passthrough_models"
@@ -51,11 +49,9 @@ type Routing struct {
 	AllowRetries                     bool                `json:"allow_retries,omitempty"`
 	AllowPossibleDuplicate           bool                `json:"allow_possible_duplicate,omitempty"`
 	FailoverStatuses                 []int               `json:"failover_statuses,omitempty"`
-	FailoverTransportFailure         bool                `json:"failover_transport_failure,omitempty"`
 	FailoverTransportErrors          []string            `json:"failover_transport_errors,omitempty"`
 	FailoverDuplicateTransportErrors []string            `json:"failover_duplicate_transport_errors,omitempty"`
-	SameTargetRetry                  bool                `json:"same_target_retry,omitempty"`
-	RetryOrder                       string              `json:"retry_order,omitempty"`
+	RetryMode                        string              `json:"retry_mode,omitempty"`
 	SameTargetMaxAttempts            int                 `json:"same_target_max_attempts,omitempty"`
 	SameTargetRetryDelayMs           int                 `json:"same_target_retry_delay_ms,omitempty"`
 	RetryRules                       []RetryRule         `json:"retry_rules,omitempty"`
@@ -131,6 +127,13 @@ func (routing Routing) PerTargetAttemptLimit() int {
 	return min(routing.SameTargetMaxAttempts, routing.AttemptLimit())
 }
 
+func (routing Routing) EffectiveRetryMode() string {
+	if routing.RetryMode == "" {
+		return RetryModeFailoverOnly
+	}
+	return routing.RetryMode
+}
+
 func (routing Routing) EffectiveSameTargetMaxAttempts(rule RetryRule) int {
 	if rule.SameTargetMaxAttempts > 0 {
 		return min(rule.SameTargetMaxAttempts, routing.AttemptLimit())
@@ -152,6 +155,24 @@ func validTransportErrorCategory(category string) bool {
 	default:
 		return false
 	}
+}
+
+func normalizeTransportErrorCategories(categories []string) ([]string, error) {
+	if len(categories) == 0 {
+		return nil, nil
+	}
+	seen := make(map[string]struct{}, len(categories))
+	out := make([]string, 0, len(categories))
+	for _, category := range categories {
+		if !validTransportErrorCategory(category) {
+			return nil, fmt.Errorf("%w: invalid transport failure category", ErrInvalidRequestProfile)
+		}
+		if _, dup := seen[category]; !dup {
+			seen[category] = struct{}{}
+			out = append(out, category)
+		}
+	}
+	return out, nil
 }
 
 func normalizeRetryRules(rules []RetryRule) ([]RetryRule, error) {
@@ -221,58 +242,63 @@ func normalizeRetryRules(rules []RetryRule) ([]RetryRule, error) {
 	return out, nil
 }
 
-func encodeRouting(routing Routing) (json.RawMessage, error) {
+func normalizeRouting(routing Routing) (Routing, error) {
 	if err := sessionkey.Validate(routing.SessionSources); err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrInvalidRequestProfile, err)
+		return Routing{}, fmt.Errorf("%w: %v", ErrInvalidRequestProfile, err)
 	}
 	if routing.MaxAttempts < 0 || routing.MaxAttempts > 32 {
-		return nil, fmt.Errorf("%w: invalid total attempt limit", ErrInvalidRequestProfile)
+		return Routing{}, fmt.Errorf("%w: invalid total attempt limit", ErrInvalidRequestProfile)
 	}
 	for _, status := range routing.FailoverStatuses {
 		if status < 400 || status > 599 {
-			return nil, fmt.Errorf("%w: invalid failover status", ErrInvalidRequestProfile)
+			return Routing{}, fmt.Errorf("%w: invalid failover status", ErrInvalidRequestProfile)
 		}
 	}
-	for _, categories := range [][]string{routing.FailoverTransportErrors, routing.FailoverDuplicateTransportErrors} {
-		for _, category := range categories {
-			if !validTransportErrorCategory(category) {
-				return nil, fmt.Errorf("%w: invalid transport failure category", ErrInvalidRequestProfile)
-			}
-		}
+	normalizedTransportErrors, err := normalizeTransportErrorCategories(routing.FailoverTransportErrors)
+	if err != nil {
+		return Routing{}, err
 	}
+	routing.FailoverTransportErrors = normalizedTransportErrors
+	normalizedDuplicateTransportErrors, err := normalizeTransportErrorCategories(routing.FailoverDuplicateTransportErrors)
+	if err != nil {
+		return Routing{}, err
+	}
+	routing.FailoverDuplicateTransportErrors = normalizedDuplicateTransportErrors
 	normalizedRules, err := normalizeRetryRules(routing.RetryRules)
 	if err != nil {
-		return nil, err
+		return Routing{}, err
 	}
 	routing.RetryRules = normalizedRules
-	if routing.RetryOrder != "" && routing.RetryOrder != RetryOrderFailoverFirst && routing.RetryOrder != RetryOrderSameTargetFirst {
-		return nil, fmt.Errorf("%w: invalid retry order", ErrInvalidRequestProfile)
+	switch routing.RetryMode {
+	case "", RetryModeFailoverOnly, RetryModeFailoverFirst, RetryModeSameTargetFirst, RetryModeSameTargetOnly:
+	default:
+		return Routing{}, fmt.Errorf("%w: invalid retry mode", ErrInvalidRequestProfile)
 	}
 	if routing.SameTargetMaxAttempts < 0 || routing.SameTargetMaxAttempts > 32 {
-		return nil, fmt.Errorf("%w: invalid per-target attempt limit", ErrInvalidRequestProfile)
+		return Routing{}, fmt.Errorf("%w: invalid per-target attempt limit", ErrInvalidRequestProfile)
 	}
 	if routing.SameTargetRetryDelayMs < 0 || routing.SameTargetRetryDelayMs > 30000 {
-		return nil, fmt.Errorf("%w: invalid same-target retry delay", ErrInvalidRequestProfile)
+		return Routing{}, fmt.Errorf("%w: invalid same-target retry delay", ErrInvalidRequestProfile)
 	}
 	if routing.SSEKeepAliveIntervalSec < 0 || routing.SSEKeepAliveIntervalSec > 300 {
-		return nil, fmt.Errorf("%w: invalid SSE keepalive interval", ErrInvalidRequestProfile)
+		return Routing{}, fmt.Errorf("%w: invalid SSE keepalive interval", ErrInvalidRequestProfile)
 	}
 	if routing.SSEKeepAlivePrecommitDelaySec < 0 || routing.SSEKeepAlivePrecommitDelaySec > 600 {
-		return nil, fmt.Errorf("%w: invalid SSE keepalive precommit delay", ErrInvalidRequestProfile)
+		return Routing{}, fmt.Errorf("%w: invalid SSE keepalive precommit delay", ErrInvalidRequestProfile)
 	}
 	if routing.StreamFirstByteTimeoutSec < 0 || routing.StreamFirstByteTimeoutSec > maxUpstreamTimeoutSec {
-		return nil, fmt.Errorf("%w: invalid stream first byte timeout", ErrInvalidRequestProfile)
+		return Routing{}, fmt.Errorf("%w: invalid stream first byte timeout", ErrInvalidRequestProfile)
 	}
 	if routing.StreamIdleTimeoutSec < 0 || routing.StreamIdleTimeoutSec > maxUpstreamTimeoutSec {
-		return nil, fmt.Errorf("%w: invalid stream idle timeout", ErrInvalidRequestProfile)
+		return Routing{}, fmt.Errorf("%w: invalid stream idle timeout", ErrInvalidRequestProfile)
 	}
 	if routing.NonStreamTimeoutSec < 0 || routing.NonStreamTimeoutSec > maxUpstreamTimeoutSec {
-		return nil, fmt.Errorf("%w: invalid non-stream timeout", ErrInvalidRequestProfile)
+		return Routing{}, fmt.Errorf("%w: invalid non-stream timeout", ErrInvalidRequestProfile)
 	}
 	switch routing.ModelListMode {
 	case "", ModelListModeDisabled, ModelListModePublicOnly, ModelListModePublicAndPassthrough:
 	default:
-		return nil, fmt.Errorf("%w: invalid model list mode", ErrInvalidRequestProfile)
+		return Routing{}, fmt.Errorf("%w: invalid model list mode", ErrInvalidRequestProfile)
 	}
 	if routing.SSEKeepAliveIntervalSec == 0 {
 		routing.SSEKeepAlivePrecommit = false
@@ -280,39 +306,50 @@ func encodeRouting(routing Routing) (json.RawMessage, error) {
 	if !routing.SSEKeepAlivePrecommit {
 		routing.SSEKeepAlivePrecommitDelaySec = 0
 	}
-	if !routing.SameTargetRetry {
-		routing.RetryOrder = ""
-		routing.SameTargetMaxAttempts = 0
-		routing.SameTargetRetryDelayMs = 0
-	}
 	if routing.Selection != "" && routing.Selection != "weighted" && routing.Selection != "priority" {
-		return nil, fmt.Errorf("%w: unknown selection policy", ErrInvalidRequestProfile)
+		return Routing{}, fmt.Errorf("%w: unknown selection policy", ErrInvalidRequestProfile)
 	}
 	for _, weights := range []map[int64]int{routing.UpstreamWeights, routing.CredentialWeights} {
 		for id, weight := range weights {
 			if id <= 0 || !validSelectionWeight(weight) {
-				return nil, fmt.Errorf("%w: invalid selection weight", ErrInvalidRequestProfile)
+				return Routing{}, fmt.Errorf("%w: invalid selection weight", ErrInvalidRequestProfile)
 			}
 		}
 	}
 	for id, value := range routing.UpstreamPriorities {
 		if id <= 0 || !validSelectionPriority(value) {
-			return nil, fmt.Errorf("%w: invalid upstream priority", ErrInvalidRequestProfile)
+			return Routing{}, fmt.Errorf("%w: invalid upstream priority", ErrInvalidRequestProfile)
 		}
 	}
 	for id, value := range routing.CredentialPriorities {
 		if id <= 0 || !validSelectionPriority(value) {
-			return nil, fmt.Errorf("%w: invalid credential priority", ErrInvalidRequestProfile)
+			return Routing{}, fmt.Errorf("%w: invalid credential priority", ErrInvalidRequestProfile)
 		}
 	}
 	if routing.SessionHeader != "" {
 		canonical := http.CanonicalHeaderKey(routing.SessionHeader)
 		if !validAuthHeaderName(canonical) || canonical == "Authorization" || canonical == "Cookie" || canonical == "X-Api-Key" || canonical == "X-Goog-Api-Key" {
-			return nil, fmt.Errorf("%w: invalid customer session header", ErrInvalidRequestProfile)
+			return Routing{}, fmt.Errorf("%w: invalid customer session header", ErrInvalidRequestProfile)
 		}
 		routing.SessionHeader = canonical
 	}
-	return json.Marshal(routing)
+	mode := routing.EffectiveRetryMode()
+	if mode == RetryModeFailoverOnly {
+		routing.RetryMode = ""
+		routing.SameTargetMaxAttempts = 0
+		routing.SameTargetRetryDelayMs = 0
+	} else {
+		routing.RetryMode = mode
+	}
+	return routing, nil
+}
+
+func encodeRouting(routing Routing) (json.RawMessage, error) {
+	normalized, err := normalizeRouting(routing)
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(normalized)
 }
 
 func decodeRouting(encoded []byte) (Routing, error) {
@@ -323,10 +360,11 @@ func decodeRouting(encoded []byte) (Routing, error) {
 	if err := json.Unmarshal(encoded, &routing); err != nil {
 		return Routing{}, ErrUnverifiedDatabase
 	}
-	if _, err := encodeRouting(routing); err != nil {
+	normalized, err := normalizeRouting(routing)
+	if err != nil {
 		return Routing{}, ErrUnverifiedDatabase
 	}
-	return routing, nil
+	return normalized, nil
 }
 
 func validSelectionWeight(weight int) bool { return weight >= 1 && weight <= 1_000_000 }
