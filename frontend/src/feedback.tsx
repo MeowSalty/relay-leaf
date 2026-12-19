@@ -90,8 +90,8 @@ export function notifyMutation(
       duration: Number.POSITIVE_INFINITY,
       dedupeKey: options?.dedupeKey,
       description: app === "pending"
-        ? "配置已持久保存，正在等待运行资源准备；可在「运行与发布」核实进度。"
-        : "配置已持久保存，但本进程未能采用为活动配置；请前往「运行与发布」核实原因。",
+        ? "配置已保存，正在等待运行资源准备；可在「运行与发布」查看进度。"
+        : "配置已保存，但本进程未能使其生效；请前往「运行与发布」核实原因。",
     });
     return;
   }
@@ -156,13 +156,13 @@ export function ProblemModal({
   let description = descriptionOverride ?? "";
   if (kind === "commit_unknown") {
     title ||= "提交结果未知";
-    description ||= "未收到可核实的持久保存回执。创建或修改类操作切勿盲目重复提交，请先核实当前列表或对象状态。";
+    description ||= "未收到可核实的保存结果。请先核实当前状态，切勿盲目重复提交。";
   } else if (kind === "edit_baseline") {
     title ||= "编辑基线已失效";
-    description ||= "该对象可能已被其他操作修改或服务曾重启，本次修改未保存。请选择如何处理当前页面内容：";
+    description ||= "该对象已被其他操作修改或服务曾重启，本次未保存。请选择如何处理当前草稿：";
   } else {
     title ||= "无法删除：当前对象仍被其他配置引用";
-    description ||= "请先点击下方关联对象前往解除绑定或改绑，再回来执行删除：";
+    description ||= "请先前往下方关联对象解除绑定或改绑，再回来删除：";
   }
 
   return (
@@ -255,6 +255,7 @@ export function FloatingSaveBar({
   statusText,
   onReset,
   resetDisabled,
+  extraActions,
   submitLabel = "保存修改",
   onSave,
 }: {
@@ -266,6 +267,7 @@ export function FloatingSaveBar({
   statusText?: string;
   onReset?: () => void;
   resetDisabled?: boolean;
+  extraActions?: ReactNode;
   submitLabel?: string;
   onSave?: () => void;
 }) {
@@ -293,6 +295,7 @@ export function FloatingSaveBar({
             onConfirm={onReset}
           />
         )}
+        {extraActions}
         {formId ? (
           <Button type="submit" form={formId} disabled={disabled || busy || blocked}>
             <Save size={14} />{busy ? "正在保存…" : submitLabel}

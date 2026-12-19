@@ -683,6 +683,7 @@ export function runtimeInFlightDiagnosticsQuery(id: string, includeText: boolean
 }
 
 export type ClearCooldownBody =
+  | { scope: "all" }
   | { scope?: "upstream"; upstream_id: string }
   | { scope?: "credential"; credential_id: string }
   | {
@@ -719,6 +720,267 @@ export function clearBodyForCooldown(item: ActiveCooldown): ClearCooldownBody {
 
 export function clearCooldowns(body: ClearCooldownBody): Promise<{ cleared: number }> {
   return api<{ cleared: number }>("/runtime/cooldowns/clear", { method: "POST", body });
+}
+
+export type LogLevel = "debug" | "info" | "warn" | "error";
+
+export interface RuntimeLogging {
+  current_level: LogLevel;
+  startup_level: LogLevel;
+  format: string;
+  add_source: boolean;
+  revert_at?: string;
+}
+
+export interface SetRuntimeLogLevelInput {
+  level: LogLevel;
+  duration_sec?: number;
+}
+
+export interface SetRuntimeLogLevelResponse {
+  logging: RuntimeLogging;
+}
+
+export function setRuntimeLogLevel(input: SetRuntimeLogLevelInput): Promise<SetRuntimeLogLevelResponse> {
+  return api<SetRuntimeLogLevelResponse>("/runtime/log-level", { method: "POST", body: input });
+}
+
+export interface ObservationSettings {
+  main_ttl_sec: number;
+  diagnostic_ttl_sec: number;
+  max_groups: number;
+}
+
+export interface CleanupSettings {
+  observation_reclaim_interval_sec: number;
+  responses_auto_cleanup: boolean;
+  responses_cleanup_interval_sec: number;
+  expired_admin_token_retention_days: number;
+  catalog_orphan_cleanup: boolean;
+}
+
+export interface CatalogSettings {
+  models_dev_auto_update: boolean;
+  models_dev_refresh_interval_sec: number;
+  upstream_refresh_interval_sec: number;
+}
+
+export interface HealthSettings {
+  short_window_sec: number;
+  degraded_min_samples: number;
+  degraded_error_rate: number;
+  degraded_ttfb_ms: number;
+  auto_suspend_auth_failure: boolean;
+  auto_suspend_insufficient_balance: boolean;
+  auto_suspend_model_not_found: boolean;
+  cooldown_max_escalation_sec: number;
+}
+
+export interface LifetimesSettings {
+  admin_session_ttl_sec: number;
+  soft_affinity_ttl_sec: number;
+  response_binding_ttl_sec: number;
+  response_binding_max_entries: number;
+  recovery_memory_ttl_sec: number;
+}
+
+export interface SystemSettings {
+  observation: ObservationSettings;
+  cleanup: CleanupSettings;
+  catalog: CatalogSettings;
+  health: HealthSettings;
+  lifetimes: LifetimesSettings;
+}
+
+export type SystemSettingsGroupKey = keyof SystemSettings;
+
+export interface SystemSettingsMarks {
+  observation: string;
+  cleanup: string;
+  catalog: string;
+  health: string;
+  lifetimes: string;
+}
+
+export interface RetentionState {
+  main_until?: string;
+  text_until?: string;
+  text_formed_until?: string;
+}
+
+export interface SystemSettingsResponse {
+  item: SystemSettings;
+  defaults: SystemSettings;
+  marks: SystemSettingsMarks;
+  env_locks?: Record<string, string>;
+  retention_state?: RetentionState;
+}
+
+export interface SystemSettingsPatch {
+  observation?: Change<ObservationSettings>;
+  cleanup?: Change<CleanupSettings>;
+  catalog?: Change<CatalogSettings>;
+  health?: Change<HealthSettings>;
+  lifetimes?: Change<LifetimesSettings>;
+}
+
+export interface SystemSettingsPatchResponse extends SystemSettingsResponse {
+  result: Outcome;
+}
+
+export function getSystemSettings(signal?: AbortSignal): Promise<SystemSettingsResponse> {
+  return api<SystemSettingsResponse>("/system/settings", { signal });
+}
+
+export const systemSettingsQuery = queryOptions({
+  queryKey: ["system-settings"] as const,
+  queryFn: ({ signal }) => getSystemSettings(signal),
+});
+
+export function patchSystemSettings(patch: SystemSettingsPatch): Promise<SystemSettingsPatchResponse> {
+  return api<SystemSettingsPatchResponse>("/system/settings", { method: "PATCH", body: patch });
+}
+
+export interface SystemRuntimeOverview {
+  version: string;
+  commit: string;
+  build_date: string;
+  started_at: string;
+  uptime_sec: number;
+  go_version: string;
+  db_engine: string;
+  logging: RuntimeLogging;
+  observation_queue: {
+    queued: number;
+    capacity: number;
+    recent_gap_count: number;
+  };
+  memory: {
+    active_sessions: number;
+    max_sessions: number;
+    soft_affinity_entries: number;
+    soft_affinity_capacity: number;
+    recovery_memory_entries: number;
+    recovery_memory_bytes: number;
+    recovery_memory_max_entries: number;
+    recovery_memory_max_bytes: number;
+    active_cooldowns: number;
+    active_suspensions: number;
+    response_cache_entries: number;
+    in_flight_requests: number;
+  };
+}
+
+export interface SystemStorageOverview {
+  db_engine: string;
+  sqlite?: {
+    file_bytes: number;
+    page_size: number;
+    page_count: number;
+    freelist_pages: number;
+    reclaimable_bytes: number;
+    journal_mode: string;
+    auto_vacuum: string;
+  };
+  postgres?: {
+    database_bytes: number;
+  };
+  tables: {
+    observations_total: number;
+    observations_with_text: number;
+    observations_oldest_at?: string;
+    response_bindings_total: number;
+    response_bindings_expired: number;
+    admin_tokens_total: number;
+    admin_tokens_inactive: number;
+  };
+  catalog_cache: {
+    file_count: number;
+    total_bytes: number;
+    orphan_file_count: number;
+    orphan_bytes: number;
+    models_dev_fetched_at?: string;
+  };
+}
+
+export interface SystemMaintenanceOverview {
+  last_observation_trim_at?: string;
+  last_observation_trim_error?: string;
+  last_responses_cleanup_at?: string;
+  last_responses_cleanup_deleted: number;
+  last_admin_token_cleanup_at?: string;
+  last_admin_token_cleanup_deleted: number;
+  last_catalog_orphan_cleanup_at?: string;
+  last_catalog_orphan_cleanup_deleted: number;
+  last_vacuum_at?: string;
+}
+
+export interface SystemOverview {
+  runtime: SystemRuntimeOverview;
+  storage: SystemStorageOverview;
+  maintenance: SystemMaintenanceOverview;
+}
+
+export function getSystemOverview(signal?: AbortSignal): Promise<SystemOverview> {
+  return api<SystemOverview>("/system/overview", { signal });
+}
+
+export const systemOverviewQuery = queryOptions({
+  queryKey: ["system-overview"] as const,
+  queryFn: ({ signal }) => getSystemOverview(signal),
+});
+
+export type MaintenanceCleanupAction =
+  | "observations_trim"
+  | "response_bindings"
+  | "admin_tokens"
+  | "catalog_orphans"
+  | "sqlite_compact";
+
+export type MaintenanceCleanupResult =
+  | { action: "observations_trim"; completed: boolean }
+  | { action: "response_bindings"; deleted: number }
+  | { action: "admin_tokens"; deleted: number }
+  | { action: "catalog_orphans"; deleted_files: number; freed_bytes: number }
+  | { action: "sqlite_compact"; before_bytes: number; after_bytes: number; freed_bytes: number };
+
+export function runMaintenanceCleanup(action: MaintenanceCleanupAction): Promise<MaintenanceCleanupResult> {
+  return api<MaintenanceCleanupResult>("/system/maintenance/cleanup", {
+    method: "POST",
+    body: { action },
+  });
+}
+
+export function formatSecondsLabel(seconds?: number): string {
+  if (seconds == null || !Number.isFinite(seconds) || seconds < 0) return "—";
+  const total = Math.round(seconds);
+  if (total === 0) return "0 秒";
+  const days = Math.floor(total / 86_400);
+  const hours = Math.floor((total % 86_400) / 3_600);
+  const mins = Math.floor((total % 3_600) / 60);
+  const secs = total % 60;
+  const parts: string[] = [];
+  if (days > 0) parts.push(`${days} 天`);
+  if (hours > 0) parts.push(`${hours} 小时`);
+  if (mins > 0) parts.push(`${mins} 分钟`);
+  if (secs > 0) parts.push(`${secs} 秒`);
+  return parts.join(" ");
+}
+
+export function formatBytes(bytes?: number): string {
+  if (bytes == null || !Number.isFinite(bytes) || bytes < 0) return "—";
+  if (bytes < 1024) return `${Math.round(bytes)} B`;
+  const units = ["KB", "MB", "GB", "TB"];
+  let value = bytes / 1024;
+  let unitIdx = 0;
+  while (value >= 1024 && unitIdx < units.length - 1) {
+    value /= 1024;
+    unitIdx++;
+  }
+  const formatted = value >= 100 ? Math.round(value).toString()
+    : value >= 10 ? value.toFixed(1).replace(/\.0$/, "")
+    : value.toFixed(2).replace(/\.?0+$/, "");
+  return `${formatted} ${units[unitIdx]}`;
 }
 
 export function formatDurationMs(ms?: number): string {

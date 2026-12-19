@@ -716,7 +716,7 @@
     transform: translateX(-50%);
     width: fit-content;
     min-width: min(calc(100% - var(--rail-w) - 2rem), 22rem);
-    max-width: min(calc(100% - var(--rail-w) - 2rem), 34rem);
+    max-width: min(calc(100% - var(--rail-w) - 2rem), 42rem);
     background: var(--elevated);
     border-color: var(--border-strong);
     box-shadow: var(--shadow);

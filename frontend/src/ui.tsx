@@ -180,7 +180,7 @@ export function MutationNotice({ data, onDismiss }: { data?: MutationResult; onD
         {data.restriction.local_stop_confirmed !== undefined && <li>{data.restriction.local_stop_confirmed ? "本进程停止已核实" : "本进程停止待核实"}</li>}
       </ul>}
       {data.material !== undefined && <div className="mt-2">
-        <div className="text-xs font-medium">已生成密钥材料（请立即复制妥善保存）：</div>
+        <div className="text-xs font-medium">已生成密钥（请立即复制妥善保存）：</div>
         <SecretValue value={data.material} />
       </div>}
     </div>
@@ -210,7 +210,7 @@ export function CreationActions({ openCategory, openId, openLabel, onCreateAnoth
   </div>;
 }
 
-export function SecretValue({ value, label = "秘密材料", copiedMessage = "密钥材料已复制到剪贴板" }: {
+export function SecretValue({ value, label = "密钥", copiedMessage = "已复制到剪贴板" }: {
   value: string; label?: string; copiedMessage?: string;
 }) {
   const [copyStatus, setCopyStatus] = useState<"idle" | "copied" | "failed">("idle");
@@ -243,6 +243,7 @@ export type ConflictDetails = {
   credential_ids?: string[];
   request_profile_ids?: string[];
   reason?: string;
+  env?: string;
   kind?: string;
   upstream_status?: number;
 };
@@ -268,12 +269,13 @@ const inputReasonLabels: Record<string, string> = {
   invalid_proxy_id: "所选出站代理编号格式无效。",
   proxy_not_found: "所选出站代理不存在或已被删除，请重新选择网络出口。",
   invalid_authentication: "接口认证（或所属上游默认认证）配置不完整或格式无效。",
-  invalid_material: "认证密钥材料为空、包含非法字符，或含空白字符导致与 Bearer 认证不兼容。",
+  invalid_material: "API 密钥为空、含非法字符，或含空白字符与 Bearer 认证不兼容。",
   missing_connection: "该原生接口尚未在上游接入中配置连接地址。",
   missing_authentication: "该原生接口尚未获得有效认证（请确认凭据已绑定此接口，且上游已设默认认证或凭据已单独覆盖）。",
   upstream_disabled: "所属上游当前处于停用状态，无法发起在线目录获取。",
   credential_disabled: "当前凭据处于停用状态，无法发起在线目录获取。",
   missing_catalog_filter: "请先选择明确的目录采纳范围后再保存自动更新或采纳快照。",
+  env_locked: "该项已由部署环境变量锁定，不可在线修改。",
 };
 
 const catalogFailureLabels: Record<string, (status?: number) => string> = {
@@ -301,7 +303,7 @@ const exactMessageTranslations: Record<string, string> = {
   "invalid JSON request": "请求数据格式无效，请检查输入内容后重试。",
   "invalid management input": "提交的配置字段取值无效，请检查表单输入。",
   "invalid upstream configuration": "上游连接配置无效，请检查默认地址、接口默认认证、出站代理、接口地址与操作路径。",
-  "invalid upstream credential configuration": "凭据配置无效，请检查认证方式、Header 名称、材料及模型名单规则。",
+  "invalid upstream credential configuration": "凭据配置无效，请检查认证方式、Header 名称、API 密钥及模型名单规则。",
   "invalid request profile configuration": "请求配置无效，请检查准入条件、权重优先级、重试状态码（400–599）与超时/保活范围。",
   "invalid request profile configuration: too many retry rules": "按错误分流规则最多配置 16 条。",
   "invalid request profile configuration: retry rule must match at least one status or transport error": "每条按错误分流规则至少需选择一项 HTTP 状态码或传输失败类别。",
@@ -384,7 +386,13 @@ export function translateErrorMessage(message?: string): string {
     return "出站代理配置无效，请检查代理地址、协议与认证凭据。";
   }
   if (/native[_ ]passthrough/i.test(message)) {
-    return "未登记 model 原生直通模式无效，仅支持关闭、仅凭据已采纳名单或任意模型直通。";
+    return "未登记模型原生直通模式无效，仅支持关闭、仅凭据已采纳名单或任意模型直通。";
+  }
+  if (/sqlite_compact.*sqlite|vacuum.*sqlite|only supported.*sqlite/i.test(message)) {
+    return "整理数据库空间仅适用于 SQLite 引擎。";
+  }
+  if (/vacuum.*in progress|compact.*in progress|already running/i.test(message)) {
+    return "已有空间整理任务正在执行，请稍后再试。";
   }
   return message;
 }
@@ -415,6 +423,13 @@ export function translateProblem(error: Error, problem?: Problem, overrideMessag
   const parsed = parseConflictDetails(problem.details);
   if (problem.code === "catalog_fetch_failed" && parsed?.kind && catalogFailureLabels[parsed.kind]) {
     return { title: catalogFailureLabels[parsed.kind](parsed.upstream_status) };
+  }
+  if (problem.code === "invalid_input" && parsed?.reason === "env_locked") {
+    return {
+      title: parsed.env
+        ? `该项已由环境变量 ${parsed.env} 锁定，不可在线修改。`
+        : inputReasonLabels.env_locked,
+    };
   }
   if (problem.code === "invalid_input" && parsed?.reason && inputReasonLabels[parsed.reason]) {
     return { title: inputReasonLabels[parsed.reason] };

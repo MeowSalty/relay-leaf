@@ -4,7 +4,7 @@ import {
 } from "@tanstack/react-router";
 import {
   Activity, ArrowUpRight, Cable, CircleUserRound, CodeXml, Database, GitFork, KeyRound,
-  LogOut, Menu, Moon, ScanLine, Settings2, Shuffle, Sun, Users, Waypoints,
+  LogOut, Menu, Moon, ScanLine, Settings2, Shuffle, SlidersHorizontal, Sun, Users, Waypoints,
 } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { createRoot } from "react-dom/client";
@@ -16,6 +16,7 @@ import { LabelRenamePage, ReplaceCredentialPage, UpstreamAccessPage } from "./op
 import { PublicationPage } from "./publication";
 import { ObservationsPage } from "./observations";
 import { NewUpstreamCredentialPage, ResourcePage, resourceNames, useActiveOperations, useOperation, type ResourceCategory } from "./resources";
+import { SystemSettingsPage } from "./system-settings";
 import { BrandMark, Button, Empty, ErrorNotice, Field, PageHeader, Panel } from "./ui";
 import "./styles.css";
 
@@ -34,6 +35,7 @@ const groups = [
     { path: "label-rename", title: "标签改名", icon: Shuffle },
   ] },
   { label: "系统管理", links: [
+    { path: "settings", title: "系统设置", icon: SlidersHorizontal },
     { path: "accounts", title: "管理账号", icon: Users },
     { path: "admin-tokens", title: "管理令牌", icon: KeyRound },
     { path: "password", title: "修改密码", icon: CircleUserRound },
@@ -66,6 +68,7 @@ function CategoryPage() {
   switch (category) {
     case "publication": return <PublicationPage />;
     case "label-rename": return <LabelRenamePage />;
+    case "settings": return <SystemSettingsPage />;
     case "accounts": return <AccountsPage />;
     case "admin-tokens": return <AdminTokensPage />;
     case "observations": return <ObservationsPage />;
