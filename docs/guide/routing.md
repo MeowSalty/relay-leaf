@@ -88,19 +88,19 @@ RelayLeaf 的所有调度策略都在 **Request Profile** 的 `routing` 字段�
 | --- | --- | --- |
 | `allow_retries` | `false` | 重试与故障转移总开关（含内置规则和 Starlark `continue`） |
 | `max_attempts` | `3` | 单请求总尝试次数（含首次），范围 `1`–`32` |
-| `same_target_retry` | `false` | 是否允许对同一目标退避重试 |
-| `retry_order` | `failover_first` | 开启同目标重试时的顺序：`failover_first` 或 `same_target_first` |
-| `same_target_max_attempts` | 等于 `max_attempts` | 单目标最大尝试次数，`0`–`32` |
-| `same_target_retry_delay_ms` | `0` | 单步退避等待毫秒数，`0`–`30000` ms |
-| `failover_statuses` | 空 | 触发故障转移的 HTTP 状态码列表（`400`–`599`） |
-| `failover_transport_failure` / `failover_transport_errors` | 关闭 / 空 | 触发故障转移的传输错误类别：`connect`、`write`、`timeout`、`response`、`other` |
-| `failover_duplicate_transport_errors` | 空 | 允许在请求“已发送或发送结果未知”时仍继续重试的传输错误类别（未列入时仅对 `not_sent` 类连接前失败自动重试） |
-| `retry_rules` | 空 | 最多 `16` 条按序匹配的精细规则，可针对不同状态码或传输错误单独指定 `mode`（`failover_only` / `same_target_only` / `failover_first` / `same_target_first`）、同目标次数与退避延迟 |
+| `allow_possible_duplicate` | `false` | 是否允许 Starlark 策略在请求可能已送达上游时主动申请重发 |
+| `retry_rules` | 空 | 最多 `16` 条按序优先匹配的精细规则，可针对不同状态码或传输错误单独指定 `mode`（`failover_only` / `failover_first` / `same_target_first` / `same_target_only`）、同目标次数上限与固定间隔 |
+| `retry_mode` | `failover_only` | 未命中 `retry_rules` 时的默认调度模式：`failover_only`（仅换源）、`failover_first`（优先换源，无候选再同渠道重试）、`same_target_first`（优先同渠道重试至上限再换源）或 `same_target_only`（仅同渠道重试） |
+| `same_target_max_attempts` | 等于 `max_attempts` | 默认策略允许同渠道重试时的单目标最大尝试次数（含首次），范围 `1`–`32` |
+| `same_target_retry_delay_ms` | `0` | 同渠道重试固定等待间隔，`0`–`30000` ms（切换其他候选始终 `0` ms） |
+| `failover_statuses` | 空 | 默认策略触发重试/故障转移的 HTTP 状态码列表（`400`–`599`，命中即允许重发） |
+| `failover_transport_errors` | 空 | 默认策略触发重试/故障转移的传输错误类别：`connect`、`timeout`、`write`、`response`、`other` |
+| `failover_duplicate_transport_errors` | 空 | 全局约束（含默认策略与 `retry_rules`）：允许在请求“已发送或发送结果未知”时仍继续重试的传输错误类别；`connect` 确认未发送无需勾选，`write`/`response`/`other` 与发包后的 `timeout` 须勾选才会重试 |
 
 ::: warning 安全硬边界
-1. **单请求累计纯等待上限 `60s`**：内置同目标退避延迟与 Starlark `continue.delay_ms` 共享同一 `60s` 纯等待预算；超过预算或距离客户端超时不足时直接停止继续重试。
+1. **单请求累计纯等待上限 `60s`**：内置同目标固定等待间隔与 Starlark `continue.delay_ms` 共享同一 `60s` 纯等待预算；超过预算或距离客户端超时不足时直接停止继续重试。
 2. **提交后不重放**：一旦向上游客户端提交了响应头和业务字节（预提交 SSE 保活尚未发业务事件除外），绝不会静默发起二次尝试。
-3. **冷却前检**：执行同目标退避等待前，若该目标已被隔离挂起或剩余冷却时间大于本次退避延迟，网关会立即跳过等待（允许切换时直接故障转移）。
+3. **冷却前检**：执行同目标等待前，若该目标已被隔离挂起或剩余冷却时间大于本次固定等待间隔，网关会立即跳过等待（允许切换时直接故障转移）。
 :::
 
 ## 5. 被动冷却、自动隔离与动态健康分层
