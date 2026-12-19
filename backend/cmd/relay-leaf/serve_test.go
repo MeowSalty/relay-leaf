@@ -304,3 +304,37 @@ func TestServerHandlerDataPlaneDispatch(t *testing.T) {
 		t.Fatalf("gateway.request.completed count after management call = %d, want %d", len(got), len(unsupportedDataPlane))
 	}
 }
+
+func TestParseEnvObservationRetentionLocksAndPartialOverrides(t *testing.T) {
+	t.Setenv("RELAY_LEAF_OBSERVATION_TTL", "")
+	t.Setenv("RELAY_LEAF_DIAGNOSTIC_TTL", "")
+	t.Setenv("RELAY_LEAF_OBSERVATION_MAX_GROUPS", "")
+
+	env, locks, err := parseEnvObservationRetention()
+	if err != nil {
+		t.Fatalf("empty env unexpected error: %v", err)
+	}
+	if !env.IsEmpty() || len(locks) != 0 {
+		t.Fatalf("expected empty env and no locks for empty vars, got env=%+v locks=%+v", env, locks)
+	}
+
+	t.Setenv("RELAY_LEAF_OBSERVATION_TTL", "2h")
+	t.Setenv("RELAY_LEAF_OBSERVATION_MAX_GROUPS", "5000")
+	env, locks, err = parseEnvObservationRetention()
+	if err != nil {
+		t.Fatalf("valid partial env unexpected error: %v", err)
+	}
+	if env.MainTTLSec == nil || *env.MainTTLSec != 7200 || env.DiagnosticTTLSec != nil || env.MaxGroups == nil || *env.MaxGroups != 5000 {
+		t.Fatalf("unexpected parsed env retention: %+v", env)
+	}
+	if locks["observation.main_ttl_sec"] != "RELAY_LEAF_OBSERVATION_TTL" ||
+		locks["observation.max_groups"] != "RELAY_LEAF_OBSERVATION_MAX_GROUPS" ||
+		locks["observation.diagnostic_ttl_sec"] != "" {
+		t.Fatalf("unexpected env locks: %+v", locks)
+	}
+
+	t.Setenv("RELAY_LEAF_OBSERVATION_TTL", "bad-duration")
+	if _, _, err := parseEnvObservationRetention(); err == nil {
+		t.Fatal("expected error for invalid RELAY_LEAF_OBSERVATION_TTL")
+	}
+}

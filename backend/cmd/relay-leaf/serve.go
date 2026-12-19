@@ -40,8 +40,9 @@ func runServe(ctx context.Context, args []string, config database.Config, stdout
 		fmt.Fprintln(stderr, err)
 		return 2
 	}
-	logger := logging.New(logCfg, stderr)
-	if err := serve(ctx, config, *address, stdout, logger); err != nil {
+	logger, logCtrl := logging.NewWithController(logCfg, stderr)
+	defer logCtrl.Close()
+	if err := serveWithController(ctx, config, *address, stdout, logger, logCtrl); err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
@@ -49,6 +50,10 @@ func runServe(ctx context.Context, args []string, config database.Config, stdout
 }
 
 func serve(ctx context.Context, config database.Config, address string, output io.Writer, logger *slog.Logger) error {
+	return serveWithController(ctx, config, address, output, logger, nil)
+}
+
+func serveWithController(ctx context.Context, config database.Config, address string, output io.Writer, logger *slog.Logger, logCtrl *logging.Controller) error {
 	logger = logging.Ensure(logger)
 	serverLog := logger.With("component", "server")
 	engine := config.Engine
@@ -67,11 +72,26 @@ func serve(ctx context.Context, config database.Config, address string, output i
 	defer store.Close()
 	serverLog.Info("server.db_opened", "db_engine", engine, "db_target", sanitizedDBTarget(config))
 
-	if err := configureObservationRetention(startup, store); err != nil {
+	envRetention, envLocks, err := parseEnvObservationRetention()
+	if err != nil {
 		serverLog.Error("server.observation_retention_failed", "err", err.Error())
 		return err
 	}
+	initState, err := store.InitializationStatus(startup)
+	if err != nil {
+		serverLog.Error("server.observation_retention_failed", "err", err.Error())
+		return err
+	}
+	if initState == database.Initialized && !envRetention.IsEmpty() {
+		if err := store.ApplyEnvObservationRetention(startup, envRetention, time.Now().UTC()); err != nil {
+			serverLog.Error("server.observation_retention_failed", "err", err.Error())
+			return err
+		}
+	}
 	runtime := gateway.NewRuntime(store)
+	if initState != database.Initialized && !envRetention.IsEmpty() {
+		runtime.SetEnvObservationRetention(envRetention)
+	}
 	runtime.SetLogger(logger)
 	if err := runtime.Refresh(startup); err != nil {
 		serverLog.Error("server.initial_refresh_failed", "err", logging.SanitizeError(err))
@@ -116,6 +136,11 @@ func serve(ctx context.Context, config database.Config, address string, output i
 
 	mgmt := management.New(store, runtime)
 	mgmt.SetLogger(logger)
+	if logCtrl != nil {
+		mgmt.SetLogController(logCtrl)
+	}
+	mgmt.SetEnvLocks(envLocks)
+	mgmt.SetBuildInfo(buildVersion, buildCommit, buildDate)
 	server := &http.Server{
 		Handler:           newServerHandler(logger, mgmt, runtime),
 		ReadHeaderTimeout: 10 * time.Second,
@@ -172,27 +197,36 @@ func sanitizedDBTarget(config database.Config) string {
 	return database.DefaultSQLitePath
 }
 
-func configureObservationRetention(ctx context.Context, store *database.Store) error {
-	var policy database.ObservationRetentionPolicy
-	for name, value := range map[string]*time.Duration{"RELAY_LEAF_OBSERVATION_TTL": &policy.Main, "RELAY_LEAF_DIAGNOSTIC_TTL": &policy.Text} {
-		if raw := os.Getenv(name); raw != "" {
-			parsed, err := time.ParseDuration(raw)
-			if err != nil || parsed < time.Second {
-				return fmt.Errorf("invalid duration in %s", name)
-			}
-			*value = parsed
+func parseEnvObservationRetention() (database.EnvObservationRetention, map[string]string, error) {
+	const maxLifetime = 365 * 24 * time.Hour
+	var env database.EnvObservationRetention
+	locks := make(map[string]string)
+
+	if raw, ok := os.LookupEnv("RELAY_LEAF_OBSERVATION_TTL"); ok && raw != "" {
+		parsed, err := time.ParseDuration(raw)
+		if err != nil || parsed < time.Second || parsed > maxLifetime {
+			return database.EnvObservationRetention{}, nil, fmt.Errorf("invalid duration in RELAY_LEAF_OBSERVATION_TTL")
 		}
+		sec := int(parsed / time.Second)
+		env.MainTTLSec = &sec
+		locks["observation.main_ttl_sec"] = "RELAY_LEAF_OBSERVATION_TTL"
 	}
-	if raw := os.Getenv("RELAY_LEAF_OBSERVATION_MAX_GROUPS"); raw != "" {
+	if raw, ok := os.LookupEnv("RELAY_LEAF_DIAGNOSTIC_TTL"); ok && raw != "" {
+		parsed, err := time.ParseDuration(raw)
+		if err != nil || parsed < time.Second || parsed > maxLifetime {
+			return database.EnvObservationRetention{}, nil, fmt.Errorf("invalid duration in RELAY_LEAF_DIAGNOSTIC_TTL")
+		}
+		sec := int(parsed / time.Second)
+		env.DiagnosticTTLSec = &sec
+		locks["observation.diagnostic_ttl_sec"] = "RELAY_LEAF_DIAGNOSTIC_TTL"
+	}
+	if raw, ok := os.LookupEnv("RELAY_LEAF_OBSERVATION_MAX_GROUPS"); ok && raw != "" {
 		parsed, err := strconv.Atoi(raw)
-		if err != nil || parsed < 1 {
-			return errors.New("invalid RELAY_LEAF_OBSERVATION_MAX_GROUPS")
+		if err != nil || parsed < 1 || parsed > 1_000_000 {
+			return database.EnvObservationRetention{}, nil, errors.New("invalid RELAY_LEAF_OBSERVATION_MAX_GROUPS")
 		}
-		policy.MaxGroups = parsed
+		env.MaxGroups = &parsed
+		locks["observation.max_groups"] = "RELAY_LEAF_OBSERVATION_MAX_GROUPS"
 	}
-	state, err := store.InitializationStatus(ctx)
-	if err != nil || state != database.Initialized {
-		return err
-	}
-	return store.ConfigureObservationRetention(ctx, policy, time.Now())
+	return env, locks, nil
 }
