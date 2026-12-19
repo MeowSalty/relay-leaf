@@ -42,6 +42,12 @@ type Server struct {
 	runtime       *gateway.Runtime
 	logMu         sync.RWMutex
 	logger        *slog.Logger
+	logController *logging.Controller
+	metaMu        sync.RWMutex
+	buildVersion  string
+	buildCommit   string
+	buildDate     string
+	envLocks      map[string]string
 	gate          sync.RWMutex
 	sessions      map[string]database.AdminAuthorization
 	tokenTouchMu  sync.Mutex
@@ -54,6 +60,10 @@ func New(store *database.Store, runtime *gateway.Runtime) *Server {
 		store:         store,
 		runtime:       runtime,
 		logger:        logging.Discard(),
+		buildVersion:  "dev",
+		buildCommit:   "none",
+		buildDate:     "unknown",
+		envLocks:      make(map[string]string),
 		sessions:      make(map[string]database.AdminAuthorization),
 		tokenLastUsed: make(map[int64]time.Time),
 		passwordSlots: make(chan struct{}, 2),
@@ -65,6 +75,91 @@ func (s *Server) SetLogger(logger *slog.Logger) {
 	s.logMu.Lock()
 	s.logger = scoped
 	s.logMu.Unlock()
+}
+
+func (s *Server) SetLogController(ctrl *logging.Controller) {
+	s.logMu.Lock()
+	s.logController = ctrl
+	s.logMu.Unlock()
+}
+
+func (s *Server) getLogController() *logging.Controller {
+	s.logMu.RLock()
+	ctrl := s.logController
+	s.logMu.RUnlock()
+	return ctrl
+}
+
+func (s *Server) SetBuildInfo(version, commit, date string) {
+	s.metaMu.Lock()
+	if version != "" {
+		s.buildVersion = version
+	}
+	if commit != "" {
+		s.buildCommit = commit
+	}
+	if date != "" {
+		s.buildDate = date
+	}
+	s.metaMu.Unlock()
+}
+
+func (s *Server) buildInfo() (version, commit, date string) {
+	s.metaMu.RLock()
+	version, commit, date = s.buildVersion, s.buildCommit, s.buildDate
+	s.metaMu.RUnlock()
+	return version, commit, date
+}
+
+func (s *Server) SetEnvLocks(locks map[string]string) {
+	copied := make(map[string]string, len(locks))
+	for k, v := range locks {
+		copied[k] = v
+	}
+	s.metaMu.Lock()
+	s.envLocks = copied
+	s.metaMu.Unlock()
+}
+
+func (s *Server) envLocksSnapshot() map[string]string {
+	s.metaMu.RLock()
+	copied := make(map[string]string, len(s.envLocks))
+	for k, v := range s.envLocks {
+		copied[k] = v
+	}
+	s.metaMu.RUnlock()
+	return copied
+}
+
+// ActiveSessionCount sweeps expired password sessions and returns the count of
+// currently active sessions. Must not be called while s.gate is held.
+func (s *Server) ActiveSessionCount(now time.Time) int {
+	if now.IsZero() {
+		now = time.Now()
+	}
+	s.gate.Lock()
+	defer s.gate.Unlock()
+	for token, current := range s.sessions {
+		if !now.Before(current.Expires) {
+			delete(s.sessions, token)
+		}
+	}
+	return len(s.sessions)
+}
+
+// activeSessionCountReadLocked counts non-expired sessions when the caller
+// already holds s.gate.RLock() (cookie-authenticated requests).
+func (s *Server) activeSessionCountReadLocked(now time.Time) int {
+	if now.IsZero() {
+		now = time.Now()
+	}
+	count := 0
+	for _, current := range s.sessions {
+		if now.Before(current.Expires) {
+			count++
+		}
+	}
+	return count
 }
 
 func (s *Server) baseLogger() *slog.Logger {
@@ -363,7 +458,13 @@ func (s *Server) login(w http.ResponseWriter, req *http.Request) (int, string, s
 	}
 	password := []byte(input.Password)
 	defer clear(password)
-	_, auth, err := s.store.AuthenticateAdmin(req.Context(), input.Username, password, time.Now().Add(sessionLifetime))
+	ttl := sessionLifetime
+	if s.runtime != nil {
+		if sec := s.runtime.SystemSettings().Lifetimes.AdminSessionTTLSec; sec > 0 {
+			ttl = time.Duration(sec) * time.Second
+		}
+	}
+	_, auth, err := s.store.AuthenticateAdmin(req.Context(), input.Username, password, time.Now().Add(ttl))
 	s.releasePasswordSlot()
 	if err != nil {
 		reason := "internal_error"
@@ -518,6 +619,7 @@ func respond(w http.ResponseWriter, req *http.Request, result response) (int, st
 	var policyFailure *policy.Error
 	var catalogInput *database.CatalogInputError
 	var catalogFailure *catalog.UpstreamFailure
+	var envLocked *database.EnvLockedError
 	var field string
 	switch err := result.err; {
 	case errors.Is(err, database.ErrAdminAuthentication):
@@ -528,8 +630,12 @@ func respond(w http.ResponseWriter, req *http.Request, result response) (int, st
 		status, code, message = 409, "edit_baseline", err.Error()
 	case errors.Is(err, database.ErrCommitOutcomeUnknown):
 		status, code, message = 409, "commit_unknown", "database commit outcome is unknown"
-	case errors.Is(err, database.ErrCatalogChanged):
+	case errors.Is(err, database.ErrCatalogChanged), errors.Is(err, database.ErrCompactInProgress):
 		status, code, message = 409, "conflict", err.Error()
+	case errors.As(err, &envLocked):
+		status, code, message = http.StatusBadRequest, "invalid_input", envLocked.Error()
+		field = envLocked.Field
+		details = map[string]string{"reason": "env_locked", "env": envLocked.Env}
 	case errors.As(err, &catalogInput):
 		status, code, message = http.StatusBadRequest, "invalid_input", catalogInput.Message
 		field = catalogInput.Field
@@ -569,7 +675,8 @@ func respond(w http.ResponseWriter, req *http.Request, result response) (int, st
 		status, code, message = 409, "conflict", err.Error()
 	case errors.Is(err, errJSON), errors.Is(err, errInvalidInput), errors.Is(err, database.ErrInvalidUpstream), errors.Is(err, database.ErrInvalidOutboundProxy), errors.Is(err, database.ErrInvalidUpstreamCredential),
 		errors.Is(err, database.ErrInvalidRequestProfile), errors.Is(err, database.ErrInvalidGatewayKey), errors.Is(err, database.ErrAdminInvalidInput),
-		errors.Is(err, database.ErrInvalidLabelRename), errors.Is(err, database.ErrInvalidRestriction), errors.Is(err, database.ErrMinimalAccessMissingEndpoint), errors.Is(err, database.ErrModelInvalid), errors.Is(err, database.ErrInvalidPolicy), errors.Is(err, database.ErrInvalidObservationRange):
+		errors.Is(err, database.ErrInvalidLabelRename), errors.Is(err, database.ErrInvalidRestriction), errors.Is(err, database.ErrMinimalAccessMissingEndpoint), errors.Is(err, database.ErrModelInvalid), errors.Is(err, database.ErrInvalidPolicy), errors.Is(err, database.ErrInvalidObservationRange),
+		errors.Is(err, database.ErrInvalidSystemSettings), errors.Is(err, database.ErrCompactUnsupported):
 		status, code, message = 400, "invalid_input", err.Error()
 	case errors.Is(err, errUnknownRoute), errors.Is(err, errNotFound), errors.Is(err, database.ErrUpstreamNotFound), errors.Is(err, database.ErrOutboundProxyNotFound), errors.Is(err, database.ErrUpstreamCredentialNotFound),
 		errors.Is(err, database.ErrGatewayKeyNotFound), errors.Is(err, database.ErrRequestProfileNotFound), errors.Is(err, database.ErrAdminAccountMissing), errors.Is(err, database.ErrAdminTokenMissing), errors.Is(err, database.ErrTargetConditionNotFound), errors.Is(err, database.ErrModelMissing), errors.Is(err, database.ErrPolicyNotFound):

@@ -102,6 +102,8 @@ func (s *Server) clearCooldowns(w http.ResponseWriter, req *http.Request, auth d
 		strings.TrimSpace(input.WireModel) != ""
 
 	switch {
+	case input.Scope == "all" && !hasUpstream && !hasCred && !hasTargetTuple:
+		selector.All = true
 	case hasUpstream && !hasCred && !hasTargetTuple && (input.Scope == "" || input.Scope == gateway.CooldownScopeUpstream):
 		id, err := parseID(input.UpstreamID)
 		if err != nil {
@@ -138,6 +140,8 @@ func (s *Server) clearCooldowns(w http.ResponseWriter, req *http.Request, auth d
 	if err == nil {
 		logging.FromContext(req.Context()).Info("management.runtime.cooldowns_cleared",
 			"account_id", auth.AccountID,
+			"scope", input.Scope,
+			"all", selector.All,
 			"upstream_id", selector.UpstreamID,
 			"credential_id", selector.CredentialID,
 			"native_interface", string(selector.NativeInterface),

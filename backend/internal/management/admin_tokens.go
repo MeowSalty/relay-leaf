@@ -108,6 +108,8 @@ func isTokenReadableRoute(parts []string) bool {
 			return true
 		case "runtime":
 			return parts[1] == "health" || parts[1] == "in-flight"
+		case "system":
+			return parts[1] == "settings" || parts[1] == "overview"
 		case "observations":
 			return parts[1] == "stats" || parts[1] == "attempts"
 		}

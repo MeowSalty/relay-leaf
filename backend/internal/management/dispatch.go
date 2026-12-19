@@ -76,6 +76,16 @@ func (s *Server) dispatch(w http.ResponseWriter, req *http.Request, path string,
 		return s.runtimeInFlight(req)
 	case "POST /runtime/cooldowns/clear":
 		return s.clearCooldowns(w, req, auth)
+	case "POST /runtime/log-level":
+		return s.setRuntimeLogLevel(w, req, auth)
+	case "GET /system/settings":
+		return s.getSystemSettings(req)
+	case "PATCH /system/settings":
+		return s.patchSystemSettings(w, req, auth)
+	case "GET /system/overview":
+		return s.getSystemOverview(req, auth)
+	case "POST /system/maintenance/cleanup":
+		return s.runMaintenanceCleanup(w, req, auth)
 	case "GET /accounts":
 		accounts, err := s.store.AdminAccounts(ctx)
 		return readResult(map[string]any{"items": accounts}, err)
