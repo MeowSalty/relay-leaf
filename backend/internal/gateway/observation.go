@@ -45,27 +45,50 @@ func (body *capturedBody) Read(buffer []byte) (int, error) {
 	return n, err
 }
 
+func (r *Runtime) observationReclaimInterval() time.Duration {
+	sec := r.SystemSettings().Cleanup.ObservationReclaimIntervalSec
+	if sec < 10 {
+		sec = 60
+	}
+	return time.Duration(sec) * time.Second
+}
+
+func (r *Runtime) trimObservationsOnce(ctx context.Context, now time.Time) {
+	limited, cancel := context.WithTimeout(ctx, 10*time.Second)
+	err := r.store.TrimObservations(limited, now)
+	cancel()
+	if errors.Is(err, database.ErrDatabaseUninitialized) {
+		return
+	}
+	r.NoteMaintenanceResult("observations_trim", 0, err)
+	if err != nil {
+		if ctx.Err() != nil {
+			return
+		}
+		r.observationLogger().Warn("observation.trim_failed",
+			"err", logging.SanitizeError(err),
+		)
+	} else if r.observationLogger().Enabled(ctx, slog.LevelDebug) {
+		r.observationLogger().Debug("observation.trimmed")
+	}
+}
+
 func (r *Runtime) Observe(ctx context.Context) {
-	reclaim := time.NewTicker(time.Minute)
+	currentInterval := r.observationReclaimInterval()
+	reclaim := time.NewTicker(currentInterval)
 	defer reclaim.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case now := <-reclaim.C:
-			limited, cancel := context.WithTimeout(ctx, 5*time.Second)
-			err := r.store.TrimObservations(limited, now)
-			cancel()
-			if err != nil {
-				if ctx.Err() != nil {
-					return
-				}
-				r.observationLogger().Warn("observation.trim_failed",
-					"err", logging.SanitizeError(err),
-				)
-			} else if r.observationLogger().Enabled(ctx, slog.LevelDebug) {
-				r.observationLogger().Debug("observation.trimmed")
+			r.trimObservationsOnce(ctx, now)
+		case <-r.observeWake:
+			if nextInterval := r.observationReclaimInterval(); nextInterval != currentInterval {
+				reclaim.Reset(nextInterval)
+				currentInterval = nextInterval
 			}
+			r.trimObservationsOnce(ctx, time.Now().UTC())
 		case record := <-r.observations:
 			value := struct {
 				observation.Request

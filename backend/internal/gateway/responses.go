@@ -236,7 +236,11 @@ func (r *Runtime) persistResponseID(ctx context.Context, callerID int64, binding
 		}
 	}
 	r.mu.Unlock()
-	bindings, err := r.store.EstablishResponse(ctx, callerID, value, binding, time.Now().Add(responseBindingTTL), candidates)
+	ttl := time.Duration(r.SystemSettings().Lifetimes.ResponseBindingTTLSec) * time.Second
+	if ttl <= 0 {
+		ttl = responseBindingTTL
+	}
+	bindings, err := r.store.EstablishResponse(ctx, callerID, value, binding, time.Now().Add(ttl), candidates)
 	if errors.Is(err, database.ErrCommitOutcomeUnknown) {
 		r.responsesLogger(ctx).Warn("responses.persist_commit_unknown",
 			"caller_id", callerID,

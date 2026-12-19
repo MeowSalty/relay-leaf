@@ -46,6 +46,15 @@ type Runtime struct {
 	catalogStatuses               map[catalogSource]catalogRefresh
 	catalogPending                map[catalogSource]struct{}
 	catalogWake                   chan struct{}
+	settings                      atomic.Pointer[database.SystemSettings]
+	observeWake                   chan struct{}
+	catalogSettingsWake           chan struct{}
+	maintenanceWake               chan struct{}
+	envObsMu                      sync.Mutex
+	envObsRetention               *database.EnvObservationRetention
+	envObsApplied                 bool
+	maintMu                       sync.Mutex
+	maintStats                    MaintenanceStats
 	store                         *database.Store
 	transport                     *http.Transport
 	proxyTransports               map[[sha256.Size]byte]*managedTransport
@@ -70,7 +79,7 @@ type Runtime struct {
 	occupied                      map[database.Restriction]int
 	currentTargets                map[int64]target
 	cooldowns                     map[cooldownKey]cooldownState
-	failureStreaks                map[cooldownKey]int
+	failureStreaks                map[cooldownKey]failureStreak
 	referenceLocks                [256]sync.Mutex
 	invalidReferences             map[invalidReferenceKey]time.Time
 	verifiedReferences            map[referenceKey][]database.ResponseBinding
@@ -145,18 +154,23 @@ func NewRuntime(store *database.Store) *Runtime {
 		proxyTransports:    make(map[[sha256.Size]byte]*managedTransport),
 		temporary:          make(map[database.Restriction]bool),
 		invocations:        make(map[*invocation]struct{}),
-		catalogStatuses:    make(map[catalogSource]catalogRefresh),
-		catalogPending:     make(map[catalogSource]struct{}),
-		catalogWake:        make(chan struct{}, 1),
-		affinity:           make(map[[sha256.Size]byte]affinityRecord),
-		observations:       make(chan observation.Request, 256),
-		occupied:           make(map[database.Restriction]int),
-		cooldowns:          make(map[cooldownKey]cooldownState),
-		failureStreaks:     make(map[cooldownKey]int),
-		memory:             recovery.New(),
-		invalidReferences:  make(map[invalidReferenceKey]time.Time),
-		verifiedReferences: make(map[referenceKey][]database.ResponseBinding),
+		catalogStatuses:     make(map[catalogSource]catalogRefresh),
+		catalogPending:      make(map[catalogSource]struct{}),
+		catalogWake:         make(chan struct{}, 1),
+		observeWake:         make(chan struct{}, 1),
+		catalogSettingsWake: make(chan struct{}, 1),
+		maintenanceWake:     make(chan struct{}, 1),
+		affinity:            make(map[[sha256.Size]byte]affinityRecord),
+		observations:        make(chan observation.Request, 256),
+		occupied:            make(map[database.Restriction]int),
+		cooldowns:           make(map[cooldownKey]cooldownState),
+		failureStreaks:      make(map[cooldownKey]failureStreak),
+		memory:              recovery.New(),
+		invalidReferences:   make(map[invalidReferenceKey]time.Time),
+		verifiedReferences:  make(map[referenceKey][]database.ResponseBinding),
 	}
+	defaults := database.DefaultSystemSettings()
+	runtime.settings.Store(&defaults)
 	runtime.loggers.Store(newRuntimeLoggers(discard))
 	rand.Read(runtime.revisionKey[:])
 	return runtime
@@ -233,7 +247,7 @@ func (r *Runtime) Refresh(ctx context.Context) error {
 
 func (r *Runtime) Watch(ctx context.Context) {
 	var children sync.WaitGroup
-	children.Add(2)
+	children.Add(3)
 	go func() {
 		defer children.Done()
 		r.Observe(ctx)
@@ -241,6 +255,10 @@ func (r *Runtime) Watch(ctx context.Context) {
 	go func() {
 		defer children.Done()
 		r.syncCatalogs(ctx)
+	}()
+	go func() {
+		defer children.Done()
+		r.maintainStorage(ctx)
 	}()
 	defer children.Wait()
 	ticker := time.NewTicker(3 * time.Second)
@@ -395,8 +413,14 @@ func (r *Runtime) apply(ctx context.Context, affected []PublicationTarget) Apply
 
 func (r *Runtime) refresh(ctx context.Context) error {
 	gen := r.refreshGen.Add(1)
+	r.maybeApplyPendingEnvObservationRetention(ctx)
 	config, err := r.store.ReadExecutionConfig(database.WithoutAdminAuthorization(ctx))
 	if err != nil {
+		return err
+	}
+	if sysSettings, err := r.store.ReadSystemSettings(database.WithoutAdminAuthorization(ctx)); err == nil {
+		r.ApplySystemSettings(sysSettings)
+	} else if !errors.Is(err, database.ErrDatabaseUninitialized) {
 		return err
 	}
 	profiles := make(map[int64]*plan, len(config.Profiles))
@@ -779,6 +803,13 @@ func (r *Runtime) refresh(ctx context.Context) error {
 			if !ok || transportIdentity(current, key.native, key.endpoint) != cooldown.transport ||
 				(cooldown.kind != CooldownKindSuspend && cooldown.trigger != "policy_isolate" && current.upstream.RuntimeSettings.CooldownMilliseconds == 0) {
 				delete(r.cooldowns, key)
+			}
+		}
+	}
+	for key := range r.failureStreaks {
+		if key.credential > 0 {
+			if _, ok := currentTargets[key.credential]; !ok {
+				delete(r.failureStreaks, key)
 			}
 		}
 	}

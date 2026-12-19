@@ -163,19 +163,69 @@ func fetchUpstreamModelsWithClient(ctx context.Context, client *http.Client, inp
 	return catalog.FetchUpstream(ctx, client, request)
 }
 
+func (r *Runtime) catalogIntervals() (modelsDevAuto bool, modelsDevInterval, upstreamInterval time.Duration) {
+	cfg := r.SystemSettings().Catalog
+	modelsDevAuto = cfg.ModelsDevAutoUpdate
+	modelsDevSec := cfg.ModelsDevRefreshIntervalSec
+	if modelsDevSec < 300 {
+		modelsDevSec = 3600
+	}
+	upstreamSec := cfg.UpstreamRefreshIntervalSec
+	if upstreamSec < 300 {
+		upstreamSec = 3600
+	}
+	return modelsDevAuto, time.Duration(modelsDevSec) * time.Second, time.Duration(upstreamSec) * time.Second
+}
+
 func (r *Runtime) syncCatalogs(ctx context.Context) {
-	tick := time.NewTicker(time.Hour)
-	defer tick.Stop()
+	modelsDevAuto, modelsDevInterval, upstreamInterval := r.catalogIntervals()
+	upstreamTick := time.NewTicker(upstreamInterval)
+	defer upstreamTick.Stop()
+
+	var modelsDevTick *time.Ticker
+	var modelsDevCh <-chan time.Time
+	if modelsDevAuto {
+		modelsDevTick = time.NewTicker(modelsDevInterval)
+		modelsDevCh = modelsDevTick.C
+	}
+	defer func() {
+		if modelsDevTick != nil {
+			modelsDevTick.Stop()
+		}
+	}()
+
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-r.catalogWake:
 			r.refreshUpstreamCatalogs(ctx, r.takeCatalogSources(false))
-		case <-tick.C:
+		case <-upstreamTick.C:
 			r.refreshUpstreamCatalogs(ctx, r.takeCatalogSources(true))
-			// Local editing remains available if either observation source fails.
-			r.syncModelsDevCatalog(ctx)
+		case <-modelsDevCh:
+			if r.SystemSettings().Catalog.ModelsDevAutoUpdate {
+				// Local editing remains available if either observation source fails.
+				r.syncModelsDevCatalog(ctx)
+			}
+		case <-r.catalogSettingsWake:
+			nextAuto, nextModelsDevInterval, nextUpstreamInterval := r.catalogIntervals()
+			if nextUpstreamInterval != upstreamInterval {
+				upstreamTick.Reset(nextUpstreamInterval)
+				upstreamInterval = nextUpstreamInterval
+			}
+			if nextAuto != modelsDevAuto || (nextAuto && nextModelsDevInterval != modelsDevInterval) {
+				if modelsDevTick != nil {
+					modelsDevTick.Stop()
+					modelsDevTick = nil
+					modelsDevCh = nil
+				}
+				modelsDevAuto = nextAuto
+				modelsDevInterval = nextModelsDevInterval
+				if modelsDevAuto {
+					modelsDevTick = time.NewTicker(modelsDevInterval)
+					modelsDevCh = modelsDevTick.C
+				}
+			}
 		}
 	}
 }

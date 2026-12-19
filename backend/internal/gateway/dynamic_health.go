@@ -63,14 +63,85 @@ type dynamicTargetSeries struct {
 	tpsUpdatedAt  time.Time
 }
 
+type DynamicHealthConfig struct {
+	ShortWindow        time.Duration
+	DegradedMinSamples int
+	DegradedErrorRate  float64
+	DegradedTTFBMs     int64
+}
+
+func defaultDynamicHealthConfig() DynamicHealthConfig {
+	return DynamicHealthConfig{
+		ShortWindow:        dynamicWindowDuration,
+		DegradedMinSamples: dynamicDegradedMinSamples,
+		DegradedErrorRate:  dynamicDegradedErrorRate,
+		DegradedTTFBMs:     dynamicDegradedTTFBMs,
+	}
+}
+
 type dynamicHealthTracker struct {
 	mu      sync.Mutex
+	cfg     DynamicHealthConfig
 	targets map[dynamicHealthKey]*dynamicTargetSeries
 }
 
 func newDynamicHealthTracker() *dynamicHealthTracker {
 	return &dynamicHealthTracker{
+		cfg:     defaultDynamicHealthConfig(),
 		targets: make(map[dynamicHealthKey]*dynamicTargetSeries),
+	}
+}
+
+func (d *dynamicHealthTracker) SetConfig(cfg DynamicHealthConfig) {
+	if d == nil {
+		return
+	}
+	def := defaultDynamicHealthConfig()
+	if cfg.ShortWindow <= 0 {
+		cfg.ShortWindow = def.ShortWindow
+	}
+	if cfg.DegradedMinSamples <= 0 {
+		cfg.DegradedMinSamples = def.DegradedMinSamples
+	}
+	if cfg.DegradedErrorRate <= 0 || cfg.DegradedErrorRate > 1.0 {
+		cfg.DegradedErrorRate = def.DegradedErrorRate
+	}
+	if cfg.DegradedTTFBMs <= 0 {
+		cfg.DegradedTTFBMs = def.DegradedTTFBMs
+	}
+	d.mu.Lock()
+	d.cfg = cfg
+	d.mu.Unlock()
+}
+
+func (d *dynamicHealthTracker) prune(now time.Time) {
+	if d == nil {
+		return
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	window := d.cfg.ShortWindow
+	for key, series := range d.targets {
+		if series == nil {
+			delete(d.targets, key)
+			continue
+		}
+		kept := series.samples[:0]
+		for _, sample := range series.samples {
+			if now.Sub(sample.at) <= window {
+				kept = append(kept, sample)
+			}
+		}
+		series.samples = kept
+		if series.hasTTFB && now.Sub(series.ttfbUpdatedAt) > window {
+			series.hasTTFB = false
+		}
+		if series.hasTPS && now.Sub(series.tpsUpdatedAt) > window {
+			series.hasTPS = false
+		}
+		if len(series.samples) == 0 && !series.hasTTFB && !series.hasTPS {
+			delete(d.targets, key)
+		}
 	}
 }
 
@@ -114,7 +185,7 @@ func (d *dynamicHealthTracker) record(attempt observation.Attempt) {
 
 	if attempt.TTFBMs != nil && *attempt.TTFBMs >= 0 {
 		val := float64(*attempt.TTFBMs)
-		if !series.hasTTFB || ts.Sub(series.ttfbUpdatedAt) > dynamicWindowDuration {
+		if !series.hasTTFB || ts.Sub(series.ttfbUpdatedAt) > d.cfg.ShortWindow {
 			series.smoothedTTFB = val
 		} else {
 			series.smoothedTTFB = dynamicTTFBEMAAlpha*val + (1-dynamicTTFBEMAAlpha)*series.smoothedTTFB
@@ -134,7 +205,7 @@ func (d *dynamicHealthTracker) record(attempt observation.Attempt) {
 				}
 				if genMs > 0 {
 					tps := float64(outTokens) / (float64(genMs) / 1000.0)
-					if !series.hasTPS || ts.Sub(series.tpsUpdatedAt) > dynamicWindowDuration {
+					if !series.hasTPS || ts.Sub(series.tpsUpdatedAt) > d.cfg.ShortWindow {
 						series.smoothedTPS = tps
 					} else {
 						series.smoothedTPS = dynamicTPSEMAAlpha*tps + (1-dynamicTPSEMAAlpha)*series.smoothedTPS
@@ -161,14 +232,14 @@ func extractOutputTokens(usage *observation.Usage) (int64, bool) {
 	return 0, false
 }
 
-func (s *dynamicTargetSeries) snapshot(now time.Time) ShortWindowSummary {
+func (s *dynamicTargetSeries) snapshot(now time.Time, window time.Duration) ShortWindowSummary {
 	if s == nil {
 		return ShortWindowSummary{}
 	}
 	var summary ShortWindowSummary
 	errors := 0
 	for _, sample := range s.samples {
-		if now.Sub(sample.at) <= dynamicWindowDuration {
+		if now.Sub(sample.at) <= window {
 			summary.SampleCount++
 			if sample.isError {
 				errors++
@@ -178,22 +249,22 @@ func (s *dynamicTargetSeries) snapshot(now time.Time) ShortWindowSummary {
 	if summary.SampleCount > 0 {
 		summary.ErrorRate = float64(errors) / float64(summary.SampleCount)
 	}
-	if s.hasTTFB && now.Sub(s.ttfbUpdatedAt) <= dynamicWindowDuration {
+	if s.hasTTFB && now.Sub(s.ttfbUpdatedAt) <= window {
 		v := int64(math.Round(s.smoothedTTFB))
 		summary.SmoothedTTFBMs = &v
 	}
-	if s.hasTPS && now.Sub(s.tpsUpdatedAt) <= dynamicWindowDuration {
+	if s.hasTPS && now.Sub(s.tpsUpdatedAt) <= window {
 		v := math.Round(s.smoothedTPS*100) / 100
 		summary.TokensPerSec = &v
 	}
 	return summary
 }
 
-func isSummaryDegraded(s ShortWindowSummary) bool {
-	if s.SampleCount >= dynamicDegradedMinSamples && s.ErrorRate >= dynamicDegradedErrorRate {
+func isSummaryDegraded(s ShortWindowSummary, cfg DynamicHealthConfig) bool {
+	if s.SampleCount >= cfg.DegradedMinSamples && s.ErrorRate >= cfg.DegradedErrorRate {
 		return true
 	}
-	if s.SmoothedTTFBMs != nil && *s.SmoothedTTFBMs >= dynamicDegradedTTFBMs {
+	if s.SmoothedTTFBMs != nil && *s.SmoothedTTFBMs >= cfg.DegradedTTFBMs {
 		return true
 	}
 	return false
@@ -209,8 +280,8 @@ func (d *dynamicHealthTracker) targetSnapshot(key dynamicHealthKey, now time.Tim
 	if series == nil {
 		return ShortWindowSummary{}, false
 	}
-	summary := series.snapshot(now)
-	return summary, isSummaryDegraded(summary)
+	summary := series.snapshot(now, d.cfg.ShortWindow)
+	return summary, isSummaryDegraded(summary, d.cfg)
 }
 
 type aggregatedShortWindow struct {
@@ -237,12 +308,13 @@ func (d *dynamicHealthTracker) aggregate(now time.Time) (map[int64]aggregatedSho
 	credAcc := make(map[int64]*accum)
 
 	d.mu.Lock()
+	cfg := d.cfg
 	for key, series := range d.targets {
-		snap := series.snapshot(now)
+		snap := series.snapshot(now, cfg.ShortWindow)
 		if snap.SampleCount == 0 && snap.SmoothedTTFBMs == nil && snap.TokensPerSec == nil {
 			continue
 		}
-		deg := isSummaryDegraded(snap)
+		deg := isSummaryDegraded(snap, cfg)
 		add := func(m map[int64]*accum, id int64) {
 			if id <= 0 {
 				return

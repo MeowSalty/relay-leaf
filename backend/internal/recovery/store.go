@@ -95,13 +95,54 @@ type Store struct {
 	entries map[key]record
 	serial  uint64
 	bytes   int
+	ttl     time.Duration
 	epochs  [256]uint64
 	seed    maphash.Seed
 }
 
 func New() *Store {
 	return &Store{
-		active: make(map[Attachment]liveStage), entries: make(map[key]record), seed: maphash.MakeSeed(),
+		active: make(map[Attachment]liveStage), entries: make(map[key]record), ttl: defaultTTL, seed: maphash.MakeSeed(),
+	}
+}
+
+// SetTTL updates the TTL applied to newly adopted recovery memory records.
+func (s *Store) SetTTL(d time.Duration) {
+	if s == nil || d <= 0 {
+		return
+	}
+	s.mu.Lock()
+	s.ttl = d
+	s.mu.Unlock()
+}
+
+// Stats returns live entry count, total payload bytes, and capacity limits.
+func (s *Store) Stats() (entries, totalBytes, maxEntries, maxBytes int) {
+	if s == nil {
+		return 0, 0, maxRecords, maxStoreBytes
+	}
+	now := time.Now()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for k, entry := range s.entries {
+		if !entry.expires.After(now) {
+			s.remove(k)
+		}
+	}
+	return len(s.entries), s.bytes, maxRecords, maxStoreBytes
+}
+
+// Prune removes expired recovery memory entries as of now.
+func (s *Store) Prune(now time.Time) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for k, entry := range s.entries {
+		if !entry.expires.After(now) {
+			s.remove(k)
+		}
 	}
 }
 
@@ -204,10 +245,14 @@ func (s *Store) Adopt(proposal Proposal, evidence Evidence, now time.Time) bool 
 		}
 	}
 
+	ttl := s.ttl
+	if ttl <= 0 {
+		ttl = defaultTTL
+	}
 	version := s.bump()
 	s.epochs[s.shard(k)] = version
 	s.bytes += len(proposal.Data) - len(previous.data)
-	s.entries[k] = record{data: bytes.Clone(proposal.Data), version: version, expires: now.Add(defaultTTL)}
+	s.entries[k] = record{data: bytes.Clone(proposal.Data), version: version, expires: now.Add(ttl)}
 	return true
 }
 

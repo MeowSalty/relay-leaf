@@ -18,10 +18,16 @@ const (
 	CooldownScopeCredential = "credential"
 	CooldownScopeUpstream   = "upstream"
 
-	maxCooldownCapacity    = 32768
-	maxEscalatedCooldown   = 10 * time.Minute
-	maxPolicyCooldownMs    = 3600000
+	maxCooldownCapacity  = 32768
+	maxEscalatedCooldown = 10 * time.Minute
+	maxPolicyCooldownMs  = 3600000
+	failureStreakTTL     = time.Hour
 )
+
+type failureStreak struct {
+	level     int
+	updatedAt time.Time
+}
 
 type cooldownKey struct {
 	scope      string
@@ -187,17 +193,39 @@ func isTransientCooldownStatus(status int) bool {
 	return status == 0 || status == 429 || status >= 500
 }
 
-func escalatedDuration(base time.Duration, level int) time.Duration {
+func escalatedDuration(base, maxCap time.Duration, level int) time.Duration {
 	if level < 1 {
 		level = 1
 	}
-	capDur := max(base*8, maxEscalatedCooldown)
+	if maxCap <= 0 {
+		maxCap = maxEscalatedCooldown
+	}
+	capDur := max(base, maxCap)
 	shift := min(level-1, 10)
 	dur := base << shift
 	if dur <= 0 || dur > capDur {
 		return capDur
 	}
 	return dur
+}
+
+func (r *Runtime) pruneCooldownsLocked(now time.Time) {
+	for key := range r.cooldowns {
+		r.isEntryActiveLocked(key, now)
+	}
+	maxCap := time.Duration(r.SystemSettings().Health.CooldownMaxEscalationSec) * time.Second
+	streakTTL := max(failureStreakTTL, maxCap)
+	for key, streak := range r.failureStreaks {
+		expired := now.Sub(streak.updatedAt) > streakTTL
+		removed := key.credential > 0 && r.currentTargets != nil
+		if removed {
+			_, exists := r.currentTargets[key.credential]
+			removed = !exists
+		}
+		if expired || (removed && !r.cooling(key)) {
+			delete(r.failureStreaks, key)
+		}
+	}
 }
 
 func (r *Runtime) noteUpstreamOutcome(selected target, op operation, model string, status int) {
@@ -211,14 +239,19 @@ func (r *Runtime) noteUpstreamOutcome(selected target, op operation, model strin
 		return
 	}
 
+	healthCfg := r.SystemSettings().Health
 	// Fatal / persistent errors that trigger runtime auto-isolation (suspend).
 	switch status {
 	case 401, 403:
-		r.installSuspend(selected, op, model, CooldownScopeCredential, "auth_failure", "auth_failure", status)
-		return
+		if healthCfg.AutoSuspendAuthFailure {
+			r.installSuspend(selected, op, model, CooldownScopeCredential, "auth_failure", "auth_failure", status)
+			return
+		}
 	case 402:
-		r.installSuspend(selected, op, model, CooldownScopeCredential, "insufficient_balance", "insufficient_balance", status)
-		return
+		if healthCfg.AutoSuspendInsufficientBalance {
+			r.installSuspend(selected, op, model, CooldownScopeCredential, "insufficient_balance", "insufficient_balance", status)
+			return
+		}
 	}
 
 	settings := selected.upstream.RuntimeSettings
@@ -237,11 +270,12 @@ func (r *Runtime) noteUpstreamOutcome(selected target, op operation, model strin
 	now := time.Now()
 	level := 1
 	if isTransientCooldownStatus(status) {
-		level = r.failureStreaks[key] + 1
-		r.failureStreaks[key] = level
+		level = r.failureStreaks[key].level + 1
+		r.failureStreaks[key] = failureStreak{level: level, updatedAt: now}
 	}
 	base := time.Duration(settings.CooldownMilliseconds) * time.Millisecond
-	dur := escalatedDuration(base, level)
+	maxCap := time.Duration(healthCfg.CooldownMaxEscalationSec) * time.Second
+	dur := escalatedDuration(base, maxCap, level)
 	until := now.Add(dur)
 	activated := false
 	tableFull := false
@@ -291,11 +325,14 @@ func (r *Runtime) noteUpstreamErrorCode(selected target, op operation, model str
 	if errorCode == "" {
 		return
 	}
+	healthCfg := r.SystemSettings().Health
 	switch errorCode {
 	case "insufficient_quota", "billing_hard_limit_reached":
-		r.installSuspend(selected, op, model, CooldownScopeCredential, "insufficient_balance", errorCode, status)
+		if healthCfg.AutoSuspendInsufficientBalance {
+			r.installSuspend(selected, op, model, CooldownScopeCredential, "insufficient_balance", errorCode, status)
+		}
 	case "model_not_found":
-		if status == 404 && model != "" {
+		if healthCfg.AutoSuspendModelNotFound && status == 404 && model != "" {
 			r.installSuspend(selected, op, model, CooldownScopeTarget, "model_not_found", "model_not_found", status)
 		}
 	}

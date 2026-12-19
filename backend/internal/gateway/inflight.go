@@ -497,6 +497,16 @@ func (t *inFlightTracker) get(id string) *activeRequest {
 	return entry
 }
 
+func (t *inFlightTracker) count() int {
+	if t == nil {
+		return 0
+	}
+	t.mu.RLock()
+	n := len(t.requests)
+	t.mu.RUnlock()
+	return n
+}
+
 func (r *Runtime) InFlight(now time.Time, query InFlightQuery) InFlightSnapshot {
 	if now.IsZero() {
 		now = time.Now().UTC()

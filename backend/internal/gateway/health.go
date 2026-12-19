@@ -89,6 +89,7 @@ type ActiveCooldown struct {
 }
 
 type CooldownClearSelector struct {
+	All             bool
 	UpstreamID      int64
 	CredentialID    int64
 	NativeInterface database.NativeInterface
@@ -280,6 +281,25 @@ func (h *healthTracker) record(attempt observation.Attempt) {
 			series.upstreamID = attempt.UpstreamID
 		}
 		series.add(slot, attempt)
+	}
+}
+
+func (h *healthTracker) prune(now time.Time, activeUpstreams, activeCredentials map[int64]bool) {
+	if h == nil {
+		return
+	}
+	currentSlot := bucketSlot(now)
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for uid, series := range h.upstreams {
+		if !activeUpstreams[uid] && !series.hasActiveData(currentSlot) {
+			delete(h.upstreams, uid)
+		}
+	}
+	for cid, series := range h.credentials {
+		if !activeCredentials[cid] && !series.hasActiveData(currentSlot) {
+			delete(h.credentials, cid)
+		}
 	}
 }
 
@@ -541,6 +561,13 @@ func (r *Runtime) ClearCooldowns(selector CooldownClearSelector) int {
 
 	for key := range r.cooldowns {
 		r.isEntryActiveLocked(key, now)
+	}
+
+	if selector.All {
+		cleared := len(r.cooldowns)
+		clear(r.cooldowns)
+		clear(r.failureStreaks)
+		return cleared
 	}
 
 	if selector.UpstreamID > 0 {

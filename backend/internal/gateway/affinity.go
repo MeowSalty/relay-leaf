@@ -124,7 +124,11 @@ func (r *Runtime) rememberAffinity(guard affinityGuard, selected candidateModel)
 		}
 	}
 	if !tableFull {
-		r.affinity[guard.key] = affinityRecord{selected.upstream.ID, selected.credential.ID, selected.wire, now.Add(affinityTTL)}
+		ttl := time.Duration(r.SystemSettings().Lifetimes.SoftAffinityTTLSec) * time.Second
+		if ttl <= 0 {
+			ttl = affinityTTL
+		}
+		r.affinity[guard.key] = affinityRecord{selected.upstream.ID, selected.credential.ID, selected.wire, now.Add(ttl)}
 	}
 	r.mu.Unlock()
 
@@ -136,6 +140,14 @@ func (r *Runtime) rememberAffinity(guard affinityGuard, selected candidateModel)
 				"capacity", maxAffinityEntries,
 				"suppressed_count", suppressed,
 			)
+		}
+	}
+}
+
+func (r *Runtime) pruneAffinityLocked(now time.Time) {
+	for key, record := range r.affinity {
+		if !now.Before(record.expires) {
+			delete(r.affinity, key)
 		}
 	}
 }
