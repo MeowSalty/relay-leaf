@@ -4,7 +4,7 @@ import { ArrowUpRight, ChevronDown, ChevronRight, ChevronUp, Plus, RotateCcw, Sa
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import {
   APIError, api, blockScopeLabel, clearBodyForCooldown, clearCooldowns, cooldownTriggerLabel, detailQuery,
-  formatDurationMs, formatSuccessRate, formatTokensPerSec, healthTierLabel, listQuery, runtimeHealthQuery,
+  formatDurationMs, formatSecondsLabel, formatSuccessRate, formatTokensPerSec, healthTierLabel, listQuery, runtimeHealthQuery,
   type ActiveCooldown, type Detail, type HealthTier, type Marks, type MutationResult, type OutcomeCounts,
   type OutboundProxySummary, type PolicyReference, type Problem, type RuntimeBucket,
 } from "./api";
@@ -29,16 +29,16 @@ import { proxyResource } from "./proxies";
 export type ResourceCategory = "upstreams" | "proxies" | "credentials" | "request-profiles" | "gateway-keys" | "models" | "policies";
 export const resourceNames: Record<ResourceCategory, { title: string; noun: string; description: string; idColumnTitle?: string }> = {
   upstreams: { title: "上游接入", noun: "上游接入", description: "按原生接口管理出站连接地址、运行限制及所属凭据。" },
-  proxies: { title: "出站代理", noun: "出站代理", description: "维护可复用的 HTTP/HTTPS/SOCKS5 出站代理节点及独立认证密码，供上游接入按需引用。" },
-  credentials: { title: "上游凭据", noun: "凭据", description: "维护所属上游的认证密钥材料、模型目录采纳范围和标签。" },
-  "request-profiles": { title: "请求配置", noun: "请求配置", description: "为调用方设定上游与凭据的准入条件、多候选调度与故障转移规则。" },
+  proxies: { title: "出站代理", noun: "出站代理", description: "维护可复用的 HTTP/HTTPS/SOCKS5 出站代理，供上游接入按需选用。" },
+  credentials: { title: "上游凭据", noun: "凭据", description: "维护所属上游的 API 密钥、模型目录范围和标签。" },
+  "request-profiles": { title: "请求配置", noun: "请求配置", description: "为调用方配置上游与凭据准入范围、调度分流、重试与超时策略。" },
   "gateway-keys": {
     title: "网关 Key",
     noun: "网关 Key",
-    description: "为调用方发放独立认证 Key 并绑定请求配置；每个 Key 的编号即观测记录中的调用方编号。",
+    description: "发放客户端调用网关 Key 并绑定请求配置；Key 编号即观测中的调用方 ID。",
     idColumnTitle: "编号（调用方 ID）",
   },
-  models: { title: "公开模型", noun: "公开模型", description: "维护客户端公开请求名、Models.dev 基准关联和实际 wire model 匹配规则。" },
+  models: { title: "公开模型", noun: "公开模型", description: "维护客户端请求名、Models.dev 基准关联与上游模型匹配规则。" },
   policies: { title: "策略源码", noun: "策略", description: "维护可挂接到请求配置、上游与凭据的 Starlark 请求/响应策略脚本。" },
 };
 
@@ -170,6 +170,7 @@ function RuntimeSummaryCell({ kind, id }: { kind: "upstream" | "credential"; id:
   if (!entry) return <span className="text-xs text-muted-foreground">无近期调用</span>;
 
   const rate = formatSuccessRate(entry.window);
+  const windowLabel = formatSecondsLabel(query.data.window_seconds);
   const concurrencyText = entry.concurrency_limit > 0
     ? `${entry.in_flight}/${entry.concurrency_limit}`
     : `${entry.in_flight}`;
@@ -196,7 +197,7 @@ function RuntimeSummaryCell({ kind, id }: { kind: "upstream" | "credential"; id:
     )}
     {hasCalls ? (
       rate != null ? (
-        <span title={`近 1 小时：共 ${entry.window.total} 次，2xx ${entry.window.success_2xx} 次，取消 ${entry.window.canceled} 次`}>
+        <span title={`近 ${windowLabel}：共 ${entry.window.total} 次，2xx ${entry.window.success_2xx} 次，取消 ${entry.window.canceled} 次`}>
           <Badge tone={rateTone} dot={false} className="mono-num">
             {rate} ({entry.window.total})
           </Badge>
@@ -262,6 +263,8 @@ function UpstreamRuntimePanel({ id }: { id: string }) {
   const rate = formatSuccessRate(win);
   const buckets = upstream?.buckets ?? [];
   const maxBucketTotal = Math.max(1, ...buckets.map((b) => b.total));
+  const windowLabel = query.data ? formatSecondsLabel(query.data.window_seconds) : "";
+  const bucketLabel = query.data ? formatSecondsLabel(query.data.bucket_seconds) : "";
 
   function handleClearOne(item: ActiveCooldown) {
     const isSuspend = item.kind === "suspend";
@@ -281,7 +284,10 @@ function UpstreamRuntimePanel({ id }: { id: string }) {
             : `该目标已不在${actionName}中`,
           { dedupeKey: "cooldown-clear" },
         );
-        await queryClient.invalidateQueries({ queryKey: ["runtime-health"] });
+        await Promise.all([
+          queryClient.invalidateQueries({ queryKey: ["runtime-health"] }),
+          queryClient.invalidateQueries({ queryKey: ["system-overview"] }),
+        ]);
       },
       (err) => {
         notifyError(err, { title: `解除${actionName}失败`, dedupeKey: "cooldown-clear-err" });
@@ -295,21 +301,26 @@ function UpstreamRuntimePanel({ id }: { id: string }) {
       async (res) => {
         toast.success(
           res.cleared > 0
-            ? `已解除上游 #${id} 下全部 ${res.cleared} 项运行态阻挡`
+            ? `已解除上游 #${id} 下全部 ${res.cleared} 项冷却/隔离`
             : "当前没有需要解除的冷却或隔离项",
           { dedupeKey: "cooldown-clear" },
         );
-        await queryClient.invalidateQueries({ queryKey: ["runtime-health"] });
+        await Promise.all([
+          queryClient.invalidateQueries({ queryKey: ["runtime-health"] }),
+          queryClient.invalidateQueries({ queryKey: ["system-overview"] }),
+        ]);
       },
       (err) => {
-        notifyError(err, { title: "解除阻挡失败", dedupeKey: "cooldown-clear-err" });
+        notifyError(err, { title: "解除冷却/隔离失败", dedupeKey: "cooldown-clear-err" });
       },
     );
   }
 
   return <Panel
     title="运行态"
-    description="当前进程运行期（近 1 小时，重启归零）；仅反映已发生的真实请求，不影响下方表单草稿。"
+    description={windowLabel
+      ? `当前进程统计（近 ${windowLabel}，重启后重置）；仅反映真实请求。`
+      : "当前进程统计（重启后重置）；仅反映真实请求。"}
     actions={<>
       {upstream && (
         <Badge tone={healthTierTone(healthTier)}>
@@ -367,7 +378,7 @@ function UpstreamRuntimePanel({ id }: { id: string }) {
                 </div>
               </div>
               <div className="rounded-[8px] border border-border bg-muted/25 px-3 py-2">
-                <div className="text-[11.5px] text-muted-foreground">近 1 小时成功率（排除取消）</div>
+                <div className="text-[11.5px] text-muted-foreground">{windowLabel ? `近 ${windowLabel}成功率（排除取消）` : "窗口成功率（排除取消）"}</div>
                 <div className="mt-0.5 flex items-baseline gap-1.5">
                   <span className="mono-num text-base font-semibold text-foreground">{rate ?? "—"}</span>
                   <span className="mono-num text-[11.5px] text-muted-foreground">
@@ -400,12 +411,12 @@ function UpstreamRuntimePanel({ id }: { id: string }) {
             {buckets.length > 0 && (
               <div className="grid gap-1.5">
                 <div className="flex items-center justify-between text-[11.5px] text-muted-foreground">
-                  <span>近 1 小时时段分布（12 × 5 分钟，由旧到新）</span>
+                  <span>{windowLabel ? `近 ${windowLabel}时段分布` : "时段分布"}（{buckets.length} × {bucketLabel || "时段"}，由旧到新）</span>
                   <span className="mono-num">
                     {formatBucketClock(buckets[0].start)} — {formatBucketClock(buckets[buckets.length - 1].end)}
                   </span>
                 </div>
-                <div className="flex h-10 items-end gap-1 rounded-[7px] border border-border bg-muted/20 px-2 py-1.5" aria-label="近 1 小时 5 分钟分桶趋势">
+                <div className="flex h-10 items-end gap-1 rounded-[7px] border border-border bg-muted/20 px-2 py-1.5" aria-label={windowLabel ? `近 ${windowLabel} ${bucketLabel}分桶趋势` : "时段分桶趋势"}>
                   {buckets.map((bucket) => {
                     const heightPct = bucket.total === 0 ? 14 : Math.max(22, Math.round((bucket.total / maxBucketTotal) * 100));
                     const tooltip = [
@@ -437,9 +448,9 @@ function UpstreamRuntimePanel({ id }: { id: string }) {
                   <h3 className="text-xs font-semibold text-foreground">当前冷却与隔离目标 ({cooldowns.length})</h3>
                   <Confirm
                     dangerous={false}
-                    label="解除该上游全部阻挡"
-                    title="解除该上游全部运行态阻挡"
-                    description={`将立即解除上游 #${id} 下全部 ${cooldowns.length} 条被动冷却与运行态隔离项，不修改持久配置，也不中断在途请求。`}
+                    label="解除该上游全部冷却/隔离"
+                    title="解除该上游全部冷却与隔离"
+                    description={`将立即解除上游 #${id} 下全部 ${cooldowns.length} 条冷却与隔离记录，不修改持久配置，也不中断在途请求。`}
                     disabled={clearOp.busy}
                     onConfirm={handleClearAll}
                   />
@@ -524,8 +535,8 @@ function UpstreamRuntimePanel({ id }: { id: string }) {
                               <Confirm
                                 dangerous={false}
                                 label={isSuspend ? "解除隔离" : "解除冷却"}
-                                title={isSuspend ? "解除运行态自动隔离" : "解除该目标被动冷却"}
-                                description={`将立即解除 ${targetDesc} 的${isSuspend ? "运行态隔离（挂起）" : "被动冷却"}状态。`}
+                                title={isSuspend ? "解除运行态隔离" : "解除被动冷却"}
+                                description={`将立即解除 ${targetDesc} 的运行态${isSuspend ? "隔离" : "冷却"}。`}
                                 disabled={clearOp.busy}
                                 onConfirm={() => handleClearOne(item)}
                               />
@@ -560,6 +571,7 @@ function CredentialRuntimePanel({ id }: { id: string }) {
   const shortTps = formatTokensPerSec(shortWin?.tokens_per_sec);
   const healthTier: HealthTier = credential?.health_tier ?? (activeSuspensionCount > 0 ? "suspended" : "normal");
   const rate = formatSuccessRate(win);
+  const windowLabel = query.data ? formatSecondsLabel(query.data.window_seconds) : "";
 
   function handleClearOne(item: ActiveCooldown) {
     const isSuspend = item.kind === "suspend";
@@ -577,7 +589,10 @@ function CredentialRuntimePanel({ id }: { id: string }) {
             : `该目标已不在${actionName}中`,
           { dedupeKey: "cooldown-clear" },
         );
-        await queryClient.invalidateQueries({ queryKey: ["runtime-health"] });
+        await Promise.all([
+          queryClient.invalidateQueries({ queryKey: ["runtime-health"] }),
+          queryClient.invalidateQueries({ queryKey: ["system-overview"] }),
+        ]);
       },
       (err) => {
         notifyError(err, { title: `解除${actionName}失败`, dedupeKey: "cooldown-clear-err" });
@@ -591,21 +606,26 @@ function CredentialRuntimePanel({ id }: { id: string }) {
       async (res) => {
         toast.success(
           res.cleared > 0
-            ? `已解除凭据 #${id} 下全部 ${res.cleared} 项运行态阻挡`
+            ? `已解除凭据 #${id} 下全部 ${res.cleared} 项冷却/隔离`
             : "当前没有需要解除的冷却或隔离项",
           { dedupeKey: "cooldown-clear" },
         );
-        await queryClient.invalidateQueries({ queryKey: ["runtime-health"] });
+        await Promise.all([
+          queryClient.invalidateQueries({ queryKey: ["runtime-health"] }),
+          queryClient.invalidateQueries({ queryKey: ["system-overview"] }),
+        ]);
       },
       (err) => {
-        notifyError(err, { title: "解除本凭据阻挡失败", dedupeKey: "cooldown-clear-err" });
+        notifyError(err, { title: "解除本凭据冷却/隔离失败", dedupeKey: "cooldown-clear-err" });
       },
     );
   }
 
   return <Panel
     title="凭据运行态"
-    description="当前进程运行期（近 1 小时，重启归零）；只读快照，不干扰下方编辑草稿。"
+    description={windowLabel
+      ? `当前进程统计（近 ${windowLabel}，重启后重置）；只读统计，不干扰下方草稿。`
+      : "当前进程统计（重启后重置）；只读统计，不干扰下方草稿。"}
     actions={<>
       {(credential || cooldowns.length > 0) && (
         <Badge tone={healthTierTone(healthTier)}>
@@ -626,9 +646,9 @@ function CredentialRuntimePanel({ id }: { id: string }) {
       {!expanded && cooldowns.length > 0 && (
         <Confirm
           dangerous={false}
-          label="解除本凭据阻挡"
-          title="解除本凭据全部运行态阻挡"
-          description={`将立即解除凭据 #${id} 下全部 ${cooldowns.length} 条被动冷却与运行态隔离项，不修改持久配置，也不中断在途请求。`}
+          label="解除本凭据冷却/隔离"
+          title="解除本凭据全部冷却与隔离"
+          description={`将立即解除凭据 #${id} 下全部 ${cooldowns.length} 条冷却与隔离记录，不修改持久配置，也不中断在途请求。`}
           disabled={clearOp.busy}
           onConfirm={handleClearCredential}
         />
@@ -673,7 +693,7 @@ function CredentialRuntimePanel({ id }: { id: string }) {
                 </div>
               </div>
               <div className="rounded-[8px] border border-border bg-muted/25 px-3 py-2">
-                <div className="text-[11.5px] text-muted-foreground">近 1 小时成功率（排除取消）</div>
+                <div className="text-[11.5px] text-muted-foreground">{windowLabel ? `近 ${windowLabel}成功率（排除取消）` : "窗口成功率（排除取消）"}</div>
                 <div className="mt-0.5 flex items-baseline gap-1.5">
                   <span className="mono-num text-base font-semibold text-foreground">{rate ?? "—"}</span>
                   <span className="mono-num text-[11.5px] text-muted-foreground">
@@ -709,9 +729,9 @@ function CredentialRuntimePanel({ id }: { id: string }) {
                   <h3 className="text-xs font-semibold text-foreground">当前冷却与隔离明细 ({cooldowns.length})</h3>
                   <Confirm
                     dangerous={false}
-                    label="解除本凭据阻挡"
-                    title="解除本凭据全部运行态阻挡"
-                    description={`将立即解除凭据 #${id} 下全部 ${cooldowns.length} 条被动冷却与运行态隔离项，不修改持久配置，也不中断在途请求。`}
+                    label="解除本凭据冷却/隔离"
+                    title="解除本凭据全部冷却与隔离"
+                    description={`将立即解除凭据 #${id} 下全部 ${cooldowns.length} 条冷却与隔离记录，不修改持久配置，也不中断在途请求。`}
                     disabled={clearOp.busy}
                     onConfirm={handleClearCredential}
                   />
@@ -788,8 +808,8 @@ function CredentialRuntimePanel({ id }: { id: string }) {
                               <Confirm
                                 dangerous={false}
                                 label={isSuspend ? "解除隔离" : "解除冷却"}
-                                title={isSuspend ? "解除运行态自动隔离" : "解除该目标被动冷却"}
-                                description={`将立即解除 ${targetDesc} 的${isSuspend ? "运行态隔离（挂起）" : "被动冷却"}状态。`}
+                                title={isSuspend ? "解除运行态隔离" : "解除被动冷却"}
+                                description={`将立即解除 ${targetDesc} 的运行态${isSuspend ? "隔离" : "冷却"}。`}
                                 disabled={clearOp.busy}
                                 onConfirm={() => handleClearOne(item)}
                               />
@@ -881,7 +901,7 @@ function CredentialInterfacesCell({ item }: { item: Credential }) {
         return <span key={family} title={`${proto}：所属上游尚未配置此接口`}><Badge tone="warn">{proto} · 上游未配</Badge></span>;
       }
       if (res.issue === "invalid_bearer_material") {
-        return <span key={family} title={`${proto}：密钥材料含空白字符，与 Bearer 认证不兼容`}><Badge tone="danger">{proto} · 密钥不兼容</Badge></span>;
+        return <span key={family} title={`${proto}：API 密钥含空白字符，与 Bearer 认证不兼容`}><Badge tone="danger">{proto} · 密钥不兼容</Badge></span>;
       }
       if (res.issue === "incomplete_header") {
         return <span key={family} title={`${proto}：自定义 Header 认证待补全`}><Badge tone="warn">{proto} · 待补全</Badge></span>;
@@ -924,7 +944,7 @@ const profiles: Resource<typeof newProfile> = {
   category: "request-profiles", initial: newProfile, Editor: ProfileFields, create: profilePayload, patch: patchProfile,
   Columns: [
     {
-      title: "未登记 model",
+      title: "未登记模型",
       display: (item) => {
         const mode = item.native_passthrough_mode || "disabled";
         if (mode === "credential_models") return <Badge tone="good">仅凭据名单直通</Badge>;
@@ -1110,7 +1130,7 @@ function InterfaceCredentials({ family, upstream, items, onOpenCredentials }: {
       </div>
       {onOpenCredentials && (
         <Button variant="quiet" className="!min-h-7.5 !px-2 !py-1 !text-xs" onClick={onOpenCredentials}>
-          前往「凭据与模型目录」管理 <ArrowUpRight size={13} />
+          前往「凭据与模型」管理 <ArrowUpRight size={13} />
         </Button>
       )}
     </div>
@@ -1513,7 +1533,7 @@ function ResourceForm<T extends Item, R = PolicyReference>({ resource, original,
       </>} />}
     {splitUpstream && !deleted && <div className="setup-tabs mb-5" aria-label="上游配置分区">
       <Button variant="quiet" aria-pressed={section === "settings"} onClick={() => setSection("settings")}>上游连接与运行设置</Button>
-      <Button variant="quiet" aria-pressed={section === "credentials"} onClick={() => setSection("credentials")}>凭据与模型目录</Button>
+      <Button variant="quiet" aria-pressed={section === "credentials"} onClick={() => setSection("credentials")}>凭据与模型</Button>
     </div>}
     {splitUpstream && !deleted && <div className="min-w-0" hidden={section !== "credentials"}><CredentialWorkspace upstreamId={id} active={section === "credentials"} /></div>}
     <div className="section-stack" data-credential-container={credential || undefined} hidden={splitUpstream && section !== "settings"}>

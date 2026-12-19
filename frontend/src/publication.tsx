@@ -21,10 +21,10 @@ interface Publication {
 }
 
 const publicationStates = {
-  ready: { title: "有活动配置正在服务", tone: "good", message: "进程内活动配置快照已就绪；上游实际可达性按真实转发请求判断。" },
-  pending: { title: "正在等待配置生效", tone: "warn", message: "请求配置已持久保存，正在等待运行资源准备；请核实下方各配置明细。" },
-  unavailable: { title: "当前暂无活动配置", tone: "danger", message: "尚未形成可服务新请求的活动快照，请核实下方发布明细。" },
-  not_configured: { title: "尚未创建请求配置", tone: "neutral", message: "请按下方 3 步接入指引依次建立上游与凭据、请求配置及网关 Key。" },
+  ready: { title: "当前有配置正在服务", tone: "good", message: "服务配置已生效；上游可达性按真实请求判断。" },
+  pending: { title: "等待配置生效", tone: "warn", message: "配置已保存，正在等待运行资源准备；请核实下方明细。" },
+  unavailable: { title: "当前无服务中配置", tone: "danger", message: "尚未形成可服务的配置，请核实下方发布明细。" },
+  not_configured: { title: "尚未创建请求配置", tone: "neutral", message: "按下方 3 步完成接入后即可开始转发。" },
 } as const;
 
 export function PublicationPage() {
@@ -111,10 +111,34 @@ export function PublicationPage() {
           res.cleared > 0 ? `已解除运行态${actionName}` : `当前目标${actionName}已结束`,
           { dedupeKey: "cooldown-clear" },
         );
-        await queryClient.invalidateQueries({ queryKey: ["runtime-health"] });
+        await Promise.all([
+          queryClient.invalidateQueries({ queryKey: ["runtime-health"] }),
+          queryClient.invalidateQueries({ queryKey: ["system-overview"] }),
+        ]);
       },
       (err) => {
         notifyError(err, { title: `解除${actionName}失败`, dedupeKey: "cooldown-clear-err" });
+      },
+    );
+  }
+
+  function handleClearAllCooldowns() {
+    void clearOp.run(
+      () => clearCooldowns({ scope: "all" }),
+      async (res) => {
+        toast.success(
+          res.cleared > 0
+            ? `已解除全部 ${res.cleared} 项冷却/隔离`
+            : "当前没有需要解除的冷却或隔离项",
+          { dedupeKey: "cooldown-clear" },
+        );
+        await Promise.all([
+          queryClient.invalidateQueries({ queryKey: ["runtime-health"] }),
+          queryClient.invalidateQueries({ queryKey: ["system-overview"] }),
+        ]);
+      },
+      (err) => {
+        notifyError(err, { title: "解除冷却/隔离失败", dedupeKey: "cooldown-clear-err" });
       },
     );
   }
@@ -127,7 +151,7 @@ export function PublicationPage() {
   return <>
     <PageHeader
       title="运行与发布"
-      description="持久保存与本进程活动输入分别核实；上游实际可达性按真实请求判断。"
+      description="核实配置生效状态、当前服务状态与实时冷却/隔离；上游可达性按真实请求判断。"
       actions={<>
         <RefreshButton busy={status.isFetching || publication.isFetching || runtimeHealth.isFetching} onClick={refresh} label="刷新状态" />
         <Link className="button button-default" to="/$category/$id" params={{ category: "upstreams", id: "new" }}>
@@ -152,7 +176,7 @@ export function PublicationPage() {
                 {step1Done && <Badge tone="good" dot={false}>已创建 {upstreamList?.length}</Badge>}
               </div>
               <p className="text-xs leading-relaxed text-muted-foreground">
-                配置上游供应商 Base URL、原生协议接口端点，并在同一流程添加认证密钥与可用模型目录。
+                配置上游 Base URL、原生协议接口端点，并一并添加 API 密钥与可用模型目录。
               </p>
             </div>
             <div>
@@ -172,7 +196,7 @@ export function PublicationPage() {
                 {step2Done && <Badge tone="good" dot={false}>已创建 {profileList?.length}</Badge>}
               </div>
               <p className="text-xs leading-relaxed text-muted-foreground">
-                设定允许命中的上游与凭据范围、未登记模型原生直通模式（关闭 / 仅凭据名单 / 任意模型），以及权重分流与重试策略。
+                设定允许命中的上游与凭据范围、未登记模型直通模式，以及调度分流与重试策略。
               </p>
             </div>
             <div>
@@ -192,7 +216,7 @@ export function PublicationPage() {
                 {step3Done && <Badge tone="good" dot={false}>已创建 {keyList?.length}</Badge>}
               </div>
               <p className="text-xs leading-relaxed text-muted-foreground">
-                绑定请求配置并生成独立调用方网关 Key 密钥材料，分发给客户端应用即可发起 API 请求。
+                绑定请求配置并生成网关 Key，分发给客户端即可发起 API 请求。
               </p>
             </div>
             <div>
@@ -218,8 +242,8 @@ export function PublicationPage() {
                 </div>
                 <p>
                   {publicationState === "ready" && publicationList
-                    ? `共 ${activeProfiles} 份请求配置已加载活动快照，${enabledKeys} 把启用网关 Key 可正常认证准入。`
-                    : (state?.message ?? "正在同步实例持久状态与活动快照。")}
+                    ? `共 ${activeProfiles} 份请求配置服务中，${enabledKeys} 把启用网关 Key 可正常认证。`
+                    : (state?.message ?? "正在同步保存与服务状态。")}
                 </p>
               </div>
             </div>}
@@ -240,9 +264,8 @@ export function PublicationPage() {
 
       <Panel
         title="通道运行态"
-        description="当前进程运行态，重启后归零；仅反映已发生的真实请求，不主动探测上游。"
+        description="当前进程统计（重启后重置）；仅反映真实请求，不主动探测。"
         actions={<>
-          <Badge tone="neutral" dot={false}>当前进程运行态</Badge>
           {runtimeHealth.data && (
             <Badge tone={inFlightTotal > 0 ? "good" : "neutral"} dot={false} className="mono-num">
               在途并发 {inFlightTotal}
@@ -250,13 +273,23 @@ export function PublicationPage() {
           )}
           {activeCooldownCount > 0 && (
             <Badge tone="warn" className="mono-num">
-              {activeCooldownCount} 项冷却中
+              {activeCooldownCount} 项冷却
             </Badge>
           )}
           {activeSuspensionCount > 0 && (
             <Badge tone="danger" className="mono-num">
-              {activeSuspensionCount} 项已隔离
+              {activeSuspensionCount} 项隔离
             </Badge>
+          )}
+          {cooldowns.length > 0 && (
+            <Confirm
+              dangerous={false}
+              label="一键解除全部"
+              title="解除全部冷却与隔离"
+              description={`将立即解除当前全部 ${cooldowns.length} 条冷却与隔离记录，不修改持久配置，也不中断在途请求。`}
+              disabled={clearOp.busy}
+              onConfirm={handleClearAllCooldowns}
+            />
           )}
         </>}
       >
@@ -268,7 +301,7 @@ export function PublicationPage() {
         )}
         {runtimeHealth.data && cooldowns.length === 0 && (
           <div className="px-4 py-3 text-xs text-muted-foreground">
-            当前无被动冷却或隔离目标 · 在途并发 <strong className="mono-num text-foreground">{inFlightTotal}</strong>
+            当前无冷却或隔离目标 · 在途并发 <strong className="mono-num text-foreground">{inFlightTotal}</strong>
           </div>
         )}
         {runtimeHealth.data && cooldowns.length > 0 && (
@@ -360,8 +393,8 @@ export function PublicationPage() {
                         <Confirm
                           dangerous={false}
                           label={isSuspend ? "解除隔离" : "解除冷却"}
-                          title={isSuspend ? "解除运行态自动隔离" : "解除该目标被动冷却"}
-                          description={`将立即解除 ${targetDesc} 的${isSuspend ? "运行态隔离（挂起）" : "被动冷却"}状态，不修改持久配置，也不中断在途请求。`}
+                          title={isSuspend ? "解除运行态隔离" : "解除被动冷却"}
+                          description={`将立即解除 ${targetDesc} 的运行态${isSuspend ? "隔离" : "冷却"}，不修改持久配置，也不中断在途请求。`}
                           disabled={clearOp.busy}
                           onConfirm={() => handleClearCooldown(item)}
                         />
@@ -377,22 +410,22 @@ export function PublicationPage() {
 
       <Panel
         title="请求配置发布明细"
-        description="数据库保存应用结果与本进程当前活动输入分开展示。"
+        description="分别展示最近保存的生效状态与本进程当前是否服务中。"
         actions={publicationList && <Badge tone="neutral" dot={false} className="mono-num">{publicationList.length} 份配置</Badge>}
       >
         {publication.isLoading && <Loading />}
         {publication.error && <div className="p-4"><ErrorNotice error={publication.error} reload={() => void publication.refetch()} /></div>}
         {publicationList?.length === 0 && <Empty><Clock3 size={16} />
-          {!status.error && publicationState === "not_configured" ? "创建请求配置后，将在此实时展示各配置的编译发布结果与活动状态。" : "当前暂无可核实的请求配置发布记录。"}
+          {!status.error && publicationState === "not_configured" ? "创建请求配置后，将在此展示各配置的生效状态与服务状态。" : "当前暂无请求配置发布记录。"}
         </Empty>}
         {!!publicationList?.length && <div className="table-scroll"><table className="data-table">
           <thead>
             <tr>
-              <th scope="col">请求配置（名称 + 编号）</th>
-              <th scope="col">最近保存应用结果</th>
-              <th scope="col">进程活动输入</th>
+              <th scope="col">请求配置</th>
+              <th scope="col">最近生效状态</th>
+              <th scope="col">当前服务状态</th>
               <th scope="col">关联网关 Key</th>
-              <th scope="col">核实说明</th>
+              <th scope="col">说明</th>
             </tr>
           </thead>
           <tbody>{publicationList.map((item) => {
@@ -407,7 +440,7 @@ export function PublicationPage() {
                 </Link>
               </td>
               <td><ApplicationBadge application={item.application} /></td>
-              <td><Badge tone={item.active ? "good" : "neutral"}>{item.active ? "有活动输入" : "无活动输入"}</Badge></td>
+              <td><Badge tone={item.active ? "good" : "neutral"}>{item.active ? "服务中" : "未服务"}</Badge></td>
               <td className="text-xs text-muted-foreground">
                 {keyList === undefined ? "—"
                   : boundKeys.length === 0 ? "未绑定 Key"
