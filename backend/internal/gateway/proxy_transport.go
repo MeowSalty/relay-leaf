@@ -63,6 +63,7 @@ func targetSecrets(clientMaterial string, selected target) []string {
 func newDirectTransport() *http.Transport {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.DisableCompression = true
+	transport.MaxIdleConnsPerHost = 32
 	transport.Proxy = nil
 	return transport
 }
@@ -83,6 +84,7 @@ func (r *Runtime) newProxyTransport(proxy database.ExecutionOutboundProxy) (*htt
 	}
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.DisableCompression = true
+	transport.MaxIdleConnsPerHost = 32
 	transport.Proxy = http.ProxyURL(parsed)
 	if r != nil && r.transport != nil && r.transport.TLSClientConfig != nil {
 		transport.TLSClientConfig = r.transport.TLSClientConfig.Clone()
