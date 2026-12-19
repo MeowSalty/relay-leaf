@@ -57,6 +57,9 @@ type RequestProfilePolicyBinding func(*sql.Selector)
 // ResponseBinding is the predicate function for responsebinding builders.
 type ResponseBinding func(*sql.Selector)
 
+// SystemSettings is the predicate function for systemsettings builders.
+type SystemSettings func(*sql.Selector)
+
 // Upstream is the predicate function for upstream builders.
 type Upstream func(*sql.Selector)
 

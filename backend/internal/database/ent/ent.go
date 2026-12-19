@@ -24,6 +24,7 @@ import (
 	"relay-leaf/backend/internal/database/ent/requestprofileconditionobject"
 	"relay-leaf/backend/internal/database/ent/requestprofilepolicybinding"
 	"relay-leaf/backend/internal/database/ent/responsebinding"
+	"relay-leaf/backend/internal/database/ent/systemsettings"
 	"relay-leaf/backend/internal/database/ent/upstream"
 	"relay-leaf/backend/internal/database/ent/upstreamconnection"
 	"relay-leaf/backend/internal/database/ent/upstreamcredential"
@@ -113,6 +114,7 @@ func checkColumn(t, c string) error {
 			requestprofileconditionobject.Table:   requestprofileconditionobject.ValidColumn,
 			requestprofilepolicybinding.Table:     requestprofilepolicybinding.ValidColumn,
 			responsebinding.Table:                 responsebinding.ValidColumn,
+			systemsettings.Table:                  systemsettings.ValidColumn,
 			upstream.Table:                        upstream.ValidColumn,
 			upstreamconnection.Table:              upstreamconnection.ValidColumn,
 			upstreamcredential.Table:              upstreamcredential.ValidColumn,

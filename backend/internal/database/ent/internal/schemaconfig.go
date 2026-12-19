@@ -24,6 +24,7 @@ type SchemaConfig struct {
 	RequestProfileConditionObject   string // RequestProfileConditionObject table.
 	RequestProfilePolicyBinding     string // RequestProfilePolicyBinding table.
 	ResponseBinding                 string // ResponseBinding table.
+	SystemSettings                  string // SystemSettings table.
 	Upstream                        string // Upstream table.
 	UpstreamConnection              string // UpstreamConnection table.
 	UpstreamCredential              string // UpstreamCredential table.

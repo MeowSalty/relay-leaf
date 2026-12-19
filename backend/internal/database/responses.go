@@ -162,11 +162,19 @@ func (s *Store) EstablishResponse(ctx context.Context, callerID int64, responseI
 			responsebinding.SourceIn(binding.Source, invalidResponsePrefix+binding.Source)).Exec(ctx); err != nil {
 			return dbError("reclaim expired response source", err)
 		}
+		settings, err := readSystemSettings(ctx, tx)
+		if err != nil {
+			return err
+		}
+		maxEntries := settings.Lifetimes.ResponseBindingMaxEntries
+		if maxEntries <= 0 {
+			maxEntries = maxResponseBindings
+		}
 		count, err := tx.ResponseBinding.Query().Count(ctx)
 		if err != nil {
 			return dbError("check Responses binding capacity", err)
 		}
-		if count >= maxResponseBindings {
+		if count >= maxEntries {
 			if err := removeExpiredResponseBindings(ctx, tx, now); err != nil {
 				return err
 			}
@@ -174,7 +182,7 @@ func (s *Store) EstablishResponse(ctx context.Context, callerID int64, responseI
 			if err != nil {
 				return dbError("check Responses binding capacity", err)
 			}
-			if count >= maxResponseBindings {
+			if count >= maxEntries {
 				return ErrResponseCapacity
 			}
 		}

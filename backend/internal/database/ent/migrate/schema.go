@@ -426,6 +426,17 @@ var (
 			},
 		},
 	}
+	// RelaySystemSettingsColumns holds the columns for the "relay_system_settings" table.
+	RelaySystemSettingsColumns = []*schema.Column{
+		{Name: "id", Type: field.TypeInt, Increment: true},
+		{Name: "config", Type: field.TypeJSON},
+	}
+	// RelaySystemSettingsTable holds the schema information for the "relay_system_settings" table.
+	RelaySystemSettingsTable = &schema.Table{
+		Name:       "relay_system_settings",
+		Columns:    RelaySystemSettingsColumns,
+		PrimaryKey: []*schema.Column{RelaySystemSettingsColumns[0]},
+	}
 	// RelayUpstreamsColumns holds the columns for the "relay_upstreams" table.
 	RelayUpstreamsColumns = []*schema.Column{
 		{Name: "id", Type: field.TypeInt64, Increment: true},
@@ -694,6 +705,7 @@ var (
 		RelayRequestProfileConditionObjectsTable,
 		RelayRequestProfilePolicyBindingsTable,
 		RelayResponseBindingsTable,
+		RelaySystemSettingsTable,
 		RelayUpstreamsTable,
 		RelayUpstreamConnectionsTable,
 		RelayUpstreamCredentialsTable,
@@ -807,6 +819,9 @@ func init() {
 	}
 	RelayResponseBindingsTable.Annotation = &entsql.Annotation{
 		Table: "relay_response_bindings",
+	}
+	RelaySystemSettingsTable.Annotation = &entsql.Annotation{
+		Table: "relay_system_settings",
 	}
 	RelayUpstreamsTable.ForeignKeys[0].RefTable = RelayOutboundProxiesTable
 	RelayUpstreamsTable.Annotation = &entsql.Annotation{

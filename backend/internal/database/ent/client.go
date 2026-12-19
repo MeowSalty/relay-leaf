@@ -28,6 +28,7 @@ import (
 	"relay-leaf/backend/internal/database/ent/requestprofileconditionobject"
 	"relay-leaf/backend/internal/database/ent/requestprofilepolicybinding"
 	"relay-leaf/backend/internal/database/ent/responsebinding"
+	"relay-leaf/backend/internal/database/ent/systemsettings"
 	"relay-leaf/backend/internal/database/ent/upstream"
 	"relay-leaf/backend/internal/database/ent/upstreamconnection"
 	"relay-leaf/backend/internal/database/ent/upstreamcredential"
@@ -83,6 +84,8 @@ type Client struct {
 	RequestProfilePolicyBinding *RequestProfilePolicyBindingClient
 	// ResponseBinding is the client for interacting with the ResponseBinding builders.
 	ResponseBinding *ResponseBindingClient
+	// SystemSettings is the client for interacting with the SystemSettings builders.
+	SystemSettings *SystemSettingsClient
 	// Upstream is the client for interacting with the Upstream builders.
 	Upstream *UpstreamClient
 	// UpstreamConnection is the client for interacting with the UpstreamConnection builders.
@@ -125,6 +128,7 @@ func (c *Client) init() {
 	c.RequestProfileConditionObject = NewRequestProfileConditionObjectClient(c.config)
 	c.RequestProfilePolicyBinding = NewRequestProfilePolicyBindingClient(c.config)
 	c.ResponseBinding = NewResponseBindingClient(c.config)
+	c.SystemSettings = NewSystemSettingsClient(c.config)
 	c.Upstream = NewUpstreamClient(c.config)
 	c.UpstreamConnection = NewUpstreamConnectionClient(c.config)
 	c.UpstreamCredential = NewUpstreamCredentialClient(c.config)
@@ -243,6 +247,7 @@ func (c *Client) Tx(ctx context.Context) (*Tx, error) {
 		RequestProfileConditionObject:   NewRequestProfileConditionObjectClient(cfg),
 		RequestProfilePolicyBinding:     NewRequestProfilePolicyBindingClient(cfg),
 		ResponseBinding:                 NewResponseBindingClient(cfg),
+		SystemSettings:                  NewSystemSettingsClient(cfg),
 		Upstream:                        NewUpstreamClient(cfg),
 		UpstreamConnection:              NewUpstreamConnectionClient(cfg),
 		UpstreamCredential:              NewUpstreamCredentialClient(cfg),
@@ -286,6 +291,7 @@ func (c *Client) BeginTx(ctx context.Context, opts *sql.TxOptions) (*Tx, error) 
 		RequestProfileConditionObject:   NewRequestProfileConditionObjectClient(cfg),
 		RequestProfilePolicyBinding:     NewRequestProfilePolicyBindingClient(cfg),
 		ResponseBinding:                 NewResponseBindingClient(cfg),
+		SystemSettings:                  NewSystemSettingsClient(cfg),
 		Upstream:                        NewUpstreamClient(cfg),
 		UpstreamConnection:              NewUpstreamConnectionClient(cfg),
 		UpstreamCredential:              NewUpstreamCredentialClient(cfg),
@@ -326,7 +332,7 @@ func (c *Client) Use(hooks ...Hook) {
 		c.GatewayKey, c.Initialization, c.ModelRule, c.ObservationRetention,
 		c.OutboundProxy, c.PolicySource, c.PublicModel, c.RequestObservation,
 		c.RequestProfile, c.RequestProfileCondition, c.RequestProfileConditionObject,
-		c.RequestProfilePolicyBinding, c.ResponseBinding, c.Upstream,
+		c.RequestProfilePolicyBinding, c.ResponseBinding, c.SystemSettings, c.Upstream,
 		c.UpstreamConnection, c.UpstreamCredential, c.UpstreamCredentialAuth,
 		c.UpstreamCredentialPolicyBinding, c.UpstreamEndpoint, c.UpstreamPolicyBinding,
 	} {
@@ -342,7 +348,7 @@ func (c *Client) Intercept(interceptors ...Interceptor) {
 		c.GatewayKey, c.Initialization, c.ModelRule, c.ObservationRetention,
 		c.OutboundProxy, c.PolicySource, c.PublicModel, c.RequestObservation,
 		c.RequestProfile, c.RequestProfileCondition, c.RequestProfileConditionObject,
-		c.RequestProfilePolicyBinding, c.ResponseBinding, c.Upstream,
+		c.RequestProfilePolicyBinding, c.ResponseBinding, c.SystemSettings, c.Upstream,
 		c.UpstreamConnection, c.UpstreamCredential, c.UpstreamCredentialAuth,
 		c.UpstreamCredentialPolicyBinding, c.UpstreamEndpoint, c.UpstreamPolicyBinding,
 	} {
@@ -387,6 +393,8 @@ func (c *Client) Mutate(ctx context.Context, m Mutation) (Value, error) {
 		return c.RequestProfilePolicyBinding.mutate(ctx, m)
 	case *ResponseBindingMutation:
 		return c.ResponseBinding.mutate(ctx, m)
+	case *SystemSettingsMutation:
+		return c.SystemSettings.mutate(ctx, m)
 	case *UpstreamMutation:
 		return c.Upstream.mutate(ctx, m)
 	case *UpstreamConnectionMutation:
@@ -2933,6 +2941,139 @@ func (c *ResponseBindingClient) mutate(ctx context.Context, m *ResponseBindingMu
 	}
 }
 
+// SystemSettingsClient is a client for the SystemSettings schema.
+type SystemSettingsClient struct {
+	config
+}
+
+// NewSystemSettingsClient returns a client for the SystemSettings from the given config.
+func NewSystemSettingsClient(c config) *SystemSettingsClient {
+	return &SystemSettingsClient{config: c}
+}
+
+// Use adds a list of mutation hooks to the hooks stack.
+// A call to `Use(f, g, h)` equals to `systemsettings.Hooks(f(g(h())))`.
+func (c *SystemSettingsClient) Use(hooks ...Hook) {
+	c.hooks.SystemSettings = append(c.hooks.SystemSettings, hooks...)
+}
+
+// Intercept adds a list of query interceptors to the interceptors stack.
+// A call to `Intercept(f, g, h)` equals to `systemsettings.Intercept(f(g(h())))`.
+func (c *SystemSettingsClient) Intercept(interceptors ...Interceptor) {
+	c.inters.SystemSettings = append(c.inters.SystemSettings, interceptors...)
+}
+
+// Create returns a builder for creating a SystemSettings entity.
+func (c *SystemSettingsClient) Create() *SystemSettingsCreate {
+	mutation := newSystemSettingsMutation(c.config, OpCreate)
+	return &SystemSettingsCreate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// CreateBulk returns a builder for creating a bulk of SystemSettings entities.
+func (c *SystemSettingsClient) CreateBulk(builders ...*SystemSettingsCreate) *SystemSettingsCreateBulk {
+	return &SystemSettingsCreateBulk{config: c.config, builders: builders}
+}
+
+// MapCreateBulk creates a bulk creation builder from the given slice. For each item in the slice, the function creates
+// a builder and applies setFunc on it.
+func (c *SystemSettingsClient) MapCreateBulk(slice any, setFunc func(*SystemSettingsCreate, int)) *SystemSettingsCreateBulk {
+	rv := reflect.ValueOf(slice)
+	if rv.Kind() != reflect.Slice {
+		return &SystemSettingsCreateBulk{err: fmt.Errorf("calling to SystemSettingsClient.MapCreateBulk with wrong type %T, need slice", slice)}
+	}
+	builders := make([]*SystemSettingsCreate, rv.Len())
+	for i := 0; i < rv.Len(); i++ {
+		builders[i] = c.Create()
+		setFunc(builders[i], i)
+	}
+	return &SystemSettingsCreateBulk{config: c.config, builders: builders}
+}
+
+// Update returns an update builder for SystemSettings.
+func (c *SystemSettingsClient) Update() *SystemSettingsUpdate {
+	mutation := newSystemSettingsMutation(c.config, OpUpdate)
+	return &SystemSettingsUpdate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOne returns an update builder for the given entity.
+func (c *SystemSettingsClient) UpdateOne(_m *SystemSettings) *SystemSettingsUpdateOne {
+	mutation := newSystemSettingsMutation(c.config, OpUpdateOne, withSystemSettings(_m))
+	return &SystemSettingsUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOneID returns an update builder for the given id.
+func (c *SystemSettingsClient) UpdateOneID(id int) *SystemSettingsUpdateOne {
+	mutation := newSystemSettingsMutation(c.config, OpUpdateOne, withSystemSettingsID(id))
+	return &SystemSettingsUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// Delete returns a delete builder for SystemSettings.
+func (c *SystemSettingsClient) Delete() *SystemSettingsDelete {
+	mutation := newSystemSettingsMutation(c.config, OpDelete)
+	return &SystemSettingsDelete{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// DeleteOne returns a builder for deleting the given entity.
+func (c *SystemSettingsClient) DeleteOne(_m *SystemSettings) *SystemSettingsDeleteOne {
+	return c.DeleteOneID(_m.ID)
+}
+
+// DeleteOneID returns a builder for deleting the given entity by its id.
+func (c *SystemSettingsClient) DeleteOneID(id int) *SystemSettingsDeleteOne {
+	builder := c.Delete().Where(systemsettings.ID(id))
+	builder.mutation.id = &id
+	builder.mutation.op = OpDeleteOne
+	return &SystemSettingsDeleteOne{builder}
+}
+
+// Query returns a query builder for SystemSettings.
+func (c *SystemSettingsClient) Query() *SystemSettingsQuery {
+	return &SystemSettingsQuery{
+		config: c.config,
+		ctx:    &QueryContext{Type: TypeSystemSettings},
+		inters: c.Interceptors(),
+	}
+}
+
+// Get returns a SystemSettings entity by its id.
+func (c *SystemSettingsClient) Get(ctx context.Context, id int) (*SystemSettings, error) {
+	return c.Query().Where(systemsettings.ID(id)).Only(ctx)
+}
+
+// GetX is like Get, but panics if an error occurs.
+func (c *SystemSettingsClient) GetX(ctx context.Context, id int) *SystemSettings {
+	obj, err := c.Get(ctx, id)
+	if err != nil {
+		panic(err)
+	}
+	return obj
+}
+
+// Hooks returns the client hooks.
+func (c *SystemSettingsClient) Hooks() []Hook {
+	return c.hooks.SystemSettings
+}
+
+// Interceptors returns the client interceptors.
+func (c *SystemSettingsClient) Interceptors() []Interceptor {
+	return c.inters.SystemSettings
+}
+
+func (c *SystemSettingsClient) mutate(ctx context.Context, m *SystemSettingsMutation) (Value, error) {
+	switch m.Op() {
+	case OpCreate:
+		return (&SystemSettingsCreate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdate:
+		return (&SystemSettingsUpdate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdateOne:
+		return (&SystemSettingsUpdateOne{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpDelete, OpDeleteOne:
+		return (&SystemSettingsDelete{config: c.config, hooks: c.Hooks(), mutation: m}).Exec(ctx)
+	default:
+		return nil, fmt.Errorf("ent: unknown SystemSettings mutation op: %q", m.Op())
+	}
+}
+
 // UpstreamClient is a client for the Upstream schema.
 type UpstreamClient struct {
 	config
@@ -4080,8 +4221,8 @@ type (
 		Initialization, ModelRule, ObservationRetention, OutboundProxy, PolicySource,
 		PublicModel, RequestObservation, RequestProfile, RequestProfileCondition,
 		RequestProfileConditionObject, RequestProfilePolicyBinding, ResponseBinding,
-		Upstream, UpstreamConnection, UpstreamCredential, UpstreamCredentialAuth,
-		UpstreamCredentialPolicyBinding, UpstreamEndpoint,
+		SystemSettings, Upstream, UpstreamConnection, UpstreamCredential,
+		UpstreamCredentialAuth, UpstreamCredentialPolicyBinding, UpstreamEndpoint,
 		UpstreamPolicyBinding []ent.Hook
 	}
 	inters struct {
@@ -4089,8 +4230,8 @@ type (
 		Initialization, ModelRule, ObservationRetention, OutboundProxy, PolicySource,
 		PublicModel, RequestObservation, RequestProfile, RequestProfileCondition,
 		RequestProfileConditionObject, RequestProfilePolicyBinding, ResponseBinding,
-		Upstream, UpstreamConnection, UpstreamCredential, UpstreamCredentialAuth,
-		UpstreamCredentialPolicyBinding, UpstreamEndpoint,
+		SystemSettings, Upstream, UpstreamConnection, UpstreamCredential,
+		UpstreamCredentialAuth, UpstreamCredentialPolicyBinding, UpstreamEndpoint,
 		UpstreamPolicyBinding []ent.Interceptor
 	}
 )

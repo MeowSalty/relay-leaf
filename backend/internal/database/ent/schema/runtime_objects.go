@@ -144,3 +144,16 @@ func (ObservationRetention) Fields() []ent.Field {
 		field.Int("max_groups").Default(100000),
 	}
 }
+
+type SystemSettings struct{ ent.Schema }
+
+func (SystemSettings) Annotations() []schema.Annotation {
+	return []schema.Annotation{entsql.Table("relay_system_settings")}
+}
+
+func (SystemSettings) Fields() []ent.Field {
+	return []ent.Field{
+		field.Int("id").Immutable(),
+		field.JSON("config", json.RawMessage{}),
+	}
+}

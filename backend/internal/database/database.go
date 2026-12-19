@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 
 	"entgo.io/ent/dialect"
 	entsql "entgo.io/ent/dialect/sql"
@@ -37,9 +38,11 @@ type Config struct {
 }
 
 type Store struct {
-	driver    *entsql.Driver
-	readOnly  bool
-	directory modelDirectory
+	driver     *entsql.Driver
+	readOnly   bool
+	sqlitePath string
+	compactMu  sync.Mutex
+	directory  modelDirectory
 }
 
 type OpenMode uint8
@@ -55,13 +58,14 @@ const (
 func Open(ctx context.Context, config Config, mode OpenMode) (*Store, error) {
 	var db *sql.DB
 	var err error
+	var sqlitePath string
 	engine := config.Engine
 	switch config.Engine {
 	case "", "sqlite":
 		if config.PostgresURL != "" {
 			return nil, errors.New("RELAY_LEAF_POSTGRES_DSN requires the postgres database engine")
 		}
-		db, err = openSQLite(config.SQLitePath, mode)
+		db, sqlitePath, err = openSQLite(config.SQLitePath, mode)
 		engine = dialect.SQLite
 	case dialect.Postgres:
 		if config.SQLitePath != "" {
@@ -78,7 +82,7 @@ func Open(ctx context.Context, config Config, mode OpenMode) (*Store, error) {
 		_ = db.Close()
 		return nil, dbError("connect to database", err)
 	}
-	store := &Store{driver: entsql.OpenDB(engine, db), readOnly: mode == ReadOnly}
+	store := &Store{driver: entsql.OpenDB(engine, db), readOnly: mode == ReadOnly, sqlitePath: sqlitePath}
 	store.directory.dir = config.CatalogDir
 	if store.directory.dir == "" {
 		store.directory.dir = "relay-leaf.catalog"
@@ -103,46 +107,55 @@ func (s *Store) Close() error {
 	return s.driver.Close()
 }
 
-func openSQLite(path string, mode OpenMode) (*sql.DB, error) {
+// Engine returns the canonical database engine name ("sqlite" or "postgres").
+func (s *Store) Engine() string {
+	if s != nil && s.driver != nil && s.driver.Dialect() == dialect.Postgres {
+		return dialect.Postgres
+	}
+	return "sqlite"
+}
+
+func openSQLite(path string, mode OpenMode) (*sql.DB, string, error) {
 	if path == "" {
 		path = DefaultSQLitePath
 	}
 	path, err := filepath.Abs(path)
 	if err != nil {
-		return nil, dbError("resolve SQLite database path", err)
+		return nil, "", dbError("resolve SQLite database path", err)
 	}
+	canonicalPath := path
 	info, err := os.Lstat(path)
 	if err == nil && info.Mode()&os.ModeSymlink != 0 {
 		info, err = os.Stat(path)
 		if err != nil {
-			return nil, dbError("resolve SQLite database link", err)
+			return nil, "", dbError("resolve SQLite database link", err)
 		}
 	}
 	switch {
 	case err == nil:
 		if !info.Mode().IsRegular() {
-			return nil, errors.New("SQLite database path must be a regular file")
+			return nil, "", errors.New("SQLite database path must be a regular file")
 		}
 	case errors.Is(err, os.ErrNotExist):
 		if mode != ReadWriteCreate {
-			return nil, ErrDatabaseMissing
+			return nil, "", ErrDatabaseMissing
 		}
 		file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 		if err == nil {
 			if err := file.Close(); err != nil {
-				return nil, dbError("close newly created SQLite file", err)
+				return nil, "", dbError("close newly created SQLite file", err)
 			}
 		} else if errors.Is(err, os.ErrExist) {
 			// Another initializer may have created the file after Lstat.
 			info, err := os.Stat(path)
 			if err != nil || !info.Mode().IsRegular() {
-				return nil, errors.New("SQLite database path must be a regular file")
+				return nil, "", errors.New("SQLite database path must be a regular file")
 			}
 		} else {
-			return nil, dbError("create SQLite database file", err)
+			return nil, "", dbError("create SQLite database file", err)
 		}
 	default:
-		return nil, dbError("inspect SQLite database path", err)
+		return nil, "", dbError("inspect SQLite database path", err)
 	}
 	fileMode := "rw"
 	if mode == ReadOnly {
@@ -160,9 +173,9 @@ func openSQLite(path string, mode OpenMode) (*sql.DB, error) {
 	uri := url.URL{Scheme: "file", Path: path, RawQuery: query.Encode()}
 	db, err := sql.Open("sqlite", uri.String())
 	if err != nil {
-		return nil, dbError("configure SQLite database", err)
+		return nil, "", dbError("configure SQLite database", err)
 	}
-	return db, nil
+	return db, canonicalPath, nil
 }
 
 func openPostgres(dsn string) (*sql.DB, error) {

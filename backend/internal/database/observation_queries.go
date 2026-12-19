@@ -595,13 +595,14 @@ func retainedObservationText(row *ent.RequestObservation, retention observationR
 }
 
 func (s *Store) reclaimObservationText(ctx context.Context, now, explicit time.Time) error {
-	return s.maintainConfig(ctx, "reclaim observation text", []string{requestobservation.Table}, func(tx transaction) error {
-		retention, err := readObservationRetention(ctx, tx)
-		if err != nil {
-			return err
-		}
-		var after string
-		for {
+	var after string
+	for {
+		var batchLen int
+		err := s.maintainConfig(ctx, "reclaim observation text", []string{requestobservation.Table}, func(tx transaction) error {
+			retention, err := readObservationRetention(ctx, tx)
+			if err != nil {
+				return err
+			}
 			query := tx.RequestObservation.Query().Where(requestobservation.DiagnosticTextNotNil(), requestobservation.IDGT(after)).
 				Order(requestobservation.ByID()).Limit(observationReclaimBatch)
 			if !explicit.IsZero() {
@@ -611,6 +612,7 @@ func (s *Store) reclaimObservationText(ctx context.Context, now, explicit time.T
 			if err != nil {
 				return dbError("read diagnostic text to reclaim", err)
 			}
+			batchLen = len(rows)
 			for _, row := range rows {
 				after = row.ID
 				text, err := retainedObservationText(row, retention, now)
@@ -630,9 +632,13 @@ func (s *Store) reclaimObservationText(ctx context.Context, now, explicit time.T
 					return dbError("reclaim diagnostic text", err)
 				}
 			}
-			if len(rows) < observationReclaimBatch {
-				return nil
-			}
+			return nil
+		})
+		if err != nil {
+			return err
 		}
-	})
+		if batchLen < observationReclaimBatch {
+			return nil
+		}
+	}
 }

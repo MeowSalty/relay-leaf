@@ -72,7 +72,7 @@ func (s *Store) transact(ctx context.Context, opts sql.TxOptions, commit string,
 		GatewayKey:  namespace,
 		PublicModel: namespace, ModelRule: namespace, PolicySource: namespace,
 		ResponseBinding: namespace, RequestObservation: namespace, ObservationRetention: namespace,
-		DirectorySnapshot: namespace,
+		DirectorySnapshot: namespace, SystemSettings: namespace,
 	}))
 	current := transaction{Client: client, transactionDriver: driver}
 	if auth, ok := ctx.Value(adminAuthorizationKey{}).(AdminAuthorization); ok {

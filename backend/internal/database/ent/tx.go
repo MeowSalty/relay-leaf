@@ -46,6 +46,8 @@ type Tx struct {
 	RequestProfilePolicyBinding *RequestProfilePolicyBindingClient
 	// ResponseBinding is the client for interacting with the ResponseBinding builders.
 	ResponseBinding *ResponseBindingClient
+	// SystemSettings is the client for interacting with the SystemSettings builders.
+	SystemSettings *SystemSettingsClient
 	// Upstream is the client for interacting with the Upstream builders.
 	Upstream *UpstreamClient
 	// UpstreamConnection is the client for interacting with the UpstreamConnection builders.
@@ -208,6 +210,7 @@ func (tx *Tx) init() {
 	tx.RequestProfileConditionObject = NewRequestProfileConditionObjectClient(tx.config)
 	tx.RequestProfilePolicyBinding = NewRequestProfilePolicyBindingClient(tx.config)
 	tx.ResponseBinding = NewResponseBindingClient(tx.config)
+	tx.SystemSettings = NewSystemSettingsClient(tx.config)
 	tx.Upstream = NewUpstreamClient(tx.config)
 	tx.UpstreamConnection = NewUpstreamConnectionClient(tx.config)
 	tx.UpstreamCredential = NewUpstreamCredentialClient(tx.config)
