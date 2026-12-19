@@ -40,7 +40,7 @@ RelayLeaf 的所有调度策略都在 **Request Profile** 的 `routing` 字段�
   - 禁止使用认证/敏感名称（如 `authorization`、`cookie`、`x-api-key`、`x-goog-api-key`、`key`、`previous_response_id` 等）。
 - **隔离与有效期**：
   - 进程内保存，最多 `16384` 条，按 `(caller_id, 会话命名空间, 会话值, native, operation, 原始模型)` 做 SHA-256 隔离（Gemini `streamGenerateContent` 与 `generateContent` 共用同一粘性键）；
-  - **空闲 `30 分钟` 自动失效**（每次发起尝试时刷新有效期）；
+  - 默认**空闲 `30 分钟`（`1800` 秒）自动失效**（每次发起尝试时刷新有效期），可在「系统管理 → 系统设置 → 目录与路由」热调（`lifetimes.soft_affinity_ttl_sec`，范围 `60`–`86400` 秒，仅作用于新建立或续期记录）；
   - 属于“软优先”：当目标不可用、被冷却/隔离、跌出最高优先级或降级时自动无缝切换。
 
 ### OpenAI Responses 严格引用追踪（`track_responses`）
@@ -48,9 +48,13 @@ RelayLeaf 的所有调度策略都在 **Request Profile** 的 `routing` 字段�
 适用于前台 `POST /v1/responses`（非 `"background": true`）的 `previous_response_id` 连续对话：
 
 - 开启 `routing.track_responses: true` 后，网关在向客户端提交 JSON 响应体或首个包含 `response.id` 的 SSE 帧之前（预提交观察窗口上限 `5s`），将 `response.id` 持久化绑定到 `(caller_id, upstream_id, credential_id 或共享 response_scope, OpenAI-Organization/Project 摘要)`；
-- **固定 `24 小时` 有效期**（数据库最多保留 `100000` 条，内存验证缓存 `16384` 条），服务重启后依然生效；
+- 默认 **`24 小时`（`86400` 秒）有效期**、数据库默认最多保留 **`100000` 条**（内存验证缓存 `16384` 条），服务重启后依然生效；可在「系统管理 → 系统设置 → 目录与路由」热调续接保证窗口（`lifetimes.response_binding_ttl_sec`，范围 `60`–`604800` 秒，仅作用于新建绑定）与最大条数上限（`lifetimes.response_binding_max_entries`，范围 `1000`–`1000000` 条）；
 - 同一上游下的多份凭据若共享上游账户上下文，可在 OpenAI 凭据的 `model_access.openai.response_scope` 中填写相同标识，允许它们共同承接该上游的 Responses 续写；
 - 后续携带 `previous_response_id` 的请求受到硬约束，不会跨到不兼容的上游或组织上下文。
+
+::: tip 策略恢复记忆时长也可在同一页面热调
+若策略挂接开启了 `recovery_memory`，其默认空闲有效期为 **`30 分钟`**（`1800` 秒），同样可在「系统设置 → 目录与路由」的「会话与缓存时限」热调（`lifetimes.recovery_memory_ttl_sec`，范围 `60`–`86400` 秒，仅作用于新写入或续期记录）。
+:::
 
 ## 3. 超时与 SSE 保活
 
@@ -105,31 +109,41 @@ RelayLeaf 的所有调度策略都在 **Request Profile** 的 `routing` 字段�
 
 在上游 `runtime_settings` 配置 `cooldown_ms`（`0`–`86400000` ms，最大 24 小时）及 `cooldown_statuses` / `cooldown_transport_failure` 后：
 - 冷却按目标四元组 `(credential_id, native, version/operation, wire_model)` 独立生效；
-- 连续遇到瞬态失败（传输失败、`429`、`5xx`）时冷却时长指数递增（`cooldown_ms × 2^(level-1)`，上限 `max(cooldown_ms × 8, 10m)`）；任意一次 `2xx` 立即重置连续失败计数。
+- 连续遇到瞬态失败（传输失败、`429`、`5xx`）时冷却时长指数递增（`cooldown_ms × 2^(level-1)`，上限为 `max(cooldown_ms, 冷却阶梯上限)`；冷却阶梯上限默认 `600` 秒，可在「系统设置 → 目录与路由」热调 `10`–`86400` 秒）；任意一次 `2xx` 立即重置连续失败计数。
 
 ### 分级自动隔离（`suspend`）
 
-以下明确的非瞬态故障会自动在进程内触发**挂起隔离（`suspend`）**，直到人工解除、更新凭据/上游配置或重启服务（不会修改数据库中的 `enabled` 开关）：
+以下明确的非瞬态故障默认会自动在进程内触发**挂起隔离（`suspend`）**，直到人工解除、更新凭据/上游配置或重启服务（不会修改数据库中的 `enabled` 开关）；三类规则均可在「系统管理 → 系统设置 → 目录与路由」中独立开启或关闭：
 
-| 触发条件 | 隔离粒度 | 原因标识 |
-| --- | --- | --- |
-| 上游返回 `401` 或 `403` | 凭据（`credential`） | `auth_failure` |
-| 上游返回 `402` | 凭据（`credential`） | `insufficient_balance` |
-| 上游错误码为 `insufficient_quota` 或 `billing_hard_limit_reached` | 凭据（`credential`） | `insufficient_balance` |
-| 上游返回 `404` 且错误码为 `model_not_found` | 目标（`target`） | `model_not_found` |
+| 触发条件 | 隔离粒度 | 原因标识 | 系统设置开关（默认开启） |
+| --- | --- | --- | --- |
+| 上游返回 `401` 或 `403` | 凭据（`credential`） | `auth_failure` | `health.auto_suspend_auth_failure` |
+| 上游返回 `402`，或错误码为 `insufficient_quota` / `billing_hard_limit_reached` | 凭据（`credential`） | `insufficient_balance` | `health.auto_suspend_insufficient_balance` |
+| 上游返回 `404` 且错误码为 `model_not_found` | 目标（`target`） | `model_not_found` | `health.auto_suspend_model_not_found` |
 
-此外，Starlark 策略也可通过 `isolate` 动作在 `target`、`credential`、`upstream` 粒度施加受控冷却（最长 `1h`）或挂起隔离。管理员可随时在管理台「运行态」或调用 `POST /api/admin/v1/runtime/cooldowns/clear` 手动解除冷却与隔离。
+此外，Starlark 策略也可通过 `isolate` 动作在 `target`、`credential`、`upstream` 粒度施加受控冷却（最长 `1h`）或挂起隔离。管理员可随时在管理台「运行与发布」（或「系统设置 → 运行与日志」）手动解除冷却与隔离，或调用 `POST /api/admin/v1/runtime/cooldowns/clear` 按上游、凭据、单个目标解除，也可提交 `{"scope": "all"}` **全局一键解除全部冷却与隔离**（不修改持久配置，也不中断在途请求）。
 
 ### 动态健康观测与速度档位分层（`dynamic_tiering`）
 
-网关始终在内存中以 **`60s` 滑动窗口**（最多最近 `20` 个非取消样本）跟踪每个 `(credential_id, native, wire_model)` 的短窗口指标：
+网关始终在内存中以短滑动窗口（默认 **`60s`**，最多保留最近 `20` 个非取消样本）跟踪每个 `(credential_id, native, wire_model)` 的短窗口指标：
 - **错误率（`error_rate`）**：`429`、`5xx` 与传输失败占比（普通 `4xx` 客户端错误不计入上游健康错误率）；
 - **平滑首包延迟（`smoothed_ttfb_ms`）**：EMA（`alpha = 0.3`）；
 - **流式生成速率（`tokens_per_sec`）**：针对已完成的非取消 SSE 尝试（输出 token `>= 16`），以 EMA（`alpha = 0.3`）平滑计算。
 
 在 Request Profile 中开启 `routing.dynamic_tiering: true` 后启用自动降级过滤与相对速度分层：
-- **降级（`degraded`）**：`sample_count >= 3 && error_rate >= 50%`，或 `smoothed_ttfb_ms >= 15000 ms`；
+- **降级（`degraded`）**：`sample_count >= 降级最小样本数 && error_rate >= 错误率红线`（默认 `>= 3` 且 `>= 50%`），或 `smoothed_ttfb_ms >= 慢首包 TTFB 红线`（默认 `>= 15000 ms`）；
 - **相对档位**（同优先级池内至少 `2` 个具备指标的候选时按池内中位数划分）：
   - **`fast`**：`TTFB <= 中位数 × 0.70` 且快于中位数至少 `200 ms`，或 `TPS >= 中位数 × 1.30` 且快于中位数至少 `5.0 tok/s`（且不同时触发 `slow`）；
   - **`slow`**：`TTFB >= 中位数 × 1.30` 且慢于中位数至少 `200 ms`，或 `TPS <= 中位数 × 0.70` 且慢于中位数至少 `5.0 tok/s`（且不同时触发 `fast`）；
   - **`normal`**：其余正常候选。
+
+以上动态健康门槛、冷却阶梯上限与自动隔离开关均可在「系统管理 → 系统设置 → 目录与路由」（`PATCH /api/admin/v1/system/settings` 的 `health` 分组）在线热调：
+
+| 参数 | 字段名 | 默认值 | 允许范围 |
+| --- | --- | --- | --- |
+| 短窗口时长 | `health.short_window_sec` | `60` 秒 | `10`–`600` 秒 |
+| 降级最小样本数 | `health.degraded_min_samples` | `3` | `1`–`100` |
+| 异常错误率红线 | `health.degraded_error_rate` | `50%`（`0.5`） | `5%`–`100%`（`0.05`–`1.0`） |
+| 慢首包 TTFB 红线 | `health.degraded_ttfb_ms` | `15000` ms | `500`–`300000` ms |
+| 冷却阶梯上限 | `health.cooldown_max_escalation_sec` | `600` 秒 | `10`–`86400` 秒 |
+| 异常响应自动隔离开关 | `auto_suspend_auth_failure` / `auto_suspend_insufficient_balance` / `auto_suspend_model_not_found` | 全部 `true` | `true` / `false` |

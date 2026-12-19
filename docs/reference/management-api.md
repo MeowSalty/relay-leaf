@@ -8,16 +8,16 @@ RelayLeaf 的所有控制面能力均通过同源 REST JSON 接口 **`/api/admin
 - **资源 ID 格式**：业务对象、管理令牌与子成员 ID 为正十进制数字字符串（如 `"1"`、`"2"`）；管理员账号 `account.id` 为不透明字符串。
 - **密码会话认证（网页管理）**：
   - `POST /api/admin/v1/session` 提交 `{"username", "password"}` 登录后下发 `HttpOnly; SameSite=Strict` 的 `relay_leaf_admin` Cookie（`Path=/api/admin/v1`，非本地回环地址自动启用 `Secure`）；
-  - 会话保存在进程内存中，固定有效期 **`12 小时`**（最多 `1024` 并发会话）；服务重启或改密后自动失效；
+  - 会话保存在进程内存中（最多 `1024` 并发会话），固定有效期默认 **`12 小时`**（`43200` 秒，可通过系统设置 `lifetimes.admin_session_ttl_sec` 调整，范围 `300`–`2592000` 秒，新登录生效）；服务重启或改密后自动失效；
   - 除 `POST /session`、`DELETE /session` 和仅返回初始化状态的 `GET /status` 外，其余所有接口必须携带有效管理认证（未认证返回 `401 authentication_required`）。
 - **受控管理 API 令牌（自动化脚本与外部集成）**：
   - 管理员可在管理台「系统管理 → 管理令牌」签发持久化 Bearer 令牌（格式 `rlm_<43位随机字符>`，数据库仅保存 SHA-256 摘要，完整原文仅在创建成功时展示一次），通过请求头 `Authorization: Bearer <token>` 调用 `/api/admin/v1`；
   - 请求一旦携带 `Authorization` 头即严格走令牌路径且绝不回退到 Cookie，免除浏览器 CSRF 同源 `Origin` 校验，服务重启后依然有效，直至到期、手动吊销/删除或所属管理账号被停用（停用账号会同事务吊销名下全部令牌且重新启用不复活）；
   - 令牌按正交作用域（`read`、`config:write`）受限：
     - `GET /status` 与 `GET /admin-tokens/current`：任意有效令牌均可调用（用于连通性与作用域自检）；
-    - `read`：允许读取配置元数据、发布与运行态、模型目录、观测与诊断及只读无出网预览（不含明文秘密）；
-    - `config:write`：允许维护上游、凭据、组合接入、代理、请求配置、Gateway Key、公开模型、标签改名、目录刷新、模型探测与运行态冷却解除；
-    - **永久红线（仅密码会话）**：任何令牌均禁止调用 `/secret` 读明文、增删改 Starlark 策略 `/policies`、访问 `/accounts*` / `/session*`、管理 `/admin-tokens` 或执行 `POST /observations/clear`（越权返回 `403 forbidden`）。
+    - `read`：允许读取配置元数据、发布与运行态、模型目录、系统只读视图（`GET /system/settings`、`GET /system/overview`）、观测与诊断及只读无出网预览（不含明文秘密）；
+    - `config:write`：允许维护上游、凭据、组合接入、代理、请求配置、Gateway Key、公开模型、标签改名、目录刷新、模型探测与运行态冷却解除（含 `{"scope":"all"}`）；
+    - **永久红线（仅密码会话）**：任何令牌均禁止调用 `/secret` 读明文、增删改 Starlark 策略 `/policies`、访问 `/accounts*` / `/session*`、管理 `/admin-tokens`、执行 `POST /observations/clear`，以及修改系统设置 `PATCH /system/settings`、触发系统维护清理 `POST /system/maintenance/cleanup` 或热切运行期日志级别 `POST /runtime/log-level`（越权返回 `403 forbidden`）。
 - **CSRF / Origin 校验**：Cookie 会话与登录/登出的非 `GET`/`HEAD` 请求会拒绝 `Sec-Fetch-Site: cross-site`，若存在 `Origin` 头则校验其主机与协议与当前请求匹配（不通过返回 `403 forbidden`）。CLI 脚本直接调用时省略 `Origin` 头或改用 Bearer 管理令牌即可正常通过。
 
 ## 2. 统一错误信封、乐观编辑与提交语义
@@ -66,8 +66,9 @@ RelayLeaf 的所有控制面能力均通过同源 REST JSON 接口 **`/api/admin
 | **Gateway Key** | `GET /gateway-keys` · `POST /gateway-keys`<br>`GET /gateway-keys/{id}` · `PATCH /gateway-keys/{id}` · `DELETE /gateway-keys/{id}`<br>`GET /gateway-keys/{id}/secret` · `POST /gateway-keys/{id}/state` | 签发、改绑、启停（可附 `abort: true`）、删除与显式查看数据面调用方 Key（普通列表/详情返回只读脱敏掩码 `material_hint`，查看原文仅密码会话） |
 | **模型与目录同步** | `GET /models` · `POST /models`<br>`GET /models/{id}` · `PATCH /models/{id}` · `DELETE /models/{id}`<br>`POST /models/{id}/rules` · `PATCH /models/{id}/rules/{rule_id}` · `DELETE /models/{id}/rules/{rule_id}`<br>`GET /catalog` · `POST /catalog/refresh`<br>`GET /credentials/{id}/catalog-models` · `GET /credentials/{id}/catalog-status` · `POST /credentials/{id}/refresh-models`<br>`POST /upstream-models/preview` · `POST /upstream-models/filter-preview` | 维护公开模型与映射规则；检索/刷新本地 `Models.dev` 目录；预览、筛选与刷新上游凭据模型目录 |
 | **Starlark 策略** | `GET /policies` · `POST /policies`<br>`GET /policies/{id}` · `PATCH /policies/{id}` · `DELETE /policies/{id}` | 维护策略源码并即时编译校验；查询引用对象与活跃状态（仍被挂接引用时拒绝删除） |
-| **发布与实时运行态** | `GET /publication`<br>`GET /runtime/health`<br>`GET /runtime/in-flight` · `GET /runtime/in-flight/{id}/diagnostics`<br>`POST /runtime/cooldowns/clear` | 查看各请求配置活动发布态；查询 1h 滚动健康、60s 短窗口指标、活跃冷却/隔离与在途请求；按上游/凭据/目标手动解除冷却与隔离 |
-| **历史观测与统计** | `GET /observations` · `GET /observations/stats`<br>`GET /observations/attempts` · `GET /observations/attempts/stats`<br>`GET /observations/{id}/diagnostics`<br>`POST /observations/clear` | 游标分页查询请求与尝试历史（含 `coverage` 缺口）；请求级与多维分组统计；查看结构化与可选脱敏诊断文本；按时间点清理主记录或诊断文本 |
+| **发布与实时运行态** | `GET /publication`<br>`GET /runtime/health`<br>`GET /runtime/in-flight` · `GET /runtime/in-flight/{id}/diagnostics`<br>`POST /runtime/cooldowns/clear`<br>`POST /runtime/log-level` | 查看各请求配置活动发布态；查询 1h 滚动健康、短窗口指标、活跃冷却/隔离与在途请求；按上游/凭据/目标或 `{"scope":"all"}` 全局解除冷却与隔离；内存热切运行期日志级别（仅密码会话，可选 `60–86400` 秒自动回退，重启恢复默认） |
+| **系统设置与数据维护** | `GET /system/settings` · `PATCH /system/settings`<br>`GET /system/overview`<br>`POST /system/maintenance/cleanup` | 读取与分段乐观编辑 5 组系统设置（观测留存、自动清理、目录刷新、动态健康与隔离、会话与缓存时限；`PATCH` 仅密码会话，拒绝修改环境变量锁定字段）；查询运行概览、表记录规模、缓存与数据库占用（不暴露本地路径、DSN 或密钥）；按动作触发观测回收、过期绑定清理、失效令牌清理、孤立缓存清扫或 SQLite `VACUUM` 空间整理（仅密码会话） |
+| **历史观测与统计** | `GET /observations` · `GET /observations/stats`<br>`GET /observations/attempts` · `GET /observations/attempts/stats`<br>`GET /observations/{id}/diagnostics`<br>`POST /observations/clear` | 游标分页查询请求与尝试历史（含 `coverage` 记录完整度与写入缺失）；请求级与多维分组统计；查看结构化与可选脱敏诊断文本；按时间点清理主记录或诊断文本（清理仅密码会话） |
 
 ::: tip 查看完整字段契约
 如需每个请求体与响应体的逐字段类型说明，请直接查阅代码仓库中的 `api/management.md`。

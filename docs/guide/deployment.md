@@ -140,9 +140,11 @@ curl -fsSL https://raw.githubusercontent.com/MeowSalty/relay-leaf/main/scripts/i
 | `RELAY_LEAF_SQLITE_PATH` | 全部 | 普通文件路径（父目录须存在） | `relay-leaf.db` | SQLite 文件路径；设置 `postgres` 引擎时禁止同时设置此项 |
 | `RELAY_LEAF_POSTGRES_DSN` | 全部 | `postgres://` 或 `postgresql://` 单主机 URL | 空（Postgres 必填） | PostgreSQL 连接串；使用 `sqlite` 引擎时禁止同时设置此项 |
 | `RELAY_LEAF_CATALOG_CACHE_DIR` | 全部 | 目录路径 | SQLite：`<db>.catalog`<br>Postgres：`relay-leaf.catalog` | 本地存放 `Models.dev` 目录快照文件的持久目录 |
-| `RELAY_LEAF_OBSERVATION_TTL` | `serve` | Go duration，`1s`–`8760h` | `168h`（7 天） | 请求观测主记录保留时长（注意 Go duration 不支持 `d` 单位，请用 `h`） |
-| `RELAY_LEAF_DIAGNOSTIC_TTL` | `serve` | Go duration，`1s`–`8760h` | `24h` | 可选诊断文本独立保留时长 |
-| `RELAY_LEAF_OBSERVATION_MAX_GROUPS` | `serve` | 整数 `1`–`1000000` | `100000` | 最多保留的请求观测记录条数 |
+| `RELAY_LEAF_OBSERVATION_TTL` | `serve` | Go duration，`1s`–`8760h` | `168h`（7 天） | 请求观测主记录保留时长（Go duration 不支持 `d` 单位，请用 `h`）。未设置时由数据库「系统设置」权威管理并跨重启保留；显式传入时启动期应用并锁定该字段为只读 |
+| `RELAY_LEAF_DIAGNOSTIC_TTL` | `serve` | Go duration，`1s`–`8760h` | `24h` | 可选诊断文本独立保留时长。未设置时由数据库「系统设置」权威管理；显式传入时启动期应用并锁定该字段为只读 |
+| `RELAY_LEAF_OBSERVATION_MAX_GROUPS` | `serve` | 整数 `1`–`1000000` | `100000` | 最多保留的请求观测记录条数。未设置时由数据库「系统设置」权威管理；显式传入时启动期应用并锁定该字段为只读 |
+
+以上三项观测留存环境变量支持**按字段独立锁定**：仅当启动时显式传入非空环境变量时，服务才会在启动期将该值写入数据库并锁定对应字段（管理台「系统管理 → 系统设置 → 留存与清理」会展示「环境变量锁定」标识，在线修改会被拒绝，须移除或调整环境变量并重启进程后生效）；未设置的其余字段继续由数据库「系统设置」权威管理，在线修改后热生效且跨重启保留。
 
 ::: warning 环境变量互斥规则
 使用 SQLite 时不可设置 `RELAY_LEAF_POSTGRES_DSN`；使用 PostgreSQL（`RELAY_LEAF_DB_ENGINE=postgres`）时不可设置 `RELAY_LEAF_SQLITE_PATH`，否则程序直接以退出码 `1` 报错。
@@ -177,11 +179,27 @@ export RELAY_LEAF_POSTGRES_DSN="postgres://relay_user:replace-me@127.0.0.1:5432/
 
 启动或执行 `admin` 命令时，程序会核验表结构与初始化标记。在当前首发前版本中，若遇到不兼容的旧库结构，程序会**保留原库不做破坏性修改**并报错退出；你可以备份旧库后，指向新的空库重新执行 `admin init`。
 
+### 后台自动维护与 SQLite 空间整理
+
+`serve` 运行期间会在后台持续维护数据库与进程内存，相关开关与周期均可在管理台「系统管理 → 系统设置 → 留存与清理」（或 `PATCH /api/admin/v1/system/settings`）热调：
+
+| 后台任务 | 默认状态与周期 | 说明与可调范围 |
+| --- | --- | --- |
+| **观测过期回收** | 默认开启，每 `60` 秒 | 按批（每批 `256` 行）物理回收已过期或超出条数上限的观测记录；周期范围 `10`–`86400` 秒 |
+| **Responses 过期续接清理** | 默认开启，每 `3600` 秒 | 物理删除已过期的 OpenAI `response_id` 续接绑定记录；支持开关，周期范围 `60`–`86400` 秒 |
+| **已失效管理令牌清理** | 默认关闭（`0` 天） | 设为 `1`–`3650` 天后，后台按小时检查并物理删除已过期或已吊销超过设定天数的管理 API 令牌记录（不影响有效令牌） |
+| **Models.dev 孤立缓存清扫** | 默认开启（每小时检查） | 自动删除本地缓存目录中超过 `10` 分钟的孤立临时文件与非当前版本的旧快照文件 |
+| **进程内存运行态清扫** | 固定每 `5` 分钟 | 自动清理内存中已过期的冷却、软粘性、Responses 验证缓存与恢复记忆条目 |
+
+除自动维护外，管理员可在「系统设置 → 留存与清理」的「存储概览与手动维护」面板查看各数据表行数、缓存占用与数据库体积，或通过密码会话调用 `POST /api/admin/v1/system/maintenance/cleanup` 手动触发单项清理（观测立即回收、过期 Responses 绑定、已失效管理令牌、孤立目录缓存）以及 **SQLite 空间整理**：
+- **SQLite 空间整理（`sqlite_compact`）**：串行执行 `VACUUM` 重建并压缩数据库文件体积，返回整理前后体积与释放字节数；
+- 执行 `VACUUM` 期间会**短暂锁定数据库写入**，建议在业务低峰期操作；若已有整理任务执行中会返回 `409 conflict`，PostgreSQL 实例调用返回 `400 invalid_input`。
+
 ## Models.dev 本地缓存目录
 
 RelayLeaf 支持通过 [Models.dev](https://models.dev/) 辅助检索与跟随公开模型目录：
 - 快照文件以 `models-dev-<SHA-256>.json` 形式保存在 `RELAY_LEAF_CATALOG_CACHE_DIR`（刷新时自动创建目录，权限 `0700`，最大 `24 MiB`）；
-- 后台每 `1` 小时自动刷新一次，也可在管理台手动刷新；
+- 默认开启后台自动更新（每 `1` 小时），可在「系统管理 → 系统设置 → 目录与路由」中关闭 **Models.dev 自动更新**以进入离线静默模式（关闭后仍可在「公开模型」页面手动触发更新），并独立热调 **Models.dev 刷新间隔**与**上游凭据目录自动刷新间隔**（默认均为 `3600` 秒，合法范围 `300`–`604800` 秒，即 5 分钟–7 天）；
 - 若缓存文件缺失或损坏，服务仍可正常启动（输出一条 `warn` 日志），重新触发刷新即可恢复，且数据库中已采纳的模型映射不会丢失；
 - 多套数据库部署在同一主机时，请为每套数据库配置独立的 `RELAY_LEAF_CATALOG_CACHE_DIR`。
 
@@ -189,7 +207,8 @@ RelayLeaf 支持通过 [Models.dev](https://models.dev/) 辅助检索与跟随�
 
 `serve` 进程使用 Go 标准库 `log/slog` 将结构化日志输出到 `stderr`（`admin` 子命令默认静默）：
 - 支持通过 `--log-format json` 对接 Loki、ELK、Vector 等日志采集系统；
-- **强制脱敏**：密码、Gateway Key、上游凭据材料、Session Cookie、PostgreSQL DSN 密码、代理口令、请求/响应正文、URL 查询参数（如 `?key=...`）和会话键原文均不会写入运维日志；
+- **运行期日志级别热切**：可在管理台「系统管理 → 系统设置 → 运行与日志」或以密码会话调用 `POST /api/admin/v1/runtime/log-level` 实时调整当前日志级别（`debug` / `info` / `warn` / `error`），便于线上排障而无需重启服务。热切**仅在进程内存中生效**（不持久化至数据库），支持可选 `60`–`86400` 秒自动回退至启动默认级别（`duration_sec` 省略或 `0` 表示保持至下次修改或重启），进程重启后恢复启动参数/环境变量确定的默认级别；
+- **强制脱敏**：密码、Gateway Key、上游凭据材料、管理 API 令牌、Session Cookie、PostgreSQL DSN 密码、代理口令、请求/响应正文、URL 查询参数（如 `?key=...`）和会话键原文均不会写入运维日志；
 - HTTP 中间件仅记录请求路径（`URL.Path`），不记录 `RawQuery`；
 - 非数据面且非管理面的未知路径（如 `/`、`/robots.txt` 等不匹配 `/v<数字>.../` 的探测请求）直接返回 `404`，不进入网关观测或错误日志噪音。
 
@@ -217,4 +236,4 @@ location / {
 ```
 
 3. **请求体上限对齐**：RelayLeaf 数据面需要检查的请求体缓冲上限为 **`16 MiB`**（读取等待上限 `30s`），管理 API JSON 请求体上限为 **`2 MiB`**。请确保反向代理的 `client_max_body_size` 不小于你的业务预期（例如 `20m`）。
-4. **管理会话生命周期**：管理登录会话保存在内存中，固定有效期 **`12 小时`**（最多 `1024` 个并发会话）；进程重启或修改管理员密码后，所有既有会话自动失效，需要重新登录。
+4. **管理会话生命周期**：管理登录会话保存在内存中（最多 `1024` 个并发会话），固定有效期默认 **`12 小时`**（`43200` 秒），可在「系统管理 → 系统设置 → 目录与路由」调整（`lifetimes.admin_session_ttl_sec`，范围 `300`–`2592000` 秒，即 5 分钟–30 天，仅对新登录会话生效）；进程重启或修改管理员密码后，所有既有会话仍自动失效，需要重新登录。

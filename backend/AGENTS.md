@@ -15,17 +15,17 @@ go run ./cmd/relay-leaf admin recover --username admin
 go run ./cmd/relay-leaf serve --listen 127.0.0.1:8080
 ```
 
-`admin recover` 重置指定已有账号的密码，`--enable` 显式启用已停用账号。恢复提交与已有会话的授权交付共同排序，在线恢复可用。普通管理账号可在有会话时自行改密（可选同步吊销名下管理 API 令牌），并可管理其他账号的启用状态。密码会话有效期为 12 小时，服务重启后要求重新登录。受控管理 API 令牌使用 `rlm_` 前缀（持久化存储 SHA-256 摘要，重启后保持有效，支持 `read` 与 `config:write` 作用域，不依赖 Cookie 故免除跨站 Origin 校验且带 `Authorization` 头时绝不回退 Cookie），到期、显式吊销/删除或所属账号停用后立即失效且账号重新启用不复活旧令牌。
+`admin recover` 重置指定已有账号的密码，`--enable` 显式启用已停用账号。恢复提交与已有会话的授权交付共同排序，在线恢复可用。普通管理账号可在有会话时自行改密（可选同步吊销名下管理 API 令牌），并可管理其他账号的启用状态。密码会话默认有效期为 12 小时（可通过系统设置 `lifetimes.admin_session_ttl_sec` 在线热调，范围 300–2592000 秒，仅对新登录生效），服务重启后仍要求重新登录。受控管理 API 令牌使用 `rlm_` 前缀（持久化存储 SHA-256 摘要，重启后保持有效，支持 `read` 与 `config:write` 作用域，不依赖 Cookie 故免除跨站 Origin 校验且带 `Authorization` 头时绝不回退 Cookie），到期、显式吊销/删除或所属账号停用后立即失效且账号重新启用不复活旧令牌。
 
-`serve` 监听地址缺省为 `127.0.0.1:8080`。可用 `RELAY_LEAF_LISTEN` 覆盖缺省值，`--listen` 指定本次地址。`serve` 进程使用 Go 标准库 `log/slog` 将结构化运维日志输出到 `stderr`（同时保留 `stdout` 的 `"Listening on <addr>"` 兼容行），支持 `RELAY_LEAF_LOG_LEVEL` / `--log-level`（`debug`/`info`/`warn`/`error`，默认 `info`）、`RELAY_LEAF_LOG_FORMAT` / `--log-format`（`text`/`json`，默认 `text`）与 `RELAY_LEAF_LOG_SOURCE`（`true`/`false`，默认 `false`）；非法参数以退出码 2 拒绝启动。`admin` 子命令默认静默，不输出结构化日志。日志绝不记录密码、Gateway Key、上游凭据材料、管理 API 令牌（`rlm_` 原文与 `Authorization` 请求头）、Session Cookie、PostgreSQL DSN 密码、请求/响应正文或会话键原文。开发运行提供 `/api/admin/v1/` 和原生数据面。通过 `./build-admin.ps1` 生成带 `/admin/` 静态资源的本地二进制。已有 `frontend/dist` 时可用 `-UseExistingAssets`。在项目规定环境恢复前端依赖后运行构建。
+`serve` 监听地址缺省为 `127.0.0.1:8080`。可用 `RELAY_LEAF_LISTEN` 覆盖缺省值，`--listen` 指定本次地址。`serve` 进程使用 Go 标准库 `log/slog` 将结构化运维日志输出到 `stderr`（同时保留 `stdout` 的 `"Listening on <addr>"` 兼容行），支持 `RELAY_LEAF_LOG_LEVEL` / `--log-level`（`debug`/`info`/`warn`/`error`，默认 `info`）、`RELAY_LEAF_LOG_FORMAT` / `--log-format`（`text`/`json`，默认 `text`）与 `RELAY_LEAF_LOG_SOURCE`（`true`/`false`，默认 `false`）；非法参数以退出码 2 拒绝启动。运行期支持通过管理 API `POST /api/admin/v1/runtime/log-level`（仅密码会话）在进程内存中热切日志级别（可选 `60–86400` 秒到期自动回退至启动默认级别），不落库且重启后恢复启动参数/环境变量确定的默认级别。`admin` 子命令默认静默，不输出结构化日志。日志绝不记录密码、Gateway Key、上游凭据材料、管理 API 令牌（`rlm_` 原文与 `Authorization` 请求头）、Session Cookie、PostgreSQL DSN 密码、请求/响应正文或会话键原文。开发运行提供 `/api/admin/v1/` 和原生数据面。通过 `./build-admin.ps1` 生成带 `/admin/` 静态资源的本地二进制。已有 `frontend/dist` 时可用 `-UseExistingAssets`。在项目规定环境恢复前端依赖后运行构建。
 
 Models.dev 的完整 JSON 保存在本地专用目录，SQLite 默认在数据库文件路径后加 `.catalog`（默认 `relay-leaf.db.catalog/`），PostgreSQL 默认使用工作目录下的 `relay-leaf.catalog/`。可通过 `RELAY_LEAF_CATALOG_CACHE_DIR` 指定独立的持久目录，每套数据库使用自己的目录。刷新时自动创建目录，需要读写权限。
 
-显式刷新走管理 API，后台每小时刷新。文件名为 `models-dev-<SHA-256>.json`，数据库保存版本摘要、获取时间和已采纳的跟随成员。启动时按已提交版本校验文件并建立内存索引。文件缺失或损坏可重新刷新，原有跟随范围从数据库恢复。上游凭据的周期跟随按保存声明独立执行。
+显式刷新走管理 API，默认开启后台自动更新并每小时刷新；可通过系统设置 `catalog` 分组关闭 Models.dev 自动更新（离线静默模式）并独立热调 Models.dev 与上游凭据目录的后台刷新周期（均默认 3600 秒，范围 300–604800 秒），孤立缓存与旧快照默认由后台周期清扫（`cleanup.catalog_orphan_cleanup`）。文件名为 `models-dev-<SHA-256>.json`，数据库保存版本摘要、获取时间和已采纳的跟随成员。启动时按已提交版本校验文件并建立内存索引。文件缺失或损坏可重新刷新，原有跟随范围从数据库恢复。上游凭据的周期跟随按保存声明独立执行。
 
-请求观测主记录默认保留 `168h`，显式诊断文本默认保留 `24h`，默认容量为 100000 组。部署侧用 `RELAY_LEAF_OBSERVATION_TTL`、`RELAY_LEAF_DIAGNOSTIC_TTL` 和 `RELAY_LEAF_OBSERVATION_MAX_GROUPS` 调整。前两个值采用 Go duration 格式。文本范围需由请求配置显式启用。
+请求观测主记录默认保留 `168h`（604800 秒），显式诊断文本默认保留 `24h`（86400 秒），默认容量为 100000 组。未设置对应部署环境变量时，三者由数据库系统设置（`GET`/`PATCH /api/admin/v1/system/settings` 的 `observation` 分组）权威管理并跨重启保留；若启动时显式传入 `RELAY_LEAF_OBSERVATION_TTL`、`RELAY_LEAF_DIAGNOSTIC_TTL`（Go duration，`1s`–`8760h`）或 `RELAY_LEAF_OBSERVATION_MAX_GROUPS`（`1`–`1000000`），则在启动期应用至数据库并锁定对应字段为只读（`env_locks`，在线修改返回 `400 invalid_input` 与 `reason:"env_locked"`），未设定的同组字段仍可在线热调。缩短留存或容量会立即单调前推逻辑截断水位，调长不复活历史数据。文本范围需由请求配置显式启用。
 
-严格 Responses 关系有效期为 24 小时，软粘性空闲 30 分钟后失效；软粘性须显式设置 `routing.soft_affinity`，仅声明会话来源不会开启。
+严格 Responses 关系默认有效期为 24 小时（默认上限 100000 条）、软粘性默认空闲 30 分钟失效、策略恢复记忆默认 30 分钟失效；三者均可在系统设置 `lifetimes` 分组热调（仅作用于新建立或续期记录，不回溯修改已有记录），其中软粘性须显式设置 `routing.soft_affinity`，仅声明会话来源不会开启。动态健康参数（短窗口 `10–600s`、降级最小样本 `1–100`、错误率红线 `0.05–1.0`、慢首包 TTFB 红线 `500–300000ms`、冷却阶梯上限 `10–86400s`）及三项异常自动隔离开关（401/403、402/额度不足、404 模型不存在，默认均开启）可在系统设置 `health` 分组热调；后台自动维护周期与开关（观测回收间隔、Responses 过期清理、失效管理令牌按天自动清理、孤立目录缓存清扫）在 `cleanup` 分组热调，并支持通过 `POST /api/admin/v1/system/maintenance/cleanup`（仅密码会话）按需触发单项清理与 SQLite 串行 `VACUUM` 空间整理。
 
 管理 JSON 入口上限 2 MiB。需要检查的原生请求体缓冲上限 16 MiB，读取等待上限 30 秒，并受更早的请求或策略截止约束。Gemini 生成操作在无需正文信息时直接转发原流；显式读取、Gemini 双模型位置（`countTokens`、`embedContent`、`batchEmbedContents`）及其他必要检查仍适用读取预算。
 
