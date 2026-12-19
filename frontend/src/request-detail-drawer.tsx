@@ -65,7 +65,7 @@ const diagnosticCategoryLabels: Partial<Record<DiagnosticCategory, string>> = {
 
 const diagnosticWindowLabels: Partial<Record<DiagnosticWindow, string>> = {
   response: "响应阶段",
-  failover: "故障转移窥探",
+  failover: "故障切换时截取",
 };
 
 const COUNTER_ORDER = [
@@ -335,14 +335,14 @@ function BlurredTextGate({
     if (textState === "unavailable") {
       return (
         <p className="rounded-[7px] border border-border/80 bg-muted/35 px-2.5 py-1.5 text-xs text-muted-foreground">
-          未能提取可读错误文本（可能为空、二进制或窥探超时）。
+          未能提取可读错误文本（可能为空、二进制或读取超时）。
         </p>
       );
     }
     if (textState === "omitted") {
       return (
         <p className="rounded-[7px] border border-border/80 bg-muted/35 px-2.5 py-1.5 text-xs text-muted-foreground">
-          超出单请求诊断文本总预算（4 KiB），已省略保存。
+          超出单请求诊断文本上限，已省略保存。
         </p>
       );
     }
@@ -493,11 +493,11 @@ function InlineDiagnosticItem({
         </p>
       ) : item.text_state === "unavailable" ? (
         <p className="text-[11.5px] text-muted-foreground">
-          未能提取可读错误文本（可能为空、二进制或窥探超时）。
+          未能提取可读错误文本（可能为空、二进制或读取超时）。
         </p>
       ) : item.text_state === "omitted" ? (
         <p className="text-[11.5px] text-muted-foreground">
-          超出单请求诊断文本总预算（4 KiB），已省略保存。
+          超出单请求诊断文本上限，已省略保存。
         </p>
       ) : null}
     </div>
@@ -735,7 +735,7 @@ function UnifiedUsageSection({
                 <table className="data-table">
                   <thead>
                     <tr>
-                      <th scope="col">计量角色</th>
+                      <th scope="col">统计项</th>
                       {hasDelivery && (
                         <th scope="col" className="text-right">
                           {sameAsDelivery ? "报告值" : `实际交付 (#${delivery?.attempt ?? "?"})`}
@@ -781,7 +781,7 @@ function UnifiedUsageSection({
                     })}
                     {cacheHit && (
                       <tr className="bg-muted/25">
-                        <td className="text-muted-foreground">缓存命中率（派生）</td>
+                        <td className="text-muted-foreground">缓存命中率（推算）</td>
                         {hasDelivery && (
                           <td className="mono-num text-right font-semibold" style={{ color: "var(--good-fg)" }} title={cacheHit.formula}>
                             {cacheHit.pctText}
@@ -794,11 +794,11 @@ function UnifiedUsageSection({
                         )}
                         {showSources && hasDelivery && (
                           <td className="mono-num text-[11.5px] text-muted-foreground">
-                            派生 ({cacheHit.formula})
+                            推算 ({cacheHit.formula})
                           </td>
                         )}
                         {!sameAsDelivery && singleGroupCounters && (
-                          <td className="text-xs text-muted-foreground">派生</td>
+                          <td className="text-xs text-muted-foreground">推算</td>
                         )}
                       </tr>
                     )}
@@ -811,7 +811,7 @@ function UnifiedUsageSection({
           {groups.length > 1 && (
             <div className="grid gap-2">
               <p className="text-[11.5px] text-muted-foreground">
-                本次请求跨越 {groups.length} 组不相容计量语义，以下按组分别列示（不跨组相加）：
+                本次请求跨越 {groups.length} 组不同计量口径，以下按组分别列示（不跨组相加）：
               </p>
               {groups.map((group) => {
                 const keys = sortCounterKeys(Object.keys(group.counters ?? {}));
@@ -824,9 +824,9 @@ function UnifiedUsageSection({
                       <table className="data-table">
                         <thead>
                           <tr>
-                            <th scope="col">计量角色</th>
+                            <th scope="col">统计项</th>
                             <th scope="col" className="text-right">小计</th>
-                            <th scope="col">覆盖</th>
+                            <th scope="col">完整度</th>
                           </tr>
                         </thead>
                         <tbody>
@@ -1195,7 +1195,7 @@ export function RequestDetailDrawer({
                         : ""}
                   </span>
                 </div>
-                <span className="text-[11px] text-muted-foreground">不计入统计与保存覆盖</span>
+                <span className="text-[11px] text-muted-foreground">不计入统计与记录完整度</span>
               </div>
             ) : saved ? (
               <UnifiedUsageSection
@@ -1420,7 +1420,7 @@ export function RequestDetailDrawer({
                                 </span>
                               )}
                               {cardTps && (
-                                <span title="基于可靠输出 Token 数与 (总耗时 - TTFT) 派生估算，不写入原始报告">
+                                <span title="基于输出 Token 与 (总耗时 - TTFT) 推算，不写入原始报告">
                                   速率 <strong className="text-foreground">{cardTps}</strong>
                                 </span>
                               )}

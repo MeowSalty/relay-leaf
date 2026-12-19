@@ -151,7 +151,7 @@ function validateSetup(upstream: Upstream, credentials: Credential[]): SetupProb
     }
   }
   for (const [index, credential] of credentials.entries()) {
-    if (!credential.material) return { tab: "credentials", credential: index, field: "material", message: "请填写此凭据的认证密钥材料。" };
+    if (!credential.material) return { tab: "credentials", credential: index, field: "material", message: "请填写此凭据的 API 密钥。" };
     for (const [family, auth] of Object.entries(credential.authentication)) {
       if (!auth || auth.mode === "inherit") continue;
       if (auth.mode === "header") {
@@ -169,7 +169,7 @@ function validateSetup(upstream: Upstream, credentials: Credential[]): SetupProb
           tab: "credentials",
           credential: index,
           field: "material",
-          message: "单独覆盖为 Bearer 认证方式时，密钥材料必须是单个不含空白字符的 Token。",
+          message: "覆盖为 Bearer 认证时，API 密钥不能包含空白字符。",
         };
       }
     }
@@ -254,7 +254,7 @@ export function UpstreamAccessPage() {
 
   return <>
     <UnsavedChangesGuard dirty={setupDirty} />
-    <PageHeader title="新建上游接入" description="在同一事务中配置出站协议接口连接，并按需创建零至多份所属凭据。"
+    <PageHeader title="新建上游接入" description="一并配置协议接口连接与所属凭据，也可先建上游再补充凭据。"
       parent={<Link to="/$category" params={{ category: "upstreams" }}>上游接入</Link>} />
     <div className="section-stack">
       <ProblemModal
@@ -315,7 +315,7 @@ export function UpstreamAccessPage() {
         <div className="credential-savebar">
           <div className="flex flex-wrap items-center gap-2">
             <strong>组合创建草稿</strong>
-            <span className="text-xs text-muted-foreground">将原子保存上游连接及 {credentials.length} 份所属凭据</span>
+            <span className="text-xs text-muted-foreground">将一并保存上游连接及 {credentials.length} 份所属凭据</span>
             {setupDirty && <Badge tone="warn">有未保存草稿</Badge>}
           </div>
           <Button type="submit" disabled={operation.blocked}><Save size={14} />创建上游接入</Button>
@@ -465,7 +465,7 @@ export function LabelRenamePage() {
     });
   }
   return <>
-    <PageHeader title="标签改名" description="先预览所选维度内的对象标签与请求配置筛选条件命中范围，核对无误后在同一事务内原子替换。" />
+    <PageHeader title="标签改名" description="先预览对象标签与请求配置条件的命中范围，确认后统一更新。" />
     <div className="section-stack">
       <ProblemModal
         error={rename.error}
@@ -542,9 +542,9 @@ export function LabelRenamePage() {
           <div className="form"><div className="form-actions">
             <Confirm
               dangerous={false}
-              label="确认执行原子改名"
+              label="确认统一改名"
               title="确认提交标签改名"
-              description={`将在以上 ${preview.locations.length} 处命中位置将标签「${preview.from}」原子替换为「${preview.to}」。若预览后引用范围已发生变化，提交将被安全拒绝。`}
+              description={`将在以上 ${preview.locations.length} 处把标签「${preview.from}」统一更新为「${preview.to}」；若预览后引用范围已变动，提交将自动取消。`}
               disabled={rename.busy || rename.blocked || preview.dimension !== input.dimension || preview.from !== input.from || preview.to !== input.to}
               onConfirm={() => void rename.run(
                 () => api("/labels/rename", { method: "POST", body: {
@@ -635,7 +635,7 @@ export function ReplaceCredentialPage({ id }: { id: string }) {
   }
   return <>
     <UnsavedChangesGuard dirty={replaceDirty} />
-    <PageHeader title="新建凭据并替换引用" description="新凭据继承同一所属上游；新建凭据与所选请求配置显式引用的切换将在同一事务内完成。"
+    <PageHeader title="新建凭据并替换引用" description="新凭据沿用同一上游，与所选请求配置引用的切换将一并保存。"
       parent={<Link to="/$category/$id" params={{ category: "credentials", id }}>原凭据 #{id}</Link>} />
     <div className="section-stack">
       <ProblemModal

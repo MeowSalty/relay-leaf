@@ -58,7 +58,7 @@ function modelPatch(before: Model, after: Model, marks: Marks) {
 type CatalogEntry = { id: string; name: string };
 type CatalogStatus = { fetched_at?: string; unavailable?: boolean };
 type CatalogSearchResponse = CatalogStatus & { items: CatalogEntry[] };
-const catalogRefreshDescription = "下载完整目录并保存为本地文件。更新成功后，开启「自动跟随基准候选」的公开模型将按新目录重新核查候选范围。";
+const catalogRefreshDescription = "下载最新 Models.dev 目录到本地；开启自动跟随的公开模型将按新目录更新候选。";
 
 function defaultRequestNameFromCatalog(catalogID: string) {
   const split = catalogID.indexOf("/");
@@ -437,7 +437,7 @@ function ModelFields({ value, onChange }: { value: Model; onChange: (value: Mode
             <div className="profile-toggle-row">
               <div>
                 <div className="text-[13px] font-medium">自动跟随基准候选</div>
-                <div className="text-xs text-muted-foreground">自动启用该基准下的全部 wire model 候选并随目录刷新同步，不影响额外手工规则。</div>
+                <div className="text-xs text-muted-foreground">自动启用该基准下的全部上游模型候选并随目录刷新同步，不影响手工规则。</div>
               </div>
               <input
                 type="checkbox"
@@ -765,7 +765,7 @@ export function NewModelsPage() {
       <UnsavedChangesGuard dirty={hasPendingDirty} />
       <PageHeader
         title="新建公开模型"
-        description="维护客户端公开请求名、Models.dev 基准关联和实际 wire model 匹配规则。支持单条创建或一次批量添加多个模型。"
+        description="维护客户端请求名、Models.dev 基准关联与上游模型匹配规则，支持单条或批量创建。"
         parent={<Link to="/$category" params={{ category: "models" }}>公开模型</Link>}
       />
 
@@ -894,7 +894,7 @@ export function NewModelsPage() {
                         <div>
                           <div className="text-[13px] font-medium">自动跟随基准候选</div>
                           <div className="text-xs text-muted-foreground">
-                            自动启用该基准下的全部 wire model 候选并随目录刷新同步，不影响额外手工规则。
+                            自动启用该基准下的全部上游模型候选并随目录刷新同步，不影响手工规则。
                           </div>
                         </div>
                         <input
@@ -1185,7 +1185,7 @@ function RuleFields({ value, onChange }: { value: Rule; onChange: (value: Rule) 
             ))}
           </select>
         </Field>
-        <Field label="匹配模式 (wire model)">
+        <Field label="上游模型匹配模式">
           <input
             required
             className="font-mono"
@@ -1364,7 +1364,7 @@ function ModelRules({ item, marks, reload }: { item: Model; marks: Marks; reload
 
   return (
     <Panel
-      title="实际 wire model 匹配规则"
+      title="上游模型匹配规则"
       actions={
         <div className="flex flex-wrap items-center gap-2">
           {rules.length > 0 && (
@@ -1457,7 +1457,7 @@ function ModelRules({ item, marks, reload }: { item: Model; marks: Marks; reload
               <tr>
                 <th scope="col">规则编号</th>
                 <th scope="col">匹配方式</th>
-                <th scope="col">匹配值 (wire model)</th>
+                <th scope="col">上游模型匹配值</th>
                 <th scope="col">状态</th>
                 <th scope="col" className="text-right">操作</th>
               </tr>
@@ -1640,7 +1640,7 @@ function PolicyReferencesPanel({ references }: { references?: PolicyReference[] 
   return (
     <Panel
       title="挂接引用"
-      description="已保存引用包含停用项；运行采用反映当前生效状态。"
+      description="已保存引用含停用项；「当前生效」表示已进入运行配置。"
       actions={
         items.length > 0 ? (
           <>
@@ -1648,7 +1648,7 @@ function PolicyReferencesPanel({ references }: { references?: PolicyReference[] 
               已保存 {items.length} 处
             </Badge>
             <Badge tone={activeCount > 0 ? "good" : "neutral"} dot={false} className="mono-num">
-              运行采用 {activeCount} 处
+              当前生效 {activeCount} 处
             </Badge>
           </>
         ) : undefined
@@ -1666,7 +1666,7 @@ function PolicyReferencesPanel({ references }: { references?: PolicyReference[] 
                 <th scope="col">顺序</th>
                 <th scope="col">挂接状态</th>
                 <th scope="col">恢复记忆</th>
-                <th scope="col">运行采用</th>
+                <th scope="col">当前生效</th>
               </tr>
             </thead>
             <tbody>
@@ -1705,7 +1705,7 @@ function PolicyReferencesPanel({ references }: { references?: PolicyReference[] 
                     </td>
                     <td>
                       <Badge tone={ref.runtime_active ? "good" : "neutral"} dot={ref.runtime_active}>
-                        {ref.runtime_active ? "已采用" : "未采用"}
+                        {ref.runtime_active ? "生效中" : "未生效"}
                       </Badge>
                     </td>
                   </tr>
@@ -1832,8 +1832,8 @@ function CatalogCandidates({
           </h3>
           <p className="text-xs text-muted-foreground">
             {followCatalog
-              ? "已开启整组「自动跟随基准候选」，以下全部候选均会自动参与上游凭据名单匹配（不支持按单条关闭）；如需不受目录刷新影响可单独固化，或点击右侧关闭整组跟随并按需采纳。"
-              : "当前未开启「自动跟随基准候选」，以下候选不会自动参与匹配；可点击右侧直接开启整组跟随，或逐条采纳为可独立启停的手工精确规则。"}
+              ? "已开启基准自动跟随，以下候选会自动参与匹配；如需脱离目录刷新可转为手工规则，或在右侧关闭跟随。"
+              : "当前未开启自动跟随，以下候选不会自动生效；可在右侧一键开启，或按需采纳为手工规则。"}
           </p>
         </div>
         {onToggleFollow && (
@@ -1942,7 +1942,7 @@ function CatalogCandidates({
                         <td>
                           <div className="flex flex-wrap items-center gap-1.5">
                             <code className="text-xs font-medium">{candidate.wire_id}</code>
-                            {alreadyAdded && <Badge tone="neutral" dot={false}>已固化为手工规则</Badge>}
+                            {alreadyAdded && <Badge tone="neutral" dot={false}>已转为手工规则</Badge>}
                           </div>
                         </td>
                         <td>
@@ -1971,7 +1971,7 @@ function CatalogCandidates({
                         </td>
                         <td className="text-right">
                           <Button variant={followCatalog ? "quiet" : "outline"} onClick={() => onPick(candidate.wire_id)}>
-                            {followCatalog ? "固化为手工规则" : "采纳为精确规则"}
+                            {followCatalog ? "转为手工规则" : "采纳为精确规则"}
                           </Button>
                         </td>
                       </tr>

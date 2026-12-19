@@ -56,7 +56,7 @@ const catalogInputMessages = new Map([
   ["invalid_proxy_id", "所选出站代理编号格式无效，请在上游接入中重新选择网络出口。"],
   ["proxy_not_found", "所选出站代理不存在或已被删除，请在上游接入中重新选择网络出口。"],
   ["invalid_authentication", "请检查接口认证方式（或所属上游该接口的默认认证）。使用自定义 Header 时，请填写有效的名称和前缀。"],
-  ["invalid_material", "请填写有效的认证材料。使用或继承 Bearer 认证时，材料应为单个不含空白字符的 token。"],
+  ["invalid_material", "请填写有效的 API 密钥；使用或继承 Bearer 认证时不能包含空白字符。"],
   ["missing_connection", "请在所属上游配置此接口的连接地址。"],
   ["missing_authentication", "该接口尚未获得有效认证：请绑定此接口并在上游设置默认认证，或在此凭据中单独覆盖认证方式后保存。"],
   ["upstream_disabled", "所属上游已停用。请启用后再获取模型列表。"],
@@ -404,7 +404,7 @@ export function CredentialCatalogFields({ id, family, access, savedAccess, onCha
     <div className="credential-catalog-heading">
       <div>
         <h3>模型目录</h3>
-        <p>为公开模型映射提供可发现的实际 model ID，并作为请求配置「仅凭据已采纳名单」直通模式的精确匹配名单（直通模式由请求配置单独设定：关闭 / 仅凭据名单 / 任意模型）。</p>
+        <p>用于公开模型匹配，并在请求配置设为「仅凭据已采纳名单」直通时作为允许直通的模型范围。</p>
       </div>
     </div>
 
@@ -473,10 +473,10 @@ export function CredentialCatalogFields({ id, family, access, savedAccess, onCha
           : authIssue === "missing_upstream_connection"
             ? "提示：所属上游尚未配置此接口连接地址，暂无法获取目录预览。"
             : authIssue === "invalid_bearer_material"
-              ? "提示：当前密钥材料含空白字符，与 Bearer 认证不兼容；请修正密钥或切换为自定义 Header 后再获取预览。"
+              ? "提示：当前 API 密钥含空白字符，与 Bearer 认证不兼容；请修正密钥或切换为自定义 Header 后再获取预览。"
               : authIssue === "incomplete_header"
                 ? "提示：请先补全有效的自定义 Header 名称与前缀，再点击「获取目录预览」。"
-                : "提示：填写有效接口 Base URL、有效认证方式及密钥材料后，可点击「获取目录预览」拉取模型列表。"}
+                : "提示：填写有效接口 Base URL、认证方式及 API 密钥后，可点击「获取目录预览」拉取模型列表。"}
       </p>
     )}
     {!usesDraft && authIssue && (
@@ -484,7 +484,7 @@ export function CredentialCatalogFields({ id, family, access, savedAccess, onCha
         {authIssue === "missing_upstream_default"
           ? "提示：所属上游该接口尚未设置默认认证，在线获取或刷新目录前请先在上游补充默认认证或切换为单独覆盖。"
           : authIssue === "invalid_bearer_material"
-            ? "提示：当前密钥材料与 Bearer 认证不兼容，在线获取或刷新目录前请先修正密钥材料或切换为自定义 Header。"
+            ? "提示：当前 API 密钥与 Bearer 认证不兼容，在线获取或刷新目录前请先修正密钥或切换为自定义 Header。"
             : authIssue === "missing_upstream_connection"
               ? "提示：所属上游尚未配置此接口连接地址，暂无法在线获取或刷新目录。"
               : "提示：当前接口认证尚未填写完整，补全并保存后可在线刷新目录。"}

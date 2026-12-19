@@ -131,7 +131,7 @@ function ProxyFields({
       <div className="form-grid">
         <Field
           label="管理显示名（可选）"
-          hint="可选；便于在列表与上游网络出口选择框中辨识，留空时直接显示代理地址。"
+          hint="便于在列表与上游出口选择框中辨识，留空时显示代理地址。"
           error={displayNameError}
         >
           <input
@@ -186,8 +186,8 @@ function ProxyFields({
           <Field
             label="用户名（可选）"
             hint={isSocks5
-              ? "SOCKS5 设置密码时须同时提供有效用户名，且字节长度均不超过 255。"
-              : "可选；留空表示无用户名（HTTP/HTTPS 用户名不可含冒号 :）。"}
+              ? "SOCKS5 设置密码时须同时填写用户名，且字节长度均不超过 255。"
+              : "留空表示无用户名；HTTP/HTTPS 用户名不可含冒号 (:)。"}
             error={usernameError}
           >
             <input
@@ -221,7 +221,7 @@ function ProxyFields({
                 id={passwordId}
                 data-field="password"
                 aria-invalid={!!passwordError || undefined}
-                placeholder={isEdit ? "输入代理密码（可选）" : "留空表示不设置密码"}
+                placeholder={isEdit ? "输入代理密码" : "留空表示不设置密码"}
                 value={value.password ?? ""}
                 onChange={(event) => {
                   clearError();
@@ -231,9 +231,9 @@ function ProxyFields({
               {passwordError ? (
                 <span role="alert" className="field-error">{passwordError}</span>
               ) : isEdit ? (
-                <small>当前未设置密码；留空保持无密码状态，输入并保存后将启用密码认证。</small>
+                <small>当前未设置密码；留空保持无密码状态，输入并保存后启用密码认证。</small>
               ) : (
-                <small>可选；留空表示不设置密码。密码仅提交至服务端保存，不会写入浏览器本地存储。</small>
+                <small>留空表示不设置密码；密码仅提交服务端保存，不写入浏览器本地存储。</small>
               )}
             </div>
           ) : (
@@ -292,7 +292,7 @@ function ProxyReferencesPanel({ references }: { references?: OutboundProxyRefere
   return (
     <Panel
       title="引用该代理的上游接入"
-      description="列出所有引用此出站代理的上游接入（含停用项）；存在引用时不可删除该代理。"
+      description="列出引用此代理的上游接入（含停用项）；存在引用时不可删除。"
       actions={
         items.length > 0 ? (
           <Badge tone="neutral" dot={false} className="mono-num">

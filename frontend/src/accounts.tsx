@@ -43,7 +43,7 @@ export function AccountsPage() {
 
   return <>
     <UnsavedChangesGuard dirty={draftDirty} />
-    <PageHeader title="管理账号" description="管理获准登录此控制台的同权管理员身份；正常停用操作至少保留一个启用账号。" actions={<>
+    <PageHeader title="管理账号" description="管理可登录本控制台的管理员账号（权限相同），至少保留一个启用账号。" actions={<>
       <RefreshButton busy={query.isFetching} onClick={() => void refresh()} />
       <Button variant={creating ? "outline" : "default"} onClick={() => {
         setCreating((previous) => !previous);
@@ -63,7 +63,7 @@ export function AccountsPage() {
     />
     <div className="section-stack">
       {showBlockingFallback && operation.error && <ErrorNotice error={operation.error} reload={() => void refresh()} />}
-      {creating && <Panel title="创建新管理账号" description="请设置初始密码并通过受控渠道交付给对应管理员；密码保存后不可回读。">
+      {creating && <Panel title="创建新管理账号" description="设置初始密码并妥善告知对应管理员；密码保存后不可回读。">
         <form className="form" onSubmit={(event) => {
           event.preventDefault();
           const trimmed = username.trim();
@@ -226,7 +226,7 @@ export function PasswordPage() {
       onDismiss={problemModal.dismiss}
       onReload={() => void reloadSession()}
     />
-    <Panel title="更新当前账号登录密码" description="修改成功后，该账号在当前浏览器及其他设备上的全部旧会话将立即失效，需使用新密码重新登录。">
+    <Panel title="更新当前账号登录密码" description="修改成功后，当前账号在所有设备上的登录会话将立即失效，需重新登录。">
       <form className="form max-w-lg" onSubmit={(event) => {
         event.preventDefault();
         if (!canSubmit) return;
@@ -290,7 +290,7 @@ export function PasswordPage() {
           <div className="min-w-0">
             <strong className="text-[13px]">同时吊销当前账号名下全部管理令牌</strong>
             <p className="text-xs leading-relaxed text-muted-foreground">
-              默认保留现有管理令牌，以防外部自动化脚本或同步器中断；仅在怀疑账号凭据泄露或需全面轮换时勾选。
+              默认保留现有管理令牌，避免自动化脚本中断；怀疑账号泄露时再勾选。
             </p>
           </div>
           <input

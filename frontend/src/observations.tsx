@@ -1228,7 +1228,7 @@ export function ObservationsPage() {
   return <>
     <PageHeader
       title="用量与观测"
-      description="直出当前筛选范围的用量汇总与单请求 Token 消耗；支持按上游 / 凭据切入 Attempt 排查与诊断文本（策略与上游错误）查看。"
+      description="查看筛选范围内的用量汇总、单请求详情及上游尝试与错误诊断。"
       actions={<>
         <Button
           variant={showClearPanel ? "default" : "outline"}
@@ -1263,16 +1263,16 @@ export function ObservationsPage() {
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-2 text-xs">
               <span className="text-[13px] font-semibold text-foreground">
-                {byAttempt ? "Attempt 尝试用量汇总" : "当前筛选范围用量汇总"}
+                {byAttempt ? "上游尝试用量汇总" : "当前筛选范围用量汇总"}
               </span>
               {knownGaps.length === 0 && (
                 <span
                   role="status"
-                  title="统计与列表仅涵盖已落库样本；当前所选时段未发现已知队列丢弃或写入缺口（样本不作计费级全覆盖承诺）。"
+                  title="仅统计已落库样本；当前所选时段未发现写入缺失。"
                   className="inline-flex items-center gap-1.5 rounded-full border border-border bg-muted/50 px-2 py-0.5 text-[11.5px] text-muted-foreground"
                 >
                   <span className="h-1.5 w-1.5 rounded-full" style={{ background: "var(--good-fg)" }} />
-                  未发现写入缺口 · 样本参考
+                  未发现写入缺失 · 样本参考
                 </span>
               )}
               {aggregatedSemantics.length === 1 && (
@@ -1282,10 +1282,10 @@ export function ObservationsPage() {
               )}
               {aggregatedSemantics.length > 1 && (
                 <span
-                  title="不同协议的输入/缓存口径略有差异，此处为实际生成类分组的参考合计；精确分组见右侧计量明细。"
+                  title="不同协议的输入/缓存口径略有差异，此处为生成类分组参考合计；精确分组见右侧计量明细。"
                   className="inline-flex items-center rounded-full border border-border bg-muted/40 px-2 py-0.5 text-[11.5px] text-foreground"
                 >
-                  参考合计 · 含 {aggregatedSemantics.length} 种计量语义
+                  参考合计 · 含 {aggregatedSemantics.length} 种计量口径
                 </span>
               )}
               {aggregatedSemantics.length === 0 && !!stats.data?.stats.groups.length && (
@@ -1515,7 +1515,7 @@ export function ObservationsPage() {
               }}
             >
               <Filter size={13} />
-              {byAttempt ? "当前：Attempt 排查模式（点击返回请求）" : "按上游 / 凭据排查 (Attempts)"}
+              {byAttempt ? "当前：上游尝试排查（点击返回请求）" : "按上游 / 凭据排查"}
             </Button>
           </div>
 
@@ -1537,7 +1537,7 @@ export function ObservationsPage() {
             {!byAttempt && (
               <Field label="请求模型">
                 <input
-                  placeholder="精确匹配请求 model…"
+                  placeholder="精确匹配请求模型…"
                   value={draft.model}
                   onChange={(event) => setDraft({ ...draft, model: event.target.value })}
                 />
@@ -1569,9 +1569,9 @@ export function ObservationsPage() {
                 onChange={(credential_id) => setDraft({ ...draft, credential_id })}
               />
 
-              <Field label="出站 wire_model">
+              <Field label="出站模型">
                 <input
-                  placeholder="精确匹配 wire_model…"
+                  placeholder="精确匹配上游模型 ID…"
                   value={draft.wire_model}
                   onChange={(event) => setDraft({ ...draft, wire_model: event.target.value })}
                 />
@@ -1657,7 +1657,7 @@ export function ObservationsPage() {
       {showClearPanel && (
         <Panel
           title="清理历史记录"
-          description="按保留范围与截止时刻清理已落库记录；逻辑水位提交后立即对查询生效。"
+          description="清理立即在查询中隐藏，后台释放存储空间。"
           actions={<Button variant="quiet" onClick={() => setShowClearPanel(false)}>收起 <X size={14} /></Button>}
         >
           <div className="form">
@@ -1709,11 +1709,18 @@ export function ObservationsPage() {
                         body: { scope: clearScope, until: new Date(clearUntil).toISOString() },
                       }),
                     async (result) => {
-                      const description = `逻辑清理 ${result.logical_complete ? "完成" : "待核实"} · 物理空间回收 ${result.physical_complete ? "完成" : "待核实"}`;
                       if (result.logical_complete && result.physical_complete) {
-                        toast.success("历史观测清理已提交", { description });
+                        toast.success("历史观测清理完成", {
+                          description: "记录已在查询中隐藏，存储空间已释放。",
+                        });
+                      } else if (result.logical_complete) {
+                        toast.success("历史观测清理已生效", {
+                          description: "记录已在查询中隐藏，后台将继续释放存储空间。",
+                        });
                       } else {
-                        toast.warn("历史观测清理已提交（部分回收待核实）", { description });
+                        toast.warn("历史观测清理已提交", {
+                          description: "清理进度待核实，请稍后刷新查看。",
+                        });
                       }
                       await refresh();
                     },
@@ -1769,7 +1776,7 @@ export function ObservationsPage() {
               <span className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
                 {visibleInFlightRequests > 0 && (
                   <span>
-                    含 <strong className="mono-num text-foreground">{visibleInFlightRequests}</strong> 条在途 · 来自进程内存，不计入上方统计与保存覆盖
+                    含 <strong className="mono-num text-foreground">{visibleInFlightRequests}</strong> 条在途 · 来自进程内存，不计入上方统计与记录完整度
                     {inFlightQuery.data?.truncated
                       ? `；在途快照已截断至 ${inFlightQuery.data.items.length} / ${inFlightQuery.data.total} 条`
                       : ""}
@@ -2162,7 +2169,7 @@ export function ObservationsPage() {
       {byAttempt && (
         <Panel
           title="分组对比"
-          description="按所选维度汇总当前筛选范围内的 Attempt 结果分布、客观耗时分位与用量小计。"
+          description="按所选维度汇总当前筛选范围内的上游尝试结果分布、耗时分位与用量小计。"
           actions={
             <div className="view-switcher" role="group" aria-label="分组维度">
               {(
@@ -2292,7 +2299,7 @@ export function ObservationsPage() {
 
       {byAttempt && (
         <Panel
-          title={onlyInFlight ? "当前在途 Attempt 尝试" : "Attempt 尝试列表"}
+          title={onlyInFlight ? "当前在途上游尝试" : "上游尝试列表"}
           actions={
             (inFlightAttemptCount > 0 || onlyInFlight) ? (
               <button
@@ -2328,7 +2335,7 @@ export function ObservationsPage() {
               <span className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
                 {visibleInFlightAttempts > 0 && (
                   <span>
-                    含 <strong className="mono-num text-foreground">{visibleInFlightAttempts}</strong> 条在途 · 来自进程内存，不计入上方统计与保存覆盖
+                    含 <strong className="mono-num text-foreground">{visibleInFlightAttempts}</strong> 条在途 · 来自进程内存，不计入上方统计与记录完整度
                   </span>
                 )}
                 {!onlyInFlight && inFlightQuery.error && (
@@ -2344,7 +2351,7 @@ export function ObservationsPage() {
               <div className="grid justify-items-center gap-2.5">
                 <span>当前无符合筛选条件的在途上游尝试</span>
                 <Button variant="outline" onClick={() => setOnlyInFlight(false)}>
-                  返回全部 Attempt 列表
+                  返回全部上游尝试
                 </Button>
               </div>
             </Empty>
@@ -2359,7 +2366,7 @@ export function ObservationsPage() {
                     <th scope="col">尝试开始时间</th>
                     <th scope="col">上游接入</th>
                     <th scope="col">上游凭据</th>
-                    <th scope="col">出站 / 报告 model</th>
+                    <th scope="col">出站 / 回报模型</th>
                     <th scope="col">形态</th>
                     <th scope="col">耗时 / 速度</th>
                     <th scope="col">状态</th>
@@ -2847,9 +2854,9 @@ function CountTable({ counts }: { counts?: Record<string, UsageCounter> }) {
     <table className="data-table">
       <thead>
         <tr>
-          <th scope="col">计量角色</th>
+          <th scope="col">统计项</th>
           <th scope="col" className="text-right">报告值</th>
-          <th scope="col">来源或覆盖</th>
+          <th scope="col">来源或完整度</th>
         </tr>
       </thead>
       <tbody>
@@ -2868,7 +2875,7 @@ function CountTable({ counts }: { counts?: Record<string, UsageCounter> }) {
             <td className="mono-num text-right font-semibold" style={{ color: "var(--good-fg)" }} title={cacheHit.formula}>
               {cacheHit.pctText}
             </td>
-            <td className="mono-num text-xs text-muted-foreground">派生 ({cacheHit.formula})</td>
+            <td className="mono-num text-xs text-muted-foreground">推算 ({cacheHit.formula})</td>
           </tr>
         )}
       </tbody>
@@ -2925,9 +2932,9 @@ function CoverageBanner({ value }: { value: unknown }) {
   return <div role="alert" className="notice notice-warn px-3.5 py-3 text-xs">
     <CircleAlert size={16} />
     <div>
-      <strong>保存覆盖待核实 · 发现 {gaps.length} 段全局保存缺口</strong>
+      <strong>记录完整度待核实 · 发现 {gaps.length} 段写入缺失</strong>
       <p>
-        统计与列表仅涵盖已落库样本。所选时段内存在以下全局保存缺口（全局缺口不归因于单一调用方或目标）：
+        仅统计已落库样本。所选时段内存在以下全局写入缺失（不归因于单一调用方或目标）：
       </p>
       <ul className="mt-2 grid gap-1.5">
         {gaps.map((gap, index) => (

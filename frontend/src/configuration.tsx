@@ -167,7 +167,7 @@ export function concreteAuthError(auth: ConcreteAuthentication): { field: "heade
     }
     const prefix = auth.prefix ?? "";
     if (/^[ \t]|[\x00-\x08\x0a-\x1f\x7f]/.test(prefix)) {
-      return { field: "prefix", message: "材料前缀不能以空白字符开头，且不能包含控制字符。" };
+      return { field: "prefix", message: "密钥前缀不能以空白字符开头，且不能包含控制字符。" };
     }
   }
   return undefined;
@@ -1230,7 +1230,7 @@ export function UpstreamFields({ value, onChange, interfaceCredentials, section,
           : undefined;
         const prefixError = defaultAuth?.mode === "header" && defaultAuthErr?.field === "prefix"
           ? defaultAuthErr.message
-          : (prefixProblem ? translateErrorMessage(activeProblem?.message) || "材料前缀格式无效。" : undefined);
+          : (prefixProblem ? translateErrorMessage(activeProblem?.message) || "密钥前缀格式无效。" : undefined);
         const authSummary = defaultAuth ? "默认 " + concreteAuthShortLabel(defaultAuth) : "未设默认认证";
         const hasConfiguredDetails = endpointCount > 0 || !!item.base_url || !!defaultAuth;
         return <ProtocolDetails key={family} name={protocols[family]} summary={`已启 ${endpointCount} / ${allEndpoints.length} 个操作端点 · ${authSummary}`} initialOpen={open === family}>
@@ -1294,11 +1294,11 @@ export function UpstreamFields({ value, onChange, interfaceCredentials, section,
                     }}
                   />
                 </Field>
-                <Field label="材料前缀（可选）" error={prefixError}>
+                <Field label="密钥前缀（可选）" error={prefixError}>
                   <input
                     data-field={defaultAuthField + ".prefix"}
                     aria-invalid={!!prefixError || undefined}
-                    placeholder="留空直接发送材料原文"
+                    placeholder="留空直接发送 API 密钥原文"
                     value={defaultAuth.prefix ?? ""}
                     onChange={(event) => {
                       if (problem) setDismissedProblem(problem);
@@ -1438,7 +1438,7 @@ function UpstreamRuntimeFields({ value, onChange }: EditorProps<UpstreamRuntime>
     </div>
     <StatusCodeTagsInput
       label="触发冷却的 HTTP 状态码"
-      hint="输入 400–599 状态码按回车或空格生成胶囊；命中后将在冷却时长内暂停优先选用该上游。"
+      hint="输入 400–599 状态码按回车添加；命中后在冷却期内暂停优先选用该上游。"
       value={value.cooldown_statuses}
       onChange={(cooldown_statuses) => onChange({ ...value, cooldown_statuses })}
     />
@@ -1907,7 +1907,7 @@ export function CredentialFields({ value, saved, onChange, hideUpstream = false,
       {value.id ? (
         <div className="field">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <span>认证密钥材料</span>
+            <span>API 密钥</span>
             {value.material ? <Badge tone="warn" dot={false}>待保存更换</Badge> : null}
           </div>
           <InlineSecretField
@@ -1915,7 +1915,7 @@ export function CredentialFields({ value, saved, onChange, hideUpstream = false,
             active={active}
             hint={saved?.material_hint ?? value.material_hint}
             emptyHintBadge="已保存"
-            subjectLabel="凭据密钥材料"
+            subjectLabel="API 密钥"
             fetchSecret={() => api<{ material: string }>("/credentials/" + encodeURIComponent(value.id) + "/secret").then((data) => data.material)}
             draftValue={value.material}
             onChangeDraft={(material) => {
@@ -1931,10 +1931,10 @@ export function CredentialFields({ value, saved, onChange, hideUpstream = false,
             dataField="material"
             invalid={problem !== dismissedProblem && problem?.field === "material"}
           />
-          <small>各原生接口共用此密钥材料；按需原位查看不修改草稿，点击「更换」输入新值并在保存后生效。</small>
+          <small>各原生接口共用此 API 密钥；按需原位查看，点击「更换」输入新值并在保存后生效。</small>
         </div>
       ) : (
-        <Field label="认证密钥材料" hint="必填；当前凭据下各原生接口共用此密钥材料。">
+        <Field label="API 密钥" hint="必填；当前凭据下各原生接口共用此 API 密钥。">
           <SecretInput
             data-field="material"
             placeholder="输入上游 API Key / Token"
@@ -2230,7 +2230,7 @@ function CredentialInterfaceAuthentication({
     : undefined;
   const prefixError = authentication.mode === "header" && headerErr?.field === "prefix"
     ? headerErr.message
-    : (prefixProblem ? translateErrorMessage(problem?.message) || "材料前缀格式无效。" : undefined);
+    : (prefixProblem ? translateErrorMessage(problem?.message) || "密钥前缀格式无效。" : undefined);
 
   return <div className="credential-auth-fields">
     <div className="credential-auth-row">
@@ -2276,8 +2276,8 @@ function CredentialInterfaceAuthentication({
         <div role="alert" className="notice notice-error">
           <AlertCircle size={16} />
           <div>
-            <strong>密钥材料与继承的 Authorization: Bearer 认证不兼容</strong>
-            <p className="text-xs">Bearer 认证要求密钥材料为单个不含空白字符的 Token。请修改上方密钥材料，或将认证来源切换为「单独覆盖：自定义 HTTP Header」。</p>
+            <strong>API 密钥与继承的 Authorization: Bearer 认证不兼容</strong>
+            <p className="text-xs">Bearer 认证要求 API 密钥不含空白字符。请修改上方 API 密钥，或切换为「单独覆盖：自定义 HTTP Header」。</p>
           </div>
         </div>
       ) : resolved.issue === "missing_upstream_default" ? (
@@ -2314,12 +2314,12 @@ function CredentialInterfaceAuthentication({
         <div role="alert" className="notice notice-error">
           <AlertCircle size={16} />
           <div>
-            <strong>密钥材料与 Authorization: Bearer 认证不兼容</strong>
-            <p className="text-xs">Bearer 认证要求密钥材料为单个不含空白字符的 Token。请修改上方密钥材料或改用「自定义 HTTP Header」。</p>
+            <strong>API 密钥与 Authorization: Bearer 认证不兼容</strong>
+            <p className="text-xs">Bearer 认证要求 API 密钥不含空白字符。请修改上方 API 密钥或改用「自定义 HTTP Header」。</p>
           </div>
         </div>
       ) : (
-        <p className="text-xs text-muted-foreground">当前单独覆盖上游默认认证，出站将发送 <code>Authorization: Bearer &lt;密钥材料&gt;</code>。</p>
+        <p className="text-xs text-muted-foreground">当前单独覆盖上游默认认证，出站将发送 <code>Authorization: Bearer &lt;API 密钥&gt;</code>。</p>
       )
     )}
 
@@ -2333,11 +2333,11 @@ function CredentialInterfaceAuthentication({
           onChange={(event) => onChange({ mode: "header", header_name: event.target.value, prefix: authentication.prefix ?? "" })}
         />
       </Field>
-      <Field label="材料前缀（可选）" error={prefixError}>
+      <Field label="密钥前缀（可选）" error={prefixError}>
         <input
           data-field={field + ".prefix"}
           aria-invalid={!!prefixError || undefined}
-          placeholder="留空直接发送材料原文"
+          placeholder="留空直接发送 API 密钥原文"
           value={authentication.prefix ?? ""}
           onChange={(event) => onChange({ mode: "header", header_name: authentication.header_name ?? "", prefix: event.target.value })}
         />
@@ -2613,7 +2613,7 @@ function LabelPillsInput({ dimension, values, onChange }: {
     setDraft("");
   }
 
-  return <Field label="要求的标签集合" hint="输入标签按回车生成胶囊（支持含空格的标签），或直接点击下方已有标签。">
+  return <Field label="要求的标签集合" hint="输入标签按回车添加（支持空格），或点击下方已有标签。">
     <div className="tag-pills-box">
       {values.map((lbl) => (
         <span key={lbl} className="badge badge-good font-mono">
@@ -2893,7 +2893,7 @@ export function ProfileFields({ value, saved, onChange, problem }: EditorProps<P
   const activeProblem = problem && problem !== dismissedProblem ? problem : undefined;
   const passthroughMode: NativePassthroughMode = value.native_passthrough_mode || "disabled";
   const passthroughError = activeProblem?.field === "native_passthrough_mode"
-    ? (translateErrorMessage(activeProblem.message) || "未登记 model 原生直通模式无效，请重新选择。")
+    ? (translateErrorMessage(activeProblem.message) || "未登记模型原生直通模式无效，请重新选择。")
     : undefined;
   const modelListError = activeProblem?.field === "routing.model_list_mode"
     ? (translateErrorMessage(activeProblem.message) || "模型列表端点模式无效，请重新选择。")
@@ -2936,8 +2936,8 @@ export function ProfileFields({ value, saved, onChange, problem }: EditorProps<P
     <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
       <div className="grid content-start gap-2.5 rounded-[8px] border border-border bg-card px-3.5 py-3">
         <Field
-          label="未登记 model 原生直通"
-          hint="已登记的公开模型始终优先匹配且绝不回退至直通；选「仅凭据已采纳名单」时仅精确路由到名单包含该 ID 的合法目标（与 /v1/models 严格对齐），选「任意模型直通」时不查名单直发全部合法目标。"
+          label="未登记模型原生直通"
+          hint="已登记公开模型始终优先且不回退直通；「仅凭据名单」仅路由至名单含该模型的目标，「任意模型」不查名单直发全部合法目标。"
           error={passthroughError}
         >
           <select
@@ -2950,8 +2950,8 @@ export function ProfileFields({ value, saved, onChange, problem }: EditorProps<P
             }}
           >
             <option value="disabled">关闭（仅允许已登记公开模型）</option>
-            <option value="credential_models">仅凭据已采纳名单（按凭据名单精准路由，推荐多上游）</option>
-            <option value="any">任意模型直通（不查凭据名单，仅建议单上游或同构上游池）</option>
+            <option value="credential_models">仅凭据已采纳名单（精准路由，推荐多上游）</option>
+            <option value="any">任意模型直通（不查凭据名单，建议单上游或同构池）</option>
           </select>
         </Field>
         {passthroughMode === "any" && (
@@ -2965,7 +2965,7 @@ export function ProfileFields({ value, saved, onChange, problem }: EditorProps<P
           >
             <CircleAlert size={14} className="mt-0.5 shrink-0" />
             <span>
-              当前为「任意模型直通」：未登记的任意 model ID 将不检查凭据已采纳名单，直接路由给当前配置下所有满足准入条件的合法目标；异构多上游场景可能导致请求发往不支持该模型的上游。
+              任意模型直通不检查凭据名单，异构多上游场景可能将请求发往不支持该模型的上游。
             </span>
           </p>
         )}
@@ -2974,7 +2974,7 @@ export function ProfileFields({ value, saved, onChange, problem }: EditorProps<P
       <div className="grid content-start gap-2.5 rounded-[8px] border border-border bg-card px-3.5 py-3">
         <Field
           label="模型列表端点（/v1/models、/v1beta/models）"
-          hint="所有档位均严格按当前请求配置与接口准入过滤，不会泄露无权限或零命中模型；仅当「未登记 model 原生直通」设为「仅凭据已采纳名单」或「任意模型直通」时，才会合并凭据已采纳名单中的原始模型 ID。"
+          hint="仅返回当前配置下合法目标支持的模型；开启直通后自动合并凭据名单中的上游模型 ID。"
           error={modelListError}
         >
           <select
@@ -3004,12 +3004,12 @@ export function ProfileFields({ value, saved, onChange, problem }: EditorProps<P
 
     <label className="profile-toggle-row cursor-pointer">
       <div>
-        <strong className="text-[13px]">允许不依赖 model 的操作分支</strong>
-        <p className="text-xs text-muted-foreground">授权无需 model 字段的原生协议操作在此请求配置下路由转发。</p>
+        <strong className="text-[13px]">允许不依赖模型的请求</strong>
+        <p className="text-xs text-muted-foreground">允许无需 model 字段的原生协议操作在此配置下转发。</p>
       </div>
       <input
         type="checkbox"
-        aria-label="允许不依赖 model 的分支"
+        aria-label="允许不依赖模型的请求"
         checked={!!routing.allow_model_independent}
         onChange={(event) => updateRouting({ ...routing, allow_model_independent: event.target.checked })}
       />
@@ -3100,7 +3100,7 @@ function RoutingFields({ value, onChange }: EditorProps<Routing>) {
       <div className="profile-section-head">
         <div>
           <h3>2. 多候选调度与按需覆盖</h3>
-          <p>当一个请求同时匹配多个合法上游或凭据候选时，须声明明确的选择策略；下方映射仅作用于当前请求配置的按需覆盖，未填写的对象将自动继承其自身默认权重与优先级。</p>
+          <p>匹配多个上游或凭据时按此策略分流；下方仅覆盖当前配置，未填项继承对象默认值。</p>
         </div>
         <div className="w-full sm:w-56">
           <select aria-label="多候选选择策略" value={value.selection ?? ""} onChange={(event) =>
@@ -3160,7 +3160,7 @@ function RoutingFields({ value, onChange }: EditorProps<Routing>) {
       <div className="profile-section-head">
         <div>
           <h3>3. 故障转移、重试许可与上游超时</h3>
-          <p>按发送事实严格区分未发送失败与可能已送达上游后的重复执行许可，并限制单次上游尝试的等待耗时。</p>
+          <p>按是否已发出区分未发送失败与可能重复执行的许可，并限制单次上游尝试超时。</p>
         </div>
         <Checkbox label="开启后续尝试（重试 / 故障转移）" checked={!!value.allow_retries}
           onChange={(allow_retries) => onChange({ ...value, allow_retries })} />
@@ -3199,9 +3199,9 @@ function RoutingFields({ value, onChange }: EditorProps<Routing>) {
           <div className="rounded-[8px] border border-border bg-card p-3.5 space-y-2.5">
             <div>
               <strong className="text-xs font-semibold">传输失败的重复发送许可</strong>
-              <p className="text-xs text-muted-foreground">请求已发送或发送事实未知后发生网络传输失败时，须命中下方类别才允许重发；确认未发送的失败（如连接建立失败）无需勾选。</p>
+              <p className="text-xs text-muted-foreground">请求已发出或无法确认是否发出时，须命中下方类别才允许重发；确认未发出的失败（如连接失败）无需勾选。</p>
             </div>
-            <TransportFailureFields label="可能已发送时仍允许重发的传输失败类别"
+            <TransportFailureFields label="可能已发出时仍允许重发的传输失败类别"
               value={value.failover_duplicate_transport_errors ?? []}
               onChange={(failover_duplicate_transport_errors) => onChange({ ...value, failover_duplicate_transport_errors })} />
           </div>
@@ -3210,7 +3210,7 @@ function RoutingFields({ value, onChange }: EditorProps<Routing>) {
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <strong className="text-xs font-semibold">同渠道退避重试</strong>
-                <p className="text-xs text-muted-foreground">复用上方触发条件；关闭时每个逻辑候选最多尝试 1 次，仅切换其他候选。</p>
+                <p className="text-xs text-muted-foreground">复用上方触发条件；关闭时每个目标最多尝试 1 次，仅切换其他渠道。</p>
               </div>
               <Checkbox label="开启同渠道退避重试" checked={!!value.same_target_retry}
                 onChange={(same_target_retry) => onChange({ ...value, same_target_retry })} />
@@ -3263,7 +3263,7 @@ function RoutingFields({ value, onChange }: EditorProps<Routing>) {
         <div>
           <strong className="text-xs font-semibold">上游单次尝试超时</strong>
           <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
-            单位秒（0–3600），默认留空或填 0 表示不限（兼容长思考模型）。响应头前/首包超时如需自动换源或重试，须开启重试并在「传输失败的重复发送许可」中勾选「响应等待超时」（timeout）；流式空闲超时与下方 SSE 流内保活可安全配合使用。
+            单位秒（0–3600），留空或填 0 表示不限；如需首包超时后自动换源或重试，请开启重试并在上方勾选「响应等待超时」。
           </p>
         </div>
         <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
@@ -3332,7 +3332,7 @@ function RoutingFields({ value, onChange }: EditorProps<Routing>) {
         <label className="profile-toggle-row cursor-pointer">
           <div>
             <strong className="text-[13px]">客户会话软粘性</strong>
-            <p className="text-xs text-muted-foreground">提取会话标识后，空闲 30 分钟内在最高可用优先层中优先命中同一目标。</p>
+            <p className="text-xs text-muted-foreground">提取会话标识后，在有效期内优先命中最高优先层的同一目标（时长可在系统设置中调整）。</p>
           </div>
           <input type="checkbox" checked={!!value.soft_affinity} onChange={(e) => onChange({ ...value, soft_affinity: e.target.checked })} />
         </label>
@@ -3340,23 +3340,23 @@ function RoutingFields({ value, onChange }: EditorProps<Routing>) {
         <label className="profile-toggle-row cursor-pointer">
           <div>
             <strong className="text-[13px]">Responses 引用严格续接</strong>
-            <p className="text-xs text-muted-foreground">自动观察并持久记录首个响应 ID（24 小时窗口），确保后续引用路由至兼容凭据范围。</p>
+            <p className="text-xs text-muted-foreground">记录首个响应 ID 并持久化，确保后续引用路由至兼容凭据（窗口与条数可在系统设置中调整）。</p>
           </div>
           <input type="checkbox" checked={!!value.track_responses} onChange={(e) => onChange({ ...value, track_responses: e.target.checked })} />
         </label>
 
         <label className="profile-toggle-row cursor-pointer">
           <div>
-            <strong className="text-[13px]">保存有界策略诊断文本</strong>
-            <p className="text-xs text-muted-foreground">排障期显式开启；在观测记录中额外持久保存有界错误详情文本（默认保留 24h）。</p>
+            <strong className="text-[13px]">保存策略错误文本</strong>
+            <p className="text-xs text-muted-foreground">排障时开启；在观测记录中额外保存策略错误片段（保留时长可在系统设置中调整）。</p>
           </div>
           <input type="checkbox" checked={!!value.save_policy_error_text} onChange={(e) => onChange({ ...value, save_policy_error_text: e.target.checked })} />
         </label>
 
         <label className="profile-toggle-row cursor-pointer">
           <div>
-            <strong className="text-[13px]">保存有界上游错误文本</strong>
-            <p className="text-xs text-muted-foreground">排障期显式开启；记录上游失败响应及故障转移放弃响应（≤4 KiB / ≤100ms 有界窥探）的脱敏错误片段（默认保留 24h），并支持在途按需查看。</p>
+            <strong className="text-[13px]">保存上游错误文本</strong>
+            <p className="text-xs text-muted-foreground">排障时开启；截取上游失败与故障切换时的脱敏错误片段，支持在途查看（保留时长可在系统设置中调整）。</p>
           </div>
           <input type="checkbox" checked={!!value.save_upstream_error_text} onChange={(e) => onChange({ ...value, save_upstream_error_text: e.target.checked })} />
         </label>
@@ -3364,7 +3364,7 @@ function RoutingFields({ value, onChange }: EditorProps<Routing>) {
         <label className="profile-toggle-row cursor-pointer">
           <div>
             <strong className="text-[13px]">动态档位分层</strong>
-            <p className="text-xs text-muted-foreground">按短窗口实时健康过滤降级目标，并在同优先级健康池内结合性能档位与权重分流。</p>
+            <p className="text-xs text-muted-foreground">按短窗口健康过滤降级目标，同优先层内结合性能档位与权重分流（门槛可在系统设置中调整）。</p>
           </div>
           <input type="checkbox" checked={!!value.dynamic_tiering} onChange={(e) => onChange({ ...value, dynamic_tiering: e.target.checked })} />
         </label>
@@ -3392,7 +3392,7 @@ function RoutingFields({ value, onChange }: EditorProps<Routing>) {
               <label className="profile-toggle-row cursor-pointer">
                 <div>
                   <strong className="text-[13px]">允许首响应头前预提交保活（慢 TTFB 兼容模式）</strong>
-                  <p className="text-xs text-muted-foreground">仅对流式请求生效：等待上游响应头达到下方阈值（留空时沿用上方保活间隔）仍未返回时提前提交 200 SSE 并发送保活注释。未输出业务事件前仍可换源/重试，但会放弃上游响应头透传，最终失败时改发对应协议的 SSE 错误帧。</p>
+                  <p className="text-xs text-muted-foreground">仅流式请求生效：等待响应头达阈值时提前返回 200 SSE 保活并放弃上游响应头透传；未输出内容前仍可重试，全败时发送 SSE 错误帧。</p>
                 </div>
                 <input type="checkbox" checked={!!value.sse_keepalive_precommit}
                   onChange={(event) => onChange({
@@ -3486,7 +3486,7 @@ function RetryRulesEditor({
             </Badge>
           </div>
           <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
-            按顺序命中首条规则，覆盖上方默认重试策略；规则中填写的 HTTP 状态码和传输错误会自动触发重试（已发送的传输失败仍受上方「传输失败的重复发送许可」约束），未命中任何规则的错误沿用上方默认配置；目标剩余冷却长于同渠道退避间隔时自动跳过无效等待。
+            按顺序命中首条规则并覆盖上方默认重试策略；规则内状态码与传输错误自动触发重试（可能已发出时仍受上方重复发送许可约束）。
           </p>
         </div>
         <Button

@@ -148,7 +148,7 @@ export function AdminTokensPage() {
       <UnsavedChangesGuard dirty={draftDirty} />
       <PageHeader
         title="管理令牌"
-        description="签发受控 Bearer 令牌（Authorization: Bearer rlm_...）供自动化脚本、同步器或外部插件调用 /api/admin/v1。安全红线：管理令牌永久禁止读取密钥原文、编辑 Starlark 策略源码、管理账号或令牌、以及清理观测数据。"
+        description="签发 Bearer 令牌（rlm_...）供外部脚本调用管理 API；不可查看密钥原文、编辑策略/账号或修改系统设置。"
         actions={
           <>
             <RefreshButton busy={query.isFetching} onClick={() => void refresh()} />
@@ -184,7 +184,7 @@ export function AdminTokensPage() {
           <Panel
             className="token-created-card"
             title={`已创建管理令牌：${createdToken.item.display_name}`}
-            description="完整令牌仅此一次显示，服务端仅保存其摘要；关闭此卡片或离开页面后将无法再次查看，请立即复制并妥善保管。"
+            description="完整令牌仅显示一次，离开或关闭后无法找回。"
             actions={
               <Badge tone="good" dot={false}>
                 <Check size={12} />一次性展示
@@ -195,9 +195,9 @@ export function AdminTokensPage() {
               <div className="notice notice-warn">
                 <ShieldAlert size={16} />
                 <div>
-                  <strong>请立即复制并安全保存此令牌</strong>
+                  <strong>请立即复制并保存</strong>
                   <p className="text-xs">
-                    调用管理 API 时请在请求头传入 <code>Authorization: Bearer &lt;令牌&gt;</code>。若怀疑泄露，请立即在下方列表吊销或删除。
+                    调用管理 API 时携带请求头 <code>Authorization: Bearer &lt;令牌&gt;</code>；若泄露请立即在下方吊销或删除。
                   </p>
                 </div>
               </div>
@@ -240,7 +240,7 @@ export function AdminTokensPage() {
         {creating && (
           <Panel
             title="创建新管理令牌"
-            description="令牌归属当前登录管理员账号；服务重启后保持有效，直至到期、手动吊销/删除或所属账号被停用。"
+            description="归属当前账号，重启后仍有效，直至到期、吊销或所属账号停用。"
           >
             <form
               className="form"
@@ -361,7 +361,7 @@ export function AdminTokensPage() {
 
         <Panel
           title="管理令牌列表"
-          description="令牌原文永不回读，列表仅展示非敏感前缀与使用状态；停用对应管理账号会同步吊销其名下全部有效令牌。"
+          description="仅展示非敏感前缀与状态；停用所属账号会同步吊销其全部有效令牌。"
           actions={
             query.data && (
               <Badge tone="neutral" dot={false} className="mono-num">
@@ -437,7 +437,7 @@ export function AdminTokensPage() {
                                 dangerous={false}
                                 label={<><Ban size={13} />吊销</>}
                                 title={`吊销管理令牌「${item.display_name}」`}
-                                description="吊销后该令牌将立即永久失效且不可恢复，使用该令牌的脚本或集成将收到 401 未认证响应；记录仍保留在列表中以便审计。"
+                                description="吊销后令牌立即永久失效且不可恢复，记录仍保留在列表中。"
                                 disabled={operation.busy || operation.blocked}
                                 onConfirm={() => {
                                   setErrorSource("mutate");
@@ -473,8 +473,8 @@ export function AdminTokensPage() {
                               title={`永久删除管理令牌「${item.display_name}」`}
                               description={
                                 isActive
-                                  ? "删除将从数据库永久移除此管理令牌记录；该令牌当前仍处于有效状态，删除后将立即失效且不可恢复。"
-                                  : "删除将从数据库永久移除此管理令牌记录，操作不可撤销。"
+                                  ? "将永久删除该令牌记录；当前仍有效，删除后立即失效且不可恢复。"
+                                  : "将永久删除该令牌记录，操作不可撤销。"
                               }
                               disabled={operation.busy || operation.blocked}
                               onConfirm={() => {
