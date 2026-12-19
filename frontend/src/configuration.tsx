@@ -482,12 +482,41 @@ export type Dimension = "upstream" | "credential";
 export type Effect = "allow" | "exclude";
 const transportFailures: Record<TransportError, string> = {
   connect: "连接建立失败",
+  timeout: "连接或响应超时",
   write: "请求发送失败",
-  timeout: "响应等待超时",
   response: "读取响应失败",
   other: "其他传输错误",
 };
 type TransportFailure = TransportError;
+const allTransportFailures: TransportFailure[] = ["connect", "timeout", "write", "response", "other"];
+const duplicateEligibleTransportFailures: TransportFailure[] = ["timeout", "write", "response", "other"];
+const transportFailureDetails: Record<TransportFailure, { label: string; description: string; duplicateNote: string }> = {
+  connect: {
+    label: transportFailures.connect,
+    description: "DNS、拨号、代理建连或认证失败",
+    duplicateNote: "确认未发出，天然允许",
+  },
+  timeout: {
+    label: transportFailures.timeout,
+    description: "建连超时，或首包/非流式等待超时",
+    duplicateNote: "仅发包后首包/非流式等待超时需勾选",
+  },
+  write: {
+    label: transportFailures.write,
+    description: "写入请求体过程中断连",
+    duplicateNote: "写入时已建连，须勾选才会重试",
+  },
+  response: {
+    label: transportFailures.response,
+    description: "等待响应头或首包前断连 / EOF",
+    duplicateNote: "等待响应阶段失败，须勾选才会重试",
+  },
+  other: {
+    label: transportFailures.other,
+    description: "TLS 握手失败等未归类异常",
+    duplicateNote: "未确认未发出，须勾选才会重试",
+  },
+};
 function isTransportFailure(value: string): value is TransportFailure {
   return Object.hasOwn(transportFailures, value);
 }
@@ -502,11 +531,11 @@ export interface RetryRule {
   same_target_retry_delay_ms?: number;
 }
 const MAX_RETRY_RULES = 16;
-const retryRuleModeOptions: { value: RetryRuleMode; label: string }[] = [
-  { value: "same_target_only", label: "仅同渠道重试（不跨渠道）" },
-  { value: "same_target_first", label: "优先同渠道重试，达上限再跨渠道" },
-  { value: "failover_first", label: "优先跨渠道切换，无候选再同渠道" },
-  { value: "failover_only", label: "仅跨渠道切换（不同渠道重试）" },
+const retryModeOptions: { value: RetryRuleMode; label: string }[] = [
+  { value: "failover_only", label: "仅切换其他候选（不同渠道重试）" },
+  { value: "failover_first", label: "优先切换其他候选，无候选再同渠道重试" },
+  { value: "same_target_first", label: "优先同渠道重试，达上限再切换其他候选" },
+  { value: "same_target_only", label: "仅同渠道重试（不切换其他候选）" },
 ];
 type Routing = {
   selection?: "weighted" | "priority";
@@ -527,11 +556,9 @@ type Routing = {
   max_attempts?: number;
   allow_possible_duplicate?: boolean;
   failover_statuses?: number[];
-  failover_transport_failure?: boolean;
   failover_transport_errors?: TransportFailure[];
   failover_duplicate_transport_errors?: TransportFailure[];
-  same_target_retry?: boolean;
-  retry_order?: "failover_first" | "same_target_first";
+  retry_mode?: RetryRuleMode;
   same_target_max_attempts?: number;
   same_target_retry_delay_ms?: number;
   retry_rules?: RetryRule[];
@@ -542,6 +569,10 @@ type Routing = {
   stream_idle_timeout_sec?: number;
   non_stream_timeout_sec?: number;
 };
+
+export function effectiveRetryMode(routing?: Routing): RetryRuleMode {
+  return routing?.retry_mode ?? "failover_only";
+}
 type SessionSource = { id: string; kind: "header" | "query" | "json"; name: string; group?: string };
 export type Profile = Item & PolicyBound & {
   target_selection: Record<Dimension, Selection>;
@@ -761,17 +792,25 @@ function routingPayload(routing?: Routing): Routing | undefined {
     const { model_list_mode: _modelListMode, ...rest } = next;
     next = rest;
   }
-  if (!next.same_target_retry) {
+  const mode = effectiveRetryMode(next);
+  if (mode === "failover_only") {
     const {
-      retry_order: _retryOrder,
+      retry_mode: _retryMode,
       same_target_max_attempts: _sameTargetMaxAttempts,
       same_target_retry_delay_ms: _sameTargetRetryDelayMs,
       ...rest
     } = next;
     next = rest;
+  } else {
+    next = { ...next, retry_mode: mode };
   }
   if (next.retry_rules !== undefined) {
-    const normalizedRules = next.retry_rules.map(normalizeRetryRule);
+    let normalizedRules = next.retry_rules.map(normalizeRetryRule);
+    if (!next.allow_retries) {
+      normalizedRules = normalizedRules.filter(
+        (rule) => (rule.statuses?.length ?? 0) > 0 || (rule.transport_errors?.length ?? 0) > 0,
+      );
+    }
     if (normalizedRules.length > 0) {
       next = { ...next, retry_rules: normalizedRules };
     } else {
@@ -3094,6 +3133,50 @@ export function ProfileFields({ value, saved, onChange, problem }: EditorProps<P
 }
 
 function RoutingFields({ value, onChange }: EditorProps<Routing>) {
+  const defaultRetryMode = effectiveRetryMode(value);
+  const totalAttemptLimit =
+    typeof value.max_attempts === "number" && !Number.isNaN(value.max_attempts) && value.max_attempts > 0
+      ? value.max_attempts
+      : 3;
+  const defaultTriggerErrors: TransportFailure[] = value.failover_transport_errors ?? [];
+  const duplicateErrors: TransportFailure[] = value.failover_duplicate_transport_errors ?? [];
+
+  function updateDefaultRetryMode(nextMode: RetryRuleMode) {
+    if (nextMode === "failover_only") {
+      const {
+        retry_mode: _retryMode,
+        same_target_max_attempts: _sameTargetMaxAttempts,
+        same_target_retry_delay_ms: _sameTargetRetryDelayMs,
+        ...rest
+      } = value;
+      onChange(rest);
+    } else {
+      onChange({ ...value, retry_mode: nextMode });
+    }
+  }
+
+  function updateDefaultTransportErrors(nextErrors: TransportFailure[]) {
+    const ordered = allTransportFailures.filter((kind) => nextErrors.includes(kind));
+    const {
+      failover_transport_errors: _failoverTransportErrors,
+      ...rest
+    } = value;
+    onChange(ordered.length > 0 ? { ...rest, failover_transport_errors: ordered } : rest);
+  }
+
+  function updateDuplicateTransportErrors(nextErrors: TransportFailure[]) {
+    const ordered = duplicateEligibleTransportFailures.filter((kind) => nextErrors.includes(kind));
+    const {
+      failover_duplicate_transport_errors: _duplicateErrors,
+      ...rest
+    } = value;
+    onChange(ordered.length > 0 ? { ...rest, failover_duplicate_transport_errors: ordered } : rest);
+  }
+
+  function grantDuplicateTransportErrors(kinds: TransportFailure[]) {
+    updateDuplicateTransportErrors([...duplicateErrors, ...kinds]);
+  }
+
   return <>
     {/* Card 2: Multi-Candidate Scheduling & Visual Weights/Priorities */}
     <section className="profile-section-card">
@@ -3155,12 +3238,12 @@ function RoutingFields({ value, onChange }: EditorProps<Routing>) {
       )}
     </section>
 
-    {/* Card 3: Failover, Retry Permissions & Upstream Attempt Timeouts */}
+    {/* Card 3: Failover & Retry */}
     <section className="profile-section-card">
       <div className="profile-section-head">
         <div>
-          <h3>3. 故障转移、重试许可与上游超时</h3>
-          <p>按是否已发出区分未发送失败与可能重复执行的许可，并限制单次上游尝试超时。</p>
+          <h3>3. 故障转移与重试</h3>
+          <p>开启后按「分流规则优先 → 默认兜底策略」执行受控故障转移或同渠道延迟重试。</p>
         </div>
         <Checkbox label="开启后续尝试（重试 / 故障转移）" checked={!!value.allow_retries}
           onChange={(allow_retries) => onChange({ ...value, allow_retries })} />
@@ -3168,85 +3251,106 @@ function RoutingFields({ value, onChange }: EditorProps<Routing>) {
 
       {value.allow_retries && (
         <div className="grid gap-4">
-          <div className="form-grid">
-            <Field label="单次请求总尝试次数上限（含首次）" hint="有效范围 1–32 次；留空默认最多尝试 3 次。">
-              <input type="number" min={1} max={32} step={1} placeholder="3" className="mono-num max-w-40" value={value.max_attempts ?? ""}
-                onChange={(event) => onChange({ ...value, max_attempts: event.target.value === "" || Number.isNaN(event.target.valueAsNumber) ? undefined : event.target.valueAsNumber })} />
-            </Field>
-            <div className="grid content-center gap-1.5">
-              <Checkbox label="允许 Starlark 策略在上游可能已收到请求时主动申请重发" checked={!!value.allow_possible_duplicate}
-                onChange={(allow_possible_duplicate) => onChange({ ...value, allow_possible_duplicate })} />
-            </div>
-          </div>
-
-          <StatusCodeTagsInput
-            label="触发内置故障转移 / 重试的 HTTP 状态码"
-            hint="收到这些 400–599 状态码且响应尚未提交时触发，并视为允许重发。"
-            value={value.failover_statuses}
-            onChange={(failover_statuses) => onChange({ ...value, failover_statuses })}
-          />
-
-          <div className="grid gap-2">
-            <Checkbox label="所有类型的网络传输失败均触发" checked={!!value.failover_transport_failure}
-              onChange={(failover_transport_failure) => onChange({ ...value, failover_transport_failure })} />
-            {!value.failover_transport_failure && (
-              <TransportFailureFields label="指定触发的传输失败类别"
-                value={value.failover_transport_errors ?? []}
-                onChange={(failover_transport_errors) => onChange({ ...value, failover_transport_errors })} />
-            )}
-          </div>
-
-          <div className="rounded-[8px] border border-border bg-card p-3.5 space-y-2.5">
+          {/* Partition 1: Global Limits & Duplicate Send Permissions */}
+          <div className="rounded-[8px] border border-border bg-card p-3.5 space-y-3.5">
             <div>
-              <strong className="text-xs font-semibold">传输失败的重复发送许可</strong>
-              <p className="text-xs text-muted-foreground">请求已发出或无法确认是否发出时，须命中下方类别才允许重发；确认未发出的失败（如连接失败）无需勾选。</p>
+              <strong className="text-xs font-semibold">全局上限与重发许可</strong>
+              <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
+                对下方按错误分流规则、默认兜底策略及 Starlark 策略统一生效。
+              </p>
             </div>
-            <TransportFailureFields label="可能已发出时仍允许重发的传输失败类别"
-              value={value.failover_duplicate_transport_errors ?? []}
-              onChange={(failover_duplicate_transport_errors) => onChange({ ...value, failover_duplicate_transport_errors })} />
+            <div className="form-grid">
+              <Field label="单次请求总尝试次数上限（含首次）" hint="有效范围 1–32 次；留空默认最多尝试 3 次。">
+                <input
+                  data-field="routing.max_attempts"
+                  type="number"
+                  min={1}
+                  max={32}
+                  step={1}
+                  placeholder="3"
+                  className="mono-num max-w-40"
+                  value={value.max_attempts ?? ""}
+                  onChange={(event) => onChange({ ...value, max_attempts: event.target.value === "" || Number.isNaN(event.target.valueAsNumber) ? undefined : event.target.valueAsNumber })}
+                />
+              </Field>
+              <div className="grid content-center gap-1.5">
+                <Checkbox label="允许 Starlark 策略在上游可能已收到请求时主动申请重发" checked={!!value.allow_possible_duplicate}
+                  onChange={(allow_possible_duplicate) => onChange({ ...value, allow_possible_duplicate })} />
+              </div>
+            </div>
+
+            <div className="space-y-2 border-t border-border/80 pt-3">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div>
+                  <strong className="text-xs font-semibold">可能已发出时的传输失败重发许可</strong>
+                  <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
+                    请求可能已发往上游时，须勾选对应类别才允许重发；「连接建立失败（connect）」确认未发出，天然允许无需勾选。
+                  </p>
+                </div>
+                <span className="inline-flex shrink-0 items-center gap-0.5 text-xs">
+                  <button
+                    type="button"
+                    className="inline-flex items-center rounded-[5px] px-1.5 py-0.5 text-[11.5px] font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                    onClick={() => updateDuplicateTransportErrors([...duplicateEligibleTransportFailures])}
+                  >
+                    全选
+                  </button>
+                  <span className="text-border" aria-hidden>/</span>
+                  <button
+                    type="button"
+                    className="inline-flex items-center rounded-[5px] px-1.5 py-0.5 text-[11.5px] font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                    onClick={() => updateDuplicateTransportErrors([])}
+                  >
+                    清空
+                  </button>
+                </span>
+              </div>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                {duplicateEligibleTransportFailures.map((kind) => {
+                  const detail = transportFailureDetails[kind];
+                  const checked = duplicateErrors.includes(kind);
+                  return (
+                    <label
+                      key={kind}
+                      className="flex cursor-pointer items-start justify-between gap-3 rounded-[7px] border border-border px-3 py-2 transition-colors hover:bg-muted/35"
+                      style={{ background: "var(--subtle)" }}
+                    >
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-baseline gap-1.5">
+                          <span className="text-xs font-medium text-foreground">{detail.label}</span>
+                          <code className="text-[11px] text-muted-foreground">{kind}</code>
+                        </div>
+                        <p className="mt-0.5 text-[11.5px] leading-snug text-muted-foreground">{detail.duplicateNote}</p>
+                      </div>
+                      <input
+                        type="checkbox"
+                        className="mt-0.5 size-4 shrink-0"
+                        aria-label={`${detail.label} 可能已发出时允许重发`}
+                        checked={checked}
+                        onChange={(event) => {
+                          const nextChecked = event.target.checked;
+                          const next = duplicateEligibleTransportFailures.filter((item) =>
+                            item === kind ? nextChecked : duplicateErrors.includes(item),
+                          );
+                          updateDuplicateTransportErrors(next);
+                        }}
+                      />
+                    </label>
+                  );
+                })}
+              </div>
+            </div>
           </div>
 
-          <div className="rounded-[8px] border border-border bg-card p-3.5 space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <strong className="text-xs font-semibold">同渠道退避重试</strong>
-                <p className="text-xs text-muted-foreground">复用上方触发条件；关闭时每个目标最多尝试 1 次，仅切换其他渠道。</p>
-              </div>
-              <Checkbox label="开启同渠道退避重试" checked={!!value.same_target_retry}
-                onChange={(same_target_retry) => onChange({ ...value, same_target_retry })} />
-            </div>
-            {value.same_target_retry && (
-              <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
-                <Field label="多候选执行顺序">
-                  <select value={value.retry_order ?? "failover_first"}
-                    onChange={(event) => onChange({ ...value, retry_order: event.target.value as Routing["retry_order"] })}>
-                    <option value="failover_first">优先切换其他候选</option>
-                    <option value="same_target_first">优先同渠道重试</option>
-                  </select>
-                </Field>
-                <Field label="单候选尝试次数上限（含首次）" hint="范围 1–32；留空跟随总上限。">
-                  <input type="number" min={1} max={32} step={1} placeholder="跟随总上限" className="mono-num"
-                    value={value.same_target_max_attempts ?? ""}
-                    onChange={(event) => onChange({
-                      ...value,
-                      same_target_max_attempts: event.target.value === "" || Number.isNaN(event.target.valueAsNumber) ? undefined : event.target.valueAsNumber,
-                    })} />
-                </Field>
-                <Field label="同渠道重试基础间隔（ms）" hint="范围 0–30000；切换其他候选始终 0ms。">
-                  <input type="number" min={0} max={30000} step={50} placeholder="0" className="mono-num"
-                    value={value.same_target_retry_delay_ms ?? ""}
-                    onChange={(event) => onChange({
-                      ...value,
-                      same_target_retry_delay_ms: event.target.value === "" || Number.isNaN(event.target.valueAsNumber) ? undefined : event.target.valueAsNumber,
-                    })} />
-                </Field>
-              </div>
-            )}
-          </div>
-
+          {/* Partition 2: Error-Based Retry Rules (Priority Match) */}
           <RetryRulesEditor
             value={value.retry_rules ?? []}
-            duplicateTransportErrors={value.failover_duplicate_transport_errors ?? []}
+            duplicateTransportErrors={duplicateErrors}
+            onGrantDuplicateErrors={grantDuplicateTransportErrors}
+            defaultMode={defaultRetryMode}
+            totalLimit={totalAttemptLimit}
+            defaultMaxAttempts={value.same_target_max_attempts}
+            defaultDelayMs={value.same_target_retry_delay_ms}
             onChange={(retry_rules) => {
               if (retry_rules.length > 0) {
                 onChange({ ...value, retry_rules });
@@ -3256,74 +3360,163 @@ function RoutingFields({ value, onChange }: EditorProps<Routing>) {
               }
             }}
           />
+
+          {/* Partition 3: Default Fallback Strategy */}
+          <div className="rounded-[8px] border border-border bg-card p-3.5 space-y-3.5">
+            <div>
+              <strong className="text-xs font-semibold">默认兜底策略（未命中上方分流规则时生效）</strong>
+              <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
+                未命中上方按错误分流规则时，按此默认调度模式与触发条件决定故障转移或同渠道重试。
+              </p>
+            </div>
+
+            <Field label="默认调度模式">
+              <select
+                data-field="routing.retry_mode"
+                className="max-w-lg"
+                value={defaultRetryMode}
+                onChange={(event) => updateDefaultRetryMode(event.target.value as RetryRuleMode)}
+              >
+                {retryModeOptions.map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {option.label}
+                  </option>
+                ))}
+              </select>
+            </Field>
+
+            {defaultRetryMode !== "failover_only" && (
+              <div className="space-y-2.5">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <Field label="单候选尝试次数上限（含首次）" hint="范围 1–32；留空跟随总上限。">
+                    <input
+                      data-field="routing.same_target_max_attempts"
+                      type="number"
+                      min={1}
+                      max={32}
+                      step={1}
+                      placeholder={`跟随总上限（${totalAttemptLimit} 次）`}
+                      className="mono-num"
+                      value={value.same_target_max_attempts ?? ""}
+                      onChange={(event) => onChange({
+                        ...value,
+                        same_target_max_attempts: event.target.value === "" || Number.isNaN(event.target.valueAsNumber) ? undefined : event.target.valueAsNumber,
+                      })}
+                    />
+                  </Field>
+                  <Field label="同渠道重试固定间隔（ms）" hint="范围 0–30000，默认 0；切换其他候选始终 0ms。">
+                    <input
+                      data-field="routing.same_target_retry_delay_ms"
+                      type="number"
+                      min={0}
+                      max={30000}
+                      step={50}
+                      placeholder="0"
+                      className="mono-num"
+                      value={value.same_target_retry_delay_ms ?? ""}
+                      onChange={(event) => onChange({
+                        ...value,
+                        same_target_retry_delay_ms: event.target.value === "" || Number.isNaN(event.target.valueAsNumber) ? undefined : event.target.valueAsNumber,
+                      })}
+                    />
+                  </Field>
+                </div>
+                <p className="text-xs leading-relaxed text-muted-foreground">
+                  同渠道重试采用固定间隔，单请求累计纯等待上限 60 秒；若目标处于自动隔离或上游冷却剩余时长大于此间隔，将直接跳过同渠道重试。
+                </p>
+              </div>
+            )}
+
+            <StatusCodeTagsInput
+              label="触发的 HTTP 状态码"
+              hint="收到这些 400–599 状态码且响应尚未提交时触发，并视为允许重发。"
+              value={value.failover_statuses}
+              onChange={(failover_statuses) => onChange({ ...value, failover_statuses })}
+            />
+
+            <div className="space-y-2">
+              <TransportFailureFields
+                label="触发的传输失败类别"
+                value={defaultTriggerErrors}
+                showQuickActions
+                onChange={updateDefaultTransportErrors}
+              />
+              <TransportDuplicatePermissionHint
+                selectedTransportErrors={defaultTriggerErrors}
+                duplicateTransportErrors={duplicateErrors}
+                onGrantDuplicateErrors={grantDuplicateTransportErrors}
+              />
+            </div>
+          </div>
         </div>
       )}
-
-      <div className="rounded-[8px] border border-border bg-card p-3.5 space-y-3">
-        <div>
-          <strong className="text-xs font-semibold">上游单次尝试超时</strong>
-          <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
-            单位秒（0–3600），留空或填 0 表示不限；如需首包超时后自动换源或重试，请开启重试并在上方勾选「响应等待超时」。
-          </p>
-        </div>
-        <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
-          <Field label="流式首包超时（秒）" hint="等待流式响应头及 2xx SSE 首个非空原始数据块的上限；超时按 timeout 参与冷却及获准换源/重试。">
-            <input
-              data-field="routing.stream_first_byte_timeout_sec"
-              type="number"
-              min={0}
-              max={3600}
-              step={1}
-              placeholder="0（不限）"
-              className="mono-num"
-              value={value.stream_first_byte_timeout_sec ?? ""}
-              onChange={(event) => onChange({
-                ...value,
-                stream_first_byte_timeout_sec: event.target.value === "" || Number.isNaN(event.target.valueAsNumber) ? undefined : event.target.valueAsNumber,
-              })}
-            />
-          </Field>
-          <Field label="流式空闲超时（秒）" hint="SSE 响应读取阶段等待上游下次数据的最大静默间隔（不受保活注释与慢客户端背压影响）；超时中断并冷却，不重试。">
-            <input
-              data-field="routing.stream_idle_timeout_sec"
-              type="number"
-              min={0}
-              max={3600}
-              step={1}
-              placeholder="0（不限）"
-              className="mono-num"
-              value={value.stream_idle_timeout_sec ?? ""}
-              onChange={(event) => onChange({
-                ...value,
-                stream_idle_timeout_sec: event.target.value === "" || Number.isNaN(event.target.valueAsNumber) ? undefined : event.target.valueAsNumber,
-              })}
-            />
-          </Field>
-          <Field label="非流式请求超时（秒）" hint="适用于非流式请求（含压缩、计数、嵌入、生图、审核及非 SSE 语音合成等二进制流），限制单次尝试从发起到响应读取完成的总上限。">
-            <input
-              data-field="routing.non_stream_timeout_sec"
-              type="number"
-              min={0}
-              max={3600}
-              step={1}
-              placeholder="0（不限）"
-              className="mono-num"
-              value={value.non_stream_timeout_sec ?? ""}
-              onChange={(event) => onChange({
-                ...value,
-                non_stream_timeout_sec: event.target.value === "" || Number.isNaN(event.target.valueAsNumber) ? undefined : event.target.valueAsNumber,
-              })}
-            />
-          </Field>
-        </div>
-      </div>
     </section>
 
-    {/* Card 4: Session Affinity, Responses Continuation & Diagnostic Text */}
+    {/* Card 4: Upstream Per-Attempt Timeouts */}
     <section className="profile-section-card">
       <div className="profile-section-head">
         <div>
-          <h3>4. 会话粘性、Responses 续接与诊断文本</h3>
+          <h3>4. 上游单次尝试超时</h3>
+          <p>限制单次上游尝试的等待与读流超时（0–3600 秒，留空或填 0 表示不限）；如需首包或非流式响应头前超时后自动重试，请在上方开启重试并勾选「连接或响应超时」的触发与重发许可。</p>
+        </div>
+      </div>
+      <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+        <Field label="流式首包超时（秒）" hint="等待流式响应头及 2xx SSE 首个非空原始数据块的上限；超时按「连接或响应超时（timeout）」参与冷却及获准换源/重试。">
+          <input
+            data-field="routing.stream_first_byte_timeout_sec"
+            type="number"
+            min={0}
+            max={3600}
+            step={1}
+            placeholder="0（不限）"
+            className="mono-num"
+            value={value.stream_first_byte_timeout_sec ?? ""}
+            onChange={(event) => onChange({
+              ...value,
+              stream_first_byte_timeout_sec: event.target.value === "" || Number.isNaN(event.target.valueAsNumber) ? undefined : event.target.valueAsNumber,
+            })}
+          />
+        </Field>
+        <Field label="流式空闲超时（秒）" hint="SSE 响应读取阶段等待上游下次数据的最大静默间隔（不受保活注释与慢客户端背压影响）；超时中断并冷却，不重试。">
+          <input
+            data-field="routing.stream_idle_timeout_sec"
+            type="number"
+            min={0}
+            max={3600}
+            step={1}
+            placeholder="0（不限）"
+            className="mono-num"
+            value={value.stream_idle_timeout_sec ?? ""}
+            onChange={(event) => onChange({
+              ...value,
+              stream_idle_timeout_sec: event.target.value === "" || Number.isNaN(event.target.valueAsNumber) ? undefined : event.target.valueAsNumber,
+            })}
+          />
+        </Field>
+        <Field label="非流式请求超时（秒）" hint="适用于非流式请求（含压缩、计数、嵌入、生图、审核及非 SSE 语音合成等二进制流），限制单次尝试从发起到响应读取完成的总上限；响应头前超时按「连接或响应超时（timeout）」处理。">
+          <input
+            data-field="routing.non_stream_timeout_sec"
+            type="number"
+            min={0}
+            max={3600}
+            step={1}
+            placeholder="0（不限）"
+            className="mono-num"
+            value={value.non_stream_timeout_sec ?? ""}
+            onChange={(event) => onChange({
+              ...value,
+              non_stream_timeout_sec: event.target.value === "" || Number.isNaN(event.target.valueAsNumber) ? undefined : event.target.valueAsNumber,
+            })}
+          />
+        </Field>
+      </div>
+    </section>
+
+    {/* Card 5: Session Affinity, Responses Continuation & Diagnostic Text */}
+    <section className="profile-section-card">
+      <div className="profile-section-head">
+        <div>
+          <h3>5. 会话粘性、Responses 续接与诊断文本</h3>
           <p>管理多轮对话缓存亲和性、OpenAI Responses 续接绑定以及策略与上游诊断文本采集。</p>
         </div>
       </div>
@@ -3429,10 +3622,20 @@ function RoutingFields({ value, onChange }: EditorProps<Routing>) {
 function RetryRulesEditor({
   value,
   duplicateTransportErrors,
+  onGrantDuplicateErrors,
+  defaultMode,
+  totalLimit,
+  defaultMaxAttempts,
+  defaultDelayMs,
   onChange,
 }: {
   value: RetryRule[];
   duplicateTransportErrors: TransportFailure[];
+  onGrantDuplicateErrors: (kinds: TransportFailure[]) => void;
+  defaultMode: RetryRuleMode;
+  totalLimit: number;
+  defaultMaxAttempts?: number;
+  defaultDelayMs?: number;
   onChange: (rules: RetryRule[]) => void;
 }) {
   const keySeqRef = useRef(1);
@@ -3444,6 +3647,21 @@ function RetryRulesEditor({
   } else if (keysRef.current.length > value.length) {
     keysRef.current = keysRef.current.slice(0, value.length);
   }
+
+  const defaultUsesSameTarget = defaultMode !== "failover_only";
+  const effectiveDefaultMax =
+    defaultUsesSameTarget &&
+    typeof defaultMaxAttempts === "number" &&
+    !Number.isNaN(defaultMaxAttempts) &&
+    defaultMaxAttempts > 0
+      ? Math.min(defaultMaxAttempts, totalLimit)
+      : totalLimit;
+  const effectiveDefaultDelay =
+    defaultUsesSameTarget &&
+    typeof defaultDelayMs === "number" &&
+    !Number.isNaN(defaultDelayMs)
+      ? defaultDelayMs
+      : 0;
 
   function addRule() {
     if (value.length >= MAX_RETRY_RULES) return;
@@ -3486,7 +3704,7 @@ function RetryRulesEditor({
             </Badge>
           </div>
           <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
-            按顺序命中首条规则并覆盖上方默认重试策略；规则内状态码与传输错误自动触发重试（可能已发出时仍受上方重复发送许可约束）。
+            按顺序命中首条规则并覆盖下方默认策略；规则内状态码自动触发并允许重发，传输失败仍受上方「可能已发出时的传输失败重发许可」约束；与默认策略共享总尝试上限及 60 秒单请求累计纯等待上限。
           </p>
         </div>
         <Button
@@ -3504,9 +3722,7 @@ function RetryRulesEditor({
           {value.map((rule, index) => {
             const ruleKey = keysRef.current[index] ?? index;
             const hasNoMatcher = !(rule.statuses?.length) && !(rule.transport_errors?.length);
-            const missingDuplicateCategories = (rule.transport_errors ?? []).filter(
-              (kind) => !duplicateTransportErrors.includes(kind),
-            );
+            const ruleTransportErrors = rule.transport_errors ?? [];
             return (
               <div
                 key={ruleKey}
@@ -3564,7 +3780,7 @@ function RetryRulesEditor({
                       }
                     }}
                   >
-                    {retryRuleModeOptions.map((option) => (
+                    {retryModeOptions.map((option) => (
                       <option key={option.value} value={option.value}>
                         {option.label}
                       </option>
@@ -3601,39 +3817,32 @@ function RetryRulesEditor({
                   </p>
                 )}
 
-                {missingDuplicateCategories.length > 0 && (
-                  <p
-                    className="flex items-start gap-1.5 rounded-[7px] border px-2.5 py-2 text-xs leading-relaxed"
-                    style={{
-                      color: "var(--warn-fg)",
-                      background: "var(--warn-bg)",
-                      borderColor: "var(--warn-border)",
-                    }}
-                  >
-                    <CircleAlert size={14} className="mt-0.5 shrink-0" />
-                    <span>
-                      提示：
-                      {missingDuplicateCategories
-                        .map((kind) =>
-                          Object.hasOwn(transportFailures, kind)
-                            ? `${transportFailures[kind]}（${kind}）`
-                            : kind,
-                        )
-                        .join("、")}
-                      {" "}未在上方「传输失败的重复发送许可」中勾选；确认未发送的失败仍会按本规则重试，但可能已发送的失败须在上方勾选重复发送许可后才会重发。
-                    </span>
-                  </p>
-                )}
+                <TransportDuplicatePermissionHint
+                  selectedTransportErrors={ruleTransportErrors}
+                  duplicateTransportErrors={duplicateTransportErrors}
+                  onGrantDuplicateErrors={onGrantDuplicateErrors}
+                />
 
                 {rule.mode !== "failover_only" && (
                   <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                    <Field label="单候选尝试次数上限（含首次）" hint="范围 1–32；留空继承默认。">
+                    <Field
+                      label="单候选尝试次数上限（含首次）"
+                      hint={
+                        defaultUsesSameTarget
+                          ? `范围 1–32；留空继承默认（${effectiveDefaultMax} 次）。`
+                          : `范围 1–32；默认策略未启用同渠道重试，留空跟随总上限（${totalLimit} 次）。`
+                      }
+                    >
                       <input
                         type="number"
                         min={1}
                         max={32}
                         step={1}
-                        placeholder="继承默认"
+                        placeholder={
+                          defaultUsesSameTarget
+                            ? `继承默认（${effectiveDefaultMax} 次）`
+                            : `跟随总上限（${totalLimit} 次）`
+                        }
                         className="mono-num"
                         value={rule.same_target_max_attempts ?? ""}
                         onChange={(event) => {
@@ -3646,13 +3855,24 @@ function RetryRulesEditor({
                         }}
                       />
                     </Field>
-                    <Field label="同渠道重试间隔（ms）" hint="范围 0–30000；留空继承默认，填 0 表示显式 0ms。">
+                    <Field
+                      label="同渠道重试固定间隔（ms）"
+                      hint={
+                        defaultUsesSameTarget
+                          ? `范围 0–30000；留空继承默认（${effectiveDefaultDelay} ms），填 0 表示显式 0ms。`
+                          : "范围 0–30000；默认策略未启用同渠道重试，留空按 0ms 立即重试。"
+                      }
+                    >
                       <input
                         type="number"
                         min={0}
                         max={30000}
                         step={50}
-                        placeholder="继承默认"
+                        placeholder={
+                          defaultUsesSameTarget
+                            ? `继承默认（${effectiveDefaultDelay} ms）`
+                            : "0（无等待，立即重试）"
+                        }
                         className="mono-num"
                         value={rule.same_target_retry_delay_ms ?? ""}
                         onChange={(event) => {
@@ -3676,15 +3896,127 @@ function RetryRulesEditor({
   );
 }
 
-function TransportFailureFields({ label, value, onChange }: EditorProps<TransportFailure[]> & { label: string }) {
-  return <fieldset className="form-fieldset">
-    <legend className="text-xs font-semibold text-muted-foreground">{label}</legend>
-    <div className="flex flex-wrap gap-x-5 gap-y-1.5">
-      {(Object.keys(transportFailures) as TransportFailure[]).map((kind) =>
-        <Checkbox key={kind} label={transportFailures[kind]} checked={value.includes(kind)}
-          onChange={(checked) => onChange(checked ? [...value, kind] : value.filter((item) => item !== kind))} />)}
+function TransportDuplicatePermissionHint({
+  selectedTransportErrors,
+  duplicateTransportErrors,
+  onGrantDuplicateErrors,
+}: {
+  selectedTransportErrors: TransportFailure[];
+  duplicateTransportErrors: TransportFailure[];
+  onGrantDuplicateErrors: (kinds: TransportFailure[]) => void;
+}) {
+  const missingRequired = selectedTransportErrors.filter(
+    (kind) =>
+      (kind === "write" || kind === "response" || kind === "other") &&
+      !duplicateTransportErrors.includes(kind),
+  );
+  const missingTimeout =
+    selectedTransportErrors.includes("timeout") &&
+    !duplicateTransportErrors.includes("timeout");
+  if (missingRequired.length === 0 && !missingTimeout) return null;
+
+  const missingAll: TransportFailure[] = [
+    ...(missingTimeout ? (["timeout"] as TransportFailure[]) : []),
+    ...missingRequired,
+  ];
+  const formatKind = (kind: TransportFailure) => `${transportFailures[kind]}（${kind}）`;
+
+  if (missingRequired.length > 0) {
+    return (
+      <div
+        role="alert"
+        className="flex flex-wrap items-center justify-between gap-2 rounded-[7px] border px-2.5 py-2 text-xs leading-relaxed"
+        style={{
+          color: "var(--warn-fg)",
+          background: "var(--warn-bg)",
+          borderColor: "var(--warn-border)",
+        }}
+      >
+        <div className="flex min-w-0 flex-1 items-start gap-1.5">
+          <CircleAlert size={14} className="mt-0.5 shrink-0" />
+          <span>
+            {missingRequired.map(formatKind).join("、")} 未在上方授予重发许可时不会触发重试
+            {missingTimeout
+              ? `；${formatKind("timeout")} 发包后的首包或非流式等待超时同样需授予重发许可。`
+              : "。"}
+          </span>
+        </div>
+        <Button
+          variant="outline"
+          className="min-h-7 shrink-0 px-2.5 text-xs"
+          onClick={() => onGrantDuplicateErrors(missingAll)}
+        >
+          一键授予重发许可
+        </Button>
+      </div>
+    );
+  }
+
+  return (
+    <div
+      className="flex flex-wrap items-center justify-between gap-2 rounded-[7px] border border-border px-2.5 py-2 text-xs leading-relaxed text-muted-foreground"
+      style={{ background: "var(--subtle)" }}
+    >
+      <div className="flex min-w-0 flex-1 items-start gap-1.5">
+        <AlertCircle size={14} className="mt-0.5 shrink-0" />
+        <span>
+          「连接或响应超时（timeout）」当前仅建连前超时会重试；如需首包或非流式等待超时也重试，须在上方授予重发许可。
+        </span>
+      </div>
+      <Button
+        variant="outline"
+        className="min-h-7 shrink-0 px-2.5 text-xs"
+        onClick={() => onGrantDuplicateErrors(["timeout"])}
+      >
+        允许发包后超时重发
+      </Button>
     </div>
-  </fieldset>;
+  );
+}
+
+function TransportFailureFields({
+  label,
+  value,
+  onChange,
+  showQuickActions = false,
+}: EditorProps<TransportFailure[]> & { label: string; showQuickActions?: boolean }) {
+  return <div role="group" aria-label={label} className="form-fieldset">
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <span className="text-xs font-semibold text-muted-foreground">{label}</span>
+      {showQuickActions && (
+        <span className="inline-flex items-center gap-0.5 text-xs">
+          <button
+            type="button"
+            className="inline-flex items-center rounded-[5px] px-1.5 py-0.5 text-[11.5px] font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+            onClick={() => onChange([...allTransportFailures])}
+          >
+            全选
+          </button>
+          <span className="text-border" aria-hidden>/</span>
+          <button
+            type="button"
+            className="inline-flex items-center rounded-[5px] px-1.5 py-0.5 text-[11.5px] font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+            onClick={() => onChange([])}
+          >
+            清空
+          </button>
+        </span>
+      )}
+    </div>
+    <div className="flex flex-wrap gap-x-5 gap-y-1.5">
+      {allTransportFailures.map((kind) => (
+        <span key={kind} title={`${transportFailureDetails[kind].description}（${kind}）`}>
+          <Checkbox
+            label={transportFailures[kind]}
+            checked={value.includes(kind)}
+            onChange={(checked) =>
+              onChange(checked ? allTransportFailures.filter((item) => item === kind || value.includes(item)) : value.filter((item) => item !== kind))
+            }
+          />
+        </span>
+      ))}
+    </div>
+  </div>;
 }
 
 function SessionSources({ value, onChange }: EditorProps<SessionSource[]>) {

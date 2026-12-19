@@ -324,7 +324,7 @@ const attemptStateLabels: Partial<Record<AttemptState, { label: string; tone: "g
 const transportErrorLabels: Record<TransportError, string> = {
   connect: "连接建立失败",
   write: "请求发送失败",
-  timeout: "响应等待超时",
+  timeout: "连接或响应超时",
   response: "读取响应失败",
   other: "其他传输错误",
 };
