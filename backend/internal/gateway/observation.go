@@ -73,52 +73,176 @@ func (r *Runtime) trimObservationsOnce(ctx context.Context, now time.Time) {
 	}
 }
 
+const (
+	observationBatchMaxSize  = 64
+	observationBatchMaxWait  = 150 * time.Millisecond
+	observationDrainTimeout  = 2 * time.Second
+	observationBatchSaveWait = 5 * time.Second
+)
+
+func (r *Runtime) flushObservationBatch(ctx context.Context, batch []observation.Request) {
+	if len(batch) == 0 {
+		return
+	}
+	records := make([]database.ObservationRecord, 0, len(batch))
+	originals := make([]observation.Request, 0, len(batch))
+	for _, record := range batch {
+		value := struct {
+			observation.Request
+			UsageViews observation.UsageViews `json:"usage_views"`
+		}{Request: record, UsageViews: record.UsageViews()}
+		encoded, err := json.Marshal(value)
+		if err != nil {
+			r.observationGaps.add(record, "encoding_failed")
+			r.observationLogger().Warn("observation.encode_failed",
+				"request_id", record.ID,
+				"err", logging.SanitizeError(err),
+			)
+			continue
+		}
+		records = append(records, database.ObservationRecord{
+			ID:        record.ID,
+			StartedAt: record.StartedAt,
+			CallerID:  record.CallerID,
+			Detail:    encoded,
+		})
+		originals = append(originals, record)
+	}
+	if len(records) == 0 {
+		return
+	}
+	limited, cancel := context.WithTimeout(ctx, observationBatchSaveWait)
+	err := r.store.SaveObservations(limited, records)
+	cancel()
+	if err != nil {
+		sanitized := logging.SanitizeError(err)
+		unknown := errors.Is(err, database.ErrCommitOutcomeUnknown)
+		for _, record := range originals {
+			if unknown {
+				r.observationLogger().Warn("observation.save_commit_unknown",
+					"request_id", record.ID,
+					"batch_size", len(originals),
+					"err", sanitized,
+				)
+			} else {
+				r.observationGaps.add(record, "save_failed")
+				r.observationLogger().Warn("observation.save_failed",
+					"request_id", record.ID,
+					"batch_size", len(originals),
+					"err", sanitized,
+				)
+			}
+		}
+	}
+}
+
+func (r *Runtime) drainObservationsOnShutdown(initial []observation.Request) {
+	drainCtx, cancel := context.WithTimeout(context.Background(), observationDrainTimeout)
+	defer cancel()
+	batch := initial
+	if len(batch) > 0 {
+		r.flushObservationBatch(drainCtx, batch)
+		batch = batch[:0]
+	}
+	if drainCtx.Err() != nil {
+		return
+	}
+	for {
+		select {
+		case record := <-r.observations:
+			batch = append(batch, record)
+			if len(batch) >= observationBatchMaxSize {
+				r.flushObservationBatch(drainCtx, batch)
+				batch = batch[:0]
+				if drainCtx.Err() != nil {
+					return
+				}
+			}
+		default:
+			if len(batch) > 0 {
+				r.flushObservationBatch(drainCtx, batch)
+			}
+			return
+		}
+	}
+}
+
 func (r *Runtime) Observe(ctx context.Context) {
 	currentInterval := r.observationReclaimInterval()
 	reclaim := time.NewTicker(currentInterval)
 	defer reclaim.Stop()
+	batch := make([]observation.Request, 0, observationBatchMaxSize)
+	var batchTimer *time.Timer
+	var batchC <-chan time.Time
+	stopBatchTimer := func() {
+		if batchTimer != nil {
+			if !batchTimer.Stop() {
+				select {
+				case <-batchTimer.C:
+				default:
+				}
+			}
+			batchC = nil
+		}
+	}
+	startBatchTimer := func() {
+		if batchTimer == nil {
+			batchTimer = time.NewTimer(observationBatchMaxWait)
+		} else {
+			if !batchTimer.Stop() {
+				select {
+				case <-batchTimer.C:
+				default:
+				}
+			}
+			batchTimer.Reset(observationBatchMaxWait)
+		}
+		batchC = batchTimer.C
+	}
+	flush := func() {
+		stopBatchTimer()
+		if len(batch) == 0 {
+			return
+		}
+		r.flushObservationBatch(ctx, batch)
+		batch = batch[:0]
+	}
+	defer stopBatchTimer()
+
 	for {
 		select {
 		case <-ctx.Done():
+			stopBatchTimer()
+			r.drainObservationsOnShutdown(batch)
 			return
 		case now := <-reclaim.C:
+			flush()
 			r.trimObservationsOnce(ctx, now)
 		case <-r.observeWake:
+			flush()
 			if nextInterval := r.observationReclaimInterval(); nextInterval != currentInterval {
 				reclaim.Reset(nextInterval)
 				currentInterval = nextInterval
 			}
 			r.trimObservationsOnce(ctx, time.Now().UTC())
+		case <-batchC:
+			batchC = nil
+			flush()
 		case record := <-r.observations:
-			value := struct {
-				observation.Request
-				UsageViews observation.UsageViews `json:"usage_views"`
-			}{Request: record, UsageViews: record.UsageViews()}
-			encoded, err := json.Marshal(value)
-			if err != nil {
-				r.observationGaps.add(record, "encoding_failed")
-				r.observationLogger().Warn("observation.encode_failed",
-					"request_id", record.ID,
-					"err", logging.SanitizeError(err),
-				)
-				continue
-			}
-			limited, cancel := context.WithTimeout(ctx, 5*time.Second)
-			err = r.store.SaveObservation(limited, record.ID, record.StartedAt, record.CallerID, encoded)
-			cancel()
-			if err != nil {
-				if errors.Is(err, database.ErrCommitOutcomeUnknown) {
-					r.observationLogger().Warn("observation.save_commit_unknown",
-						"request_id", record.ID,
-						"err", logging.SanitizeError(err),
-					)
-				} else {
-					r.observationGaps.add(record, "save_failed")
-					r.observationLogger().Warn("observation.save_failed",
-						"request_id", record.ID,
-						"err", logging.SanitizeError(err),
-					)
+			batch = append(batch, record)
+		drainReady:
+			for len(batch) < observationBatchMaxSize {
+				select {
+				case next := <-r.observations:
+					batch = append(batch, next)
+				default:
+					break drainReady
 				}
+			}
+			if len(batch) >= observationBatchMaxSize {
+				flush()
+			} else if batchC == nil {
+				startBatchTimer()
 			}
 		}
 	}

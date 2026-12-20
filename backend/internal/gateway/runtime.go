@@ -161,7 +161,7 @@ func NewRuntime(store *database.Store) *Runtime {
 		catalogSettingsWake: make(chan struct{}, 1),
 		maintenanceWake:     make(chan struct{}, 1),
 		affinity:            make(map[[sha256.Size]byte]affinityRecord),
-		observations:        make(chan observation.Request, 256),
+		observations:        make(chan observation.Request, 1024),
 		occupied:            make(map[database.Restriction]int),
 		cooldowns:           make(map[cooldownKey]cooldownState),
 		failureStreaks:      make(map[cooldownKey]failureStreak),

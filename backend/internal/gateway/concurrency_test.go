@@ -57,6 +57,44 @@ func TestQueuedObservationCannotCrossClearCutoff(t *testing.T) {
 	}
 }
 
+func TestObserveGracefulShutdownDrainsQueue(t *testing.T) {
+	ctx := t.Context()
+	store, err := database.Open(ctx, database.Config{SQLitePath: filepath.Join(t.TempDir(), "drain.db")}, database.ReadWriteCreate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	if err := store.Initialize(ctx, "fixture", []byte("fixture password")); err != nil {
+		t.Fatal(err)
+	}
+	runtime := NewRuntime(store)
+	now := time.Now().UTC().Truncate(time.Second)
+	for i := range 5 {
+		runtime.observations <- observation.Request{
+			ID:        "drain-" + string(rune('a'+i)),
+			StartedAt: now.Add(time.Duration(i) * time.Millisecond),
+			Stage:     "delivery",
+		}
+	}
+	loop, stop := context.WithCancel(ctx)
+	finished := make(chan struct{})
+	go func() {
+		defer close(finished)
+		runtime.Observe(loop)
+	}()
+	// Cancel immediately before the 150ms micro-batch timer expires;
+	// shutdown drain must flush all queued records before returning.
+	stop()
+	<-finished
+	items, err := store.Observations(ctx, database.ObservationQuery{Limit: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 5 {
+		t.Fatalf("expected 5 drained observations on shutdown, got %d", len(items))
+	}
+}
+
 func TestAffinityWaiterObservesFirstStartedTarget(t *testing.T) {
 	runtime := NewRuntime(nil)
 	session := sessionkey.Fact{State: sessionkey.Available, Namespace: "source", Value: "fixture"}

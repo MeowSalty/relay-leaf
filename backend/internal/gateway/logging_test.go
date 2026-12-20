@@ -446,8 +446,8 @@ func TestAsyncObservationCatalogAndResponsesFallbackLogging(t *testing.T) {
 	}
 	buf.Reset()
 
-	// 1. Overfill observation queue (>256) and verify throttled observation.queue_dropped.
-	for i := range 265 {
+	// 1. Overfill observation queue (>cap) and verify throttled observation.queue_dropped.
+	for i := range cap(runtime.observations) + 9 {
 		req := httptest.NewRequest(http.MethodGet, fmt.Sprintf("/unsupported-%d", i), nil)
 		rec := httptest.NewRecorder()
 		runtime.ServeHTTP(rec, req)
