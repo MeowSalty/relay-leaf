@@ -54,6 +54,75 @@ func (s *Server) serveObservations(w http.ResponseWriter, req *http.Request, pat
 			}
 			return observationRead(payload, err)
 		}
+		if len(path) == 2 && path[1] == "analytics" {
+			analyticsFilter := database.ObservationAnalyticsQuery{
+				Since:           filter.Since,
+				Until:           filter.Until,
+				CallerID:        filter.CallerID,
+				SeriesStep:      query.Get("series_step"),
+				Model:           query.Get("model"),
+				Operation:       query.Get("operation"),
+				ReasoningEffort: query.Get("reasoning_effort"),
+				WireModel:       query.Get("wire_model"),
+				BreakdownBy:     query.Get("breakdown_by"),
+			}
+			if value := query.Get("tz_offset_min"); value != "" {
+				tz, err := strconv.Atoi(value)
+				if err != nil {
+					return response{err: errInvalidInput}
+				}
+				analyticsFilter.TZOffsetMin = tz
+			}
+			if value := query.Get("request_profile_id"); value != "" {
+				analyticsFilter.RequestProfileID, err = parseID(value)
+				if err != nil {
+					return response{err: err}
+				}
+			}
+			if value := query.Get("upstream_id"); value != "" {
+				analyticsFilter.UpstreamID, err = parseID(value)
+				if err != nil {
+					return response{err: err}
+				}
+			}
+			if value := query.Get("credential_id"); value != "" {
+				analyticsFilter.CredentialID, err = parseID(value)
+				if err != nil {
+					return response{err: err}
+				}
+			}
+			if value := query.Get("top_n"); value != "" {
+				topN, err := strconv.Atoi(value)
+				if err != nil || topN < 1 || topN > 50 {
+					return response{err: errInvalidInput}
+				}
+				analyticsFilter.TopN = topN
+			}
+			result, err := s.store.QueryObservationAnalytics(ctx, analyticsFilter)
+			if err != nil {
+				return observationRead(nil, err)
+			}
+			retainedAfter := result.Retention.Rollup1hRetainedAfter
+			if result.Resolution == "5m" {
+				retainedAfter = result.Retention.Rollup5mRetainedAfter
+			}
+			var coverage any = "unverified"
+			if gaps := s.runtime.ObservationCoverage(filter.Since, filter.Until, retainedAfter, false); len(gaps) > 0 {
+				coverage = map[string]any{"state": "unverified", "known_gaps": gaps, "scope": "global"}
+			}
+			return readResult(map[string]any{
+				"resolution":    result.Resolution,
+				"series_step":   result.SeriesStep,
+				"tz_offset_min": result.TZOffsetMin,
+				"latency_mode":  result.LatencyMode,
+				"retention":     result.Retention,
+				"summary":       result.Summary,
+				"series":        result.Series,
+				"breakdown":     result.Breakdown,
+				"errors":        result.Errors,
+				"coverage":      coverage,
+			}, nil)
+		}
 		if len(path) == 2 && path[1] == "stats" {
 			view := query.Get("view")
 			if view != "delivery" && view != "all" {
@@ -124,14 +193,19 @@ func (s *Server) serveObservations(w http.ResponseWriter, req *http.Request, pat
 	}
 	if len(path) == 2 && path[1] == "clear" && req.Method == http.MethodPost {
 		var input struct {
-			Scope string    `json:"scope"`
-			Until time.Time `json:"until"`
+			Scope          string    `json:"scope"`
+			Until          time.Time `json:"until"`
+			IncludeRollups bool      `json:"include_rollups"`
 		}
 		if err := decode(w, req, &input); err != nil {
 			return response{err: err}
 		}
 		ctx := req.Context()
-		physical, err := s.store.ClearObservations(ctx, input.Scope, input.Until)
+		physical, err := s.store.ClearObservationsWithOptions(ctx, database.ClearObservationsOptions{
+			Scope:          input.Scope,
+			Until:          input.Until,
+			IncludeRollups: input.IncludeRollups,
+		})
 		if errors.Is(err, database.ErrInvalidObservationRange) {
 			return response{err: errInvalidInput}
 		}
@@ -144,6 +218,7 @@ func (s *Server) serveObservations(w http.ResponseWriter, req *http.Request, pat
 			logging.FromContext(ctx).Log(ctx, level, "management.observations.cleared",
 				"account_id", meta.accountID,
 				"scope", input.Scope,
+				"include_rollups", input.IncludeRollups,
 				"until", input.Until.UTC().Format(time.RFC3339Nano),
 				"logical_complete", true,
 				"physical_complete", physical,
