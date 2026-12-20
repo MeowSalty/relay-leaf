@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useNavigate, useRouterState } from "@tanstack/react-router";
 import {
   Activity, ArrowUpRight, CalendarClock, ChevronDown, ChevronUp,
@@ -81,6 +81,7 @@ const breakdownDimensions: { key: AnalyticsBreakdownDimension; label: string; sc
 ];
 
 const validTimePresets = new Set<TimePresetKey>(timePresets.map((p) => p.key));
+const validBreakdownDimensions = new Set<string>(breakdownDimensions.map((d) => d.key));
 
 const errorKindMeta: Record<AnalyticsErrorKind, { label: string; tone: "danger" | "warn" | "neutral" }> = {
   gateway: { label: "网关", tone: "warn" },
@@ -317,9 +318,18 @@ export function AnalyticsPage() {
     ...observationAnalyticsQuery(analyticsParams),
     enabled: !timeOrderError,
     refetchInterval: autoRefresh ? 30_000 : false,
+    placeholderData: keepPreviousData,
   });
 
   const data = analyticsQuery.data;
+  const isUpdating = analyticsQuery.isFetching && analyticsQuery.isPlaceholderData;
+  const activeBreakdownDimension: AnalyticsBreakdownDimension =
+    data && validBreakdownDimensions.has(data.breakdown.dimension)
+      ? (data.breakdown.dimension as AnalyticsBreakdownDimension)
+      : breakdownBy;
+  const activeDataTzMode: TzMode = data
+    ? (data.tz_offset_min === 0 ? (localTzOffsetMin === 0 ? tzMode : "utc") : "local")
+    : tzMode;
 
   // Available semantic usage groups (prefer request groups, fallback to attempt groups)
   const availableGroups = useMemo(() => {
@@ -772,7 +782,7 @@ export function AnalyticsPage() {
           </div>
         )}
 
-        {analyticsQuery.isLoading && (
+        {analyticsQuery.isLoading && !data && (
           <Panel><Loading /></Panel>
         )}
 
@@ -781,7 +791,10 @@ export function AnalyticsPage() {
         )}
 
         {data && reqSummary && attSummary && (
-          <>
+          <div
+            className={"section-stack transition-opacity" + (isUpdating ? " opacity-70" : "")}
+            aria-busy={isUpdating || undefined}
+          >
             {/* 板块 1：核心汇总卡片 */}
             <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2 xl:grid-cols-4">
               {/* 卡片 1：请求总量 */}
@@ -1039,7 +1052,7 @@ export function AnalyticsPage() {
               <TrendChart
                 series={data.series}
                 seriesStep={data.series_step}
-                tzMode={tzMode}
+                tzMode={activeDataTzMode}
                 mode={chartMode}
                 semantics={activeSemantics}
                 onSelectBucket={(point) => {
@@ -1074,7 +1087,7 @@ export function AnalyticsPage() {
               }
             >
               <BreakdownTable
-                dimension={breakdownBy}
+                dimension={activeBreakdownDimension}
                 scope={data.breakdown.scope}
                 items={data.breakdown.items}
                 activeSemantics={activeSemantics}
@@ -1084,21 +1097,21 @@ export function AnalyticsPage() {
                 profileMap={profileMap}
                 onDrillDown={(item) => {
                   if (!item.key) return;
-                  if (breakdownBy === "upstream") {
+                  if (activeBreakdownDimension === "upstream") {
                     drillDownToObservations({ view: "attempt", upstream_id: item.key });
-                  } else if (breakdownBy === "credential") {
+                  } else if (activeBreakdownDimension === "credential") {
                     drillDownToObservations({ view: "attempt", credential_id: item.key });
-                  } else if (breakdownBy === "wire_model") {
+                  } else if (activeBreakdownDimension === "wire_model") {
                     drillDownToObservations({ view: "attempt", wire_model: item.key });
-                  } else if (breakdownBy === "caller") {
+                  } else if (activeBreakdownDimension === "caller") {
                     drillDownToObservations({ view: "request", caller_id: item.key });
-                  } else if (breakdownBy === "model") {
+                  } else if (activeBreakdownDimension === "model") {
                     drillDownToObservations({ view: "request", model: item.key });
-                  } else if (breakdownBy === "request_profile") {
+                  } else if (activeBreakdownDimension === "request_profile") {
                     drillDownToObservations({ view: "request", request_profile_id: item.key });
-                  } else if (breakdownBy === "operation") {
+                  } else if (activeBreakdownDimension === "operation") {
                     drillDownToObservations({ view: "request", operation: item.key });
-                  } else if (breakdownBy === "reasoning_effort") {
+                  } else if (activeBreakdownDimension === "reasoning_effort") {
                     drillDownToObservations({ view: "request", reasoning_effort: item.key });
                   } else {
                     drillDownToObservations({ view: "request" });
@@ -1234,7 +1247,7 @@ export function AnalyticsPage() {
                 </div>
               </div>
             </Panel>
-          </>
+          </div>
         )}
       </div>
     </>
