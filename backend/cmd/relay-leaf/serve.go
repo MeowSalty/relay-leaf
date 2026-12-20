@@ -228,5 +228,23 @@ func parseEnvObservationRetention() (database.EnvObservationRetention, map[strin
 		env.MaxGroups = &parsed
 		locks["observation.max_groups"] = "RELAY_LEAF_OBSERVATION_MAX_GROUPS"
 	}
+	if raw, ok := os.LookupEnv("RELAY_LEAF_ROLLUP_5M_TTL"); ok && raw != "" {
+		parsed, err := time.ParseDuration(raw)
+		if err != nil || parsed < time.Hour || parsed > 30*24*time.Hour {
+			return database.EnvObservationRetention{}, nil, fmt.Errorf("invalid duration in RELAY_LEAF_ROLLUP_5M_TTL")
+		}
+		sec := int(parsed / time.Second)
+		env.Rollup5mTTLSec = &sec
+		locks["observation.rollup_5m_ttl_sec"] = "RELAY_LEAF_ROLLUP_5M_TTL"
+	}
+	if raw, ok := os.LookupEnv("RELAY_LEAF_ROLLUP_1H_TTL"); ok && raw != "" {
+		parsed, err := time.ParseDuration(raw)
+		if err != nil || parsed < 24*time.Hour || parsed > maxLifetime {
+			return database.EnvObservationRetention{}, nil, fmt.Errorf("invalid duration in RELAY_LEAF_ROLLUP_1H_TTL")
+		}
+		sec := int(parsed / time.Second)
+		env.Rollup1hTTLSec = &sec
+		locks["observation.rollup_1h_ttl_sec"] = "RELAY_LEAF_ROLLUP_1H_TTL"
+	}
 	return env, locks, nil
 }

@@ -309,6 +309,8 @@ func TestParseEnvObservationRetentionLocksAndPartialOverrides(t *testing.T) {
 	t.Setenv("RELAY_LEAF_OBSERVATION_TTL", "")
 	t.Setenv("RELAY_LEAF_DIAGNOSTIC_TTL", "")
 	t.Setenv("RELAY_LEAF_OBSERVATION_MAX_GROUPS", "")
+	t.Setenv("RELAY_LEAF_ROLLUP_5M_TTL", "")
+	t.Setenv("RELAY_LEAF_ROLLUP_1H_TTL", "")
 
 	env, locks, err := parseEnvObservationRetention()
 	if err != nil {
@@ -320,18 +322,34 @@ func TestParseEnvObservationRetentionLocksAndPartialOverrides(t *testing.T) {
 
 	t.Setenv("RELAY_LEAF_OBSERVATION_TTL", "2h")
 	t.Setenv("RELAY_LEAF_OBSERVATION_MAX_GROUPS", "5000")
+	t.Setenv("RELAY_LEAF_ROLLUP_5M_TTL", "24h")
+	t.Setenv("RELAY_LEAF_ROLLUP_1H_TTL", "720h")
 	env, locks, err = parseEnvObservationRetention()
 	if err != nil {
 		t.Fatalf("valid partial env unexpected error: %v", err)
 	}
-	if env.MainTTLSec == nil || *env.MainTTLSec != 7200 || env.DiagnosticTTLSec != nil || env.MaxGroups == nil || *env.MaxGroups != 5000 {
+	if env.MainTTLSec == nil || *env.MainTTLSec != 7200 || env.DiagnosticTTLSec != nil || env.MaxGroups == nil || *env.MaxGroups != 5000 ||
+		env.Rollup5mTTLSec == nil || *env.Rollup5mTTLSec != 86400 || env.Rollup1hTTLSec == nil || *env.Rollup1hTTLSec != 2592000 {
 		t.Fatalf("unexpected parsed env retention: %+v", env)
 	}
 	if locks["observation.main_ttl_sec"] != "RELAY_LEAF_OBSERVATION_TTL" ||
 		locks["observation.max_groups"] != "RELAY_LEAF_OBSERVATION_MAX_GROUPS" ||
+		locks["observation.rollup_5m_ttl_sec"] != "RELAY_LEAF_ROLLUP_5M_TTL" ||
+		locks["observation.rollup_1h_ttl_sec"] != "RELAY_LEAF_ROLLUP_1H_TTL" ||
 		locks["observation.diagnostic_ttl_sec"] != "" {
 		t.Fatalf("unexpected env locks: %+v", locks)
 	}
+
+	t.Setenv("RELAY_LEAF_ROLLUP_5M_TTL", "30m")
+	if _, _, err := parseEnvObservationRetention(); err == nil {
+		t.Fatal("expected error for out-of-range RELAY_LEAF_ROLLUP_5M_TTL (<1h)")
+	}
+	t.Setenv("RELAY_LEAF_ROLLUP_5M_TTL", "24h")
+	t.Setenv("RELAY_LEAF_ROLLUP_1H_TTL", "12h")
+	if _, _, err := parseEnvObservationRetention(); err == nil {
+		t.Fatal("expected error for out-of-range RELAY_LEAF_ROLLUP_1H_TTL (<24h)")
+	}
+	t.Setenv("RELAY_LEAF_ROLLUP_1H_TTL", "720h")
 
 	t.Setenv("RELAY_LEAF_OBSERVATION_TTL", "bad-duration")
 	if _, _, err := parseEnvObservationRetention(); err == nil {
