@@ -22,8 +22,9 @@ RelayLeaf 内置异步、低侵入的请求观测与实时运行态监控，帮�
 - **结果五分类**：`success_2xx`、`rate_limited_429`、`client_4xx`、`server_or_transport`、`canceled`。
 
 ### 双视图用量与分组统计
-管理台「用量与观测」页面及管理 API 提供两类统计视角：
+管理台「明细观测」页面（`/admin/observations`）及管理 API 提供两类精确明细统计视角：
 - **请求级统计（`GET /api/admin/v1/observations/stats?view=delivery|all`）**：
+  - 支持按 `since`、`until`、`caller_id`、`request_profile_id`、`operation`、`model`、`reasoning_effort`、`outcome` 筛选；
   - `view=delivery`：仅统计最终实际交付给客户端的那次尝试的用量；
   - `view=all`：汇总包含重试/故障转移在内的全部尝试用量（按 12 类原生操作语义分组汇总，避免不同协议的计数语义混加）。
 - **尝试级多维统计（`GET /api/admin/v1/observations/attempts/stats`）**：
@@ -38,11 +39,11 @@ RelayLeaf 内置异步、低侵入的请求观测与实时运行态监控，帮�
 - **3 张窄维度预聚合表**：预聚合按职责拆分为**请求用量**、**尝试性能**与**错误诊断**三张窄维度表，控制组合维度基数与写入开销，同时覆盖请求成功率/重试兜底、多维耗时吞吐与错误归因。
 - **28 桶固定对数直方图与精确均值并列**：尝试性能预聚合为 `TTFB`、`TTFT` 与 `Duration` 维护 `28` 桶固定对数直方图，在查询聚合时合并直方图估算 P50/P95（接口通过 `latency_mode: "histogram_estimated"` 显式区分于明细精确分位），并与精确平均值及样本数并列呈现。
 - **12 语义组隔离**：Token 用量统计沿用 12 类原生操作计量语义分组（如 `openai_generation`、`anthropic_generation`、`gemini_generation` 等），严格按相容分组汇总，不跨组混加、不补零。
-- **一键下钻与实时渠道横评**：支持从趋势图、多维排行（`caller`、`model`、`upstream`、`credential`、`wire_model`、`request_profile`、`operation`、`reasoning_effort`）及错误诊断榜单携带当前时间窗与筛选条件一键下钻至「用量与观测」明细页；页面同时内置实时渠道横评，直接复用 `GET /api/admin/v1/runtime/health` 的 1 小时滚动窗口与短窗口动态健康指标。
+- **一键下钻**：支持从趋势图、全部 8 维排行（`caller`、`model`、`upstream`、`credential`、`wire_model`、`request_profile`、`operation`、`reasoning_effort`）及错误诊断榜单携带当前时间窗与筛选条件一键下钻至「明细观测」页面排查原始请求与尝试记录。
 
 ## 4. 实时运行态与在途诊断
 
-除历史观测库外，管理台还在「运行与发布」与「用量与观测」页面提供完全基于进程内存的实时视图（零额外磁盘 I/O）：
+除历史观测库外，管理台还在「运行概览」与「明细观测」页面提供完全基于进程内存的实时视图（零额外磁盘 I/O）：
 - **运行态健康（`GET /api/admin/v1/runtime/health`）**：
   - 展示 `1 小时` 滚动窗口（`12 × 5 分钟` 桶）内各上游与凭据的请求结果统计及 `TTFB` / `TTFT` / `Duration` P50/P95；
   - 展示短窗口（默认 `60 秒`，可在「系统设置 → 目录与路由」热调 `10`–`600` 秒）动态健康指标（`error_rate`、`smoothed_ttfb_ms`、`tokens_per_sec`、`tier`）；
@@ -79,7 +80,7 @@ RelayLeaf 内置异步、低侵入的请求观测与实时运行态监控，帮�
 - **两级预聚合留存独立解耦**：5 分钟桶与 1 小时桶的留存策略与主明细留存（`main_ttl_sec`）及主记录条数上限（`max_groups`）完全独立；即使明细记录因短留存或高流量触达 `max_groups` 被回收，已落盘的预聚合趋势仍可按自身 TTL 继续保留。
 - **环境变量锁定规则**：若启动 `serve` 时显式传入了前五项中某项环境变量，该字段会在启动期应用并锁定为只读（界面展示「环境变量锁定」标识，见 [部署与运维](/guide/deployment#环境变量全表)）；未传入环境变量的字段继续支持在线热调。
 - **单调截断语义**：缩短留存时长或调小最大条数后，对应逻辑截断水位会立即单调前推，超出记录立刻在查询中隐藏并由后台按批（每批 `256` 行）物理回收；**调长留存时长或上限不会复活此前已截断或清理的历史数据**。
-- **按时间点主动清理**：管理员可在「用量与观测」页面顶部「清理历史记录…」面板或调用 `POST /api/admin/v1/observations/clear`，按指定时间点主动清理：
+- **按时间点主动清理**：管理员可在「系统管理 → 系统设置 → 留存与清理」的按时间点清理面板或调用 `POST /api/admin/v1/observations/clear`，按指定时间点主动清理：
   - `scope: "main"`：清理主观测记录（含关联尝试索引与诊断文本），支持可选布尔参数 `include_rollups`（默认 `false`；设为 `true` 时同步按 5 分钟 / 1 小时整桶边界清理预聚合数据）；
   - `scope: "rollup"`：仅按 5 分钟 / 1 小时整桶边界清理预聚合汇总，保留主明细记录；
   - `scope: "text"`：仅清理显式诊断文本，保留主记录与预聚合汇总。

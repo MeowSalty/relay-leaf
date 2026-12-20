@@ -146,7 +146,7 @@ RelayLeaf 的所有调度策略都在 **Request Profile** 的 `routing` 字段�
 | 上游返回 `402`，或错误码为 `insufficient_quota` / `billing_hard_limit_reached` | 凭据（`credential`） | `insufficient_balance` | `health.auto_suspend_insufficient_balance` |
 | 上游返回 `404` 且错误码为 `model_not_found` | 目标（`target`） | `model_not_found` | `health.auto_suspend_model_not_found` |
 
-此外，Starlark 策略也可通过 `isolate` 动作在 `target`、`credential`、`upstream` 粒度施加受控冷却（最长 `1h`）或挂起隔离。管理员可随时在管理台「运行与发布」（或「系统设置 → 运行与日志」）手动解除冷却与隔离，或调用 `POST /api/admin/v1/runtime/cooldowns/clear` 按上游、凭据、单个目标解除，也可提交 `{"scope": "all"}` **全局一键解除全部冷却与隔离**（不修改持久配置，也不中断在途请求）。
+此外，Starlark 策略也可通过 `isolate` 动作在 `target`、`credential`、`upstream` 粒度施加受控冷却（最长 `1h`）或挂起隔离。管理员可随时在管理台「运行概览」的通道运行态面板手动解除冷却与隔离，或调用 `POST /api/admin/v1/runtime/cooldowns/clear` 按上游、凭据、单个目标解除，也可提交 `{"scope": "all"}` **全局一键解除全部冷却与隔离**（不修改持久配置，也不中断在途请求）。
 
 ### 动态健康观测与速度档位分层（`dynamic_tiering`）
 
