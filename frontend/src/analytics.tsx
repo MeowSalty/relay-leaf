@@ -1581,107 +1581,154 @@ function TrendChart({
         </svg>
 
         {/* Floating Tooltip */}
-        {hoveredPoint && hoverIdx != null && (
-          <div
-            className="pointer-events-none absolute top-2 z-20 w-64 max-w-[calc(100%-1rem)] rounded-[8px] border border-border px-3 py-2.5 text-xs"
-            style={{
-              background: "var(--elevated)",
-              boxShadow: "var(--shadow)",
-              left: hoveredLeftPct > 60 ? undefined : `calc(${Math.min(72, hoveredLeftPct + 2)}%)`,
-              right: hoveredLeftPct > 60 ? `calc(${Math.max(2, 100 - hoveredLeftPct + 2)}%)` : undefined,
-            }}
-          >
-            <div className="mono-num mb-1.5 border-b border-border pb-1 text-[11px] font-semibold text-foreground">
-              {formatBucketRange(hoveredPoint.start, hoveredPoint.end, tzMode)}
-            </div>
-
-            {mode === "requests" && (
-              <div className="mono-num grid gap-1 text-[11.5px]">
-                <div className="flex justify-between">
-                  <span className="text-muted-foreground">请求总量</span>
-                  <strong className="text-foreground">{formatCount(hoveredPoint.requests.total)}</strong>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-muted-foreground">一次成功率</span>
-                  <span style={{ color: "var(--good-fg)" }}>
-                    {formatPct(hoveredPoint.requests.first_try_ok, hoveredPoint.requests.total - hoveredPoint.requests.canceled)}
-                  </span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-muted-foreground">重试请求 / 兜底</span>
-                  <span>
-                    {formatCount(hoveredPoint.requests.retried_requests)} / {formatCount(hoveredPoint.requests.retry_recovered)}
-                  </span>
-                </div>
-                <div className="mt-0.5 flex flex-wrap gap-x-2 gap-y-0.5 border-t border-border pt-1 text-[11px]">
-                  <span style={{ color: "var(--good-fg)" }}>2xx:{hoveredPoint.attempts.outcomes.success_2xx}</span>
-                  <span style={{ color: "var(--warn-fg)" }}>429:{hoveredPoint.attempts.outcomes.rate_limited_429}</span>
-                  <span>4xx:{hoveredPoint.attempts.outcomes.client_4xx}</span>
-                  <span style={{ color: "var(--danger-fg)" }}>5xx/传:{hoveredPoint.attempts.outcomes.server_or_transport}</span>
-                  <span className="text-muted-foreground">取:{hoveredPoint.attempts.outcomes.canceled}</span>
-                </div>
+        {hoveredPoint && hoverIdx != null && (() => {
+          const placeOnLeft = hoveredLeftPct > 50;
+          const latencyTableRows = [
+            {
+              label: "TTFB",
+              color: "var(--good-fg)",
+              p50: hoveredPoint.attempts.latency.ttfb_p50_ms,
+              p95: hoveredPoint.attempts.latency.ttfb_p95_ms,
+              avg: hoveredPoint.attempts.latency.ttfb_avg_ms,
+            },
+            {
+              label: "TTFT",
+              color: "#3b82f6",
+              p50: hoveredPoint.attempts.latency.ttft_p50_ms,
+              p95: hoveredPoint.attempts.latency.ttft_p95_ms,
+              avg: hoveredPoint.attempts.latency.ttft_avg_ms,
+            },
+            {
+              label: "总耗时",
+              color: "#8b5cf6",
+              p50: hoveredPoint.attempts.latency.duration_p50_ms,
+              p95: hoveredPoint.attempts.latency.duration_p95_ms,
+              avg: hoveredPoint.attempts.latency.duration_avg_ms,
+            },
+          ];
+          return (
+            <div
+              className="pointer-events-none absolute top-2 z-20 w-max min-w-64 max-w-[min(22rem,calc(100%-1rem))] rounded-[8px] border border-border px-3 py-2.5 text-xs"
+              style={{
+                background: "var(--elevated)",
+                boxShadow: "var(--shadow)",
+                left: placeOnLeft
+                  ? undefined
+                  : `max(0.5rem, min(calc(100% - 16.5rem), ${(hoveredLeftPct + 2).toFixed(2)}%))`,
+                right: placeOnLeft
+                  ? `max(0.5rem, min(calc(100% - 16.5rem), ${(100 - hoveredLeftPct + 2).toFixed(2)}%))`
+                  : undefined,
+              }}
+            >
+              <div className="mono-num mb-1.5 whitespace-nowrap border-b border-border pb-1 text-[11px] font-semibold text-foreground">
+                {formatBucketRange(hoveredPoint.start, hoveredPoint.end, tzMode)}
               </div>
-            )}
 
-            {mode === "tokens" && (() => {
-              const row = tokenRows[hoverIdx];
-              const groups = hoveredPoint.requests.groups.length > 0 ? hoveredPoint.requests.groups : hoveredPoint.attempts.groups;
-              const parsed = parseSemanticGroup(semantics ? groups.find((g) => g.semantics === semantics) : groups[0]);
-              return (
+              {mode === "requests" && (
                 <div className="mono-num grid gap-1 text-[11.5px]">
-                  <div className="flex justify-between">
-                    <span className="text-muted-foreground">总计</span>
-                    <strong className="text-foreground">{formatCount(parsed?.total ?? row.total)}</strong>
+                  <div className="flex justify-between gap-3">
+                    <span className="shrink-0 whitespace-nowrap text-muted-foreground">请求总量</span>
+                    <strong className="whitespace-nowrap text-right text-foreground">{formatCount(hoveredPoint.requests.total)}</strong>
                   </div>
-                  <div className="flex justify-between">
-                    <span className="text-muted-foreground">新增输入</span>
-                    <span>{formatCount(row.freshInput)}</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-muted-foreground">缓存命中</span>
-                    <span style={{ color: "var(--good-fg)" }}>
-                      {formatCount(row.cacheRead)}
-                      {parsed && parsed.cacheRead > 0 ? ` (${parsed.cachePct.toFixed(1).replace(/\.0$/, "")}%)` : ""}
+                  <div className="flex justify-between gap-3">
+                    <span className="shrink-0 whitespace-nowrap text-muted-foreground">一次成功率</span>
+                    <span className="whitespace-nowrap text-right" style={{ color: "var(--good-fg)" }}>
+                      {formatPct(hoveredPoint.requests.first_try_ok, hoveredPoint.requests.total - hoveredPoint.requests.canceled)}
                     </span>
                   </div>
-                  <div className="flex justify-between">
-                    <span className="text-muted-foreground">输出 / 思考</span>
-                    <span>{formatCount(parsed?.output ?? row.output)} / {formatCount(row.reasoning)}</span>
+                  <div className="flex justify-between gap-3">
+                    <span className="shrink-0 whitespace-nowrap text-muted-foreground">重试请求 / 兜底</span>
+                    <span className="whitespace-nowrap text-right">
+                      {formatCount(hoveredPoint.requests.retried_requests)} / {formatCount(hoveredPoint.requests.retry_recovered)}
+                    </span>
+                  </div>
+                  <div className="mt-0.5 flex flex-wrap gap-x-2 gap-y-0.5 border-t border-border pt-1 text-[11px]">
+                    <span style={{ color: "var(--good-fg)" }}>2xx:{hoveredPoint.attempts.outcomes.success_2xx}</span>
+                    <span style={{ color: "var(--warn-fg)" }}>429:{hoveredPoint.attempts.outcomes.rate_limited_429}</span>
+                    <span>4xx:{hoveredPoint.attempts.outcomes.client_4xx}</span>
+                    <span style={{ color: "var(--danger-fg)" }}>5xx/传:{hoveredPoint.attempts.outcomes.server_or_transport}</span>
+                    <span className="text-muted-foreground">取:{hoveredPoint.attempts.outcomes.canceled}</span>
                   </div>
                 </div>
-              );
-            })()}
+              )}
 
-            {mode === "latency" && (
-              <div className="mono-num grid gap-1 text-[11.5px]">
-                <div className="flex justify-between gap-2">
-                  <span className="text-muted-foreground">TTFB P50/P95/均</span>
-                  <span>
-                    {formatDurationMs(hoveredPoint.attempts.latency.ttfb_p50_ms)} / {formatDurationMs(hoveredPoint.attempts.latency.ttfb_p95_ms)} / {formatDurationMs(hoveredPoint.attempts.latency.ttfb_avg_ms)}
-                  </span>
-                </div>
-                <div className="flex justify-between gap-2">
-                  <span className="text-muted-foreground">TTFT P50/P95/均</span>
-                  <span>
-                    {formatDurationMs(hoveredPoint.attempts.latency.ttft_p50_ms)} / {formatDurationMs(hoveredPoint.attempts.latency.ttft_p95_ms)} / {formatDurationMs(hoveredPoint.attempts.latency.ttft_avg_ms)}
-                  </span>
-                </div>
-                <div className="flex justify-between gap-2">
-                  <span className="text-muted-foreground">总耗时 P50/P95/均</span>
-                  <span>
-                    {formatDurationMs(hoveredPoint.attempts.latency.duration_p50_ms)} / {formatDurationMs(hoveredPoint.attempts.latency.duration_p95_ms)} / {formatDurationMs(hoveredPoint.attempts.latency.duration_avg_ms)}
-                  </span>
-                </div>
-                <div className="flex justify-between border-t border-border pt-1">
-                  <span className="text-muted-foreground">流式速率</span>
-                  <strong className="text-foreground">{formatTokensPerSec(hoveredPoint.attempts.tokens_per_sec) ?? "—"}</strong>
-                </div>
-              </div>
-            )}
+              {mode === "tokens" && (() => {
+                const row = tokenRows[hoverIdx];
+                const groups = hoveredPoint.requests.groups.length > 0 ? hoveredPoint.requests.groups : hoveredPoint.attempts.groups;
+                const parsed = parseSemanticGroup(semantics ? groups.find((g) => g.semantics === semantics) : groups[0]);
+                return (
+                  <div className="mono-num grid gap-1 text-[11.5px]">
+                    <div className="flex justify-between gap-3">
+                      <span className="shrink-0 whitespace-nowrap text-muted-foreground">总计</span>
+                      <strong className="whitespace-nowrap text-right text-foreground">{formatCount(parsed?.total ?? row.total)}</strong>
+                    </div>
+                    <div className="flex justify-between gap-3">
+                      <span className="shrink-0 whitespace-nowrap text-muted-foreground">新增输入</span>
+                      <span className="whitespace-nowrap text-right">{formatCount(row.freshInput)}</span>
+                    </div>
+                    <div className="flex justify-between gap-3">
+                      <span className="shrink-0 whitespace-nowrap text-muted-foreground">缓存命中</span>
+                      <span className="whitespace-nowrap text-right" style={{ color: "var(--good-fg)" }}>
+                        {formatCount(row.cacheRead)}
+                        {parsed && parsed.cacheRead > 0 ? ` (${parsed.cachePct.toFixed(1).replace(/\.0$/, "")}%)` : ""}
+                      </span>
+                    </div>
+                    <div className="flex justify-between gap-3">
+                      <span className="shrink-0 whitespace-nowrap text-muted-foreground">输出 / 思考</span>
+                      <span className="whitespace-nowrap text-right">{formatCount(parsed?.output ?? row.output)} / {formatCount(row.reasoning)}</span>
+                    </div>
+                  </div>
+                );
+              })()}
 
-            <div className="mt-1.5 text-[10.5px] text-primary">点击查看该时段原始观测 →</div>
-          </div>
-        )}
+              {mode === "latency" && (
+                <div className="mono-num grid gap-1.5 text-[11.5px]">
+                  <table className="w-full border-collapse">
+                    <thead>
+                      <tr className="text-[10.5px] text-muted-foreground">
+                        <th scope="col" className="pb-1 pr-3 text-left font-normal" aria-label="指标" />
+                        <th scope="col" className="pb-1 px-1.5 text-right font-normal whitespace-nowrap">P50</th>
+                        <th scope="col" className="pb-1 px-1.5 text-right font-normal whitespace-nowrap">P95</th>
+                        <th scope="col" className="pb-1 pl-1.5 text-right font-normal whitespace-nowrap">均值</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {latencyTableRows.map((row) => (
+                        <tr key={row.label}>
+                          <th scope="row" className="py-0.5 pr-3 text-left font-normal whitespace-nowrap text-muted-foreground">
+                            <span className="inline-flex items-center gap-1.5">
+                              <span
+                                className="inline-block size-1.5 shrink-0 rounded-full"
+                                style={{ background: row.color }}
+                                aria-hidden="true"
+                              />
+                              <span>{row.label}</span>
+                            </span>
+                          </th>
+                          <td className="py-0.5 px-1.5 text-right font-medium whitespace-nowrap text-foreground">
+                            {formatDurationMs(row.p50)}
+                          </td>
+                          <td className="py-0.5 px-1.5 text-right whitespace-nowrap text-foreground">
+                            {formatDurationMs(row.p95)}
+                          </td>
+                          <td className="py-0.5 pl-1.5 text-right whitespace-nowrap text-foreground">
+                            {formatDurationMs(row.avg)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                  <div className="flex justify-between gap-3 border-t border-border pt-1">
+                    <span className="shrink-0 whitespace-nowrap text-muted-foreground">流式速率</span>
+                    <strong className="whitespace-nowrap text-right text-foreground">{formatTokensPerSec(hoveredPoint.attempts.tokens_per_sec) ?? "—"}</strong>
+                  </div>
+                </div>
+              )}
+
+              <div className="mt-1.5 whitespace-nowrap text-[10.5px] text-primary">点击查看该时段原始观测 →</div>
+            </div>
+          );
+        })()}
       </div>
     </div>
   );
