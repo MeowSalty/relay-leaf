@@ -145,6 +145,8 @@ function validateSettingsDraft(
   const checks: { group: SystemSettingsGroupKey; field: string; value: number; min: number; max: number; label: string }[] = [
     { group: "observation", field: "observation.main_ttl_sec", value: draft.observation.main_ttl_sec, min: 1, max: 31_536_000, label: "主记录保留时长（1 秒 – 365 天）" },
     { group: "observation", field: "observation.diagnostic_ttl_sec", value: draft.observation.diagnostic_ttl_sec, min: 1, max: 31_536_000, label: "诊断文本保留时长（1 秒 – 365 天）" },
+    { group: "observation", field: "observation.rollup_5m_ttl_sec", value: draft.observation.rollup_5m_ttl_sec, min: 3_600, max: 2_592_000, label: "5 分钟预聚合保留期（1 小时 – 30 天）" },
+    { group: "observation", field: "observation.rollup_1h_ttl_sec", value: draft.observation.rollup_1h_ttl_sec, min: 86_400, max: 31_536_000, label: "1 小时预聚合保留期（1 天 – 365 天）" },
     { group: "observation", field: "observation.max_groups", value: draft.observation.max_groups, min: 1, max: 1_000_000, label: "最大主记录条数（1 – 1,000,000）" },
     { group: "cleanup", field: "cleanup.observation_reclaim_interval_sec", value: draft.cleanup.observation_reclaim_interval_sec, min: 10, max: 86_400, label: "观测回收间隔（10 秒 – 24 小时）" },
     { group: "cleanup", field: "cleanup.responses_cleanup_interval_sec", value: draft.cleanup.responses_cleanup_interval_sec, min: 60, max: 86_400, label: "Responses 清理间隔（1 分钟 – 24 小时）" },
@@ -1087,7 +1089,11 @@ export function SystemSettingsPage() {
   const isSQLite = (storage?.db_engine ?? runtime?.db_engine ?? "").toLowerCase().startsWith("sqlite");
 
   const hasRetentionState = Boolean(
-    retentionState.main_until || retentionState.text_until || retentionState.text_formed_until,
+    retentionState.main_until ||
+    retentionState.text_until ||
+    retentionState.text_formed_until ||
+    retentionState.rollup_5m_until ||
+    retentionState.rollup_1h_until,
   );
 
   return (
@@ -1446,6 +1452,48 @@ export function SystemSettingsPage() {
                       />
                     </div>
 
+                    <div className="form-grid">
+                      <DurationSecField
+                        label="5 分钟预聚合保留期"
+                        fieldPath="observation.rollup_5m_ttl_sec"
+                        value={draft.observation.rollup_5m_ttl_sec}
+                        minSec={3_600}
+                        maxSec={2_592_000}
+                        units={["day", "hour"]}
+                        presets={[
+                          { label: "12 小时", sec: 43_200 },
+                          { label: "24 小时", sec: 86_400 },
+                          { label: "48 小时", sec: 172_800 },
+                          { label: "7 天", sec: 604_800 },
+                        ]}
+                        envLock={envLocks["observation.rollup_5m_ttl_sec"]}
+                        error={fieldError("observation.rollup_5m_ttl_sec")}
+                        disabled={saveOp.busy}
+                        hint="用于统计分析短周期细粒度曲线（5 分钟时间桶）。"
+                        onChange={(rollup_5m_ttl_sec) => updateGroup("observation", { rollup_5m_ttl_sec })}
+                      />
+
+                      <DurationSecField
+                        label="1 小时预聚合保留期"
+                        fieldPath="observation.rollup_1h_ttl_sec"
+                        value={draft.observation.rollup_1h_ttl_sec}
+                        minSec={86_400}
+                        maxSec={31_536_000}
+                        units={["day"]}
+                        presets={[
+                          { label: "30 天", sec: 2_592_000 },
+                          { label: "90 天", sec: 7_776_000 },
+                          { label: "180 天", sec: 15_552_000 },
+                          { label: "365 天", sec: 31_536_000 },
+                        ]}
+                        envLock={envLocks["observation.rollup_1h_ttl_sec"]}
+                        error={fieldError("observation.rollup_1h_ttl_sec")}
+                        disabled={saveOp.busy}
+                        hint="用于统计分析长周期趋势与按天汇总（1 小时时间桶）。"
+                        onChange={(rollup_1h_ttl_sec) => updateGroup("observation", { rollup_1h_ttl_sec })}
+                      />
+                    </div>
+
                     <div className="max-w-md">
                       <IntegerSettingField
                         label="最大主记录条数"
@@ -1487,6 +1535,18 @@ export function SystemSettingsPage() {
                             <span className="inline-flex items-center gap-1">
                               <span>文本生成截止：</span>
                               <DateTime value={retentionState.text_formed_until} />
+                            </span>
+                          )}
+                          {retentionState.rollup_5m_until && (
+                            <span className="inline-flex items-center gap-1">
+                              <span>5 分钟预聚合截止：</span>
+                              <DateTime value={retentionState.rollup_5m_until} />
+                            </span>
+                          )}
+                          {retentionState.rollup_1h_until && (
+                            <span className="inline-flex items-center gap-1">
+                              <span>1 小时预聚合截止：</span>
+                              <DateTime value={retentionState.rollup_1h_until} />
                             </span>
                           )}
                         </div>
@@ -1625,11 +1685,21 @@ export function SystemSettingsPage() {
               )}
               {storage && (
                 <div className="grid gap-4 p-4">
-                  <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-5">
+                  <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-4">
                     <MetricTile
                       label="观测主记录"
                       value={`${storage.tables.observations_total.toLocaleString("en-US")} 条`}
                       sub={`含诊断文本 ${storage.tables.observations_with_text.toLocaleString("en-US")} 条`}
+                    />
+                    <MetricTile
+                      label="尝试索引行数"
+                      value={`${(storage.tables.attempt_observations_total ?? 0).toLocaleString("en-US")} 行`}
+                      sub="单次上游尝试明细索引"
+                    />
+                    <MetricTile
+                      label="预聚合统计行数"
+                      value={`${((storage.tables.rollup_request_rows ?? 0) + (storage.tables.rollup_attempt_rows ?? 0) + (storage.tables.rollup_error_rows ?? 0)).toLocaleString("en-US")} 行`}
+                      sub={`请求 ${(storage.tables.rollup_request_rows ?? 0).toLocaleString("en-US")} · 尝试 ${(storage.tables.rollup_attempt_rows ?? 0).toLocaleString("en-US")} · 错误 ${(storage.tables.rollup_error_rows ?? 0).toLocaleString("en-US")}`}
                     />
                     <MetricTile
                       label="Responses 绑定"

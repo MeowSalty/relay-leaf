@@ -634,6 +634,216 @@ export interface AttemptBreakdown {
   items: AttemptBreakdownItem[];
 }
 
+export type AnalyticsSeriesStep = "auto" | "5m" | "1h" | "day";
+export type AnalyticsResolution = "5m" | "1h";
+export type AnalyticsBreakdownDimension =
+  | "caller"
+  | "model"
+  | "upstream"
+  | "credential"
+  | "wire_model"
+  | "request_profile"
+  | "operation"
+  | "reasoning_effort";
+export type AnalyticsErrorKind = "gateway" | "upstream" | "transport" | "policy";
+
+export interface AnalyticsDurationSummary {
+  p50_ms?: number;
+  p95_ms?: number;
+  avg_ms?: number;
+  samples: number;
+}
+
+export interface AnalyticsLatencySummary {
+  ttfb_p50_ms?: number;
+  ttfb_p95_ms?: number;
+  ttfb_avg_ms?: number;
+  ttfb_samples: number;
+  ttft_p50_ms?: number;
+  ttft_p95_ms?: number;
+  ttft_avg_ms?: number;
+  ttft_samples: number;
+  duration_p50_ms?: number;
+  duration_p95_ms?: number;
+  duration_avg_ms?: number;
+  duration_samples: number;
+}
+
+export interface AnalyticsRequestStats {
+  total: number;
+  ok: number;
+  failed: number;
+  canceled: number;
+  first_try_ok: number;
+  retried_requests: number;
+  retry_recovered: number;
+  total_attempts: number;
+  unclassified: number;
+  groups: UsageGroup[];
+  duration: AnalyticsDurationSummary;
+}
+
+export interface AnalyticsAttemptStats {
+  total: number;
+  outcomes: OutcomeCounts;
+  unclassified: number;
+  groups: UsageGroup[];
+  latency: AnalyticsLatencySummary;
+  tokens_per_sec?: number;
+  stream_output_tokens: number;
+  stream_gen_ms: number;
+}
+
+export interface AnalyticsSeriesPoint {
+  start: string;
+  end: string;
+  requests: AnalyticsRequestStats;
+  attempts: AnalyticsAttemptStats;
+}
+
+export interface AnalyticsBreakdownItem {
+  key: string;
+  count: number;
+  ok?: number;
+  failed?: number;
+  canceled?: number;
+  first_try_ok?: number;
+  retried_requests?: number;
+  retry_recovered?: number;
+  total_attempts?: number;
+  duration?: AnalyticsDurationSummary;
+  attempt_count?: number;
+  outcomes?: OutcomeCounts;
+  latency?: AnalyticsLatencySummary;
+  tokens_per_sec?: number;
+  stream_output_tokens?: number;
+  stream_gen_ms?: number;
+  groups: UsageGroup[];
+  unclassified: number;
+}
+
+export interface AnalyticsErrorItem {
+  kind: AnalyticsErrorKind;
+  code: string;
+  upstream_id?: string;
+  model?: string;
+  count: number;
+}
+
+export interface AnalyticsRetentionInfo {
+  detail_retained_after: string;
+  rollup_5m_retained_after: string;
+  rollup_1h_retained_after: string;
+}
+
+export type ObservationCoverage =
+  | "unverified"
+  | {
+      state: string;
+      known_gaps?: CoverageGap[];
+      scope?: string;
+    };
+
+export interface ObservationAnalyticsResponse {
+  resolution: AnalyticsResolution;
+  series_step: "5m" | "1h" | "day";
+  tz_offset_min: number;
+  latency_mode: "histogram_estimated";
+  retention: AnalyticsRetentionInfo;
+  summary: {
+    requests: AnalyticsRequestStats;
+    attempts: AnalyticsAttemptStats;
+  };
+  series: AnalyticsSeriesPoint[];
+  breakdown: {
+    dimension: AnalyticsBreakdownDimension | string;
+    scope: "request" | "attempt";
+    items: AnalyticsBreakdownItem[];
+  };
+  errors: {
+    total: number;
+    by_kind: Record<AnalyticsErrorKind, number>;
+    items: AnalyticsErrorItem[];
+  };
+  coverage: ObservationCoverage;
+}
+
+export interface ObservationAnalyticsParams {
+  since?: string;
+  until?: string;
+  series_step?: AnalyticsSeriesStep;
+  tz_offset_min?: number;
+  caller_id?: string;
+  request_profile_id?: string;
+  model?: string;
+  operation?: string;
+  reasoning_effort?: string;
+  upstream_id?: string;
+  credential_id?: string;
+  wire_model?: string;
+  breakdown_by?: AnalyticsBreakdownDimension;
+  top_n?: number;
+}
+
+export function getObservationAnalytics(
+  params: ObservationAnalyticsParams,
+  signal?: AbortSignal,
+): Promise<ObservationAnalyticsResponse> {
+  const query = new URLSearchParams();
+  if (params.since) query.set("since", params.since);
+  if (params.until) query.set("until", params.until);
+  if (params.series_step) query.set("series_step", params.series_step);
+  if (params.tz_offset_min != null && Number.isFinite(params.tz_offset_min)) {
+    query.set("tz_offset_min", String(Math.trunc(params.tz_offset_min)));
+  }
+  if (params.caller_id?.trim()) query.set("caller_id", params.caller_id.trim());
+  if (params.request_profile_id?.trim()) query.set("request_profile_id", params.request_profile_id.trim());
+  if (params.model?.trim()) query.set("model", params.model.trim());
+  if (params.operation?.trim()) query.set("operation", params.operation.trim());
+  if (params.reasoning_effort?.trim()) query.set("reasoning_effort", params.reasoning_effort.trim());
+  if (params.upstream_id?.trim()) query.set("upstream_id", params.upstream_id.trim());
+  if (params.credential_id?.trim()) query.set("credential_id", params.credential_id.trim());
+  if (params.wire_model?.trim()) query.set("wire_model", params.wire_model.trim());
+  if (params.breakdown_by) query.set("breakdown_by", params.breakdown_by);
+  if (params.top_n != null && Number.isFinite(params.top_n)) {
+    query.set("top_n", String(Math.min(50, Math.max(1, Math.trunc(params.top_n)))));
+  }
+  const suffix = query.toString();
+  return api<ObservationAnalyticsResponse>(suffix ? `/observations/analytics?${suffix}` : "/observations/analytics", { signal });
+}
+
+export function observationAnalyticsQuery(params: ObservationAnalyticsParams) {
+  return queryOptions({
+    queryKey: ["observation-analytics", params] as const,
+    queryFn: ({ signal }) => getObservationAnalytics(params, signal),
+  });
+}
+
+export type ClearObservationsScope = "text" | "main" | "rollup";
+
+export interface ClearObservationsBody {
+  scope: ClearObservationsScope;
+  until: string;
+  include_rollups?: boolean;
+}
+
+export interface ClearObservationsResult extends MutationResult {
+  logical_complete: boolean;
+  physical_complete: boolean;
+}
+
+export function clearObservations(body: ClearObservationsBody): Promise<ClearObservationsResult> {
+  const payload: ClearObservationsBody = {
+    scope: body.scope,
+    until: body.until,
+    ...(body.scope === "main" && body.include_rollups ? { include_rollups: true } : {}),
+  };
+  return api<ClearObservationsResult>("/observations/clear", {
+    method: "POST",
+    body: payload,
+  });
+}
+
 export function runtimeHealthQuery(upstreamId?: string) {
   const path = upstreamId
     ? "/runtime/health?upstream_id=" + encodeURIComponent(upstreamId)
@@ -749,6 +959,8 @@ export interface ObservationSettings {
   main_ttl_sec: number;
   diagnostic_ttl_sec: number;
   max_groups: number;
+  rollup_5m_ttl_sec: number;
+  rollup_1h_ttl_sec: number;
 }
 
 export interface CleanupSettings {
@@ -806,7 +1018,11 @@ export interface RetentionState {
   main_until?: string;
   text_until?: string;
   text_formed_until?: string;
+  rollup_5m_until?: string;
+  rollup_1h_until?: string;
 }
+
+export type ObservationRetentionState = RetentionState;
 
 export interface SystemSettingsResponse {
   item: SystemSettings;
@@ -871,6 +1087,20 @@ export interface SystemRuntimeOverview {
   };
 }
 
+export interface TableStorageStats {
+  observations_total: number;
+  observations_with_text: number;
+  observations_oldest_at?: string;
+  attempt_observations_total?: number;
+  rollup_request_rows?: number;
+  rollup_attempt_rows?: number;
+  rollup_error_rows?: number;
+  response_bindings_total: number;
+  response_bindings_expired: number;
+  admin_tokens_total: number;
+  admin_tokens_inactive: number;
+}
+
 export interface SystemStorageOverview {
   db_engine: string;
   sqlite?: {
@@ -885,15 +1115,7 @@ export interface SystemStorageOverview {
   postgres?: {
     database_bytes: number;
   };
-  tables: {
-    observations_total: number;
-    observations_with_text: number;
-    observations_oldest_at?: string;
-    response_bindings_total: number;
-    response_bindings_expired: number;
-    admin_tokens_total: number;
-    admin_tokens_inactive: number;
-  };
+  tables: TableStorageStats;
   catalog_cache: {
     file_count: number;
     total_bytes: number;

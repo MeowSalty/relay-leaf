@@ -1,15 +1,17 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useRouterState } from "@tanstack/react-router";
 import {
   Activity, CalendarClock, ChevronDown, ChevronLeft, ChevronRight, ChevronsLeft, ChevronUp,
   CircleAlert, Copy, Check, Eraser, Filter, RotateCcw, Search, X,
 } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import {
-  APIError, api, formatDurationMs, formatSuccessRate, listQuery, runtimeInFlightQuery,
+  APIError, api, clearObservations, formatDurationMs, formatSuccessRate, listQuery, runtimeInFlightQuery,
   type Attempt, type AttemptBreakdown, type AttemptOutcomeFilter, type AttemptState,
+  type ClearObservationsResult, type ClearObservationsScope,
   type CoverageGap, type CoverageGapReason, type GatewayErrorCode, type GroupByDimension,
   type InFlightAttempt, type InFlightCompletedAttempt, type InFlightPhase, type InFlightRequest,
-  type InFlightStage, type LatencySummary, type MutationResult, type Observation,
+  type InFlightStage, type LatencySummary, type Observation,
   type ObservationOutcomeFilter, type ObservationState, type OutcomeCounts,
   type RequestOutcomeFilter, type RequestStage, type ResponseMode, type TransportError,
   type TransportErrorDetail, type UsageCompleteness, type UsageCounter, type UsageGroup,
@@ -22,7 +24,7 @@ import { classifyBlockingProblem, notifyError, ProblemModal, toast, useProblemMo
 import { RequestDetailDrawer, type DrawerHelpers } from "./request-detail-drawer";
 import { useOperation } from "./resources";
 import {
-  Badge, Button, Confirm, DateTime, Empty, ErrorNotice, Field, IdPill, Loading,
+  Badge, Button, Checkbox, Confirm, DateTime, Empty, ErrorNotice, Field, IdPill, Loading,
   PageHeader, Panel, RefreshButton, ResourceReference,
 } from "./ui";
 
@@ -48,10 +50,7 @@ type Filters = {
   reasoning_effort: string;
 };
 
-type ClearResult = MutationResult & {
-  logical_complete: boolean;
-  physical_complete: boolean;
-};
+type ClearResult = ClearObservationsResult;
 
 type TimePresetKey = "15m" | "1h" | "24h" | "7d" | "all";
 type ActiveTimeMode = TimePresetKey | "custom";
@@ -925,17 +924,122 @@ function ResourceIdFilter<T extends Item>({
   </div>;
 }
 
+function readQueryParam(params: URLSearchParams, key: string): string {
+  const raw = params.get(key);
+  if (!raw) return "";
+  const trimmed = raw.trim();
+  if (trimmed.length >= 2 && trimmed.startsWith("\"") && trimmed.endsWith("\"")) {
+    try {
+      const parsed = JSON.parse(trimmed);
+      if (typeof parsed === "string") return parsed.trim();
+    } catch {
+      // fall through to raw trimmed string
+    }
+  }
+  return trimmed;
+}
+
+function parseLocalDateTimeFromQuery(raw: string): string {
+  if (!raw) return "";
+  const parsed = new Date(raw);
+  if (Number.isNaN(parsed.getTime())) return "";
+  return toLocalDateTimeInput(parsed, parsed.getSeconds() !== 0);
+}
+
+function parseInitialStateFromSearch(searchStr: string): {
+  filters: Filters;
+  timeMode: ActiveTimeMode;
+  byAttempt: boolean;
+  showTimeDetails: boolean;
+} {
+  const params = new URLSearchParams(searchStr.startsWith("?") ? searchStr.slice(1) : searchStr);
+  const rawView = readQueryParam(params, "view").toLowerCase();
+  const rawSince = readQueryParam(params, "since");
+  const rawUntil = readQueryParam(params, "until");
+  const caller_id = readQueryParam(params, "caller_id");
+  const model = readQueryParam(params, "model");
+  const reasoning_effort = readQueryParam(params, "reasoning_effort");
+  const rawOutcome = readQueryParam(params, "outcome") as ObservationOutcomeFilter;
+  const upstream_id = readQueryParam(params, "upstream_id");
+  const credential_id = readQueryParam(params, "credential_id");
+  const wire_model = readQueryParam(params, "wire_model");
+
+  const hasAnyParam = Boolean(
+    rawView || rawSince || rawUntil || caller_id || model || reasoning_effort ||
+    rawOutcome || upstream_id || credential_id || wire_model,
+  );
+  if (!hasAnyParam) {
+    return {
+      filters: createPresetFilters(DEFAULT_TIME_PRESET),
+      timeMode: DEFAULT_TIME_PRESET,
+      byAttempt: false,
+      showTimeDetails: false,
+    };
+  }
+
+  const byAttempt = rawView === "attempt"
+    ? true
+    : rawView === "request"
+      ? false
+      : Boolean(upstream_id || credential_id || wire_model);
+
+  const validOutcomes = byAttempt ? validAttemptOutcomes : validRequestOutcomes;
+  const outcome: ObservationOutcomeFilter = validOutcomes.has(rawOutcome) ? rawOutcome : "";
+
+  const since = parseLocalDateTimeFromQuery(rawSince);
+  const until = parseLocalDateTimeFromQuery(rawUntil);
+  const hasExplicitTime = Boolean(since || until);
+
+  const base: Partial<Filters> = {
+    caller_id,
+    model,
+    reasoning_effort,
+    outcome,
+    upstream_id,
+    credential_id,
+    wire_model,
+  };
+
+  if (hasExplicitTime) {
+    return {
+      filters: {
+        ...emptyFilters,
+        ...base,
+        since,
+        until,
+      },
+      timeMode: "custom",
+      byAttempt,
+      showTimeDetails: true,
+    };
+  }
+
+  return {
+    filters: createPresetFilters(DEFAULT_TIME_PRESET, base),
+    timeMode: DEFAULT_TIME_PRESET,
+    byAttempt,
+    showTimeDetails: false,
+  };
+}
+
 export function ObservationsPage() {
-  const [initialFilters] = useState<Filters>(() => createPresetFilters(DEFAULT_TIME_PRESET));
-  const [draft, setDraft] = useState<Filters>(initialFilters);
-  const [filters, setFilters] = useState<Filters>(initialFilters);
-  const [timeMode, setTimeMode] = useState<ActiveTimeMode>(DEFAULT_TIME_PRESET);
-  const [showTimeDetails, setShowTimeDetails] = useState(false);
+  const queryClient = useQueryClient();
+  const searchStr = useRouterState({ select: (state) => state.location.searchStr });
+  const initialStateRef = useRef<ReturnType<typeof parseInitialStateFromSearch> | null>(null);
+  if (!initialStateRef.current) {
+    initialStateRef.current = parseInitialStateFromSearch(searchStr);
+  }
+  const lastSearchRef = useRef(searchStr);
+
+  const [draft, setDraft] = useState<Filters>(initialStateRef.current.filters);
+  const [filters, setFilters] = useState<Filters>(initialStateRef.current.filters);
+  const [timeMode, setTimeMode] = useState<ActiveTimeMode>(initialStateRef.current.timeMode);
+  const [showTimeDetails, setShowTimeDetails] = useState(initialStateRef.current.showTimeDetails);
   const [requestCursors, setRequestCursors] = useState<(string | undefined)[]>([undefined]);
   const [attemptCursors, setAttemptCursors] = useState<(string | undefined)[]>([undefined]);
 
   const [selection, setSelection] = useState<string>();
-  const [byAttempt, setByAttempt] = useState(false);
+  const [byAttempt, setByAttempt] = useState(initialStateRef.current.byAttempt);
   const [onlyInFlight, setOnlyInFlight] = useState(false);
   const [autoRefresh, setAutoRefresh] = useState(false);
 
@@ -946,9 +1050,26 @@ export function ObservationsPage() {
   const [copiedId, setCopiedId] = useState<string>();
 
   const [clearUntil, setClearUntil] = useState("");
-  const [clearScope, setClearScope] = useState<"main" | "text">("text");
+  const [clearScope, setClearScope] = useState<ClearObservationsScope>("text");
+  const [includeRollups, setIncludeRollups] = useState(false);
   const clear = useOperation<ClearResult>();
   const clearProblemModal = useProblemModal(clear.error);
+
+  useEffect(() => {
+    if (searchStr === lastSearchRef.current) return;
+    lastSearchRef.current = searchStr;
+    if (!searchStr || searchStr === "?") return;
+    const parsed = parseInitialStateFromSearch(searchStr);
+    setDraft(parsed.filters);
+    setFilters(parsed.filters);
+    setTimeMode(parsed.timeMode);
+    setByAttempt(parsed.byAttempt);
+    setShowTimeDetails(parsed.showTimeDetails);
+    setSelection(undefined);
+    setOnlyInFlight(false);
+    setRequestCursors([undefined]);
+    setAttemptCursors([undefined]);
+  }, [searchStr]);
 
   const drawerHeadingRef = useRef<HTMLHeadingElement>(null);
   const pendingFocusDrawer = useRef(false);
@@ -1623,6 +1744,7 @@ export function ObservationsPage() {
               <Field label="开始时间（本地）" error={timeRangeError}>
                 <input
                   type="datetime-local"
+                  step="1"
                   value={draft.since}
                   onChange={(event) => {
                     const since = event.target.value;
@@ -1634,6 +1756,7 @@ export function ObservationsPage() {
               <Field label="结束时间（本地）">
                 <input
                   type="datetime-local"
+                  step="1"
                   value={draft.until}
                   onChange={(event) => {
                     const until = event.target.value;
@@ -1669,9 +1792,17 @@ export function ObservationsPage() {
               )}
             <div className="form-grid">
               <Field label="清理范围">
-                <select value={clearScope} onChange={(event) => setClearScope(event.target.value as "main" | "text")}>
+                <select
+                  value={clearScope}
+                  onChange={(event) => {
+                    const nextScope = event.target.value as ClearObservationsScope;
+                    setClearScope(nextScope);
+                    if (nextScope !== "main") setIncludeRollups(false);
+                  }}
+                >
                   <option value="text">仅诊断文本（策略与上游错误；保留请求与用量主记录）</option>
                   <option value="main">主记录及其全部关联诊断数据</option>
+                  <option value="rollup">仅预聚合汇总统计（保留明细记录）</option>
                 </select>
               </Field>
               <Field
@@ -1685,7 +1816,9 @@ export function ObservationsPage() {
                     填入当前时刻
                   </button>
                 </span>}
-                hint="按请求开始时间清理早于或等于该时刻的记录（不可晚于当前系统时间，精确到秒）。"
+                hint={clearScope === "rollup"
+                  ? "按 5 分钟 / 1 小时预聚合时间桶边界对齐清理早于或等于该时刻的汇总数据（不可晚于当前系统时间）。"
+                  : "按请求开始时间清理早于或等于该时刻的记录（不可晚于当前系统时间，精确到秒）。"}
               >
                 <input
                   type="datetime-local"
@@ -1695,18 +1828,37 @@ export function ObservationsPage() {
                 />
               </Field>
             </div>
+            {clearScope === "main" && (
+              <div className="rounded-[8px] border border-border bg-muted/25 px-3 py-2">
+                <Checkbox
+                  label="同时清理预聚合汇总统计（按 5 分钟 / 1 小时时间桶边界对齐）"
+                  checked={includeRollups}
+                  onChange={setIncludeRollups}
+                />
+                <p className="mt-1 pl-6 text-xs text-muted-foreground">
+                  默认仅清理请求与尝试明细，保留「统计分析」页所需的预聚合统计数据；勾选后将一并按时间桶边界对齐清理对应时段的预聚合统计。
+                </p>
+              </div>
+            )}
             <div className="form-actions">
               <Confirm
                 label="执行清理"
                 title="确认清理历史记录"
-                description="所选范围内早于或等于截止时间的历史观测记录将被永久清理且不可恢复，请确认范围与截止时间。"
+                description={
+                  clearScope === "rollup"
+                    ? "将按 5 分钟 / 1 小时时间桶边界对齐永久清理早于或等于截止时间的预聚合汇总统计（影响「统计分析」页历史趋势与排行，但保留原始请求/尝试明细），且不可恢复。"
+                    : clearScope === "main" && includeRollups
+                      ? "将永久清理早于或等于截止时间的主记录与关联诊断数据，并按 5 分钟 / 1 小时时间桶边界对齐同步清理对应预聚合汇总统计，操作不可恢复。"
+                      : "所选范围内早于或等于截止时间的历史观测记录将被永久清理且不可恢复，请确认范围与截止时间。"
+                }
                 disabled={!clearUntil || clear.busy || clear.blocked}
                 onConfirm={() =>
                   void clear.run(
                     () =>
-                      api<ClearResult>("/observations/clear", {
-                        method: "POST",
-                        body: { scope: clearScope, until: new Date(clearUntil).toISOString() },
+                      clearObservations({
+                        scope: clearScope,
+                        until: new Date(clearUntil).toISOString(),
+                        ...(clearScope === "main" && includeRollups ? { include_rollups: true } : {}),
                       }),
                     async (result) => {
                       if (result.logical_complete && result.physical_complete) {
@@ -1722,7 +1874,12 @@ export function ObservationsPage() {
                           description: "清理进度待核实，请稍后刷新查看。",
                         });
                       }
-                      await refresh();
+                      await Promise.all([
+                        refresh(),
+                        queryClient.invalidateQueries({ queryKey: ["observation-analytics"] }),
+                        queryClient.invalidateQueries({ queryKey: ["system-overview"] }),
+                        queryClient.invalidateQueries({ queryKey: ["system-settings"] }),
+                      ]);
                     },
                     (err) => {
                       const blocking = classifyBlockingProblem(err);

@@ -3,7 +3,7 @@ import {
   createRootRoute, createRoute, createRouter, Link, Outlet, RouterProvider, useRouterState,
 } from "@tanstack/react-router";
 import {
-  Activity, ArrowUpRight, Cable, CircleUserRound, CodeXml, Database, GitFork, KeyRound,
+  Activity, ArrowUpRight, BarChart3, Cable, CircleUserRound, CodeXml, Database, GitFork, KeyRound,
   LogOut, Menu, Moon, ScanLine, Settings2, Shuffle, SlidersHorizontal, Sun, Users, Waypoints,
 } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
@@ -11,6 +11,7 @@ import { createRoot } from "react-dom/client";
 import { api, APIError, clearPrivateQueries, clearSession, sessionQuery, statusQuery, type Session } from "./api";
 import { AccountsPage, PasswordPage } from "./accounts";
 import { AdminTokensPage } from "./admin-tokens";
+import { AnalyticsPage } from "./analytics";
 import { notifyError, ToastViewport } from "./feedback";
 import { LabelRenamePage, ReplaceCredentialPage, UpstreamAccessPage } from "./operations";
 import { PublicationPage } from "./publication";
@@ -23,6 +24,7 @@ import "./styles.css";
 const groups = [
   { label: "工作区", links: [
     { path: "publication", title: "运行与发布", icon: Activity },
+    { path: "analytics", title: "统计分析", icon: BarChart3 },
     { path: "observations", title: "用量与观测", icon: Database },
   ] },
   { label: "网关配置", links: [
@@ -67,6 +69,7 @@ function CategoryPage() {
   if (isResource(category)) return <ResourcePage category={category} />;
   switch (category) {
     case "publication": return <PublicationPage />;
+    case "analytics": return <AnalyticsPage />;
     case "label-rename": return <LabelRenamePage />;
     case "settings": return <SystemSettingsPage />;
     case "accounts": return <AccountsPage />;
