@@ -457,3 +457,282 @@ func TestObservationReasoningEffortModelAndOutcomeFilters(t *testing.T) {
 		}
 	})
 }
+
+func TestObservationRequestProfileAndOperationFilters(t *testing.T) {
+	testMaintenanceDatabases(t, func(t *testing.T, config Config) {
+		ctx, store := maintenanceStore(t, config)
+		now := time.Now().UTC().Truncate(time.Second)
+		start := now.Add(-20 * time.Minute)
+
+		usageOf := func(input string) *observation.Usage {
+			return &observation.Usage{
+				Counters:     map[string]observation.Counter{"input": {Value: input}},
+				Completeness: "complete",
+			}
+		}
+
+		records := []observation.Request{
+			{
+				ID:               "req-1",
+				StartedAt:        start,
+				CallerID:         1,
+				RequestProfileID: 10,
+				Operation:        "openai/responses",
+				Model:            "gpt-5",
+				Stage:            "delivery",
+				Delivery:         &observation.Delivery{Attempt: 2, State: "committed"},
+				Attempts: []observation.Attempt{
+					{StartedAt: start.Add(time.Second), UpstreamID: 1, CredentialID: 1, Native: "openai", Operation: "responses", WireModel: "gpt-5", Status: 429, State: "completed", Usage: usageOf("5")},
+					{StartedAt: start.Add(2 * time.Second), UpstreamID: 1, CredentialID: 1, Native: "openai", Operation: "responses", WireModel: "gpt-5", Status: 200, State: "completed", Usage: usageOf("10")},
+				},
+			},
+			{
+				ID:               "req-2",
+				StartedAt:        start.Add(time.Minute),
+				CallerID:         1,
+				RequestProfileID: 10,
+				Operation:        "openai/chat_completions",
+				Model:            "gpt-5",
+				Stage:            "delivery",
+				Delivery:         &observation.Delivery{Attempt: 1, State: "committed"},
+				Attempts: []observation.Attempt{
+					{StartedAt: start.Add(time.Minute + time.Second), UpstreamID: 1, CredentialID: 1, Native: "openai", Operation: "chat_completions", WireModel: "gpt-5", Status: 200, State: "completed", Usage: usageOf("20")},
+				},
+			},
+			{
+				ID:               "req-3",
+				StartedAt:        start.Add(2 * time.Minute),
+				CallerID:         1,
+				RequestProfileID: 20,
+				Operation:        "openai/responses",
+				Model:            "gpt-5",
+				Stage:            "delivery",
+				Delivery:         &observation.Delivery{Attempt: 1, State: "committed"},
+				Attempts: []observation.Attempt{
+					{StartedAt: start.Add(2*time.Minute + time.Second), UpstreamID: 1, CredentialID: 1, Native: "openai", Operation: "responses", WireModel: "gpt-5", Status: 200, State: "completed", Usage: usageOf("30")},
+				},
+			},
+			{
+				ID:               "req-4",
+				StartedAt:        start.Add(3 * time.Minute),
+				CallerID:         1,
+				RequestProfileID: 10,
+				Operation:        "openai/responses",
+				Model:            "gpt-5",
+				Stage:            "delivery",
+				Delivery:         &observation.Delivery{Attempt: 1, State: "committed"},
+				Attempts: []observation.Attempt{
+					{StartedAt: start.Add(3*time.Minute + time.Second), UpstreamID: 1, CredentialID: 1, Native: "openai", Operation: "responses", WireModel: "gpt-5", Status: 200, State: "completed", Usage: usageOf("40")},
+				},
+			},
+			{
+				ID:               "req-5",
+				StartedAt:        start.Add(4 * time.Minute),
+				CallerID:         1,
+				RequestProfileID: 10,
+				Operation:        "openai/responses",
+				Model:            "gpt-5",
+				Stage:            "delivery",
+				Delivery:         &observation.Delivery{Attempt: 1, State: "committed"},
+				Attempts: []observation.Attempt{
+					{StartedAt: start.Add(4*time.Minute + time.Second), UpstreamID: 1, CredentialID: 1, Native: "openai", Operation: "responses", WireModel: "gpt-5", Status: 200, State: "completed", Usage: usageOf("50")},
+				},
+			},
+			{
+				ID:        "req-6",
+				StartedAt: start.Add(5 * time.Minute),
+				CallerID:  1,
+				Operation: "anthropic/messages",
+				Model:     "claude-sonnet-4-5",
+				Stage:     "delivery",
+				Delivery:  &observation.Delivery{Attempt: 1, State: "committed"},
+				Attempts: []observation.Attempt{
+					{StartedAt: start.Add(5*time.Minute + time.Second), UpstreamID: 2, CredentialID: 2, Native: "anthropic", Operation: "messages", WireModel: "claude-sonnet-4-5", Status: 200, State: "completed", Usage: usageOf("60")},
+				},
+			},
+		}
+		for _, rec := range records {
+			raw, _ := json.Marshal(rec)
+			if err := store.SaveObservation(ctx, rec.ID, rec.StartedAt, rec.CallerID, raw); err != nil {
+				t.Fatal(err)
+			}
+		}
+
+		collectIDs := func(rows []json.RawMessage) []string {
+			t.Helper()
+			ids := make([]string, 0, len(rows))
+			for _, raw := range rows {
+				var rec struct {
+					ID string `json:"id"`
+				}
+				if err := json.Unmarshal(raw, &rec); err != nil {
+					t.Fatal(err)
+				}
+				ids = append(ids, rec.ID)
+			}
+			return ids
+		}
+		paginateAll := func(q ObservationQuery) []string {
+			t.Helper()
+			var all []string
+			for page := 0; page < 10; page++ {
+				rows, next, err := store.ObservationsPage(ctx, q)
+				if err != nil {
+					t.Fatalf("ObservationsPage(%+v) page %d: %v", q, page, err)
+				}
+				all = append(all, collectIDs(rows)...)
+				if next == "" {
+					break
+				}
+				q.Cursor = next
+			}
+			return all
+		}
+		groupInput := func(stats ObservationStats, semantics string) string {
+			for _, g := range stats.Groups {
+				if g.Semantics == semantics {
+					return g.Counters["input"].Value
+				}
+			}
+			return ""
+		}
+
+		// 1. Filter by RequestProfileID only (and paginate with limit=2).
+		byProfile := paginateAll(ObservationQuery{Limit: 2, RequestProfileID: 10})
+		wantByProfile := []string{"req-5", "req-4", "req-2", "req-1"}
+		if strings.Join(byProfile, ",") != strings.Join(wantByProfile, ",") {
+			t.Fatalf("request_profile_id=10 pagination got=%v want=%v", byProfile, wantByProfile)
+		}
+
+		// 2. Filter by Operation only (and paginate with limit=2).
+		byOp := paginateAll(ObservationQuery{Limit: 2, Operation: "openai/responses"})
+		wantByOp := []string{"req-5", "req-4", "req-3", "req-1"}
+		if strings.Join(byOp, ",") != strings.Join(wantByOp, ",") {
+			t.Fatalf("operation=openai/responses pagination got=%v want=%v", byOp, wantByOp)
+		}
+
+		// 3. Filter by RequestProfileID + Operation combined (and paginate with limit=2).
+		page1, cur1, err := store.ObservationsPage(ctx, ObservationQuery{Limit: 2, RequestProfileID: 10, Operation: "openai/responses"})
+		if err != nil || cur1 == "" || strings.Join(collectIDs(page1), ",") != "req-5,req-4" {
+			t.Fatalf("combined page1 ids=%v cur=%q err=%v", collectIDs(page1), cur1, err)
+		}
+		page2, cur2, err := store.ObservationsPage(ctx, ObservationQuery{Limit: 2, RequestProfileID: 10, Operation: "openai/responses", Cursor: cur1})
+		if err != nil || cur2 != "" || strings.Join(collectIDs(page2), ",") != "req-1" {
+			t.Fatalf("combined page2 ids=%v cur=%q err=%v", collectIDs(page2), cur2, err)
+		}
+
+		// 4. Non-matching filters return empty slice and zero stats.
+		emptyRows, emptyCur, err := store.ObservationsPage(ctx, ObservationQuery{Limit: 10, RequestProfileID: 999})
+		if err != nil || len(emptyRows) != 0 || emptyCur != "" {
+			t.Fatalf("non-matching profile rows=%d cur=%q err=%v", len(emptyRows), emptyCur, err)
+		}
+		emptyStats, err := store.RequestObservationStats(ctx, ObservationQuery{Limit: 10, Operation: "unknown/op"}, "delivery")
+		if err != nil || emptyStats.Count != 0 {
+			t.Fatalf("non-matching operation stats=%+v err=%v", emptyStats, err)
+		}
+
+		// 5. RequestObservationStats for RequestProfileID only, Operation only, and both combined across delivery & all views.
+		for _, tc := range []struct {
+			name        string
+			filter      ObservationQuery
+			view        string
+			wantCount   int
+			wantTotal   int
+			wantOK      int
+			want429     int
+			wantInput   string
+			wantGroupID string
+		}{
+			{
+				name:        "profile_only_delivery",
+				filter:      ObservationQuery{Limit: 10, RequestProfileID: 10},
+				view:        "delivery",
+				wantCount:   4,
+				wantTotal:   4,
+				wantOK:      4,
+				want429:     0,
+				wantInput:   "120",
+				wantGroupID: "openai_generation",
+			},
+			{
+				name:        "profile_only_all",
+				filter:      ObservationQuery{Limit: 10, RequestProfileID: 10},
+				view:        "all",
+				wantCount:   4,
+				wantTotal:   5,
+				wantOK:      4,
+				want429:     1,
+				wantInput:   "125",
+				wantGroupID: "openai_generation",
+			},
+			{
+				name:        "operation_only_delivery",
+				filter:      ObservationQuery{Limit: 10, Operation: "openai/responses"},
+				view:        "delivery",
+				wantCount:   4,
+				wantTotal:   4,
+				wantOK:      4,
+				want429:     0,
+				wantInput:   "130",
+				wantGroupID: "openai_generation",
+			},
+			{
+				name:        "operation_only_all",
+				filter:      ObservationQuery{Limit: 10, Operation: "openai/responses"},
+				view:        "all",
+				wantCount:   4,
+				wantTotal:   5,
+				wantOK:      4,
+				want429:     1,
+				wantInput:   "135",
+				wantGroupID: "openai_generation",
+			},
+			{
+				name:        "combined_delivery",
+				filter:      ObservationQuery{Limit: 10, RequestProfileID: 10, Operation: "openai/responses"},
+				view:        "delivery",
+				wantCount:   3,
+				wantTotal:   3,
+				wantOK:      3,
+				want429:     0,
+				wantInput:   "100",
+				wantGroupID: "openai_generation",
+			},
+			{
+				name:        "combined_all",
+				filter:      ObservationQuery{Limit: 10, RequestProfileID: 10, Operation: "openai/responses"},
+				view:        "all",
+				wantCount:   3,
+				wantTotal:   4,
+				wantOK:      3,
+				want429:     1,
+				wantInput:   "105",
+				wantGroupID: "openai_generation",
+			},
+			{
+				name:        "anthropic_operation_only",
+				filter:      ObservationQuery{Limit: 10, Operation: "anthropic/messages"},
+				view:        "delivery",
+				wantCount:   1,
+				wantTotal:   1,
+				wantOK:      1,
+				want429:     0,
+				wantInput:   "60",
+				wantGroupID: "anthropic_generation",
+			},
+		} {
+			stats, err := store.RequestObservationStats(ctx, tc.filter, tc.view)
+			if err != nil {
+				t.Fatalf("%s: unexpected error %v", tc.name, err)
+			}
+			if stats.Count != tc.wantCount || stats.Outcomes == nil ||
+				stats.Outcomes.Total != tc.wantTotal ||
+				stats.Outcomes.Success2xx != tc.wantOK ||
+				stats.Outcomes.RateLimited429 != tc.want429 ||
+				groupInput(stats, tc.wantGroupID) != tc.wantInput {
+				t.Fatalf("%s: got count=%d outcomes=%+v input(%s)=%q (groups=%+v)",
+					tc.name, stats.Count, stats.Outcomes, tc.wantGroupID, groupInput(stats, tc.wantGroupID), stats.Groups)
+			}
+		}
+	})
+}
