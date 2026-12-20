@@ -1,14 +1,15 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link } from "@tanstack/react-router";
+import { Link, useRouterState } from "@tanstack/react-router";
 import {
   Activity, ArrowUpRight, CircleAlert, Database, HardDrive, Lock, RotateCcw,
   Server, ShieldAlert, SlidersHorizontal, Sparkles, Terminal, Trash2,
 } from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import {
-  APIError, clearCooldowns, formatBytes, formatDurationMs, formatSecondsLabel,
+  APIError, clearObservations, formatBytes, formatDurationMs, formatSecondsLabel,
   patchSystemSettings, runMaintenanceCleanup, setRuntimeLogLevel,
   systemOverviewQuery, systemSettingsQuery,
+  type ClearObservationsResult, type ClearObservationsScope,
   type LogLevel, type MaintenanceCleanupAction, type MaintenanceCleanupResult,
   type RuntimeLogging, type SystemSettings, type SystemSettingsGroupKey,
   type SystemSettingsPatch, type SystemSettingsResponse,
@@ -17,9 +18,10 @@ import {
   FloatingSaveBar, ProblemModal, classifyBlockingProblem, notifyError, notifyMutation,
   toast, useProblemModal,
 } from "./feedback";
+import { parseLocalToISO, readQueryParam, toLocalDateTimeInput } from "./observability-shared";
 import { useOperation } from "./resources";
 import {
-  Badge, Button, Confirm, DateTime, Empty, ErrorNotice, Field, Loading, PageHeader,
+  Badge, Button, Checkbox, Confirm, DateTime, Empty, ErrorNotice, Field, Loading, PageHeader,
   Panel, RefreshButton, UnsavedChangesGuard, parseConflictDetails, translateErrorMessage,
 } from "./ui";
 
@@ -30,6 +32,15 @@ const settingsTabs: { key: SettingsTab; label: string }[] = [
   { key: "retention", label: "留存与清理" },
   { key: "routing", label: "目录与路由" },
 ];
+
+function parseSettingsTab(searchStr: string): SettingsTab | undefined {
+  const params = new URLSearchParams(searchStr.startsWith("?") ? searchStr.slice(1) : searchStr);
+  const raw = readQueryParam(params, "tab").toLowerCase();
+  if (raw === "runtime" || raw === "retention" || raw === "routing") {
+    return raw;
+  }
+  return undefined;
+}
 
 const TAB_GROUPS: Record<SettingsTab, SystemSettingsGroupKey[]> = {
   runtime: [],
@@ -768,8 +779,10 @@ export function SystemSettingsPage() {
   const queryClient = useQueryClient();
   const settingsQuery = useQuery(systemSettingsQuery);
   const overviewQuery = useQuery(systemOverviewQuery);
+  const searchStr = useRouterState({ select: (state) => state.location.searchStr });
+  const lastSearchRef = useRef(searchStr);
 
-  const [tab, setTab] = useState<SettingsTab>("runtime");
+  const [tab, setTab] = useState<SettingsTab>(() => parseSettingsTab(searchStr) ?? "runtime");
   const [baseline, setBaseline] = useState<SystemSettingsResponse>();
   const [draft, setDraft] = useState<SystemSettings>();
   const [observed, setObserved] = useState<SystemSettingsResponse>();
@@ -778,14 +791,26 @@ export function SystemSettingsPage() {
   const [dismissedError, setDismissedError] = useState<Error>();
   const [runningCleanup, setRunningCleanup] = useState<MaintenanceCleanupAction>();
 
+  const [clearScope, setClearScope] = useState<ClearObservationsScope>("text");
+  const [clearUntil, setClearUntil] = useState("");
+  const [includeRollups, setIncludeRollups] = useState(false);
+
   const saveOp = useOperation<SystemSettingsResponse & { result: { persistence: "saved"; application: "applied" | "pending" | "failed" | "not_applicable" } }>();
-  const clearCooldownOp = useOperation<{ cleared: number }>();
   const cleanupOp = useOperation<MaintenanceCleanupResult>();
+  const clearOp = useOperation<ClearObservationsResult>();
 
   const saveProblemModal = useProblemModal(saveOp.error);
   const cleanupProblemModal = useProblemModal(cleanupOp.error);
+  const clearProblemModal = useProblemModal(clearOp.error);
   const formRef = useRef<HTMLFormElement>(null);
   const formId = "system-settings-form";
+
+  useEffect(() => {
+    if (searchStr === lastSearchRef.current) return;
+    lastSearchRef.current = searchStr;
+    const nextTab = parseSettingsTab(searchStr);
+    if (nextTab) setTab(nextTab);
+  }, [searchStr]);
 
   const envLocks = useMemo(() => baseline?.env_locks ?? {}, [baseline]);
   const retentionState = baseline?.retention_state ?? {};
@@ -911,10 +936,11 @@ export function SystemSettingsPage() {
   }
 
   async function refreshAll() {
-    await Promise.all([
+    const [overviewRes] = await Promise.all([
       overviewQuery.refetch(),
       refreshSettings(false),
     ]);
+    if (overviewRes.isSuccess) clearOp.clearError();
   }
 
   function restoreTabDefaults() {
@@ -1008,23 +1034,49 @@ export function SystemSettingsPage() {
     );
   }
 
-  function handleClearAllCooldowns() {
-    void clearCooldownOp.run(
-      () => clearCooldowns({ scope: "all" }),
-      async (res) => {
-        toast.success(
-          res.cleared > 0
-            ? `已解除全部 ${res.cleared} 项冷却/隔离`
-            : "当前没有需要解除的冷却或隔离项",
-          { dedupeKey: "cooldown-clear-all" },
-        );
+  const clearUntilISO = parseLocalToISO(clearUntil);
+
+  function handleClearObservations() {
+    if (!clearUntilISO || clearOp.busy || clearOp.blocked) return;
+    void clearOp.run(
+      () =>
+        clearObservations({
+          scope: clearScope,
+          until: clearUntilISO,
+          ...(clearScope === "main" && includeRollups ? { include_rollups: true } : {}),
+        }),
+      async (result) => {
+        if (result.logical_complete && result.physical_complete) {
+          toast.success("历史观测清理完成", {
+            description: "记录已在查询中隐藏，存储空间已释放。",
+            dedupeKey: "observations-clear",
+          });
+        } else if (result.logical_complete) {
+          toast.success("历史观测清理已生效", {
+            description: "记录已在查询中隐藏，后台将继续释放存储空间。",
+            dedupeKey: "observations-clear",
+          });
+        } else {
+          toast.warn("历史观测清理已提交", {
+            description: "清理进度待核实，请稍后刷新查看。",
+            dedupeKey: "observations-clear",
+          });
+        }
         await Promise.all([
           queryClient.invalidateQueries({ queryKey: ["system-overview"] }),
-          queryClient.invalidateQueries({ queryKey: ["runtime-health"] }),
+          queryClient.invalidateQueries({ queryKey: ["system-settings"] }),
+          queryClient.invalidateQueries({ queryKey: ["observations"] }),
+          queryClient.invalidateQueries({ queryKey: ["observation-attempts"] }),
+          queryClient.invalidateQueries({ queryKey: ["observation-stats"] }),
+          queryClient.invalidateQueries({ queryKey: ["observation-analytics"] }),
         ]);
       },
       (err) => {
-        notifyError(err, { title: "解除冷却/隔离失败", dedupeKey: "cooldown-clear-err" });
+        const blocking = classifyBlockingProblem(err);
+        const isValidation = err instanceof APIError && err.problem.code === "invalid_input";
+        if (!blocking && !isValidation) {
+          notifyError(err, { title: "清理历史观测失败", dedupeKey: "observations-clear-err" });
+        }
       },
     );
   }
@@ -1134,6 +1186,13 @@ export function SystemSettingsPage() {
         open={cleanupProblemModal.open}
         onDismiss={cleanupProblemModal.dismiss}
         onReload={() => void overviewQuery.refetch()}
+      />
+
+      <ProblemModal
+        error={clearOp.error}
+        open={clearProblemModal.open}
+        onDismiss={clearProblemModal.dismiss}
+        onReload={() => void refreshAll()}
       />
 
       <div className="mb-5 flex flex-wrap items-center justify-between gap-2 border-b border-border">
@@ -1333,11 +1392,11 @@ export function SystemSettingsPage() {
           )}
 
           <Panel
-            title="运行态快捷操作"
-            description="解除内存中的临时冷却与隔离状态，不修改持久配置，也不中断在途请求。"
+            title="通道冷却与隔离状态"
+            description="被动冷却与运行态自动隔离的详情查看及手动解除已统一收口至「运行概览」。"
             actions={
               <Link className="button button-quiet !min-h-7.5 !px-2 !py-1 !text-xs" to="/$category" params={{ category: "publication" }}>
-                前往运行与发布 <ArrowUpRight size={13} />
+                前往运行概览处置 <ArrowUpRight size={13} />
               </Link>
             }
           >
@@ -1358,16 +1417,6 @@ export function SystemSettingsPage() {
                   <span className="text-muted-foreground">当前无活跃冷却或隔离条目。</span>
                 )}
               </div>
-              {totalBlocked > 0 && (
-                <Confirm
-                  dangerous={false}
-                  label="解除全部冷却/隔离"
-                  title="解除全部冷却与隔离"
-                  description={`将立即解除当前全部 ${totalBlocked} 项冷却与隔离记录，不修改持久配置，也不中断在途请求。`}
-                  disabled={clearCooldownOp.busy}
-                  onConfirm={handleClearAllCooldowns}
-                />
-              )}
             </div>
           </Panel>
         </div>
@@ -1667,7 +1716,7 @@ export function SystemSettingsPage() {
               actions={
                 <>
                   <Link className="button button-quiet !min-h-7.5 !px-2 !py-1 !text-xs" to="/$category" params={{ category: "observations" }}>
-                    按时间点清理观测 <ArrowUpRight size={13} />
+                    前往明细观测 <ArrowUpRight size={13} />
                   </Link>
                   <RefreshButton
                     busy={overviewQuery.isFetching}
@@ -1916,6 +1965,107 @@ export function SystemSettingsPage() {
               {!overviewQuery.isLoading && !overviewQuery.error && !storage && (
                 <Empty>暂无存储概览数据</Empty>
               )}
+            </Panel>
+
+            {/* Clear Observations by Cutoff Timestamp */}
+            <Panel
+              title="按时间点清理观测"
+              description="按截止时间立即在查询中隐藏所选范围的历史观测或预聚合统计，后台释放存储空间。"
+            >
+              <div className="form">
+                {!!clearOp.error &&
+                  ((!!clearProblemModal.kind && !clearProblemModal.open) ||
+                    (clearOp.blocked && !clearProblemModal.kind) ||
+                    (clearOp.error instanceof APIError && clearOp.error.problem.code === "invalid_input")) && (
+                    <ErrorNotice error={clearOp.error} reload={clearOp.blocked ? () => void refreshAll() : undefined} />
+                  )}
+                <div className="form-grid">
+                  <Field label="清理范围">
+                    <select
+                      aria-label="清理范围"
+                      disabled={clearOp.busy}
+                      value={clearScope}
+                      onChange={(event) => {
+                        const nextScope = event.target.value as ClearObservationsScope;
+                        setClearScope(nextScope);
+                        if (nextScope !== "main") setIncludeRollups(false);
+                        if (clearOp.error && !clearOp.blocked) clearOp.clearError();
+                      }}
+                    >
+                      <option value="text">仅诊断文本（策略与上游错误；保留请求与用量主记录）</option>
+                      <option value="main">主记录及其全部关联诊断数据</option>
+                      <option value="rollup">仅预聚合汇总统计（保留明细记录）</option>
+                    </select>
+                  </Field>
+                  <Field
+                    label={
+                      <span className="flex flex-wrap items-center justify-between gap-2">
+                        <span>截止时间（本地）</span>
+                        <button
+                          type="button"
+                          className="text-xs font-normal text-primary hover:underline"
+                          disabled={clearOp.busy}
+                          onClick={() => {
+                            setClearUntil(toLocalDateTimeInput(new Date(), true));
+                            if (clearOp.error && !clearOp.blocked) clearOp.clearError();
+                          }}
+                        >
+                          填入当前时刻
+                        </button>
+                      </span>
+                    }
+                    hint={
+                      clearScope === "rollup"
+                        ? "按 5 分钟 / 1 小时预聚合时间桶边界对齐清理早于或等于该时刻的汇总数据（不可晚于当前系统时间）。"
+                        : "按请求开始时间清理早于或等于该时刻的记录（不可晚于当前系统时间，精确到秒）。"
+                    }
+                  >
+                    <input
+                      type="datetime-local"
+                      step="1"
+                      disabled={clearOp.busy}
+                      value={clearUntil}
+                      onChange={(event) => {
+                        setClearUntil(event.target.value);
+                        if (clearOp.error && !clearOp.blocked) clearOp.clearError();
+                      }}
+                      onKeyDown={(event) => {
+                        if (event.key === "Enter") event.preventDefault();
+                      }}
+                    />
+                  </Field>
+                </div>
+                {clearScope === "main" && (
+                  <div className="rounded-[8px] border border-border bg-muted/25 px-3 py-2">
+                    <Checkbox
+                      label="同时清理预聚合汇总统计（按 5 分钟 / 1 小时时间桶边界对齐）"
+                      checked={includeRollups}
+                      onChange={(checked) => {
+                        setIncludeRollups(checked);
+                        if (clearOp.error && !clearOp.blocked) clearOp.clearError();
+                      }}
+                    />
+                    <p className="mt-1 pl-6 text-xs text-muted-foreground">
+                      默认仅清理请求与尝试明细，保留「统计分析」页所需的预聚合统计数据；勾选后将一并按时间桶边界对齐清理对应时段的预聚合统计。
+                    </p>
+                  </div>
+                )}
+                <div className="form-actions">
+                  <Confirm
+                    label={clearOp.busy ? "正在清理…" : "执行清理"}
+                    title="确认清理历史观测"
+                    description={
+                      clearScope === "rollup"
+                        ? "将按 5 分钟 / 1 小时时间桶边界对齐永久清理早于或等于截止时间的预聚合汇总统计（影响「统计分析」页历史趋势与排行，但保留原始请求/尝试明细），且不可恢复。"
+                        : clearScope === "main" && includeRollups
+                          ? "将永久清理早于或等于截止时间的主记录与关联诊断数据，并按 5 分钟 / 1 小时时间桶边界对齐同步清理对应预聚合汇总统计，操作不可恢复。"
+                          : "所选范围内早于或等于截止时间的历史观测记录将被永久清理且不可恢复，请确认范围与截止时间。"
+                    }
+                    disabled={!clearUntilISO || clearOp.busy || clearOp.blocked}
+                    onConfirm={handleClearObservations}
+                  />
+                </div>
+              </div>
             </Panel>
           </div>
 
