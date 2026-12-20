@@ -567,6 +567,9 @@ func (r *Runtime) ClearCooldowns(selector CooldownClearSelector) int {
 		cleared := len(r.cooldowns)
 		clear(r.cooldowns)
 		clear(r.failureStreaks)
+		if cleared > 0 {
+			r.notifyCapacityWaitersLocked()
+		}
 		return cleared
 	}
 
@@ -592,6 +595,9 @@ func (r *Runtime) ClearCooldowns(selector CooldownClearSelector) int {
 				delete(r.failureStreaks, key)
 			}
 		}
+		if cleared > 0 {
+			r.notifyCapacityWaitersLocked()
+		}
 		return cleared
 	}
 
@@ -607,6 +613,9 @@ func (r *Runtime) ClearCooldowns(selector CooldownClearSelector) int {
 			if key.credential == selector.CredentialID {
 				delete(r.failureStreaks, key)
 			}
+		}
+		if cleared > 0 {
+			r.notifyCapacityWaitersLocked()
 		}
 		return cleared
 	}
@@ -624,6 +633,7 @@ func (r *Runtime) ClearCooldowns(selector CooldownClearSelector) int {
 	delete(r.failureStreaks, key)
 	if _, exists := r.cooldowns[key]; exists {
 		delete(r.cooldowns, key)
+		r.notifyCapacityWaitersLocked()
 		return 1
 	}
 	return 0

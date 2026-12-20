@@ -77,6 +77,9 @@ type Runtime struct {
 	revisionKey                   [32]byte
 	limits                        map[database.Restriction]int
 	occupied                      map[database.Restriction]int
+	maxCapacityWaitQueue          int
+	capacityWaiters               []*capacityWaiter
+	capacityQueuedByProf          map[int64]int
 	currentTargets                map[int64]target
 	cooldowns                     map[cooldownKey]cooldownState
 	failureStreaks                map[cooldownKey]failureStreak
@@ -161,9 +164,11 @@ func NewRuntime(store *database.Store) *Runtime {
 		catalogSettingsWake: make(chan struct{}, 1),
 		maintenanceWake:     make(chan struct{}, 1),
 		affinity:            make(map[[sha256.Size]byte]affinityRecord),
-		observations:        make(chan observation.Request, 1024),
-		occupied:            make(map[database.Restriction]int),
-		cooldowns:           make(map[cooldownKey]cooldownState),
+		observations:         make(chan observation.Request, 1024),
+		occupied:             make(map[database.Restriction]int),
+		maxCapacityWaitQueue: defaultGlobalCapacityWaitQueue,
+		capacityQueuedByProf: make(map[int64]int),
+		cooldowns:            make(map[cooldownKey]cooldownState),
 		failureStreaks:      make(map[cooldownKey]failureStreak),
 		memory:              recovery.New(),
 		invalidReferences:   make(map[invalidReferenceKey]time.Time),
@@ -828,6 +833,7 @@ func (r *Runtime) refresh(ctx context.Context) error {
 	profileCount := len(profiles)
 	keyCount := len(keys)
 	failedProfileCount := len(failed)
+	r.notifyCapacityWaitersLocked()
 	r.mu.Unlock()
 	for _, transport := range retiredTransports {
 		transport.CloseIdleConnections()
@@ -1082,18 +1088,14 @@ func (r *Runtime) begin(ctx context.Context, key database.ExecutionKey, selected
 	r.invocations[entry] = struct{}{}
 	r.occupied[ids[1]]++
 	r.occupied[ids[2]]++
-	return ctx, func() {
-		cancel()
-		r.mu.Lock()
-		delete(r.invocations, entry)
-		for _, id := range ids[1:] {
-			r.occupied[id]--
-			if r.occupied[id] == 0 {
-				delete(r.occupied, id)
-			}
-		}
-		r.mu.Unlock()
-	}, nil
+	permit := &attemptPermit{
+		runtime: r,
+		ctx:     ctx,
+		cancel:  cancel,
+		entry:   entry,
+		ids:     ids,
+	}
+	return permit.ctx, permit.release, nil
 }
 
 type RestrictionResult struct {
@@ -1124,6 +1126,7 @@ func (r *Runtime) SetRestriction(ctx context.Context, target database.Restrictio
 	if !enabled {
 		r.mu.Lock()
 		r.permissions[target] = permission{}
+		r.notifyCapacityWaitersLocked()
 		r.mu.Unlock()
 	}
 	result := RestrictionResult{Enabled: enabled, Installed: !enabled}
@@ -1178,6 +1181,7 @@ func (r *Runtime) DeleteTarget(ctx context.Context, target database.Restriction)
 	}
 	r.mu.Lock()
 	delete(r.permissions, target)
+	r.notifyCapacityWaitersLocked()
 	r.mu.Unlock()
 	if target.Kind == database.RestrictKey {
 		return r.apply(ctx, nil), nil
@@ -1195,6 +1199,7 @@ func (r *Runtime) protectRestriction(target database.Restriction) (func(), func(
 			if !r.temporary[target] {
 				r.temporary[target] = true
 				installed = true
+				r.notifyCapacityWaitersLocked()
 			}
 		}, func(err error) {
 			if errors.Is(err, database.ErrCommitOutcomeUnknown) {
@@ -1215,6 +1220,7 @@ func (r *Runtime) protectRestriction(target database.Restriction) (func(), func(
 			r.mu.Lock()
 			defer r.mu.Unlock()
 			delete(r.temporary, target)
+			r.notifyCapacityWaitersLocked()
 		}
 }
 

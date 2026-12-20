@@ -285,26 +285,21 @@ func (r *Runtime) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		gatewayError(w, http.StatusServiceUnavailable, "no_target", "no eligible upstream target")
 		return
 	}
-	available := slices.DeleteFunc(slices.Clone(candidates), func(candidate candidateModel) bool {
-		return !r.available(candidate.target, op, candidate.wire)
-	})
-	if len(available) == 0 {
-		gatewayError(w, http.StatusServiceUnavailable, "no_target", "no currently available upstream target")
+	var session sessionkey.Fact
+	if profile.routing.SoftAffinity {
+		session = resolveSession(req, query, loadSessionBody, profile.routing)
+	}
+	selected, currentPermit, affinity, admErr := r.acquireFirstAdmission(req.Context(), key, profile, op, originalModel, session, candidates, activeReq, reqLogger)
+	if admErr != nil {
+		gatewayError(w, admErr.status, admErr.code, admErr.message)
 		return
 	}
-	var affinity affinityGuard
-	if profile.routing.SoftAffinity {
-		session := resolveSession(req, query, loadSessionBody, profile.routing)
-		affinity = r.lockAffinity(session, key.ID, op, originalModel.value, originalModel.usable())
-		affinity.logger = reqLogger
+	if currentPermit == nil {
+		return
 	}
+	defer func() { currentPermit.release() }()
 	if affinity.unlock != nil {
 		defer affinity.unlock()
-	}
-	selected, ok := r.selectWithAffinity(affinity, available, profile.routing, op.native)
-	if !ok {
-		gatewayError(w, http.StatusServiceUnavailable, "selection_unavailable", "multiple targets require an explicit selection policy")
-		return
 	}
 	replayRequest, replayBody := req, body
 	if profile.routing.SSEKeepAlivePrecommit {
@@ -344,7 +339,9 @@ func (r *Runtime) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 			}
 			return false
 		}
-		completed, next := r.prepareSend(w, replayRequest, key, material, profile, body, inspection, query, op, originalModel, model, selected, strict, affinity, &record, entryMemory, accept, previous, attempted, candidates, responseCandidates, reference)
+		attemptPermit := currentPermit
+		currentPermit = nil
+		completed, next := r.prepareSendWithPermit(w, replayRequest, key, material, profile, body, inspection, query, op, originalModel, model, selected, strict, affinity, &record, entryMemory, accept, previous, attempted, candidates, responseCandidates, reference, attemptPermit)
 		if completed || next == nil {
 			return
 		}
@@ -368,21 +365,31 @@ func (r *Runtime) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		}
 		activeReq.setStage("routing")
 		if next.plan.Action == policy.Reselect {
-			remaining := make([]candidateModel, 0, len(candidates))
+			unattempted := make([]candidateModel, 0, len(candidates))
 			for _, candidate := range candidates {
-				if attempted[securityKey(candidate.target, op, candidate.wire)] == 0 && r.available(candidate.target, op, candidate.wire) {
-					remaining = append(remaining, candidate)
+				if attempted[securityKey(candidate.target, op, candidate.wire)] == 0 {
+					unattempted = append(unattempted, candidate)
 				}
 			}
-			selected, ok = selectCandidateDynamic(remaining, profile.routing, op.native, r.dynamicHealth, time.Now().UTC())
-			if !ok {
+			var acqState acquireOutcome
+			selected, currentPermit, acqState = r.acquireImmediateNoAffinity(req.Context(), key, profile, op, unattempted)
+			if acqState == acquireCanceled {
+				return
+			}
+			if acqState != acquireSucceeded {
 				gatewayError(w, 503, "continuation_unavailable", "no currently eligible continuation target")
 				return
 			}
-		}
-		if !r.permitted(key, selected.target) || !r.available(selected.target, op, selected.wire) {
-			gatewayError(w, 503, "continuation_unavailable", "continuation is unavailable")
-			return
+		} else {
+			var acqState acquireOutcome
+			_, currentPermit, acqState = r.acquireImmediateNoAffinity(req.Context(), key, profile, op, []candidateModel{selected})
+			if acqState == acquireCanceled {
+				return
+			}
+			if acqState != acquireSucceeded {
+				gatewayError(w, 503, "continuation_unavailable", "continuation is unavailable")
+				return
+			}
 		}
 		if next.repair != nil {
 			nextBody := next.repair.Bytes
@@ -473,6 +480,13 @@ func (r *Runtime) canReplaceResponseReference(ctx context.Context, callerID int6
 func (r *Runtime) prepareSend(w http.ResponseWriter, req *http.Request, key database.ExecutionKey, clientMaterial string, profile *plan, body []byte,
 	inspection *requestInspection, query url.Values, op operation, originalModel modelFact, model string, selected candidateModel, strict bool, affinity affinityGuard, record *observation.Request, entryMemory *policyMemory, accept func(*continuation) bool, previous *failureFacts, attempted map[cooldownKey]int, candidates, responseCandidates []candidateModel, fixedReference string,
 ) (bool, *continuation) {
+	return r.prepareSendWithPermit(w, req, key, clientMaterial, profile, body, inspection, query, op, originalModel, model, selected, strict, affinity, record, entryMemory, accept, previous, attempted, candidates, responseCandidates, fixedReference, nil)
+}
+
+func (r *Runtime) prepareSendWithPermit(w http.ResponseWriter, req *http.Request, key database.ExecutionKey, clientMaterial string, profile *plan, body []byte,
+	inspection *requestInspection, query url.Values, op operation, originalModel modelFact, model string, selected candidateModel, strict bool, affinity affinityGuard, record *observation.Request, entryMemory *policyMemory, accept func(*continuation) bool, previous *failureFacts, attempted map[cooldownKey]int, candidates, responseCandidates []candidateModel, fixedReference string, permit *attemptPermit,
+) (bool, *continuation) {
+	defer permit.release()
 	var err error
 	originalRequest, originalBody := req, body
 	copyQuery := make(url.Values, len(query))
@@ -724,7 +738,7 @@ func (r *Runtime) prepareSend(w http.ResponseWriter, req *http.Request, key data
 			return r.targetBlockRemaining(selected.target, op, selectedModel, time.Now())
 		},
 	}
-	next := r.send(w, req, key, selected.target, outbound, strict, func() {
+	next := r.sendWithPermit(w, req, key, selected.target, outbound, strict, func() {
 		if attempted != nil {
 			attempted[selKey]++
 			if wireKey != selKey {
@@ -732,7 +746,7 @@ func (r *Runtime) prepareSend(w http.ResponseWriter, req *http.Request, key data
 			}
 		}
 		r.rememberAffinity(affinity, selected)
-	}, policies, record, profile.routing, accept, contCtx)
+	}, policies, record, profile.routing, accept, contCtx, permit)
 	if next != nil && record != nil && len(record.Attempts) > 0 {
 		attempt := record.Attempts[len(record.Attempts)-1]
 		next.prior = &failureFacts{action: next.plan.Action, facts: map[string]any{"status": attempt.Status, "state": attempt.State, "sending": attempt.Sending,
@@ -751,6 +765,10 @@ func (r *Runtime) prepareSend(w http.ResponseWriter, req *http.Request, key data
 }
 
 func (r *Runtime) send(w http.ResponseWriter, request *http.Request, key database.ExecutionKey, selected target, outbound *http.Request, strict bool, onStart func(), policies responsePolicy, record *observation.Request, routing database.Routing, accept func(*continuation) bool, contCtx continuationContext) *continuation {
+	return r.sendWithPermit(w, request, key, selected, outbound, strict, onStart, policies, record, routing, accept, contCtx, nil)
+}
+
+func (r *Runtime) sendWithPermit(w http.ResponseWriter, request *http.Request, key database.ExecutionKey, selected target, outbound *http.Request, strict bool, onStart func(), policies responsePolicy, record *observation.Request, routing database.Routing, accept func(*continuation) bool, contCtx continuationContext, permit *attemptPermit) *continuation {
 	attemptNum := policies.attempt
 	if attemptNum <= 0 {
 		attemptNum = 1
@@ -769,7 +787,7 @@ func (r *Runtime) send(w http.ResponseWriter, request *http.Request, key databas
 	}
 	policies.upstreamID = selected.upstream.ID
 	policies.credentialID = selected.credential.ID
-	parentCtx, release, err := r.begin(request.Context(), key, selected, policies.op, policies.model)
+	parentCtx, release, err := r.confirmPermit(request.Context(), permit, key, selected, policies.op, policies.model)
 	if err != nil {
 		if errors.Is(err, ErrRestricted) {
 			reqLogger.Warn("gateway.attempt.rejected",

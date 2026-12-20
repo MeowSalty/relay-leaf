@@ -292,6 +292,7 @@ func (r *Runtime) noteUpstreamOutcome(selected target, op operation, model strin
 				level:         level,
 			}
 			activated = true
+			r.notifyCapacityWaitersLocked()
 		} else {
 			tableFull = true
 		}
@@ -393,6 +394,7 @@ func (r *Runtime) installSuspend(selected target, op operation, model, scope, tr
 		return false
 	}
 	r.cooldowns[key] = state
+	r.notifyCapacityWaitersLocked()
 	r.mu.Unlock()
 
 	r.gatewayLogger().Warn("gateway.isolation.suspended",
@@ -479,6 +481,7 @@ func (r *Runtime) installPolicyIsolation(selected target, op operation, model st
 	}
 	if !hasExisting || existing.until.Before(until) {
 		r.cooldowns[key] = state
+		r.notifyCapacityWaitersLocked()
 	}
 	r.mu.Unlock()
 
