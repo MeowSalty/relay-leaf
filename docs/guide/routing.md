@@ -11,7 +11,7 @@ RelayLeaf 的所有调度策略都在 **Request Profile** 的 `routing` 字段�
    - 目标上游配置了对应 `native` 与 `version/operation` 端点，凭据具备有效认证；
    - 满足公开模型映射（命中已登记公开模型时只走映射，零命中直接返回 `503 no_target`，绝不回退直通），或按 `native_passthrough_mode` 满足未登记模型直通（`credential_models` 仅按原字符串区分大小写精确匹配各合法目标凭据在对应接口族的已采纳名单，`any` 直接纳入全部满足目标筛选与接口/认证准入的目标，`disabled` 拒绝未登记模型）；
    - 若请求携带 `previous_response_id` 且存在未过期的 Responses 绑定，仅保留绑定范围内的目标；
-   - 排除处于并发上限、被动冷却（`cooldown`）或隔离挂起（`suspend`）的目标。
+   - 排除处于并发上限（`concurrency_limit`）、被动冷却（`cooldown`）或隔离挂起（`suspend`）的目标；若 Request Profile 显式开启了[并发满额有界等待](#并发满额有界等待)，首次发送准入在满足对应满额条件时可进入 FIFO 有界队列等待槽位释放，而非立即溢流或直接返回 `503 no_target`。
 2. **静态优先级收敛（仅 `selection: "priority"`）**：
    - 先筛选出有效 `priority` 最高的上游集合；
    - 再在每个上游内筛选出有效 `priority` 最高的凭据集合（数值越大优先级越高，默认 `0`；Request Profile 可按 ID 覆盖上游/凭据默认优先级）。
@@ -26,6 +26,31 @@ RelayLeaf 的所有调度策略都在 **Request Profile** 的 `routing` 字段�
 ::: info 多候选时必须指定选择策略
 当合法候选大于 `1` 个且 `routing.selection` 为空时，网关不会隐式猜测调度方式，而是返回 `503 selection_unavailable`；请明确设置为 `weighted` 或 `priority`。
 :::
+
+### 并发满额有界等待
+
+上游与凭据的 `concurrency_limit` 仅声明供给侧物理并发容量上限；并发满额时是否等待以及等待护栏统一在 **Request Profile** 的 `routing` 中声明，并由进程内保守全局排队上限（**`4096`**）兜底防护内存。
+
+| 模式（`capacity_wait_mode`） | 首次发送准入行为 |
+| --- | --- |
+| `reject`（默认） | 不排队。高优先级满额时立即溢流至同层或较低优先级的可用候选；全部不可用时返回 `503 no_target`（规范化回读 JSON 中省略该字段及下方两项护栏） |
+| `wait_when_exhausted` | 优先立即路由至任意当前可用的合法候选（含较低优先级）；仅当固定候选集全部不可用且至少存在一个仅因 `concurrency_limit` 满额受阻的非故障合法候选时，进入单配置 FIFO 有界队列等待任一合法目标释放槽位 |
+| `wait_highest_priority` | 在 `selection: "priority"` 下，当排除停用、撤销、冷却与自动隔离后的当前最高生效优先层全员并发满额时，先进入 FIFO 有界队列仅等待该最高优先层释放槽位，最长等待 `capacity_wait_timeout_ms`；超时仍无高优空槽时立即执行单次非等待溢流尝试发往当前可用的较低优先层，仍无可用目标则直接返回 `429 capacity_wait_timeout`（绝不叠加二次等待）。在非 `priority` 政策或不存在较低优先层时等效于全满单次等待 |
+
+开启 `wait_when_exhausted` 或 `wait_highest_priority` 时，必须同时配置双有界护栏：
+
+| 参数 | 允许范围 | 说明 |
+| --- | --- | --- |
+| `capacity_wait_mode` | `reject` \| `wait_when_exhausted` \| `wait_highest_priority` | 默认 `reject`；非法值返回 `400 invalid_input`（`error.field: "routing.capacity_wait_mode"`） |
+| `capacity_wait_timeout_ms` | `1`–`300000` ms | 单请求最长等待时长；开启等待时必填，`reject` 模式下清空并省略；非法或缺失返回 `400 invalid_input`（`error.field: "routing.capacity_wait_timeout_ms"`） |
+| `capacity_wait_max_queue` | `1`–`1000` | 单 Request Profile 最大排队数；开启等待时必填，`reject` 模式下清空并省略；非法或缺失返回 `400 invalid_input`（`error.field: "routing.capacity_wait_max_queue"`），另受进程全局总排队上限 `4096` 兜底约束 |
+
+**运行边界与状态语义**：
+- **仅作用于首次发送准入**：内置故障转移/重试的后续 attempt 与 Starlark 策略显式延迟均不排队，也不消耗或叠乘单请求 `60s` 累计纯等待预算。
+- **只等并发满额，不等故障阻挡**：仅因停用、撤销、被动冷却或自动隔离不可用的目标绝不触发排队；排队期间若所等候集合全部转为非满额阻挡，网关会立即唤醒并退出（返回 `503 no_target`，或在 `wait_highest_priority` 下存在可用健康低优先层时立即溢流）。
+- **FIFO 事件唤醒与固定快照重核**：由本地 transport 退出释放槽位时事件驱动唤醒（无轮询），等待期间不产生 attempt、不预占名额；唤醒后须在同一整请求固定快照内重新核验认证、限制、冷却/隔离、容量、软粘性与 Responses 硬引用，再原子取得并发许可；若最后槽位被其他并发请求抢占，会自动按剩余可用候选重核。
+- **取消优先与预提交保活边界**：客户端取消与请求总截止时间优先于 `capacity_wait_timeout_ms`，取消后立即退队、不记 attempt 也不触发冷却；`sse_keepalive_precommit` 仅在首次并发准入通过后才启动，不会提前写响应头，确保队满与超时清晰返回 `429`。
+- **明确的 `429` 拒绝与在途可见性**：单配置队列满或触发全局 `4096` 上限时返回 `429 capacity_queue_full`，等待超时无空槽返回 `429 capacity_wait_timeout`（区别于 `503 no_target`）；排队期间在 `GET /api/admin/v1/runtime/in-flight` 中可见 `stage: "waiting_capacity"`。
 
 ## 2. 粘性会话与 Responses 严格引用
 
@@ -78,7 +103,7 @@ RelayLeaf 的所有调度策略都在 **Request Profile** 的 `routing` 字段�
 当上游思考时间较长、中间反向代理（如 Nginx、Cloudflare）容易提前断开空闲连接时，可开启出站 SSE 保活：
 
 - `sse_keepalive_interval_sec`（`0`–`300` 秒，`0` 关闭）：在 SSE 响应未压缩（`identity`）的完整事件边界定期向客户端发送 `: keep-alive\n\n` 注释帧；
-- `sse_keepalive_precommit`（布尔，需先开启 `sse_keepalive_interval_sec > 0`）与 `sse_keepalive_precommit_delay_sec`（`0`–`600` 秒，默认等于间隔）：针对确认的流式请求，若超过延迟仍未收到上游响应头，网关先向客户端提交 `200 text/event-stream` 并发送保活注释帧，同时在发出实际业务事件前**仍保留故障转移能力**；若最终全部尝试失败，会输出对应协议族格式的 SSE 错误事件。
+- `sse_keepalive_precommit`（布尔，需先开启 `sse_keepalive_interval_sec > 0`）与 `sse_keepalive_precommit_delay_sec`（`0`–`600` 秒，默认等于间隔）：针对确认的流式请求，在首次并发容量准入通过后开始计时；若超过延迟仍未收到上游响应头，网关先向客户端提交 `200 text/event-stream` 并发送保活注释帧，同时在发出实际业务事件前**仍保留故障转移能力**；若最终全部尝试失败，会输出对应协议族格式的 SSE 错误事件（并发满额排队期间不会提前触发预提交，确保 `429` 拒绝响应保持干净）。
 
 ## 4. 受控重试与故障转移
 
@@ -98,7 +123,7 @@ RelayLeaf 的所有调度策略都在 **Request Profile** 的 `routing` 字段�
 | `failover_duplicate_transport_errors` | 空 | 全局约束（含默认策略与 `retry_rules`）：允许在请求“已发送或发送结果未知”时仍继续重试的传输错误类别；`connect` 确认未发送无需勾选，`write`/`response`/`other` 与发包后的 `timeout` 须勾选才会重试 |
 
 ::: warning 安全硬边界
-1. **单请求累计纯等待上限 `60s`**：内置同目标固定等待间隔与 Starlark `continue.delay_ms` 共享同一 `60s` 纯等待预算；超过预算或距离客户端超时不足时直接停止继续重试。
+1. **单请求累计纯等待上限 `60s`**：内置同目标固定等待间隔与 Starlark `continue.delay_ms` 共享同一 `60s` 纯等待预算；超过预算或距离客户端超时不足时直接停止继续重试。首次准入的[并发满额有界等待](#并发满额有界等待)仅在首次发送前生效，不消耗此 `60s` 重试等待预算，后续重试 attempt 也不会再次排队。
 2. **提交后不重放**：一旦向上游客户端提交了响应头和业务字节（预提交 SSE 保活尚未发业务事件除外），绝不会静默发起二次尝试。
 3. **冷却前检**：执行同目标等待前，若该目标已被隔离挂起或剩余冷却时间大于本次固定等待间隔，网关会立即跳过等待（允许切换时直接故障转移）。
 :::

@@ -78,3 +78,14 @@ RelayLeaf 直接承接 OpenAI、Anthropic 与 Gemini 三大原生协议族的无
 - **需要检查的请求体上限**：**`16 MiB`**（超限返回 `413 request_too_large`），读取等待上限 **`30 秒`**（超时返回 `408 request_timeout`）。支持检查 `Content-Encoding: gzip` 请求体（解压检查同样受 `16 MiB` 限制），未修改时按原压缩字节透传。
 - **二进制响应透传**：当上游返回非 `text/event-stream` 且 `Content-Type` 属于 `audio/*`、`image/*`、`video/*` 或 `application/octet-stream` 时，网关直接流式透传原始字节，跳过 `response_body` 策略窗口和正文观测缓存（`prepare_request`、`response_headers`、`attempt_result` 仍正常运行）。
 - **不支持的协议形态**：不支持 `multipart/form-data` 文件上传类接口、批处理查询/删除接口，以及 WebSocket 升级（上游返回 `101` 将被拒绝并返回 `502 upstream_upgrade`）。
+
+## 5. 并发准入与常见网关拒绝错误码
+
+当请求未能发出或被网关本地拒绝时，返回结构化 JSON 错误响应（不会触发上游重试或被动冷却）。并发满额有界等待（见 [路由、粘性与故障转移 — 并发满额有界等待](/guide/routing#并发满额有界等待)）引入的两类 `429` 拒绝与常规目标不可用 `503` 严格区分：
+
+| HTTP 状态 | 错误码（`code`） | 触发条件与语义 |
+| --- | --- | --- |
+| `429 Too Many Requests` | `capacity_queue_full` | 请求配置开启了 `wait_when_exhausted` 或 `wait_highest_priority`，但当前请求配置排队数已达 `capacity_wait_max_queue` 上限或触发进程全局排队上限（`4096`） |
+| `429 Too Many Requests` | `capacity_wait_timeout` | 请求在 FIFO 队列中等待已满 `capacity_wait_timeout_ms` 仍未取得并发槽位（在 `wait_highest_priority` 模式下已完成到期后的单次低优先层溢流检查且仍无可用目标） |
+| `503 Service Unavailable` | `no_target` | 不存在满足模型映射/直通、目标筛选与认证准入的合法候选，或候选全部处于停用、撤销、被动冷却、运行态自动隔离，或在 `capacity_wait_mode: "reject"`（默认）下全部并发满额 |
+| `503 Service Unavailable` | `selection_unavailable` | 合法候选超过 `1` 个但请求配置未声明 `routing.selection`（`weighted` / `priority`） |
