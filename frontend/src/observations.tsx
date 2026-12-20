@@ -193,6 +193,7 @@ const inFlightStageLabels: Record<InFlightStage, string> = {
   input: "读取请求",
   routing: "路由选择",
   attempt: "上游调用",
+  waiting_capacity: "排队等待容量",
   waiting_retry: "重试等待",
   delivery: "响应交付",
 };
@@ -258,6 +259,8 @@ const gatewayErrorCodeLabels: Record<GatewayErrorCode, string> = {
   model_mapping_failed: "模型映射失败",
   invalid_target: "目标配置无效",
   target_unavailable: "目标暂不可用",
+  capacity_queue_full: "并发排队已满",
+  capacity_wait_timeout: "并发等待超时",
   upstream_aborted: "上游请求已中止",
   upstream_timeout: "上游响应超时",
   upstream_failure: "上游传输失败",
@@ -2083,7 +2086,7 @@ export function ObservationsPage() {
                                 <div className="inline-flex flex-col items-end gap-1">
                                   <div className="inline-flex flex-wrap items-center justify-end gap-2">
                                     <span title={`进程内运行态 · 阶段: ${live.stage}`}>
-                                      <Badge tone="good">
+                                      <Badge tone={live.stage === "waiting_capacity" ? "warn" : "good"}>
                                         进行中 · {phaseLabel}
                                       </Badge>
                                     </span>

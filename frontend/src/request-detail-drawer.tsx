@@ -1025,7 +1025,10 @@ export function RequestDetailDrawer({
   const headerProfileId = saved?.request_profile_id ?? inFlight?.request_profile_id;
   const headerStage = saved
     ? helpers.resolveRequestStage(saved)
-    : { label: `进行中 · ${helpers.resolveInFlightRequestLabel(inFlight!)}`, tone: "good" as const };
+    : {
+        label: `进行中 · ${helpers.resolveInFlightRequestLabel(inFlight!)}`,
+        tone: (inFlight!.stage === "waiting_capacity" ? "warn" : "good") as "good" | "warn",
+      };
   const gwErr = saved ? helpers.resolveGatewayErrorInfo(saved) : undefined;
 
   const totalMs = saved ? helpers.requestTotalMs(saved) : inFlight?.elapsed_ms;
@@ -1180,7 +1183,11 @@ export function RequestDetailDrawer({
               >
                 <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-muted-foreground">
                   <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
-                    <span className="badge-dot animate-pulse" style={{ color: "var(--good-fg)" }} aria-hidden="true" />
+                    <span
+                      className="badge-dot animate-pulse"
+                      style={{ color: inFlight.stage === "waiting_capacity" ? "var(--warn-fg)" : "var(--good-fg)" }}
+                      aria-hidden="true"
+                    />
                     进程内存实时快照
                   </span>
                   <span>·</span>
@@ -1190,9 +1197,11 @@ export function RequestDetailDrawer({
                     已完成 {inFlight.attempts_completed} 次
                     {inFlight.current_attempt
                       ? ` · 正执行 #${inFlight.current_attempt.ordinal}`
-                      : inFlight.stage === "waiting_retry"
-                        ? " · 等待退避重试"
-                        : ""}
+                      : inFlight.stage === "waiting_capacity"
+                        ? " · 排队等待并发槽位"
+                        : inFlight.stage === "waiting_retry"
+                          ? " · 等待退避重试"
+                          : ""}
                   </span>
                 </div>
                 <span className="text-[11px] text-muted-foreground">不计入统计与记录完整度</span>
@@ -1274,7 +1283,11 @@ export function RequestDetailDrawer({
               {timelineEntries.length === 0 ? (
                 <Empty>
                   {isInFlight
-                    ? (inFlight?.stage === "waiting_retry" ? "当前处于重试退避间隔，等待发起下一次上游尝试" : "该请求尚未发起上游尝试")
+                    ? (inFlight?.stage === "waiting_capacity"
+                      ? "当前目标并发已满，请求正在 FIFO 队列中等待可用槽位（尚未开始上游尝试）。"
+                      : inFlight?.stage === "waiting_retry"
+                        ? "当前处于重试退避间隔，等待发起下一次上游尝试"
+                        : "该请求尚未发起上游尝试")
                     : "本请求未发起上游尝试（可能在认证、配置、输入或路由阶段本地结束）"}
                 </Empty>
               ) : (

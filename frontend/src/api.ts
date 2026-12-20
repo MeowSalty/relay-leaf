@@ -263,6 +263,7 @@ export type InFlightStage =
   | "input"
   | "routing"
   | "attempt"
+  | "waiting_capacity"
   | "waiting_retry"
   | "delivery";
 
@@ -368,6 +369,8 @@ export type GatewayErrorCode =
   | "model_mapping_failed"
   | "invalid_target"
   | "target_unavailable"
+  | "capacity_queue_full"
+  | "capacity_wait_timeout"
   | "upstream_aborted"
   | "upstream_timeout"
   | "upstream_failure"

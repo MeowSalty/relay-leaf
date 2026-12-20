@@ -522,6 +522,7 @@ function isTransportFailure(value: string): value is TransportFailure {
 }
 export type ModelListMode = "public_and_passthrough_models" | "public_only" | "disabled";
 export type NativePassthroughMode = "disabled" | "credential_models" | "any";
+export type CapacityWaitMode = "reject" | "wait_when_exhausted" | "wait_highest_priority";
 export type RetryRuleMode = "failover_only" | "same_target_only" | "failover_first" | "same_target_first";
 export interface RetryRule {
   statuses?: number[];
@@ -539,6 +540,9 @@ const retryModeOptions: { value: RetryRuleMode; label: string }[] = [
 ];
 type Routing = {
   selection?: "weighted" | "priority";
+  capacity_wait_mode?: CapacityWaitMode;
+  capacity_wait_timeout_ms?: number;
+  capacity_wait_max_queue?: number;
   upstream_weights?: Record<string, number>;
   upstream_priorities?: Record<string, number>;
   credential_weights?: Record<string, number>;
@@ -790,6 +794,15 @@ function routingPayload(routing?: Routing): Routing | undefined {
   let next: Routing = routing;
   if (next.model_list_mode === "public_and_passthrough_models") {
     const { model_list_mode: _modelListMode, ...rest } = next;
+    next = rest;
+  }
+  if (!next.capacity_wait_mode || next.capacity_wait_mode === "reject") {
+    const {
+      capacity_wait_mode: _capacityWaitMode,
+      capacity_wait_timeout_ms: _capacityWaitTimeoutMs,
+      capacity_wait_max_queue: _capacityWaitMaxQueue,
+      ...rest
+    } = next;
     next = rest;
   }
   const mode = effectiveRetryMode(next);
@@ -3128,18 +3141,63 @@ export function ProfileFields({ value, saved, onChange, problem }: EditorProps<P
       </div>
     </section>
 
-    <RoutingFields value={routing} onChange={updateRouting} />
+    <RoutingFields
+      value={routing}
+      onChange={updateRouting}
+      problem={activeProblem}
+      onDismissProblem={problem ? () => setDismissedProblem(problem) : undefined}
+    />
   </div>;
 }
 
-function RoutingFields({ value, onChange }: EditorProps<Routing>) {
+function RoutingFields({
+  value,
+  onChange,
+  problem,
+  onDismissProblem,
+}: EditorProps<Routing> & { problem?: FieldProblem; onDismissProblem?: () => void }) {
   const defaultRetryMode = effectiveRetryMode(value);
+  const capacityWaitMode: CapacityWaitMode = value.capacity_wait_mode || "reject";
+  const capacityWaitModeError = problem?.field === "routing.capacity_wait_mode"
+    ? (translateErrorMessage(problem.message) || "并发满额等待模式无效，请重新选择。")
+    : undefined;
+  const capacityWaitTimeoutError = problem?.field === "routing.capacity_wait_timeout_ms"
+    ? (translateErrorMessage(problem.message) || "最长等待时长须为 1–300000 毫秒。")
+    : undefined;
+  const capacityWaitMaxQueueError = problem?.field === "routing.capacity_wait_max_queue"
+    ? (translateErrorMessage(problem.message) || "单配置最大排队数须为 1–1000。")
+    : undefined;
   const totalAttemptLimit =
     typeof value.max_attempts === "number" && !Number.isNaN(value.max_attempts) && value.max_attempts > 0
       ? value.max_attempts
       : 3;
   const defaultTriggerErrors: TransportFailure[] = value.failover_transport_errors ?? [];
   const duplicateErrors: TransportFailure[] = value.failover_duplicate_transport_errors ?? [];
+
+  function updateCapacityWaitMode(nextMode: CapacityWaitMode) {
+    if (nextMode === "reject") {
+      const {
+        capacity_wait_mode: _capacityWaitMode,
+        capacity_wait_timeout_ms: _capacityWaitTimeoutMs,
+        capacity_wait_max_queue: _capacityWaitMaxQueue,
+        ...rest
+      } = value;
+      onChange(rest);
+      return;
+    }
+    onChange({
+      ...value,
+      capacity_wait_mode: nextMode,
+      capacity_wait_timeout_ms:
+        typeof value.capacity_wait_timeout_ms === "number" && !Number.isNaN(value.capacity_wait_timeout_ms)
+          ? value.capacity_wait_timeout_ms
+          : 15000,
+      capacity_wait_max_queue:
+        typeof value.capacity_wait_max_queue === "number" && !Number.isNaN(value.capacity_wait_max_queue)
+          ? value.capacity_wait_max_queue
+          : 32,
+    });
+  }
 
   function updateDefaultRetryMode(nextMode: RetryRuleMode) {
     if (nextMode === "failover_only") {
@@ -3236,6 +3294,108 @@ function RoutingFields({ value, onChange }: EditorProps<Routing>) {
           />
         </div>
       )}
+
+      <div className="grid gap-3 border-t border-border pt-3">
+        <div className="grid gap-3 rounded-[8px] border border-border bg-card p-3.5">
+          <div>
+            <strong className="text-[13px] font-semibold">并发满额等待（首次准入）</strong>
+            <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
+              仅作用于请求首次发送准入，故障转移后续尝试不排队；仅等待并发满额目标，全员冷却/隔离/停用直接返回 <code>503</code>，队满或超时返回 <code>429</code>；流式预提交保活在拿到并发槽位后才启动。
+            </p>
+          </div>
+
+          <Field label="满额等待模式" error={capacityWaitModeError}>
+            <select
+              data-field="routing.capacity_wait_mode"
+              aria-invalid={!!capacityWaitModeError || undefined}
+              value={capacityWaitMode}
+              onChange={(event) => {
+                onDismissProblem?.();
+                updateCapacityWaitMode(event.target.value as CapacityWaitMode);
+              }}
+            >
+              <option value="reject">立即拒绝 / 立即溢流（默认）</option>
+              <option value="wait_when_exhausted">全满时排队等待（先溢流低优，全满入队）</option>
+              <option value="wait_highest_priority">高优先级满额先等待（超时后溢流低优）</option>
+            </select>
+          </Field>
+
+          {capacityWaitMode === "wait_highest_priority" && value.selection !== "priority" && (
+            <p
+              className="flex items-start gap-1.5 rounded-[7px] border px-2.5 py-2 text-xs leading-relaxed"
+              style={{
+                color: "var(--warn-fg)",
+                background: "var(--warn-bg)",
+                borderColor: "var(--warn-border)",
+              }}
+            >
+              <CircleAlert size={14} className="mt-0.5 shrink-0" />
+              <span>
+                当前多候选策略未设为「整数优先级主备切换」，所有候选不区分优先级层次，实际行为等效于「全满时排队等待」（仅在全员并发满额时执行单次等待）。
+              </span>
+            </p>
+          )}
+
+          {capacityWaitMode !== "reject" && (
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <Field
+                label="最长等待时长（毫秒）"
+                hint="1–300000 ms（单请求首次准入最长等待）"
+                error={capacityWaitTimeoutError}
+              >
+                <input
+                  data-field="routing.capacity_wait_timeout_ms"
+                  type="number"
+                  min={1}
+                  max={300000}
+                  step={1}
+                  placeholder="15000"
+                  className="mono-num"
+                  aria-invalid={!!capacityWaitTimeoutError || undefined}
+                  value={value.capacity_wait_timeout_ms ?? ""}
+                  onChange={(event) => {
+                    onDismissProblem?.();
+                    onChange({
+                      ...value,
+                      capacity_wait_timeout_ms:
+                        event.target.value === "" || Number.isNaN(event.target.valueAsNumber)
+                          ? undefined
+                          : event.target.valueAsNumber,
+                    });
+                  }}
+                />
+              </Field>
+              <Field
+                label="单配置最大排队数"
+                hint="1–1000（另受进程全局总上限 4096 保护）"
+                error={capacityWaitMaxQueueError}
+              >
+                <input
+                  data-field="routing.capacity_wait_max_queue"
+                  type="number"
+                  min={1}
+                  max={1000}
+                  step={1}
+                  placeholder="32"
+                  className="mono-num"
+                  aria-invalid={!!capacityWaitMaxQueueError || undefined}
+                  value={value.capacity_wait_max_queue ?? ""}
+                  onChange={(event) => {
+                    onDismissProblem?.();
+                    onChange({
+                      ...value,
+                      capacity_wait_max_queue:
+                        event.target.value === "" || Number.isNaN(event.target.valueAsNumber)
+                          ? undefined
+                          : event.target.valueAsNumber,
+                    });
+                  }}
+                />
+              </Field>
+            </div>
+          )}
+        </div>
+      </div>
     </section>
 
     {/* Card 3: Failover & Retry */}
