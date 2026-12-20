@@ -1,14 +1,13 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useRouterState } from "@tanstack/react-router";
+import { useQuery } from "@tanstack/react-query";
+import { Link, useRouterState } from "@tanstack/react-router";
 import {
-  Activity, CalendarClock, ChevronDown, ChevronLeft, ChevronRight, ChevronsLeft, ChevronUp,
-  CircleAlert, Copy, Check, Eraser, Filter, RotateCcw, Search, X,
+  Activity, ArrowUpRight, CalendarClock, Check, ChevronDown, ChevronLeft, ChevronRight,
+  ChevronsLeft, ChevronUp, CircleAlert, Copy, Filter, RotateCcw,
 } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import {
-  APIError, api, clearObservations, formatDurationMs, formatSuccessRate, listQuery, runtimeInFlightQuery,
+  api, formatDurationMs, formatSuccessRate, listQuery, runtimeInFlightQuery,
   type Attempt, type AttemptBreakdown, type AttemptOutcomeFilter, type AttemptState,
-  type ClearObservationsResult, type ClearObservationsScope,
   type CoverageGap, type CoverageGapReason, type GatewayErrorCode, type GroupByDimension,
   type InFlightAttempt, type InFlightCompletedAttempt, type InFlightPhase, type InFlightRequest,
   type InFlightStage, type LatencySummary, type Observation,
@@ -20,11 +19,16 @@ import {
 import {
   nameOf, protocols, type Credential, type GatewayKey, type Item, type Protocol, type Upstream,
 } from "./configuration";
-import { classifyBlockingProblem, notifyError, ProblemModal, toast, useProblemModal } from "./feedback";
-import { RequestDetailDrawer, type DrawerHelpers } from "./request-detail-drawer";
-import { useOperation } from "./resources";
+import { toast } from "./feedback";
 import {
-  Badge, Button, Checkbox, Confirm, DateTime, Empty, ErrorNotice, Field, IdPill, Loading,
+  ALL_OPERATION_OPTIONS, MetricCard, REASONING_EFFORT_OPTIONS, ResourceIdFilter,
+  buildSearchParams, formatCompactNumber, formatCount, parseSemanticGroup,
+  readQueryParam, toLocalDateTimeInput, usageSemanticsLabels,
+  type SemanticTokenMetrics,
+} from "./observability-shared";
+import { RequestDetailDrawer, type DrawerHelpers } from "./request-detail-drawer";
+import {
+  Badge, Button, DateTime, Empty, ErrorNotice, Field, IdPill, Loading,
   PageHeader, Panel, RefreshButton, ResourceReference,
 } from "./ui";
 
@@ -37,10 +41,18 @@ type StatsPayload = {
   latency?: LatencySummary;
 };
 
+type ObservationStatsResponse = {
+  stats: StatsPayload;
+  breakdown?: AttemptBreakdown;
+  coverage?: unknown;
+};
+
 type Filters = {
   since: string;
   until: string;
   caller_id: string;
+  request_profile_id: string;
+  operation: string;
   model: string;
   outcome: ObservationOutcomeFilter;
   limit: string;
@@ -49,8 +61,6 @@ type Filters = {
   wire_model: string;
   reasoning_effort: string;
 };
-
-type ClearResult = ClearObservationsResult;
 
 type TimePresetKey = "15m" | "1h" | "24h" | "7d" | "all";
 type ActiveTimeMode = TimePresetKey | "custom";
@@ -62,6 +72,8 @@ const emptyFilters: Filters = {
   since: "",
   until: "",
   caller_id: "",
+  request_profile_id: "",
+  operation: "",
   model: "",
   outcome: "",
   limit: "50",
@@ -92,12 +104,14 @@ const validRequestOutcomes = new Set<ObservationOutcomeFilter>(requestOutcomeOpt
 const validAttemptOutcomes = new Set<ObservationOutcomeFilter>(attemptOutcomeOptions.map((o) => o.value));
 
 const timePresets: { key: TimePresetKey; label: string; durationMs: number }[] = [
-  { key: "15m", label: "近 15 分钟", durationMs: 15 * 60 * 1000 },
-  { key: "1h", label: "近 1 小时", durationMs: 60 * 60 * 1000 },
-  { key: "24h", label: "近 24 小时", durationMs: 24 * 60 * 60 * 1000 },
-  { key: "7d", label: "近 7 天", durationMs: 7 * 24 * 60 * 60 * 1000 },
-  { key: "all", label: "不限时间", durationMs: 0 },
+  { key: "15m", label: "15 分钟", durationMs: 15 * 60 * 1000 },
+  { key: "1h", label: "1 小时", durationMs: 60 * 60 * 1000 },
+  { key: "24h", label: "24 小时", durationMs: 24 * 60 * 60 * 1000 },
+  { key: "7d", label: "7 天", durationMs: 7 * 24 * 60 * 60 * 1000 },
+  { key: "all", label: "全部", durationMs: 0 },
 ];
+
+const validTimePresetKeys = new Set<string>(timePresets.map((p) => p.key));
 
 function presetDurationMs(key: ActiveTimeMode): number {
   return timePresets.find((preset) => preset.key === key)?.durationMs ?? 0;
@@ -113,15 +127,6 @@ function createPresetFilters(presetKey: TimePresetKey, base?: Partial<Filters>):
     until: "",
     limit: normalizeLimit(base?.limit ?? emptyFilters.limit),
   };
-}
-
-function pad2(value: number): string {
-  return String(value).padStart(2, "0");
-}
-
-function toLocalDateTimeInput(date: Date, withSeconds = false): string {
-  const base = `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}T${pad2(date.getHours())}:${pad2(date.getMinutes())}`;
-  return withSeconds ? `${base}:${pad2(date.getSeconds())}` : base;
 }
 
 function toISOOrEmpty(localValue: string): string {
@@ -151,6 +156,8 @@ function queryFilter(filters: Filters, attempts = false, cursor?: string): strin
     if (filters.wire_model.trim()) query.set("wire_model", filters.wire_model.trim());
   } else {
     if (filters.model.trim()) query.set("model", filters.model.trim());
+    if (filters.request_profile_id.trim()) query.set("request_profile_id", filters.request_profile_id.trim());
+    if (filters.operation.trim()) query.set("operation", filters.operation.trim());
   }
   if (cursor) query.set("cursor", cursor);
   return query.toString();
@@ -165,7 +172,7 @@ function hasInvalidTimeOrder(since: string, until: string): boolean {
 
 function hasActiveFilter(filters: Filters, timeMode: ActiveTimeMode, byAttempt: boolean): boolean {
   if (timeMode !== DEFAULT_TIME_PRESET || filters.caller_id.trim() || filters.reasoning_effort.trim() || filters.outcome.trim()) return true;
-  if (!byAttempt && filters.model.trim()) return true;
+  if (!byAttempt && (filters.model.trim() || filters.request_profile_id.trim() || filters.operation.trim())) return true;
   if (byAttempt && (filters.upstream_id.trim() || filters.credential_id.trim() || filters.wire_model.trim())) return true;
   return false;
 }
@@ -581,13 +588,6 @@ function parseCounterNumber(counter?: UsageCounter): number {
   return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
 }
 
-function formatCompactTokens(value: number): string {
-  if (!Number.isFinite(value) || value <= 0) return "0";
-  if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(1).replace(/\.0$/, "")}M`;
-  if (value >= 1_000) return `${(value / 1_000).toFixed(1).replace(/\.0$/, "")}k`;
-  return String(Math.round(value));
-}
-
 type ParsedUsageSummary = {
   input: number;
   output: number;
@@ -610,16 +610,17 @@ function extractUsageSummary(counters?: Record<string, UsageCounter>): ParsedUsa
     || parseCounterNumber(counters.thoughts);
   const explicitTotal = parseCounterNumber(counters.total) || parseCounterNumber(counters.total_count);
 
-  const cacheRead = cacheReadSeparate > 0 ? cacheReadSeparate : cachedIncluded;
-  const totalInputForRatio = cacheReadSeparate > 0
+  const hasSeparateCache = counters.cache_read_input !== undefined || counters.cache_creation_input !== undefined;
+  const cacheRead = hasSeparateCache ? cacheReadSeparate : cachedIncluded;
+  const totalInputForRatio = hasSeparateCache
     ? input + cacheReadSeparate + cacheCreateSeparate
     : input;
-  const freshInput = cacheReadSeparate > 0
+  const freshInput = hasSeparateCache
     ? input + cacheCreateSeparate
     : Math.max(0, input - cachedIncluded);
   const total = explicitTotal > 0 ? explicitTotal : totalInputForRatio + output;
 
-  if (total <= 0 && input <= 0 && output <= 0) return undefined;
+  if (total <= 0 && totalInputForRatio <= 0 && output <= 0) return undefined;
 
   const cachePct = cacheRead > 0 && totalInputForRatio > 0
     ? Math.min(100, Math.round((cacheRead / totalInputForRatio) * 100))
@@ -636,58 +637,22 @@ function extractUsageSummary(counters?: Record<string, UsageCounter>): ParsedUsa
   };
 }
 
-const generationSemantics = new Set<UsageSemantics>([
-  "openai_generation",
-  "anthropic_generation",
-  "gemini_generation",
-]);
-
-function aggregateGenerationStats(groups?: UsageGroup[]): {
-  summary?: ParsedUsageSummary;
-  semanticsList: UsageSemantics[];
-} {
-  if (!groups?.length) return { semanticsList: [] };
-  const genGroups = groups.filter((g) => generationSemantics.has(g.semantics));
-  if (!genGroups.length) return { semanticsList: [] };
-
-  let input = 0;
-  let output = 0;
-  let total = 0;
-  let cacheRead = 0;
-  let freshInput = 0;
-  let reasoning = 0;
-  const semanticsList: UsageSemantics[] = [];
-
-  for (const group of genGroups) {
-    const s = extractUsageSummary(group.counters);
-    if (!s) continue;
-    semanticsList.push(group.semantics);
-    input += s.input;
-    output += s.output;
-    total += s.total;
-    cacheRead += s.cacheRead;
-    freshInput += s.freshInput;
-    reasoning += s.reasoning;
-  }
-
-  if (!semanticsList.length) return { semanticsList: [] };
-
-  const cachePct = cacheRead > 0 && input > 0
-    ? Math.min(100, Math.round((cacheRead / input) * 100))
-    : 0;
-
-  return {
-    summary: { input, output, total, cacheRead, cachePct, freshInput, reasoning },
-    semanticsList,
-  };
-}
-
 function resolveRequestUsageSummary(item: Observation): ParsedUsageSummary | undefined {
   const fromDelivery = extractUsageSummary(item.usage_views?.delivery?.counters);
   if (fromDelivery) return fromDelivery;
   for (const group of item.usage_views?.groups ?? []) {
-    const summary = extractUsageSummary(group.counters);
-    if (summary) return summary;
+    const metrics = parseSemanticGroup(group);
+    if (metrics && (metrics.total > 0 || metrics.totalInput > 0 || metrics.output > 0)) {
+      return {
+        input: metrics.totalInput,
+        output: metrics.output,
+        total: metrics.total,
+        cacheRead: metrics.cacheRead,
+        cachePct: Math.round(metrics.cachePct),
+        freshInput: metrics.freshInput,
+        reasoning: metrics.reasoning,
+      };
+    }
   }
   return undefined;
 }
@@ -757,7 +722,7 @@ function UsageRingCell({ summary, observationState }: { summary?: ParsedUsageSum
       </svg>
       <div className="min-w-0 leading-tight">
         <div className="flex flex-wrap items-baseline gap-1.5">
-          <strong className="text-[13px] font-semibold text-foreground">{formatCompactTokens(summary.total)}</strong>
+          <strong className="text-[13px] font-semibold text-foreground">{formatCompactNumber(summary.total)}</strong>
           {summary.cacheRead > 0 && (
             <span className="text-[11.5px] font-medium" style={{ color: "var(--good-fg)" }}>
               缓 {summary.cachePct}%
@@ -765,12 +730,12 @@ function UsageRingCell({ summary, observationState }: { summary?: ParsedUsageSum
           )}
           {summary.reasoning > 0 && (
             <span className="text-[11.5px] font-medium text-violet-600 dark:text-violet-400">
-              思 {formatCompactTokens(summary.reasoning)}
+              思 {formatCompactNumber(summary.reasoning)}
             </span>
           )}
         </div>
         <div className="mt-0.5 text-[11.5px] text-muted-foreground">
-          ↑ {formatCompactTokens(summary.input)} · ↓ {formatCompactTokens(summary.output)}
+          ↑ {formatCompactNumber(summary.input)} · ↓ {formatCompactNumber(summary.output)}
         </div>
       </div>
     </div>
@@ -805,143 +770,6 @@ function CallerIdentityCell({ callerId, keys }: { callerId?: string; keys?: Gate
   return <span className="mono-num whitespace-nowrap text-xs text-muted-foreground">Key #{callerId}</span>;
 }
 
-function ResourceIdFilter<T extends Item>({
-  label,
-  allLabel,
-  manualOptionLabel,
-  manualPlaceholder,
-  items,
-  isPending,
-  formatOption,
-  value,
-  onChange,
-}: {
-  label: string;
-  allLabel: string;
-  manualOptionLabel: string;
-  manualPlaceholder: string;
-  items?: T[];
-  isPending: boolean;
-  formatOption: (item: T) => string;
-  value: string;
-  onChange: (next: string) => void;
-}) {
-  const [manualChosen, setManualChosen] = useState(false);
-  const [searchOpen, setSearchOpen] = useState(false);
-  const [keyword, setKeyword] = useState("");
-  const manualInputRef = useRef<HTMLInputElement>(null);
-
-  const list = items ?? [];
-  const existsInList = !!value && list.some((entry) => entry.id === value);
-  const isManual = manualChosen || (!!value && !isPending && !existsInList);
-
-  const normalizedQuery = keyword.trim().toLowerCase();
-  const filteredItems = normalizedQuery
-    ? list.filter((entry) =>
-      entry.id === value ||
-      entry.id.toLowerCase().includes(normalizedQuery) ||
-      nameOf(entry).toLowerCase().includes(normalizedQuery) ||
-      formatOption(entry).toLowerCase().includes(normalizedQuery))
-    : list;
-
-  const showSearchInput = !isManual && (searchOpen || list.length > 6);
-
-  return <div className="field">
-    <div className="flex items-center justify-between gap-2">
-      <span>{label}</span>
-      {!isManual && list.length > 0 && list.length <= 6 && (
-        <button
-          type="button"
-          className="inline-flex items-center gap-1 text-xs font-normal text-muted-foreground hover:text-foreground"
-          onClick={() => {
-            setSearchOpen((prev) => {
-              if (prev) setKeyword("");
-              return !prev;
-            });
-          }}
-        >
-          <Search size={12} />{searchOpen ? "收起搜索" : "搜索"}
-        </button>
-      )}
-    </div>
-
-    {showSearchInput && (
-      <input
-        type="search"
-        aria-label={`搜索${label}`}
-        placeholder={`搜索${label}名称或 #编号…`}
-        value={keyword}
-        onChange={(event) => setKeyword(event.target.value)}
-      />
-    )}
-
-    <select
-      aria-label={label}
-      value={isManual ? "__manual__" : value}
-      onChange={(event) => {
-        const next = event.target.value;
-        if (next === "__manual__") {
-          setManualChosen(true);
-          if (existsInList) onChange("");
-          requestAnimationFrame(() => manualInputRef.current?.focus());
-        } else {
-          setManualChosen(false);
-          onChange(next);
-        }
-      }}
-    >
-      <option value="">{isPending && !list.length ? `正在读取${label}…` : allLabel}</option>
-      {filteredItems.map((entry) => (
-        <option key={entry.id} value={entry.id}>
-          {formatOption(entry)}
-        </option>
-      ))}
-      <option value="__manual__">{manualOptionLabel}</option>
-    </select>
-
-    {isManual && (
-      <div className="flex items-center gap-1.5">
-        <input
-          ref={manualInputRef}
-          type="text"
-          inputMode="numeric"
-          pattern="[0-9]*"
-          aria-label={manualPlaceholder}
-          placeholder={manualPlaceholder}
-          value={value}
-          onChange={(event) => onChange(event.target.value.trim())}
-        />
-        <Button
-          variant="quiet"
-          title="返回下拉列表选择"
-          aria-label="返回下拉列表选择"
-          onClick={() => {
-            setManualChosen(false);
-            onChange("");
-          }}
-        >
-          <X size={14} />
-        </Button>
-      </div>
-    )}
-  </div>;
-}
-
-function readQueryParam(params: URLSearchParams, key: string): string {
-  const raw = params.get(key);
-  if (!raw) return "";
-  const trimmed = raw.trim();
-  if (trimmed.length >= 2 && trimmed.startsWith("\"") && trimmed.endsWith("\"")) {
-    try {
-      const parsed = JSON.parse(trimmed);
-      if (typeof parsed === "string") return parsed.trim();
-    } catch {
-      // fall through to raw trimmed string
-    }
-  }
-  return trimmed;
-}
-
 function parseLocalDateTimeFromQuery(raw: string): string {
   if (!raw) return "";
   const parsed = new Date(raw);
@@ -954,22 +782,30 @@ function parseInitialStateFromSearch(searchStr: string): {
   timeMode: ActiveTimeMode;
   byAttempt: boolean;
   showTimeDetails: boolean;
+  onlyInFlight: boolean;
+  showMoreFilters: boolean;
 } {
   const params = new URLSearchParams(searchStr.startsWith("?") ? searchStr.slice(1) : searchStr);
   const rawView = readQueryParam(params, "view").toLowerCase();
+  const rawRange = readQueryParam(params, "range").toLowerCase();
   const rawSince = readQueryParam(params, "since");
   const rawUntil = readQueryParam(params, "until");
   const caller_id = readQueryParam(params, "caller_id");
+  const request_profile_id = readQueryParam(params, "request_profile_id");
+  const operation = readQueryParam(params, "operation");
   const model = readQueryParam(params, "model");
   const reasoning_effort = readQueryParam(params, "reasoning_effort");
   const rawOutcome = readQueryParam(params, "outcome") as ObservationOutcomeFilter;
   const upstream_id = readQueryParam(params, "upstream_id");
   const credential_id = readQueryParam(params, "credential_id");
   const wire_model = readQueryParam(params, "wire_model");
+  const rawInFlight = (readQueryParam(params, "in_flight") || readQueryParam(params, "only_in_flight")).toLowerCase();
+  const onlyInFlight = rawInFlight === "1" || rawInFlight === "true";
 
   const hasAnyParam = Boolean(
-    rawView || rawSince || rawUntil || caller_id || model || reasoning_effort ||
-    rawOutcome || upstream_id || credential_id || wire_model,
+    rawView || rawRange || rawSince || rawUntil || caller_id || request_profile_id ||
+    operation || model || reasoning_effort || rawOutcome || upstream_id ||
+    credential_id || wire_model || onlyInFlight,
   );
   if (!hasAnyParam) {
     return {
@@ -977,6 +813,8 @@ function parseInitialStateFromSearch(searchStr: string): {
       timeMode: DEFAULT_TIME_PRESET,
       byAttempt: false,
       showTimeDetails: false,
+      onlyInFlight: false,
+      showMoreFilters: false,
     };
   }
 
@@ -984,7 +822,9 @@ function parseInitialStateFromSearch(searchStr: string): {
     ? true
     : rawView === "request"
       ? false
-      : Boolean(upstream_id || credential_id || wire_model);
+      : (request_profile_id || operation)
+        ? false
+        : Boolean(upstream_id || credential_id || wire_model);
 
   const validOutcomes = byAttempt ? validAttemptOutcomes : validRequestOutcomes;
   const outcome: ObservationOutcomeFilter = validOutcomes.has(rawOutcome) ? rawOutcome : "";
@@ -992,9 +832,16 @@ function parseInitialStateFromSearch(searchStr: string): {
   const since = parseLocalDateTimeFromQuery(rawSince);
   const until = parseLocalDateTimeFromQuery(rawUntil);
   const hasExplicitTime = Boolean(since || until);
+  const showMoreFilters = Boolean(
+    (!byAttempt && (request_profile_id || operation)) ||
+    reasoning_effort ||
+    (byAttempt && caller_id),
+  );
 
   const base: Partial<Filters> = {
     caller_id,
+    request_profile_id,
+    operation,
     model,
     reasoning_effort,
     outcome,
@@ -1014,19 +861,26 @@ function parseInitialStateFromSearch(searchStr: string): {
       timeMode: "custom",
       byAttempt,
       showTimeDetails: true,
+      onlyInFlight,
+      showMoreFilters,
     };
   }
 
+  const presetKey: TimePresetKey = validTimePresetKeys.has(rawRange)
+    ? (rawRange as TimePresetKey)
+    : DEFAULT_TIME_PRESET;
+
   return {
-    filters: createPresetFilters(DEFAULT_TIME_PRESET, base),
-    timeMode: DEFAULT_TIME_PRESET,
+    filters: createPresetFilters(presetKey, base),
+    timeMode: presetKey,
     byAttempt,
     showTimeDetails: false,
+    onlyInFlight,
+    showMoreFilters,
   };
 }
 
 export function ObservationsPage() {
-  const queryClient = useQueryClient();
   const searchStr = useRouterState({ select: (state) => state.location.searchStr });
   const initialStateRef = useRef<ReturnType<typeof parseInitialStateFromSearch> | null>(null);
   if (!initialStateRef.current) {
@@ -1038,25 +892,21 @@ export function ObservationsPage() {
   const [filters, setFilters] = useState<Filters>(initialStateRef.current.filters);
   const [timeMode, setTimeMode] = useState<ActiveTimeMode>(initialStateRef.current.timeMode);
   const [showTimeDetails, setShowTimeDetails] = useState(initialStateRef.current.showTimeDetails);
+  const [showMoreFilters, setShowMoreFilters] = useState(initialStateRef.current.showMoreFilters);
   const [requestCursors, setRequestCursors] = useState<(string | undefined)[]>([undefined]);
   const [attemptCursors, setAttemptCursors] = useState<(string | undefined)[]>([undefined]);
 
   const [selection, setSelection] = useState<string>();
   const [byAttempt, setByAttempt] = useState(initialStateRef.current.byAttempt);
-  const [onlyInFlight, setOnlyInFlight] = useState(false);
+  const [onlyInFlight, setOnlyInFlight] = useState(initialStateRef.current.onlyInFlight);
   const [autoRefresh, setAutoRefresh] = useState(false);
 
   const [statsView, setStatsView] = useState<"delivery" | "all">("delivery");
+  const [selectedSemantics, setSelectedSemantics] = useState<UsageSemantics | "">("");
   const [groupBy, setGroupBy] = useState<GroupByDimension>("upstream");
+  const [showBreakdown, setShowBreakdown] = useState(false);
   const [showStatsDetail, setShowStatsDetail] = useState(false);
-  const [showClearPanel, setShowClearPanel] = useState(false);
   const [copiedId, setCopiedId] = useState<string>();
-
-  const [clearUntil, setClearUntil] = useState("");
-  const [clearScope, setClearScope] = useState<ClearObservationsScope>("text");
-  const [includeRollups, setIncludeRollups] = useState(false);
-  const clear = useOperation<ClearResult>();
-  const clearProblemModal = useProblemModal(clear.error);
 
   useEffect(() => {
     if (searchStr === lastSearchRef.current) return;
@@ -1068,8 +918,9 @@ export function ObservationsPage() {
     setTimeMode(parsed.timeMode);
     setByAttempt(parsed.byAttempt);
     setShowTimeDetails(parsed.showTimeDetails);
+    setOnlyInFlight(parsed.onlyInFlight);
+    setShowMoreFilters(parsed.showMoreFilters);
     setSelection(undefined);
-    setOnlyInFlight(false);
     setRequestCursors([undefined]);
     setAttemptCursors([undefined]);
   }, [searchStr]);
@@ -1096,7 +947,7 @@ export function ObservationsPage() {
   });
   const profilesQuery = useQuery({
     ...listQuery<Item>("/request-profiles"),
-    enabled: !byAttempt && !!selection,
+    enabled: !byAttempt,
   });
 
   const pollInterval = autoRefresh && isFirstPage ? 3000 : false;
@@ -1133,24 +984,27 @@ export function ObservationsPage() {
     refetchInterval: pollInterval,
   });
 
-  const stats = useQuery({
-    queryKey: ["observation-stats", filters, byAttempt, statsView],
+  const statsQuery = useQuery({
+    queryKey: ["observation-stats", filters, byAttempt, byAttempt ? (showBreakdown ? groupBy : "") : statsView],
     refetchInterval: pollInterval,
     queryFn: ({ signal }) => {
-      const path = byAttempt ? "/observations/attempts/stats?" : "/observations/stats?view=" + statsView + "&";
-      return api<{ stats: StatsPayload; coverage?: unknown }>(path + queryFilter(filters, byAttempt), { signal });
-    },
-  });
-
-  const breakdownQuery = useQuery({
-    queryKey: ["observation-attempts-breakdown", filters, groupBy],
-    enabled: byAttempt,
-    refetchInterval: pollInterval,
-    queryFn: ({ signal }) =>
-      api<{ stats: StatsPayload; breakdown?: AttemptBreakdown; coverage?: unknown }>(
-        "/observations/attempts/stats?group_by=" + encodeURIComponent(groupBy) + "&" + queryFilter(filters, true),
+      if (!byAttempt) {
+        return api<ObservationStatsResponse>(
+          `/observations/stats?view=${statsView}&${queryFilter(filters, false)}`,
+          { signal },
+        );
+      }
+      if (!showBreakdown) {
+        return api<ObservationStatsResponse>(
+          `/observations/attempts/stats?${queryFilter(filters, true)}`,
+          { signal },
+        );
+      }
+      return api<ObservationStatsResponse>(
+        `/observations/attempts/stats?group_by=${encodeURIComponent(groupBy)}&${queryFilter(filters, true)}`,
         { signal },
-      ),
+      );
+    },
   });
 
   useEffect(() => {
@@ -1170,11 +1024,15 @@ export function ObservationsPage() {
   const savedRequestIds = new Set(items.map((item) => item.id));
   const reasoningEffortFilter = filters.reasoning_effort.trim();
   const modelFilter = filters.model.trim();
+  const requestProfileFilter = filters.request_profile_id.trim();
+  const operationFilter = filters.operation.trim();
   const outcomeFilter = filters.outcome.trim();
   const liveInFlightRequests = rawInFlightItems.filter((item) => {
     if (savedRequestIds.has(item.id)) return false;
     if (outcomeFilter) return false;
     if (modelFilter && (item.model ?? "").trim() !== modelFilter) return false;
+    if (requestProfileFilter && String(item.request_profile_id ?? "") !== requestProfileFilter) return false;
+    if (operationFilter && (item.operation ?? "").trim() !== operationFilter) return false;
     if (reasoningEffortFilter && (item.reasoning_effort ?? item.current_attempt?.reasoning_effort ?? "").trim() !== reasoningEffortFilter) {
       return false;
     }
@@ -1249,7 +1107,7 @@ export function ObservationsPage() {
     ? liveInFlightRequests.find((item) => item.id === selection)
     : undefined;
   const drawerOpen = Boolean(selected || selectedInFlight);
-  const coverage = (stats.data ?? (byAttempt ? attempts.data : query.data))?.coverage;
+  const coverage = (statsQuery.data ?? (byAttempt ? attempts.data : query.data))?.coverage;
   const knownGaps = parseKnownGaps(coverage);
   const timeRangeError = hasInvalidTimeOrder(draft.since, draft.until) ? "开始时间不能晚于结束时间。" : undefined;
 
@@ -1276,6 +1134,24 @@ export function ObservationsPage() {
   function selectRequest(id: string) {
     pendingFocusDrawer.current = true;
     setSelection(id);
+  }
+
+  function switchMode(nextByAttempt: boolean) {
+    if (nextByAttempt === byAttempt) return;
+    const validSet = nextByAttempt ? validAttemptOutcomes : validRequestOutcomes;
+    setSelection(undefined);
+    resetPagination();
+    setDraft((prev) => (prev.outcome && !validSet.has(prev.outcome) ? { ...prev, outcome: "" } : prev));
+    setFilters((prev) => (prev.outcome && !validSet.has(prev.outcome) ? { ...prev, outcome: "" } : prev));
+    setByAttempt(nextByAttempt);
+  }
+
+  function jumpToRequest(id: string, resetReqCursors = false) {
+    setDraft((prev) => (prev.outcome && !validRequestOutcomes.has(prev.outcome) ? { ...prev, outcome: "" } : prev));
+    setFilters((prev) => (prev.outcome && !validRequestOutcomes.has(prev.outcome) ? { ...prev, outcome: "" } : prev));
+    setByAttempt(false);
+    if (resetReqCursors) setRequestCursors([undefined]);
+    selectRequest(id);
   }
 
   function copyRequestId(id: string) {
@@ -1331,37 +1207,73 @@ export function ObservationsPage() {
         const nextFilters: Filters = { ...filters, since: nextSince, until: "" };
         setFilters(nextFilters);
         setDraft((prev) => (prev.since === filters.since && prev.until === filters.until ? { ...prev, since: nextSince, until: "" } : prev));
-        clear.clearError();
         await inFlightQuery.refetch();
         return;
       }
     }
-    const [result] = await Promise.all([
+    await Promise.all([
       byAttempt ? attempts.refetch() : query.refetch(),
       inFlightQuery.refetch(),
-      stats.refetch(),
-      byAttempt ? breakdownQuery.refetch() : Promise.resolve(),
+      statsQuery.refetch(),
     ]);
-    if (result.isSuccess) clear.clearError();
   }
 
-  const aggregatedStats = aggregateGenerationStats(stats.data?.stats.groups);
-  const aggregatedSummary = aggregatedStats.summary;
-  const aggregatedSemantics = aggregatedStats.semanticsList;
+  const activeStats = statsQuery.data?.stats;
+  const availableGroups = activeStats?.groups ?? [];
+  const activeSemantics: UsageSemantics | "" = availableGroups.length === 0
+    ? ""
+    : selectedSemantics && availableGroups.some((g) => g.semantics === selectedSemantics)
+      ? selectedSemantics
+      : availableGroups[0].semantics;
+  const activeGroup = activeSemantics
+    ? availableGroups.find((g) => g.semantics === activeSemantics)
+    : undefined;
+  const hasActiveCounters = Boolean(activeGroup?.counters && Object.keys(activeGroup.counters).length > 0);
+  const activeMetrics: SemanticTokenMetrics | undefined = hasActiveCounters ? parseSemanticGroup(activeGroup) : undefined;
+  const activeCachePctText = activeMetrics && activeMetrics.cacheRead > 0
+    ? `${activeMetrics.cachePct >= 99.95 ? "100" : activeMetrics.cachePct.toFixed(1).replace(/\.0$/, "")}%`
+    : undefined;
+
+  const activeHiddenFilterCount = byAttempt
+    ? [filters.caller_id, filters.reasoning_effort].filter((v) => v.trim() !== "").length
+    : [filters.request_profile_id, filters.operation, filters.reasoning_effort].filter((v) => v.trim() !== "").length;
+
+  const isAnalyticsPreset = timeMode === "1h" || timeMode === "24h" || timeMode === "7d";
+  const analyticsSearch = buildSearchParams({
+    range: isAnalyticsPreset ? timeMode : undefined,
+    since: timeMode === "custom" || timeMode === "15m" ? toISOOrEmpty(filters.since) : undefined,
+    until: timeMode === "custom" || timeMode === "15m" ? toISOOrEmpty(filters.until) : undefined,
+    caller_id: filters.caller_id,
+    request_profile_id: !byAttempt ? filters.request_profile_id : undefined,
+    operation: !byAttempt ? filters.operation : undefined,
+    model: !byAttempt ? filters.model : undefined,
+    reasoning_effort: filters.reasoning_effort,
+    upstream_id: byAttempt ? filters.upstream_id : undefined,
+    credential_id: byAttempt ? filters.credential_id : undefined,
+    wire_model: byAttempt ? filters.wire_model : undefined,
+  });
 
   return <>
     <PageHeader
-      title="用量与观测"
-      description="查看筛选范围内的用量汇总、单请求详情及上游尝试与错误诊断。"
+      title="明细观测"
+      description="按请求或上游尝试排查原始明细、在途状态、精确耗时分位与错误诊断。"
       actions={<>
-        <Button
-          variant={showClearPanel ? "default" : "outline"}
-          aria-pressed={showClearPanel}
-          aria-expanded={showClearPanel}
-          onClick={() => setShowClearPanel((prev) => !prev)}
+        <Link
+          className="button button-quiet !text-xs"
+          to="/$category"
+          params={{ category: "analytics" }}
+          search={analyticsSearch as never}
         >
-          <Eraser size={14} />清理历史记录…
-        </Button>
+          查看宏观趋势 <ArrowUpRight size={13} />
+        </Link>
+        <Link
+          className="button button-quiet !text-xs"
+          to="/$category"
+          params={{ category: "settings" }}
+          search={{ tab: "retention" } as never}
+        >
+          留存与清理 <ArrowUpRight size={13} />
+        </Link>
         <Button
           variant={autoRefresh ? "default" : "outline"}
           aria-pressed={autoRefresh}
@@ -1372,7 +1284,7 @@ export function ObservationsPage() {
           {autoRefresh ? "自动刷新 3s" : "自动刷新"}
         </Button>
         <RefreshButton
-          busy={(byAttempt ? attempts.isFetching : query.isFetching) || inFlightQuery.isFetching || stats.isFetching}
+          busy={(byAttempt ? attempts.isFetching : query.isFetching) || inFlightQuery.isFetching || statsQuery.isFetching}
           onClick={() => void refresh()}
         />
       </>}
@@ -1381,206 +1293,7 @@ export function ObservationsPage() {
     <div className="section-stack">
       <CoverageBanner value={coverage} />
 
-      {/* 顶部常驻用量概览条 */}
-      <Panel>
-        <div className="grid gap-3 p-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap items-center gap-2 text-xs">
-              <span className="text-[13px] font-semibold text-foreground">
-                {byAttempt ? "上游尝试用量汇总" : "当前筛选范围用量汇总"}
-              </span>
-              {knownGaps.length === 0 && (
-                <span
-                  role="status"
-                  title="仅统计已落库样本；当前所选时段未发现写入缺失。"
-                  className="inline-flex items-center gap-1.5 rounded-full border border-border bg-muted/50 px-2 py-0.5 text-[11.5px] text-muted-foreground"
-                >
-                  <span className="h-1.5 w-1.5 rounded-full" style={{ background: "var(--good-fg)" }} />
-                  未发现写入缺失 · 样本参考
-                </span>
-              )}
-              {aggregatedSemantics.length === 1 && (
-                <span className="inline-flex items-center rounded-full border border-border bg-muted/40 px-2 py-0.5 text-[11.5px] text-foreground">
-                  计量分组：{groupLabels[aggregatedSemantics[0]] ?? aggregatedSemantics[0]}
-                </span>
-              )}
-              {aggregatedSemantics.length > 1 && (
-                <span
-                  title="不同协议的输入/缓存口径略有差异，此处为生成类分组参考合计；精确分组见右侧计量明细。"
-                  className="inline-flex items-center rounded-full border border-border bg-muted/40 px-2 py-0.5 text-[11.5px] text-foreground"
-                >
-                  参考合计 · 含 {aggregatedSemantics.length} 种计量口径
-                </span>
-              )}
-              {aggregatedSemantics.length === 0 && !!stats.data?.stats.groups.length && (
-                <span
-                  title="当前筛选范围仅包含非文本生成操作分组，不并入文本生成 Tokens 合计；可点击右侧「计量明细」查看各语义组。"
-                  className="inline-flex items-center rounded-full border border-border bg-muted/40 px-2 py-0.5 text-[11.5px] text-muted-foreground"
-                >
-                  含 {stats.data.stats.groups.length} 组非文本生成计量 · 见右侧明细
-                </span>
-              )}
-              {!!stats.data?.stats.unknown_start && (
-                <Badge tone="neutral">尝试开始时间未知 {stats.data.stats.unknown_start} 项</Badge>
-              )}
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2">
-              {!byAttempt && (
-                <div className="view-switcher" role="group" aria-label="请求统计口径">
-                  <button
-                    type="button"
-                    data-active={statsView === "delivery"}
-                    aria-pressed={statsView === "delivery"}
-                    onClick={() => setStatsView("delivery")}
-                  >
-                    实际交付尝试
-                  </button>
-                  <button
-                    type="button"
-                    data-active={statsView === "all"}
-                    aria-pressed={statsView === "all"}
-                    onClick={() => setStatsView("all")}
-                  >
-                    全部尝试
-                  </button>
-                </div>
-              )}
-              {!!stats.data?.stats.groups.length && (
-                <Button
-                  variant="quiet"
-                  className="!min-h-7 !px-2 !py-0.5 !text-xs"
-                  aria-expanded={showStatsDetail}
-                  onClick={() => setShowStatsDetail((prev) => !prev)}
-                >
-                  {showStatsDetail ? <>收起明细 <ChevronUp size={13} /></> : <>计量明细 <ChevronDown size={13} /></>}
-                </Button>
-              )}
-            </div>
-          </div>
-
-          {stats.isLoading && <Loading />}
-          {stats.error && <ErrorNotice error={stats.error} reload={() => void stats.refetch()} />}
-
-          {stats.data && (
-            <>
-              <div className="grid grid-cols-2 gap-2.5 md:grid-cols-4">
-                <div className="rounded-[8px] border border-border bg-muted/25 px-3.5 py-2.5">
-                  <div className="text-xs text-muted-foreground">{byAttempt ? "已保存尝试" : "已保存请求"}</div>
-                  <div className="mt-1 flex items-baseline gap-2">
-                    <span className="mono-num text-lg font-semibold text-foreground">{stats.data.stats.count}</span>
-                    {!!stats.data.stats.unclassified && (
-                      <span className="text-[11.5px] text-muted-foreground">
-                        含 {stats.data.stats.unclassified} 项待核实
-                      </span>
-                    )}
-                  </div>
-                </div>
-                <div className="rounded-[8px] border border-border bg-muted/25 px-3.5 py-2.5">
-                  <div className="text-xs text-muted-foreground">输入 Tokens</div>
-                  <div className="mt-1 flex items-baseline gap-2">
-                    <span
-                      className="mono-num text-lg font-semibold text-foreground"
-                      title={aggregatedSummary ? aggregatedSummary.input.toLocaleString("en-US") : undefined}
-                    >
-                      {aggregatedSummary ? formatCompactTokens(aggregatedSummary.input) : "—"}
-                    </span>
-                    {aggregatedSummary && (
-                      <span className="mono-num text-[11.5px] text-muted-foreground">
-                        总计 {formatCompactTokens(aggregatedSummary.total)}
-                      </span>
-                    )}
-                  </div>
-                </div>
-                <div className="rounded-[8px] border border-border bg-muted/25 px-3.5 py-2.5">
-                  <div className="text-xs text-muted-foreground">输出 Tokens</div>
-                  <div className="mt-1 flex items-baseline gap-2">
-                    <span
-                      className="mono-num text-lg font-semibold text-foreground"
-                      title={aggregatedSummary ? aggregatedSummary.output.toLocaleString("en-US") : undefined}
-                    >
-                      {aggregatedSummary ? formatCompactTokens(aggregatedSummary.output) : "—"}
-                    </span>
-                    {aggregatedSummary && aggregatedSummary.reasoning > 0 && (
-                      <span className="mono-num text-[11.5px] text-muted-foreground">
-                        含思考 {formatCompactTokens(aggregatedSummary.reasoning)}
-                      </span>
-                    )}
-                  </div>
-                </div>
-                <div className="rounded-[8px] border border-border bg-muted/25 px-3.5 py-2.5">
-                  <div className="text-xs text-muted-foreground">缓存命中 Tokens</div>
-                  <div className="mt-1 flex items-baseline gap-2">
-                    <span
-                      className="mono-num text-lg font-semibold text-foreground"
-                      title={aggregatedSummary && aggregatedSummary.cacheRead > 0 ? aggregatedSummary.cacheRead.toLocaleString("en-US") : undefined}
-                    >
-                      {aggregatedSummary && aggregatedSummary.cacheRead > 0 ? formatCompactTokens(aggregatedSummary.cacheRead) : "—"}
-                    </span>
-                    {aggregatedSummary && aggregatedSummary.cacheRead > 0 && (
-                      <span className="mono-num text-[11.5px] font-medium" style={{ color: "var(--good-fg)" }}>
-                        命中率 {aggregatedSummary.cachePct}%
-                      </span>
-                    )}
-                  </div>
-                </div>
-              </div>
-
-              {(stats.data.stats.outcomes || stats.data.stats.latency) && (
-                <div className="flex flex-wrap items-center justify-between gap-2.5 border-t border-border pt-2.5 text-xs">
-                  {stats.data.stats.outcomes && (
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      {(() => {
-                        const o = stats.data.stats.outcomes;
-                        const rate = formatSuccessRate(o);
-                        return <>
-                          {rate && <Badge tone="good" dot={false} className="mono-num">成功率 {rate}</Badge>}
-                          <Badge tone={o.success_2xx > 0 ? "good" : "neutral"} dot={false} className="mono-num">2xx {o.success_2xx}</Badge>
-                          {o.rate_limited_429 > 0 && <Badge tone="warn" dot={false} className="mono-num">429 {o.rate_limited_429}</Badge>}
-                          {o.client_4xx > 0 && <Badge tone="warn" dot={false} className="mono-num">4xx {o.client_4xx}</Badge>}
-                          {o.server_or_transport > 0 && <Badge tone="danger" dot={false} className="mono-num">5xx/传输 {o.server_or_transport}</Badge>}
-                          {o.canceled > 0 && <Badge tone="neutral" dot={false} className="mono-num">取消 {o.canceled}</Badge>}
-                        </>;
-                      })()}
-                    </div>
-                  )}
-                  {stats.data.stats.latency && (
-                    <div className="mono-num flex flex-wrap items-center gap-x-3 gap-y-1 text-muted-foreground">
-                      <span>
-                        TTFB <strong className="text-foreground">{formatDurationMs(stats.data.stats.latency.ttfb_p50_ms)}</strong>
-                        {" / "}{formatDurationMs(stats.data.stats.latency.ttfb_p95_ms)}
-                      </span>
-                      <span>
-                        TTFT <strong className="text-foreground">{formatDurationMs(stats.data.stats.latency.ttft_p50_ms)}</strong>
-                        {" / "}{formatDurationMs(stats.data.stats.latency.ttft_p95_ms)}
-                      </span>
-                      <span>
-                        总耗时 <strong className="text-foreground">{formatDurationMs(stats.data.stats.latency.duration_p50_ms)}</strong>
-                        {" / "}{formatDurationMs(stats.data.stats.latency.duration_p95_ms)}
-                      </span>
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {showStatsDetail && !!stats.data.stats.groups.length && (
-                <div className="grid gap-3 border-t border-border pt-3">
-                  {stats.data.stats.groups.map((group) => (
-                    <div className="grid gap-2" key={group.semantics}>
-                      <h3 className="text-[12.5px] font-semibold text-muted-foreground">
-                        {groupLabels[group.semantics] ?? group.semantics}
-                      </h3>
-                      <CountTable counts={group.counters} />
-                    </div>
-                  ))}
-                </div>
-              )}
-            </>
-          )}
-        </div>
-      </Panel>
-
-      {/* 紧凑筛选栏 */}
+      {/* 筛选栏（置顶） */}
       <Panel>
         <form
           className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-3 p-4"
@@ -1624,101 +1337,106 @@ export function ObservationsPage() {
               </Button>
             </div>
 
-            <Button
-              variant={byAttempt ? "default" : "outline"}
-              aria-pressed={byAttempt}
-              className="!min-h-7.5 !px-3 !py-1 !text-xs"
-              onClick={() => {
-                const nextByAttempt = !byAttempt;
-                const validSet = nextByAttempt ? validAttemptOutcomes : validRequestOutcomes;
-                setSelection(undefined);
-                resetPagination();
-                setDraft((prev) => (prev.outcome && !validSet.has(prev.outcome) ? { ...prev, outcome: "" } : prev));
-                setFilters((prev) => (prev.outcome && !validSet.has(prev.outcome) ? { ...prev, outcome: "" } : prev));
-                setByAttempt(nextByAttempt);
-              }}
-            >
-              <Filter size={13} />
-              {byAttempt ? "当前：上游尝试排查（点击返回请求）" : "按上游 / 凭据排查"}
-            </Button>
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="view-switcher" role="group" aria-label="明细视角">
+                <button
+                  type="button"
+                  data-active={!byAttempt}
+                  aria-pressed={!byAttempt}
+                  onClick={() => switchMode(false)}
+                >
+                  按请求
+                </button>
+                <button
+                  type="button"
+                  data-active={byAttempt}
+                  aria-pressed={byAttempt}
+                  onClick={() => switchMode(true)}
+                >
+                  按上游尝试
+                </button>
+              </div>
+
+              <Button
+                variant={showMoreFilters || activeHiddenFilterCount > 0 ? "default" : "outline"}
+                className="!min-h-7.5 !px-2.5 !py-1 !text-xs"
+                aria-expanded={showMoreFilters}
+                onClick={() => setShowMoreFilters((prev) => !prev)}
+              >
+                <Filter size={13} />
+                更多筛选
+                {activeHiddenFilterCount > 0 && (
+                  <span className="mono-num ml-0.5 rounded-full bg-white/20 px-1.5 text-[11px]">
+                    {activeHiddenFilterCount}
+                  </span>
+                )}
+                {showMoreFilters ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+              </Button>
+            </div>
           </div>
 
           <div className={byAttempt
-            ? "grid grid-cols-1 items-end gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-7"
-            : "grid grid-cols-1 items-end gap-3 sm:grid-cols-2 lg:grid-cols-5"}>
-            <ResourceIdFilter
-              label="调用方（网关 Key）"
-              allLabel="全部调用方（网关 Key）"
-              manualOptionLabel="手动输入历史调用方编号…"
-              manualPlaceholder="输入历史调用方数字编号…"
-              items={gatewayKeysQuery.data}
-              isPending={gatewayKeysQuery.isPending}
-              formatOption={(key) => `${nameOf(key)} (Key #${key.id})`}
-              value={draft.caller_id}
-              onChange={(caller_id) => setDraft({ ...draft, caller_id })}
-            />
-
+            ? "grid grid-cols-1 items-end gap-3 sm:grid-cols-2 lg:grid-cols-5"
+            : "grid grid-cols-1 items-end gap-3 sm:grid-cols-2 lg:grid-cols-4"}>
             {!byAttempt && (
-              <Field label="请求模型">
-                <input
-                  placeholder="精确匹配请求模型…"
-                  value={draft.model}
-                  onChange={(event) => setDraft({ ...draft, model: event.target.value })}
+              <>
+                <ResourceIdFilter
+                  label="调用方 Key"
+                  allLabel="全部调用方 Key"
+                  manualOptionLabel="手动输入历史调用方编号…"
+                  manualPlaceholder="输入历史调用方数字编号…"
+                  items={gatewayKeysQuery.data}
+                  isPending={gatewayKeysQuery.isPending}
+                  formatOption={(key) => `${nameOf(key)} (Key #${key.id})`}
+                  value={draft.caller_id}
+                  onChange={(caller_id) => setDraft({ ...draft, caller_id })}
                 />
-              </Field>
+
+                <Field label="请求模型">
+                  <input
+                    placeholder="精确匹配请求模型…"
+                    value={draft.model}
+                    onChange={(event) => setDraft({ ...draft, model: event.target.value })}
+                  />
+                </Field>
+              </>
             )}
 
-            {byAttempt && <>
-              <ResourceIdFilter
-                label="上游接入"
-                allLabel="全部上游接入"
-                manualOptionLabel="手动输入历史上游编号…"
-                manualPlaceholder="输入历史上游数字编号…"
-                items={upstreamsQuery.data}
-                isPending={upstreamsQuery.isPending}
-                formatOption={(upstream) => `${nameOf(upstream)} (#${upstream.id})`}
-                value={draft.upstream_id}
-                onChange={(upstream_id) => setDraft({ ...draft, upstream_id })}
-              />
-
-              <ResourceIdFilter
-                label="上游凭据"
-                allLabel="全部上游凭据"
-                manualOptionLabel="手动输入历史凭据编号…"
-                manualPlaceholder="输入历史凭据数字编号…"
-                items={credentialsQuery.data}
-                isPending={credentialsQuery.isPending}
-                formatOption={(cred) => `${nameOf(cred)} (#${cred.id})`}
-                value={draft.credential_id}
-                onChange={(credential_id) => setDraft({ ...draft, credential_id })}
-              />
-
-              <Field label="出站模型">
-                <input
-                  placeholder="精确匹配上游模型 ID…"
-                  value={draft.wire_model}
-                  onChange={(event) => setDraft({ ...draft, wire_model: event.target.value })}
+            {byAttempt && (
+              <>
+                <ResourceIdFilter
+                  label="上游接入"
+                  allLabel="全部上游接入"
+                  manualOptionLabel="手动输入历史上游编号…"
+                  manualPlaceholder="输入历史上游数字编号…"
+                  items={upstreamsQuery.data}
+                  isPending={upstreamsQuery.isPending}
+                  formatOption={(upstream) => `${nameOf(upstream)} (#${upstream.id})`}
+                  value={draft.upstream_id}
+                  onChange={(upstream_id) => setDraft({ ...draft, upstream_id })}
                 />
-              </Field>
-            </>}
 
-            <Field label="推理等级">
-              <input
-                list={tabsBaseId + "-reasoning-effort-options"}
-                placeholder="如 low / medium / high…"
-                value={draft.reasoning_effort}
-                onChange={(event) => setDraft({ ...draft, reasoning_effort: event.target.value })}
-              />
-              <datalist id={tabsBaseId + "-reasoning-effort-options"}>
-                <option value="none" />
-                <option value="minimal" />
-                <option value="low" />
-                <option value="medium" />
-                <option value="high" />
-                <option value="xhigh" />
-                <option value="max" />
-              </datalist>
-            </Field>
+                <ResourceIdFilter
+                  label="上游凭据"
+                  allLabel="全部上游凭据"
+                  manualOptionLabel="手动输入历史凭据编号…"
+                  manualPlaceholder="输入历史凭据数字编号…"
+                  items={credentialsQuery.data}
+                  isPending={credentialsQuery.isPending}
+                  formatOption={(cred) => `${nameOf(cred)} (#${cred.id})`}
+                  value={draft.credential_id}
+                  onChange={(credential_id) => setDraft({ ...draft, credential_id })}
+                />
+
+                <Field label="出站模型">
+                  <input
+                    placeholder="精确匹配上游模型 ID…"
+                    value={draft.wire_model}
+                    onChange={(event) => setDraft({ ...draft, wire_model: event.target.value })}
+                  />
+                </Field>
+              </>
+            )}
 
             <Field label="结果">
               <select
@@ -1733,7 +1451,7 @@ export function ObservationsPage() {
             </Field>
 
             <div className="form-actions">
-              <Button type="submit">查询观测</Button>
+              <Button type="submit">查询</Button>
               {(hasActiveFilter(draft, timeMode, byAttempt) || hasActiveFilter(filters, timeMode, byAttempt) || onlyInFlight) && (
                 <Button variant="quiet" onClick={resetAllFilters}>
                   <RotateCcw size={13} />重置
@@ -1741,6 +1459,84 @@ export function ObservationsPage() {
               )}
             </div>
           </div>
+
+          {showMoreFilters && (
+            <div className={byAttempt
+              ? "grid grid-cols-1 items-end gap-3 rounded-[8px] border border-border bg-muted/25 p-3 sm:grid-cols-3"
+              : "grid grid-cols-1 items-end gap-3 rounded-[8px] border border-border bg-muted/25 p-3 sm:grid-cols-2 lg:grid-cols-4"}>
+              {!byAttempt && (
+                <>
+                  <ResourceIdFilter
+                    label="请求配置"
+                    allLabel="全部请求配置"
+                    manualOptionLabel="手动输入历史请求配置编号…"
+                    manualPlaceholder="输入历史请求配置数字编号…"
+                    items={profilesQuery.data}
+                    isPending={profilesQuery.isPending}
+                    formatOption={(profile) => `${nameOf(profile)} (#${profile.id})`}
+                    value={draft.request_profile_id}
+                    onChange={(request_profile_id) => setDraft({ ...draft, request_profile_id })}
+                  />
+
+                  <Field label="接口操作">
+                    <select
+                      aria-label="接口操作"
+                      value={draft.operation}
+                      onChange={(event) => setDraft({ ...draft, operation: event.target.value })}
+                    >
+                      <option value="">全部接口操作</option>
+                      {draft.operation && !ALL_OPERATION_OPTIONS.some((op) => op.value === draft.operation) && (
+                        <option value={draft.operation}>{draft.operation}</option>
+                      )}
+                      {ALL_OPERATION_OPTIONS.map((op) => (
+                        <option key={op.value} value={op.value}>{op.label}</option>
+                      ))}
+                    </select>
+                  </Field>
+                </>
+              )}
+
+              {byAttempt && (
+                <ResourceIdFilter
+                  label="调用方 Key"
+                  allLabel="全部调用方 Key"
+                  manualOptionLabel="手动输入历史调用方编号…"
+                  manualPlaceholder="输入历史调用方数字编号…"
+                  items={gatewayKeysQuery.data}
+                  isPending={gatewayKeysQuery.isPending}
+                  formatOption={(key) => `${nameOf(key)} (Key #${key.id})`}
+                  value={draft.caller_id}
+                  onChange={(caller_id) => setDraft({ ...draft, caller_id })}
+                />
+              )}
+
+              <Field label="推理等级">
+                <input
+                  list={tabsBaseId + "-reasoning-effort-options"}
+                  placeholder="如 low / medium / high…"
+                  value={draft.reasoning_effort}
+                  onChange={(event) => setDraft({ ...draft, reasoning_effort: event.target.value })}
+                />
+                <datalist id={tabsBaseId + "-reasoning-effort-options"}>
+                  {REASONING_EFFORT_OPTIONS.map((effort) => (
+                    <option key={effort} value={effort} />
+                  ))}
+                </datalist>
+              </Field>
+
+              <Field label="单页条数">
+                <select
+                  aria-label="单页条数"
+                  value={draft.limit}
+                  onChange={(event) => setDraft({ ...draft, limit: normalizeLimit(event.target.value) })}
+                >
+                  {pageSizeOptions.map((size) => (
+                    <option key={size} value={size}>{size} 条 / 页</option>
+                  ))}
+                </select>
+              </Field>
+            </div>
+          )}
 
           {(showTimeDetails || timeMode === "custom" || !!timeRangeError) && (
             <div className="grid grid-cols-1 items-start gap-3 rounded-[8px] border border-border bg-muted/35 p-3 sm:grid-cols-2">
@@ -1773,128 +1569,346 @@ export function ObservationsPage() {
         </form>
       </Panel>
 
-      <ProblemModal
-        error={clear.error}
-        open={clearProblemModal.open}
-        onDismiss={clearProblemModal.dismiss}
-        onReload={() => void refresh()}
-      />
-
-      {showClearPanel && (
-        <Panel
-          title="清理历史记录"
-          description="清理立即在查询中隐藏，后台释放存储空间。"
-          actions={<Button variant="quiet" onClick={() => setShowClearPanel(false)}>收起 <X size={14} /></Button>}
-        >
-          <div className="form">
-            {!!clear.error &&
-              ((!!clearProblemModal.kind && !clearProblemModal.open) ||
-                (clear.blocked && !clearProblemModal.kind) ||
-                (clear.error instanceof APIError && clear.error.problem.code === "invalid_input")) && (
-                <ErrorNotice error={clear.error} reload={clear.blocked ? () => void refresh() : undefined} />
-              )}
-            <div className="form-grid">
-              <Field label="清理范围">
-                <select
-                  value={clearScope}
-                  onChange={(event) => {
-                    const nextScope = event.target.value as ClearObservationsScope;
-                    setClearScope(nextScope);
-                    if (nextScope !== "main") setIncludeRollups(false);
-                  }}
+      {/* 紧凑精确汇总条 */}
+      <Panel>
+        <div className="grid gap-3 p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <span className="text-[13px] font-semibold text-foreground">
+                {byAttempt ? "尝试精确汇总" : "请求精确汇总"}
+              </span>
+              {knownGaps.length === 0 && (
+                <span
+                  role="status"
+                  title="仅统计已落库样本；当前所选时段未发现写入缺失。"
+                  className="inline-flex items-center gap-1.5 rounded-full border border-border bg-muted/50 px-2 py-0.5 text-[11.5px] text-muted-foreground"
                 >
-                  <option value="text">仅诊断文本（策略与上游错误；保留请求与用量主记录）</option>
-                  <option value="main">主记录及其全部关联诊断数据</option>
-                  <option value="rollup">仅预聚合汇总统计（保留明细记录）</option>
-                </select>
-              </Field>
-              <Field
-                label={<span className="flex flex-wrap items-center justify-between gap-2">
-                  <span>截止时间（本地）</span>
+                  <span className="h-1.5 w-1.5 rounded-full" style={{ background: "var(--good-fg)" }} />
+                  未发现写入缺失
+                </span>
+              )}
+              <Badge tone="neutral" dot={false}>明细精确分位</Badge>
+              {!!activeStats?.unknown_start && (
+                <Badge tone="neutral" dot={false}>尝试开始时间未知 {activeStats.unknown_start} 项</Badge>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {!byAttempt && (
+                <div className="view-switcher" role="group" aria-label="请求统计口径">
                   <button
                     type="button"
-                    className="text-xs font-normal text-primary hover:underline"
-                    onClick={() => setClearUntil(toLocalDateTimeInput(new Date(), true))}
+                    data-active={statsView === "delivery"}
+                    aria-pressed={statsView === "delivery"}
+                    onClick={() => setStatsView("delivery")}
                   >
-                    填入当前时刻
+                    实际交付尝试
                   </button>
-                </span>}
-                hint={clearScope === "rollup"
-                  ? "按 5 分钟 / 1 小时预聚合时间桶边界对齐清理早于或等于该时刻的汇总数据（不可晚于当前系统时间）。"
-                  : "按请求开始时间清理早于或等于该时刻的记录（不可晚于当前系统时间，精确到秒）。"}
-              >
-                <input
-                  type="datetime-local"
-                  step="1"
-                  value={clearUntil}
-                  onChange={(event) => setClearUntil(event.target.value)}
-                />
-              </Field>
-            </div>
-            {clearScope === "main" && (
-              <div className="rounded-[8px] border border-border bg-muted/25 px-3 py-2">
-                <Checkbox
-                  label="同时清理预聚合汇总统计（按 5 分钟 / 1 小时时间桶边界对齐）"
-                  checked={includeRollups}
-                  onChange={setIncludeRollups}
-                />
-                <p className="mt-1 pl-6 text-xs text-muted-foreground">
-                  默认仅清理请求与尝试明细，保留「统计分析」页所需的预聚合统计数据；勾选后将一并按时间桶边界对齐清理对应时段的预聚合统计。
-                </p>
-              </div>
-            )}
-            <div className="form-actions">
-              <Confirm
-                label="执行清理"
-                title="确认清理历史记录"
-                description={
-                  clearScope === "rollup"
-                    ? "将按 5 分钟 / 1 小时时间桶边界对齐永久清理早于或等于截止时间的预聚合汇总统计（影响「统计分析」页历史趋势与排行，但保留原始请求/尝试明细），且不可恢复。"
-                    : clearScope === "main" && includeRollups
-                      ? "将永久清理早于或等于截止时间的主记录与关联诊断数据，并按 5 分钟 / 1 小时时间桶边界对齐同步清理对应预聚合汇总统计，操作不可恢复。"
-                      : "所选范围内早于或等于截止时间的历史观测记录将被永久清理且不可恢复，请确认范围与截止时间。"
-                }
-                disabled={!clearUntil || clear.busy || clear.blocked}
-                onConfirm={() =>
-                  void clear.run(
-                    () =>
-                      clearObservations({
-                        scope: clearScope,
-                        until: new Date(clearUntil).toISOString(),
-                        ...(clearScope === "main" && includeRollups ? { include_rollups: true } : {}),
-                      }),
-                    async (result) => {
-                      if (result.logical_complete && result.physical_complete) {
-                        toast.success("历史观测清理完成", {
-                          description: "记录已在查询中隐藏，存储空间已释放。",
-                        });
-                      } else if (result.logical_complete) {
-                        toast.success("历史观测清理已生效", {
-                          description: "记录已在查询中隐藏，后台将继续释放存储空间。",
-                        });
-                      } else {
-                        toast.warn("历史观测清理已提交", {
-                          description: "清理进度待核实，请稍后刷新查看。",
-                        });
-                      }
-                      await Promise.all([
-                        refresh(),
-                        queryClient.invalidateQueries({ queryKey: ["observation-analytics"] }),
-                        queryClient.invalidateQueries({ queryKey: ["system-overview"] }),
-                        queryClient.invalidateQueries({ queryKey: ["system-settings"] }),
-                      ]);
-                    },
-                    (err) => {
-                      const blocking = classifyBlockingProblem(err);
-                      const isValidation = err instanceof APIError && err.problem.code === "invalid_input";
-                      if (!blocking && !isValidation) {
-                        notifyError(err, { title: "清理历史记录失败" });
-                      }
-                    },
-                  )}
-              />
+                  <button
+                    type="button"
+                    data-active={statsView === "all"}
+                    aria-pressed={statsView === "all"}
+                    onClick={() => setStatsView("all")}
+                  >
+                    全部尝试
+                  </button>
+                </div>
+              )}
+
+              {availableGroups.length > 1 && (
+                <select
+                  aria-label="计量语义分组"
+                  title="不同协议的计量口径不同，严禁跨语义组相加；请切换查看单个分组的精确汇总。"
+                  className="h-7 rounded-[7px] border border-border bg-card px-2 text-xs text-foreground"
+                  value={activeSemantics}
+                  onChange={(event) => setSelectedSemantics(event.target.value as UsageSemantics)}
+                >
+                  {availableGroups.map((group) => (
+                    <option key={group.semantics} value={group.semantics}>
+                      {usageSemanticsLabels[group.semantics] ?? group.semantics}
+                    </option>
+                  ))}
+                </select>
+              )}
+              {availableGroups.length === 1 && (
+                <span className="inline-flex items-center rounded-full border border-border bg-muted/40 px-2 py-0.5 text-[11.5px] text-foreground">
+                  计量分组：{usageSemanticsLabels[availableGroups[0].semantics] ?? availableGroups[0].semantics}
+                </span>
+              )}
+
+              {availableGroups.length > 0 && (
+                <Button
+                  variant="quiet"
+                  className="!min-h-7 !px-2 !py-0.5 !text-xs"
+                  aria-expanded={showStatsDetail}
+                  onClick={() => setShowStatsDetail((prev) => !prev)}
+                >
+                  {showStatsDetail ? <>收起明细 <ChevronUp size={13} /></> : <>计量明细 <ChevronDown size={13} /></>}
+                </Button>
+              )}
             </div>
           </div>
+
+          {statsQuery.isLoading && <Loading />}
+          {statsQuery.error && <ErrorNotice error={statsQuery.error} reload={() => void statsQuery.refetch()} />}
+
+          {activeStats && (
+            <>
+              <div className="grid grid-cols-2 gap-2.5 md:grid-cols-4">
+                <MetricCard
+                  size="compact"
+                  label={byAttempt ? "已保存尝试" : "已保存请求"}
+                  value={formatCount(activeStats.count)}
+                  sub={activeStats.unclassified > 0 ? `含 ${formatCount(activeStats.unclassified)} 项待核实` : undefined}
+                />
+                <MetricCard
+                  size="compact"
+                  label="输入 Tokens"
+                  value={activeMetrics ? formatCompactNumber(activeMetrics.totalInput) : "—"}
+                  title={activeMetrics ? `输入 ${formatCount(activeMetrics.totalInput)} · 总计 ${formatCount(activeMetrics.total)}` : undefined}
+                  sub={activeMetrics ? `总计 ${formatCompactNumber(activeMetrics.total)}` : undefined}
+                />
+                <MetricCard
+                  size="compact"
+                  label="输出 Tokens"
+                  value={activeMetrics ? formatCompactNumber(activeMetrics.output) : "—"}
+                  title={activeMetrics ? `输出 ${formatCount(activeMetrics.output)}${activeMetrics.reasoning > 0 ? ` · 含思考 ${formatCount(activeMetrics.reasoning)}` : ""}` : undefined}
+                  sub={activeMetrics && activeMetrics.reasoning > 0 ? `含思考 ${formatCompactNumber(activeMetrics.reasoning)}` : undefined}
+                />
+                <MetricCard
+                  size="compact"
+                  label="缓存命中 Tokens"
+                  value={activeMetrics && activeMetrics.cacheRead > 0 ? formatCompactNumber(activeMetrics.cacheRead) : "—"}
+                  title={activeMetrics && activeMetrics.cacheRead > 0 ? `缓存命中 ${formatCount(activeMetrics.cacheRead)} (${activeCachePctText})` : undefined}
+                  sub={activeCachePctText ? (
+                    <span className="font-medium" style={{ color: "var(--good-fg)" }}>
+                      命中率 {activeCachePctText}
+                    </span>
+                  ) : undefined}
+                />
+              </div>
+
+              {(activeStats.outcomes || activeStats.latency) && (
+                <div className="flex flex-wrap items-center justify-between gap-2.5 border-t border-border pt-2.5 text-xs">
+                  {activeStats.outcomes && (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {(() => {
+                        const o = activeStats.outcomes;
+                        const rate = formatSuccessRate(o);
+                        return <>
+                          {rate && <Badge tone="good" dot={false} className="mono-num">成功率 {rate}</Badge>}
+                          <Badge tone={o.success_2xx > 0 ? "good" : "neutral"} dot={false} className="mono-num">2xx {formatCount(o.success_2xx)}</Badge>
+                          {o.rate_limited_429 > 0 && <Badge tone="warn" dot={false} className="mono-num">429 {formatCount(o.rate_limited_429)}</Badge>}
+                          {o.client_4xx > 0 && <Badge tone="warn" dot={false} className="mono-num">4xx {formatCount(o.client_4xx)}</Badge>}
+                          {o.server_or_transport > 0 && <Badge tone="danger" dot={false} className="mono-num">5xx/传输 {formatCount(o.server_or_transport)}</Badge>}
+                          {o.canceled > 0 && <Badge tone="neutral" dot={false} className="mono-num">取消 {formatCount(o.canceled)}</Badge>}
+                        </>;
+                      })()}
+                    </div>
+                  )}
+                  {activeStats.latency && (
+                    <div className="mono-num flex flex-wrap items-center gap-x-3 gap-y-1 text-muted-foreground">
+                      <span>明细精确分位</span>
+                      <span>
+                        TTFB <strong className="text-foreground">{formatDurationMs(activeStats.latency.ttfb_p50_ms)}</strong>
+                        {" / "}{formatDurationMs(activeStats.latency.ttfb_p95_ms)}
+                      </span>
+                      <span>
+                        TTFT <strong className="text-foreground">{formatDurationMs(activeStats.latency.ttft_p50_ms)}</strong>
+                        {" / "}{formatDurationMs(activeStats.latency.ttft_p95_ms)}
+                      </span>
+                      <span>
+                        总耗时 <strong className="text-foreground">{formatDurationMs(activeStats.latency.duration_p50_ms)}</strong>
+                        {" / "}{formatDurationMs(activeStats.latency.duration_p95_ms)}
+                      </span>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {showStatsDetail && availableGroups.length > 0 && (
+                <div className="grid gap-3 border-t border-border pt-3">
+                  {availableGroups.map((group) => (
+                    <div className="grid gap-2" key={group.semantics}>
+                      <h3 className="text-[12.5px] font-semibold text-muted-foreground">
+                        {usageSemanticsLabels[group.semantics] ?? group.semantics}
+                      </h3>
+                      <CountTable counts={group.counters} />
+                    </div>
+                  ))}
+                </div>
+              )}
+            </>
+          )}
+        </div>
+      </Panel>
+
+      {/* 可折叠上游尝试分组对比（仅按上游尝试视角） */}
+      {byAttempt && (
+        <Panel
+          title="分组对比（明细精确分位）"
+          description={showBreakdown
+            ? "点击任意分组行快速按该维度筛选下方尝试列表。"
+            : "按上游、凭据、出站模型、调用方 Key 或推理等级精确分组统计；按需展开加载。"}
+          className={showBreakdown ? undefined : "[&>.surface-heading]:border-b-0"}
+          actions={
+            <>
+              {showBreakdown && (
+                <div className="view-switcher" role="group" aria-label="分组维度">
+                  {(
+                    [
+                      ["upstream", "按上游"],
+                      ["credential", "按凭据"],
+                      ["wire_model", "按出站模型"],
+                      ["caller", "按调用方 Key"],
+                      ["reasoning_effort", "按推理等级"],
+                    ] as const
+                  ).map(([dim, label]) => (
+                    <button
+                      key={dim}
+                      type="button"
+                      data-active={groupBy === dim}
+                      aria-pressed={groupBy === dim}
+                      onClick={() => setGroupBy(dim)}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              )}
+              <Button
+                variant="outline"
+                className="!min-h-7.5 !px-2.5 !py-1 !text-xs"
+                aria-expanded={showBreakdown}
+                onClick={() => setShowBreakdown((prev) => !prev)}
+              >
+                {showBreakdown ? <>收起对比 <ChevronUp size={13} /></> : <>展开对比 <ChevronDown size={13} /></>}
+              </Button>
+            </>
+          }
+        >
+          {showBreakdown ? (
+            <>
+              {statsQuery.isLoading && <Loading />}
+              {statsQuery.error && (
+                <div className="p-4">
+                  <ErrorNotice error={statsQuery.error} reload={() => void statsQuery.refetch()} />
+                </div>
+              )}
+              {statsQuery.data && !statsQuery.data.breakdown?.items.length && (
+                <Empty>当前筛选条件下暂无可分组对比的尝试记录</Empty>
+              )}
+              {!!statsQuery.data?.breakdown?.items.length && (
+                <div className="table-scroll">
+                  <table className="data-table">
+                    <thead>
+                      <tr>
+                        <th scope="col">分组对象</th>
+                        <th scope="col" className="text-right">尝试次数</th>
+                        <th scope="col">成功率（排除取消）& 分布</th>
+                        <th scope="col">耗时 P50 / P95 (TTFB · TTFT · 总)</th>
+                        <th scope="col">用量小计</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {statsQuery.data.breakdown.items.map((row) => {
+                        const rate = formatSuccessRate(row.outcomes);
+                        const rowGroup = row.groups.find((g) => g.semantics === activeSemantics) ?? row.groups[0];
+                        const hasRowCounters = Boolean(rowGroup?.counters && Object.keys(rowGroup.counters).length > 0);
+                        const rowMetrics = hasRowCounters ? parseSemanticGroup(rowGroup) : undefined;
+                        const extraGroupCount = Math.max(0, row.groups.length - 1);
+                        const extraGroupTooltip = row.groups.length > 1
+                          ? `含 ${row.groups.length} 个计量语义分组：${row.groups.map((g) => usageSemanticsLabels[g.semantics] ?? g.semantics).join("、")}（仅展示单一语义组，不跨组相加）`
+                          : rowGroup
+                            ? `计量分组：${usageSemanticsLabels[rowGroup.semantics] ?? rowGroup.semantics}`
+                            : undefined;
+                        const canDrillDown = Boolean(row.key);
+                        const applyDrillDown = () => {
+                          if (!row.key) return;
+                          const patch: Partial<Filters> =
+                            groupBy === "upstream" ? { upstream_id: row.key }
+                              : groupBy === "credential" ? { credential_id: row.key }
+                                : groupBy === "wire_model" ? { wire_model: row.key }
+                                  : groupBy === "caller" ? { caller_id: row.key }
+                                    : { reasoning_effort: row.key };
+                          setDraft((prev) => ({ ...prev, ...patch }));
+                          setFilters((prev) => ({ ...prev, ...patch }));
+                          setAttemptCursors([undefined]);
+                        };
+                        return (
+                          <tr
+                            key={row.key || "__unclassified__"}
+                            className={canDrillDown ? "cursor-pointer transition-colors hover:bg-muted/50" : undefined}
+                            title={canDrillDown ? "点击按此项筛选尝试" : undefined}
+                            onClick={canDrillDown ? applyDrillDown : undefined}
+                          >
+                            <td>
+                              {!row.key ? (
+                                <span className="text-xs text-muted-foreground">
+                                  {groupBy === "reasoning_effort" ? "未指定" : "未归类"}
+                                </span>
+                              ) : groupBy === "upstream" ? (
+                                <ResourceReference category="upstreams" id={row.key} />
+                              ) : groupBy === "credential" ? (
+                                <ResourceReference category="credentials" id={row.key} />
+                              ) : groupBy === "caller" ? (
+                                <ResourceReference category="gateway-keys" id={row.key} />
+                              ) : (
+                                <code className="text-xs font-medium text-foreground">{row.key}</code>
+                              )}
+                            </td>
+                            <td className="mono-num text-right font-semibold">{formatCount(row.count)}</td>
+                            <td>
+                              <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                                <span className="mono-num font-semibold text-foreground">{rate ?? "—"}</span>
+                                <span className="mono-num text-muted-foreground">
+                                  2xx:{row.outcomes.success_2xx}
+                                  {row.outcomes.rate_limited_429 > 0 ? ` · 429:${row.outcomes.rate_limited_429}` : ""}
+                                  {row.outcomes.client_4xx > 0 ? ` · 4xx:${row.outcomes.client_4xx}` : ""}
+                                  {row.outcomes.server_or_transport > 0 ? ` · 5xx:${row.outcomes.server_or_transport}` : ""}
+                                  {row.outcomes.canceled > 0 ? ` · 取消:${row.outcomes.canceled}` : ""}
+                                </span>
+                              </div>
+                            </td>
+                            <td className="mono-num whitespace-nowrap text-xs text-muted-foreground">
+                              <div>
+                                TTFB {formatDurationMs(row.latency.ttfb_p50_ms)}/{formatDurationMs(row.latency.ttfb_p95_ms)}
+                                {" · "}
+                                TTFT {formatDurationMs(row.latency.ttft_p50_ms)}/{formatDurationMs(row.latency.ttft_p95_ms)}
+                              </div>
+                              <div>
+                                总 {formatDurationMs(row.latency.duration_p50_ms)}/{formatDurationMs(row.latency.duration_p95_ms)}
+                              </div>
+                            </td>
+                            <td className="mono-num whitespace-nowrap text-xs" title={extraGroupTooltip}>
+                              {rowMetrics ? (
+                                <span className="inline-flex flex-wrap items-center gap-1">
+                                  <strong className="text-foreground">{formatCompactNumber(rowMetrics.total)}</strong>
+                                  <span className="text-muted-foreground">
+                                    (↑{formatCompactNumber(rowMetrics.totalInput)} ↓{formatCompactNumber(rowMetrics.output)})
+                                  </span>
+                                  {extraGroupCount > 0 && (
+                                    <span
+                                      className="rounded bg-muted px-1 py-0.5 text-[10.5px] font-medium text-muted-foreground"
+                                      title={extraGroupTooltip}
+                                    >
+                                      +{extraGroupCount} 组
+                                    </span>
+                                  )}
+                                </span>
+                              ) : (
+                                <span className="text-muted-foreground">—</span>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </>
+          ) : null}
         </Panel>
       )}
 
@@ -1967,7 +1981,7 @@ export function ObservationsPage() {
                 <thead>
                   <tr>
                     <th scope="col">时间 / 请求</th>
-                    <th scope="col">调用方</th>
+                    <th scope="col">调用方 Key</th>
                     <th scope="col">模型 / 操作</th>
                     <th scope="col">用量 (Tokens)</th>
                     <th scope="col">耗时 / 速度</th>
@@ -2328,137 +2342,6 @@ export function ObservationsPage() {
 
       {byAttempt && (
         <Panel
-          title="分组对比"
-          description="按所选维度汇总当前筛选范围内的上游尝试结果分布、耗时分位与用量小计。"
-          actions={
-            <div className="view-switcher" role="group" aria-label="分组维度">
-              {(
-                [
-                  ["upstream", "按上游"],
-                  ["credential", "按凭据"],
-                  ["wire_model", "按模型"],
-                  ["caller", "按调用方"],
-                  ["reasoning_effort", "按推理等级"],
-                ] as const
-              ).map(([dim, label]) => (
-                <button
-                  key={dim}
-                  type="button"
-                  data-active={groupBy === dim}
-                  aria-pressed={groupBy === dim}
-                  onClick={() => setGroupBy(dim)}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-          }
-        >
-          {breakdownQuery.isLoading && <Loading />}
-          {breakdownQuery.error && (
-            <div className="p-4">
-              <ErrorNotice error={breakdownQuery.error} reload={() => void breakdownQuery.refetch()} />
-            </div>
-          )}
-          {breakdownQuery.data && !breakdownQuery.data.breakdown?.items.length && (
-            <Empty>当前筛选条件下暂无可分组对比的尝试记录</Empty>
-          )}
-          {!!breakdownQuery.data?.breakdown?.items.length && (
-            <div className="table-scroll">
-              <table className="data-table">
-                <thead>
-                  <tr>
-                    <th scope="col">分组对象</th>
-                    <th scope="col" className="text-right">尝试次数</th>
-                    <th scope="col">成功率（排除取消）& 分布</th>
-                    <th scope="col">耗时 P50 / P95 (TTFB · TTFT · 总)</th>
-                    <th scope="col">用量小计</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {breakdownQuery.data.breakdown.items.map((row) => {
-                    const rate = formatSuccessRate(row.outcomes);
-                    const usageSum = aggregateGenerationStats(row.groups).summary;
-                    const canDrillDown = Boolean(row.key);
-                    const applyDrillDown = () => {
-                      if (!row.key) return;
-                      const patch: Partial<Filters> =
-                        groupBy === "upstream" ? { upstream_id: row.key }
-                          : groupBy === "credential" ? { credential_id: row.key }
-                            : groupBy === "wire_model" ? { wire_model: row.key }
-                              : groupBy === "caller" ? { caller_id: row.key }
-                                : { reasoning_effort: row.key };
-                      setDraft((prev) => ({ ...prev, ...patch }));
-                      setFilters((prev) => ({ ...prev, ...patch }));
-                      setAttemptCursors([undefined]);
-                    };
-                    return (
-                      <tr
-                        key={row.key || "__unclassified__"}
-                        className={canDrillDown ? "cursor-pointer transition-colors hover:bg-muted/50" : undefined}
-                        title={canDrillDown ? "点击按此项筛选尝试" : undefined}
-                        onClick={canDrillDown ? applyDrillDown : undefined}
-                      >
-                        <td>
-                          {!row.key ? (
-                            <span className="text-xs text-muted-foreground">
-                              {groupBy === "reasoning_effort" ? "未指定" : "未归类"}
-                            </span>
-                          ) : groupBy === "upstream" ? (
-                            <ResourceReference category="upstreams" id={row.key} />
-                          ) : groupBy === "credential" ? (
-                            <ResourceReference category="credentials" id={row.key} />
-                          ) : groupBy === "caller" ? (
-                            <ResourceReference category="gateway-keys" id={row.key} />
-                          ) : (
-                            <code className="text-xs font-medium text-foreground">{row.key}</code>
-                          )}
-                        </td>
-                        <td className="mono-num text-right font-semibold">{row.count}</td>
-                        <td>
-                          <div className="flex flex-wrap items-center gap-1.5 text-xs">
-                            <span className="mono-num font-semibold text-foreground">{rate ?? "—"}</span>
-                            <span className="mono-num text-muted-foreground">
-                              2xx:{row.outcomes.success_2xx}
-                              {row.outcomes.rate_limited_429 > 0 ? ` · 429:${row.outcomes.rate_limited_429}` : ""}
-                              {row.outcomes.client_4xx > 0 ? ` · 4xx:${row.outcomes.client_4xx}` : ""}
-                              {row.outcomes.server_or_transport > 0 ? ` · 5xx:${row.outcomes.server_or_transport}` : ""}
-                              {row.outcomes.canceled > 0 ? ` · 取消:${row.outcomes.canceled}` : ""}
-                            </span>
-                          </div>
-                        </td>
-                        <td className="mono-num whitespace-nowrap text-xs text-muted-foreground">
-                          <div>
-                            TTFB {formatDurationMs(row.latency.ttfb_p50_ms)}/{formatDurationMs(row.latency.ttfb_p95_ms)}
-                            {" · "}
-                            TTFT {formatDurationMs(row.latency.ttft_p50_ms)}/{formatDurationMs(row.latency.ttft_p95_ms)}
-                          </div>
-                          <div>
-                            总 {formatDurationMs(row.latency.duration_p50_ms)}/{formatDurationMs(row.latency.duration_p95_ms)}
-                          </div>
-                        </td>
-                        <td className="mono-num whitespace-nowrap text-xs">
-                          {usageSum ? (
-                            <span>
-                              <strong className="text-foreground">{formatCompactTokens(usageSum.total)}</strong>
-                              <span className="text-muted-foreground"> (↑{formatCompactTokens(usageSum.input)} ↓{formatCompactTokens(usageSum.output)})</span>
-                            </span>
-                          ) : (
-                            <span className="text-muted-foreground">—</span>
-                          )}
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </Panel>
-      )}
-
-      {byAttempt && (
-        <Panel
           title={onlyInFlight ? "当前在途上游尝试" : "上游尝试列表"}
           actions={
             (inFlightAttemptCount > 0 || onlyInFlight) ? (
@@ -2550,10 +2433,7 @@ export function ObservationsPage() {
                                 type="button"
                                 className="mono-num text-xs font-medium text-primary hover:underline"
                                 title={`点击切回请求视角并查看在途请求 #${req.id}`}
-                                onClick={() => {
-                                  setByAttempt(false);
-                                  selectRequest(req.id);
-                                }}
+                                onClick={() => jumpToRequest(req.id)}
                               >
                                 #{req.id.slice(0, 8)}
                               </button>
@@ -2619,10 +2499,7 @@ export function ObservationsPage() {
                                 type="button"
                                 className="mono-num text-xs font-medium text-primary hover:underline"
                                 title={`点击切回请求视角并查看在途请求 #${req.id}`}
-                                onClick={() => {
-                                  setByAttempt(false);
-                                  selectRequest(req.id);
-                                }}
+                                onClick={() => jumpToRequest(req.id)}
                               >
                                 #{req.id.slice(0, 8)}
                               </button>
@@ -2676,10 +2553,7 @@ export function ObservationsPage() {
                               <Button
                                 variant="quiet"
                                 className="!min-h-7 !px-2 !py-0.5 !text-xs text-primary"
-                                onClick={() => {
-                                  setByAttempt(false);
-                                  selectRequest(req.id);
-                                }}
+                                onClick={() => jumpToRequest(req.id)}
                               >
                                 查看诊断
                               </Button>
@@ -2703,11 +2577,7 @@ export function ObservationsPage() {
                               type="button"
                               className="mono-num text-xs font-medium text-primary hover:underline"
                               title={`点击切回请求视角并查看 #${item.request_id}`}
-                              onClick={() => {
-                                setByAttempt(false);
-                                setRequestCursors([undefined]);
-                                selectRequest(item.request_id!);
-                              }}
+                              onClick={() => jumpToRequest(item.request_id!, true)}
                             >
                               #{item.request_id.slice(0, 8)}
                             </button>
@@ -2948,21 +2818,6 @@ const observationStateLabels: Record<ObservationState, string> = {
   not_applicable: "不适用",
 };
 
-const groupLabels: Record<UsageSemantics, string> = {
-  openai_generation: "OpenAI 生成",
-  anthropic_generation: "Anthropic 生成",
-  gemini_generation: "Gemini 生成",
-  "openai/responses_compact": "Responses 压缩",
-  "openai/responses_input_tokens": "Responses 输入计数",
-  "openai/embeddings": "OpenAI 向量嵌入",
-  "openai/images_generations": "OpenAI 文本生图",
-  "openai/audio_speech": "OpenAI 语音合成",
-  "openai/moderations": "OpenAI 内容审核",
-  "anthropic/count_tokens": "Anthropic 计数",
-  "gemini/count_tokens": "Gemini 计数",
-  "gemini/embeddings": "Gemini 向量嵌入",
-};
-
 function computeDerivedCacheHitRate(counts?: Record<string, UsageCounter>): {
   pctText: string;
   formula: string;
@@ -3064,7 +2919,7 @@ const drawerHelpers: DrawerHelpers = {
   countLabels,
   completenessLabels,
   observationStateLabels,
-  groupLabels,
+  groupLabels: usageSemanticsLabels,
 };
 
 const gapReasonLabels: Record<CoverageGapReason, string> = {

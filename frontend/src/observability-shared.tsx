@@ -1,0 +1,593 @@
+import { Link } from "@tanstack/react-router";
+import { AlertTriangle, ArrowUpRight, Search, Sparkles, X } from "lucide-react";
+import { useRef, useState, type ReactNode } from "react";
+import {
+  formatDurationMs, formatSuccessRate, formatTokensPerSec, healthTierLabel,
+  type HealthTier, type RuntimeCredential, type RuntimeUpstream, type UsageCounter,
+  type UsageGroup, type UsageSemantics,
+} from "./api";
+import {
+  endpointPaths, nameOf, operationNames, protocols,
+  type Item, type Protocol, type Upstream,
+} from "./configuration";
+import { Badge, Button, Empty, ResourceReference } from "./ui";
+
+export const usageSemanticsLabels: Record<UsageSemantics, string> = {
+  openai_generation: "OpenAI 生成",
+  anthropic_generation: "Anthropic 生成",
+  gemini_generation: "Gemini 生成",
+  "openai/responses_compact": "Responses 压缩",
+  "openai/responses_input_tokens": "Responses 输入计数",
+  "openai/embeddings": "OpenAI 向量嵌入",
+  "openai/images_generations": "OpenAI 文本生图",
+  "openai/audio_speech": "OpenAI 语音合成",
+  "openai/moderations": "OpenAI 内容审核",
+  "anthropic/count_tokens": "Anthropic 计数",
+  "gemini/count_tokens": "Gemini 计数",
+  "gemini/embeddings": "Gemini 向量嵌入",
+};
+
+export const ALL_OPERATION_OPTIONS: { value: string; label: string }[] = (
+  Object.keys(endpointPaths) as Protocol[]
+).flatMap((proto) =>
+  Object.keys(endpointPaths[proto]).map((verOp) => {
+    const slash = verOp.indexOf("/");
+    const version = slash >= 0 ? verOp.slice(0, slash) : "";
+    const op = slash >= 0 ? verOp.slice(slash + 1) : verOp;
+    const value = `${proto}/${verOp}`;
+    const label = `${protocols[proto]} · ${operationNames[op] ?? op} (${version})`;
+    return { value, label };
+  }),
+);
+
+export const REASONING_EFFORT_OPTIONS = [
+  "none",
+  "minimal",
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+  "max",
+] as const;
+
+function parseCounter(counter?: UsageCounter): number {
+  if (!counter?.value) return 0;
+  const n = Number(counter.value);
+  return Number.isFinite(n) && n > 0 ? n : 0;
+}
+
+export interface SemanticTokenMetrics {
+  semantics: UsageSemantics;
+  totalInput: number;
+  freshInput: number;
+  cacheRead: number;
+  cacheCreate: number;
+  cachePct: number;
+  output: number;
+  reasoning: number;
+  total: number;
+  hasSeparateCache: boolean;
+  extraCounters: { key: string; label: string; value: number }[];
+}
+
+const extraCounterLabels: Record<string, string> = {
+  tool_use_prompt: "工具输入",
+  input_count: "预计输入",
+  total_count: "预计总计",
+  cached_input_count: "预计缓存",
+};
+
+export function parseSemanticGroup(group?: UsageGroup): SemanticTokenMetrics | undefined {
+  if (!group?.counters) return undefined;
+  const c = group.counters;
+  const inputRaw = parseCounter(c.input) || parseCounter(c.input_count);
+  const output = parseCounter(c.output);
+  const cachedIncluded = parseCounter(c.cached_input) || parseCounter(c.cached_input_count);
+  const cacheReadSeparate = parseCounter(c.cache_read_input);
+  const cacheCreate = parseCounter(c.cache_creation_input);
+  const reasoning = parseCounter(c.reasoning) || parseCounter(c.thinking_output) || parseCounter(c.thoughts);
+  const explicitTotal = parseCounter(c.total) || parseCounter(c.total_count);
+
+  const hasSeparateCache = c.cache_read_input !== undefined || c.cache_creation_input !== undefined;
+  const cacheRead = hasSeparateCache ? cacheReadSeparate : cachedIncluded;
+  const totalInput = hasSeparateCache ? inputRaw + cacheReadSeparate + cacheCreate : inputRaw;
+  const freshInput = hasSeparateCache ? inputRaw + cacheCreate : Math.max(0, inputRaw - cachedIncluded);
+  const total = explicitTotal > 0 ? explicitTotal : totalInput + output;
+
+  const cachePct = cacheRead > 0 && totalInput > 0
+    ? Math.min(100, (cacheRead / totalInput) * 100)
+    : 0;
+
+  const knownKeys = new Set([
+    "input", "input_count", "output", "cached_input", "cached_input_count",
+    "cache_read_input", "cache_creation_input", "reasoning", "thinking_output",
+    "thoughts", "total", "total_count",
+  ]);
+  const extraCounters = Object.entries(c)
+    .filter(([k]) => !knownKeys.has(k))
+    .map(([k, v]) => ({ key: k, label: extraCounterLabels[k] ?? k, value: parseCounter(v) }))
+    .filter((x) => x.value > 0);
+
+  return {
+    semantics: group.semantics,
+    totalInput,
+    freshInput,
+    cacheRead,
+    cacheCreate,
+    cachePct,
+    output,
+    reasoning,
+    total,
+    hasSeparateCache,
+    extraCounters,
+  };
+}
+
+export function pad2(v: number): string {
+  return String(v).padStart(2, "0");
+}
+
+export function formatCount(n: number): string {
+  if (!Number.isFinite(n)) return "0";
+  return Math.round(n).toLocaleString("en-US");
+}
+
+export function formatCompactNumber(n: number): string {
+  if (!Number.isFinite(n) || n <= 0) return "0";
+  if (n >= 1_000_000_000) return `${(n / 1_000_000_000).toFixed(2).replace(/(\.\d*?[1-9])0+$|\.0+$/, "$1")}B`;
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1).replace(/\.0$/, "")}M`;
+  if (n >= 1_000) return `${(n / 1_000).toFixed(1).replace(/\.0$/, "")}k`;
+  return String(Math.round(n));
+}
+
+export function formatPct(num: number, denom: number): string {
+  if (denom <= 0 || !Number.isFinite(num) || !Number.isFinite(denom)) return "—";
+  const pct = Math.max(0, Math.min(100, (num / denom) * 100));
+  return `${pct >= 99.95 ? "100" : pct.toFixed(1).replace(/\.0$/, "")}%`;
+}
+
+export function formatOperationShort(operation?: string): string {
+  if (!operation) return "—";
+  const parts = operation.split("/");
+  if (parts.length >= 3) {
+    const family = parts[0];
+    const version = parts[1];
+    const op = parts.slice(2).join("/");
+    const protoLabel = Object.hasOwn(protocols, family) ? protocols[family as Protocol] : family;
+    const opLabel = operationNames[op] ?? op;
+    return `${protoLabel} · ${opLabel} (${version})`;
+  }
+  return operationNames[operation] ?? operation;
+}
+
+export function toLocalDateTimeInput(date: Date, withSeconds = false): string {
+  const base = `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}T${pad2(date.getHours())}:${pad2(date.getMinutes())}`;
+  return withSeconds ? `${base}:${pad2(date.getSeconds())}` : base;
+}
+
+export function parseLocalToISO(localVal: string): string {
+  if (!localVal) return "";
+  const d = new Date(localVal);
+  return Number.isNaN(d.getTime()) ? "" : d.toISOString();
+}
+
+export function readQueryParam(params: URLSearchParams, key: string): string {
+  const raw = params.get(key);
+  if (!raw) return "";
+  const trimmed = raw.trim();
+  if (trimmed.length >= 2 && trimmed.startsWith("\"") && trimmed.endsWith("\"")) {
+    try {
+      const parsed = JSON.parse(trimmed);
+      if (typeof parsed === "string") return parsed.trim();
+    } catch {
+      // fall through to raw trimmed string
+    }
+  }
+  return trimmed;
+}
+
+export function buildSearchParams(params: Record<string, string | undefined>): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(params)) {
+    const trimmed = v?.trim();
+    if (trimmed) out[k] = trimmed;
+  }
+  return out;
+}
+
+export function healthTone(tier?: HealthTier): "good" | "warn" | "danger" {
+  if (tier === "suspended") return "danger";
+  if (tier === "degraded") return "warn";
+  return "good";
+}
+
+export interface ResourceIdFilterProps<T extends Item> {
+  label: string;
+  allLabel: string;
+  manualOptionLabel: string;
+  manualPlaceholder: string;
+  items?: T[];
+  isPending: boolean;
+  formatOption: (item: T) => string;
+  value: string;
+  onChange: (next: string) => void;
+}
+
+export function ResourceIdFilter<T extends Item>({
+  label,
+  allLabel,
+  manualOptionLabel,
+  manualPlaceholder,
+  items,
+  isPending,
+  formatOption,
+  value,
+  onChange,
+}: ResourceIdFilterProps<T>) {
+  const [manualChosen, setManualChosen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [keyword, setKeyword] = useState("");
+  const manualInputRef = useRef<HTMLInputElement>(null);
+
+  const list = items ?? [];
+  const existsInList = !!value && list.some((entry) => entry.id === value);
+  const isManual = manualChosen || (!!value && !isPending && !existsInList);
+
+  const normalizedQuery = keyword.trim().toLowerCase();
+  const filteredItems = normalizedQuery
+    ? list.filter((entry) =>
+      entry.id === value ||
+      entry.id.toLowerCase().includes(normalizedQuery) ||
+      nameOf(entry).toLowerCase().includes(normalizedQuery) ||
+      formatOption(entry).toLowerCase().includes(normalizedQuery))
+    : list;
+
+  const showSearchInput = !isManual && (searchOpen || list.length > 6);
+
+  return (
+    <div className="field">
+      <div className="flex items-center justify-between gap-2">
+        <span>{label}</span>
+        {!isManual && list.length > 0 && list.length <= 6 && (
+          <button
+            type="button"
+            className="inline-flex items-center gap-1 text-xs font-normal text-muted-foreground hover:text-foreground"
+            onClick={() => {
+              setSearchOpen((prev) => {
+                if (prev) setKeyword("");
+                return !prev;
+              });
+            }}
+          >
+            <Search size={12} />{searchOpen ? "收起搜索" : "搜索"}
+          </button>
+        )}
+      </div>
+
+      {showSearchInput && (
+        <input
+          type="search"
+          aria-label={`搜索${label}`}
+          placeholder={`搜索${label}名称或 #编号…`}
+          value={keyword}
+          onChange={(event) => setKeyword(event.target.value)}
+        />
+      )}
+
+      <select
+        aria-label={label}
+        value={isManual ? "__manual__" : value}
+        onChange={(event) => {
+          const next = event.target.value;
+          if (next === "__manual__") {
+            setManualChosen(true);
+            if (existsInList) onChange("");
+            requestAnimationFrame(() => manualInputRef.current?.focus());
+          } else {
+            setManualChosen(false);
+            onChange(next);
+          }
+        }}
+      >
+        <option value="">{isPending && !list.length ? `正在读取${label}…` : allLabel}</option>
+        {filteredItems.map((entry) => (
+          <option key={entry.id} value={entry.id}>
+            {formatOption(entry)}
+          </option>
+        ))}
+        <option value="__manual__">{manualOptionLabel}</option>
+      </select>
+
+      {isManual && (
+        <div className="flex items-center gap-1.5">
+          <input
+            ref={manualInputRef}
+            type="text"
+            inputMode="numeric"
+            pattern="[0-9]*"
+            aria-label={manualPlaceholder}
+            placeholder={manualPlaceholder}
+            value={value}
+            onChange={(event) => onChange(event.target.value.trim())}
+          />
+          <Button
+            variant="quiet"
+            title="返回下拉列表选择"
+            aria-label="返回下拉列表选择"
+            onClick={() => {
+              setManualChosen(false);
+              onChange("");
+            }}
+          >
+            <X size={14} />
+          </Button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export type MetricTone = "neutral" | "good" | "warn" | "danger";
+
+export interface MetricCardProps {
+  label: ReactNode;
+  value: ReactNode;
+  sub?: ReactNode;
+  tone?: MetricTone;
+  size?: "default" | "compact";
+  title?: string;
+  action?: ReactNode;
+  className?: string;
+}
+
+const metricToneColor: Record<MetricTone, string | undefined> = {
+  neutral: undefined,
+  good: "var(--good-fg)",
+  warn: "var(--warn-fg)",
+  danger: "var(--danger-fg)",
+};
+
+export function MetricCard({
+  label,
+  value,
+  sub,
+  tone = "neutral",
+  size = "default",
+  title,
+  action,
+  className = "",
+}: MetricCardProps) {
+  const compact = size === "compact";
+  const color = metricToneColor[tone];
+
+  return (
+    <div
+      title={title}
+      className={
+        (compact
+          ? "flex min-w-0 flex-col justify-between gap-1 rounded-[8px] border border-border bg-muted/25 px-3 py-2"
+          : "flex min-w-0 flex-col justify-between gap-2 rounded-[10px] border border-border bg-card px-4 py-3.5") +
+        (className ? " " + className : "")
+      }
+      style={compact ? undefined : { boxShadow: "var(--card-shadow)" }}
+    >
+      <div className="flex min-w-0 items-center justify-between gap-2">
+        <div
+          className={
+            compact
+              ? "min-w-0 text-[11px] font-medium text-muted-foreground"
+              : "min-w-0 text-xs font-medium text-muted-foreground"
+          }
+        >
+          {label}
+        </div>
+        {action && <div className="shrink-0">{action}</div>}
+      </div>
+      <div
+        className={
+          compact
+            ? "mono-num text-sm leading-snug font-semibold text-foreground"
+            : "mono-num text-[22px] leading-tight font-semibold tracking-tight text-foreground"
+        }
+        style={color ? { color } : undefined}
+      >
+        {value}
+      </div>
+      {sub !== undefined && sub !== null && sub !== false && (
+        <div
+          className={
+            compact
+              ? "text-[11px] leading-4 text-muted-foreground"
+              : "text-xs leading-relaxed text-muted-foreground"
+          }
+        >
+          {sub}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export type HealthViewMode = "upstream" | "credential";
+
+export interface RuntimeHealthComparisonTableProps {
+  mode: HealthViewMode;
+  upstreams: RuntimeUpstream[];
+  credentials: RuntimeCredential[];
+  upstreamMap: Map<string, Upstream>;
+}
+
+export function RuntimeHealthComparisonTable({
+  mode,
+  upstreams,
+  credentials,
+  upstreamMap,
+}: RuntimeHealthComparisonTableProps) {
+  const rows = mode === "upstream" ? upstreams : credentials;
+  if (!rows.length) {
+    return (
+      <Empty>
+        <div className="inline-flex items-center gap-1.5">
+          <Sparkles size={14} />当前进程暂无活跃上游或凭据运行态记录
+        </div>
+      </Empty>
+    );
+  }
+
+  return (
+    <div className="table-scroll">
+      <table className="data-table">
+        <thead>
+          <tr>
+            <th scope="col">{mode === "upstream" ? "上游接入" : "上游凭据"}</th>
+            <th scope="col">健康状态</th>
+            <th scope="col" className="text-right">并发 / 上限</th>
+            <th scope="col">短窗错误率 / TTFB / tok/s</th>
+            <th scope="col">近 1h 成功率 & P50/P95</th>
+            <th scope="col" className="text-right">操作</th>
+          </tr>
+        </thead>
+        <tbody>
+          {mode === "upstream"
+            ? upstreams.map((u) => {
+                const sw = u.short_window;
+                const rate = formatSuccessRate(u.window);
+                const errPct = sw && sw.sample_count > 0 ? `${(sw.error_rate * 100).toFixed(1).replace(/\.0$/, "")}%` : "—";
+                return (
+                  <tr key={u.upstream_id}>
+                    <td className="whitespace-nowrap">
+                      <ResourceReference category="upstreams" id={u.upstream_id} />
+                    </td>
+                    <td className="whitespace-nowrap">
+                      <div className="flex flex-wrap items-center gap-1">
+                        <Badge tone={healthTone(u.health_tier)}>
+                          {healthTierLabel(u.health_tier)}
+                        </Badge>
+                        {u.active_cooldowns > 0 && (
+                          <Badge tone="warn" dot={false} className="mono-num !text-[11px]">
+                            冷却 {u.active_cooldowns}
+                          </Badge>
+                        )}
+                        {(u.active_suspensions ?? 0) > 0 && (
+                          <Badge tone="danger" dot={false} className="mono-num !text-[11px]">
+                            <AlertTriangle size={10} />隔离 {u.active_suspensions}
+                          </Badge>
+                        )}
+                      </div>
+                    </td>
+                    <td className="mono-num whitespace-nowrap text-right text-xs">
+                      <strong className="text-foreground">{u.in_flight}</strong>
+                      <span className="text-muted-foreground"> / {u.concurrency_limit > 0 ? u.concurrency_limit : "∞"}</span>
+                    </td>
+                    <td className="mono-num whitespace-nowrap text-xs text-muted-foreground">
+                      <div>
+                        错 <strong className={sw && sw.error_rate > 0 ? "text-foreground" : ""}>{errPct}</strong>
+                        {" · "}TTFB {formatDurationMs(sw?.smoothed_ttfb_ms)}
+                      </div>
+                      <div className="text-[11px]">
+                        {formatTokensPerSec(sw?.tokens_per_sec) ?? "速率 —"}
+                        {sw ? ` (${sw.sample_count} 样本)` : ""}
+                      </div>
+                    </td>
+                    <td className="mono-num whitespace-nowrap text-xs text-muted-foreground">
+                      <div>
+                        <strong className="text-foreground">{rate ?? "—"}</strong>
+                        <span className="ml-1 text-[11px]">({u.window.total} 次)</span>
+                      </div>
+                      <div className="text-[11px]">
+                        B {formatDurationMs(u.window.ttfb_p50_ms)}/{formatDurationMs(u.window.ttfb_p95_ms)}
+                        {" · "}总 {formatDurationMs(u.window.duration_p50_ms)}
+                      </div>
+                    </td>
+                    <td className="whitespace-nowrap text-right">
+                      <Link
+                        className="button button-quiet !min-h-7 !px-2 !py-0.5 !text-xs whitespace-nowrap"
+                        to="/$category"
+                        params={{ category: "observations" }}
+                        search={{ view: "attempt", upstream_id: u.upstream_id, outcome: "failed" } as never}
+                      >
+                        查近期失败 <ArrowUpRight size={12} />
+                      </Link>
+                    </td>
+                  </tr>
+                );
+              })
+            : credentials.map((c) => {
+                const sw = c.short_window;
+                const rate = formatSuccessRate(c.window);
+                const errPct = sw && sw.sample_count > 0 ? `${(sw.error_rate * 100).toFixed(1).replace(/\.0$/, "")}%` : "—";
+                const parentUpstream = upstreamMap.get(c.upstream_id);
+                return (
+                  <tr key={c.credential_id}>
+                    <td className="whitespace-nowrap">
+                      <div className="grid gap-0.5">
+                        <ResourceReference category="credentials" id={c.credential_id} />
+                        <span className="text-[11px] text-muted-foreground">
+                          {parentUpstream ? nameOf(parentUpstream) : `上游 #${c.upstream_id}`}
+                        </span>
+                      </div>
+                    </td>
+                    <td className="whitespace-nowrap">
+                      <div className="flex flex-wrap items-center gap-1">
+                        <Badge tone={healthTone(c.health_tier)}>
+                          {healthTierLabel(c.health_tier)}
+                        </Badge>
+                        {c.active_cooldowns > 0 && (
+                          <Badge tone="warn" dot={false} className="mono-num !text-[11px]">
+                            冷却 {c.active_cooldowns}
+                          </Badge>
+                        )}
+                        {(c.active_suspensions ?? 0) > 0 && (
+                          <Badge tone="danger" dot={false} className="mono-num !text-[11px]">
+                            <AlertTriangle size={10} />隔离 {c.active_suspensions}
+                          </Badge>
+                        )}
+                      </div>
+                    </td>
+                    <td className="mono-num whitespace-nowrap text-right text-xs">
+                      <strong className="text-foreground">{c.in_flight}</strong>
+                      <span className="text-muted-foreground"> / {c.concurrency_limit > 0 ? c.concurrency_limit : "∞"}</span>
+                    </td>
+                    <td className="mono-num whitespace-nowrap text-xs text-muted-foreground">
+                      <div>
+                        错 <strong className={sw && sw.error_rate > 0 ? "text-foreground" : ""}>{errPct}</strong>
+                        {" · "}TTFB {formatDurationMs(sw?.smoothed_ttfb_ms)}
+                      </div>
+                      <div className="text-[11px]">
+                        {formatTokensPerSec(sw?.tokens_per_sec) ?? "速率 —"}
+                        {sw ? ` (${sw.sample_count} 样本)` : ""}
+                      </div>
+                    </td>
+                    <td className="mono-num whitespace-nowrap text-xs text-muted-foreground">
+                      <div>
+                        <strong className="text-foreground">{rate ?? "—"}</strong>
+                        <span className="ml-1 text-[11px]">({c.window.total} 次)</span>
+                      </div>
+                      <div className="text-[11px]">
+                        B {formatDurationMs(c.window.ttfb_p50_ms)}/{formatDurationMs(c.window.ttfb_p95_ms)}
+                        {" · "}总 {formatDurationMs(c.window.duration_p50_ms)}
+                      </div>
+                    </td>
+                    <td className="whitespace-nowrap text-right">
+                      <Link
+                        className="button button-quiet !min-h-7 !px-2 !py-0.5 !text-xs whitespace-nowrap"
+                        to="/$category"
+                        params={{ category: "observations" }}
+                        search={{
+                          view: "attempt",
+                          upstream_id: c.upstream_id,
+                          credential_id: c.credential_id,
+                          outcome: "failed",
+                        } as never}
+                      >
+                        查近期失败 <ArrowUpRight size={12} />
+                      </Link>
+                    </td>
+                  </tr>
+                );
+              })}
+        </tbody>
+      </table>
+    </div>
+  );
+}

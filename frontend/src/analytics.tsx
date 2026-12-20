@@ -1,33 +1,35 @@
 import { useQuery } from "@tanstack/react-query";
-import { Link, useNavigate } from "@tanstack/react-router";
+import { useNavigate, useRouterState } from "@tanstack/react-router";
 import {
-  Activity, AlertTriangle, ArrowUpRight, CalendarClock, ChevronDown, ChevronUp,
-  CircleAlert, Clock3, Filter, Gauge, Globe, Info, Layers, RotateCcw, Sparkles, TrendingUp,
+  Activity, ArrowUpRight, CalendarClock, ChevronDown, ChevronUp,
+  CircleAlert, Clock3, Filter, Gauge, Globe, Info, Layers, RotateCcw, TrendingUp,
 } from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import {
-  formatDurationMs, formatSuccessRate, formatTokensPerSec, healthTierLabel, listQuery,
-  observationAnalyticsQuery, runtimeHealthQuery,
+  formatDurationMs, formatSuccessRate, formatTokensPerSec, listQuery,
+  observationAnalyticsQuery,
   type AnalyticsBreakdownDimension, type AnalyticsBreakdownItem, type AnalyticsErrorKind,
   type AnalyticsSeriesPoint, type AnalyticsSeriesStep, type CoverageGap, type CoverageGapReason,
-  type HealthTier, type ObservationAnalyticsParams, type ObservationCoverage,
-  type RuntimeCredential, type RuntimeUpstream, type UsageCounter, type UsageGroup,
-  type UsageSemantics,
+  type ObservationAnalyticsParams, type ObservationCoverage, type UsageSemantics,
 } from "./api";
 import {
-  endpointPaths, nameOf, operationNames, protocols,
-  type Credential, type GatewayKey, type Item, type Protocol, type Upstream,
+  nameOf, type Credential, type GatewayKey, type Item, type Upstream,
 } from "./configuration";
 import {
+  ALL_OPERATION_OPTIONS, MetricCard, REASONING_EFFORT_OPTIONS, ResourceIdFilter,
+  buildSearchParams, formatCompactNumber, formatCount, formatOperationShort, formatPct,
+  pad2, parseLocalToISO, parseSemanticGroup, readQueryParam, toLocalDateTimeInput,
+  usageSemanticsLabels, type SemanticTokenMetrics,
+} from "./observability-shared";
+import {
   Badge, Button, DateTime, Empty, ErrorNotice, Field, IdPill, Loading,
-  PageHeader, Panel, RefreshButton, ResourceReference,
+  PageHeader, Panel, RefreshButton,
 } from "./ui";
 
 type TimePresetKey = "1h" | "6h" | "24h" | "7d" | "30d" | "90d";
 type TimeMode = TimePresetKey | "custom";
 type TzMode = "local" | "utc";
 type ChartMode = "requests" | "tokens" | "latency";
-type HealthViewMode = "upstream" | "credential";
 
 interface AnalyticsFilters {
   caller_id: string;
@@ -68,30 +70,17 @@ const seriesStepOptions: { value: AnalyticsSeriesStep; label: string }[] = [
 ];
 
 const breakdownDimensions: { key: AnalyticsBreakdownDimension; label: string; scope: "request" | "attempt" }[] = [
-  { key: "model", label: "公开模型", scope: "request" },
+  { key: "model", label: "请求模型", scope: "request" },
   { key: "caller", label: "调用方 Key", scope: "request" },
   { key: "upstream", label: "上游接入", scope: "attempt" },
   { key: "credential", label: "上游凭据", scope: "attempt" },
   { key: "wire_model", label: "出站模型", scope: "attempt" },
   { key: "request_profile", label: "请求配置", scope: "request" },
-  { key: "operation", label: "接口类型", scope: "request" },
+  { key: "operation", label: "接口操作", scope: "request" },
   { key: "reasoning_effort", label: "推理等级", scope: "request" },
 ];
 
-const usageSemanticsLabels: Record<UsageSemantics, string> = {
-  openai_generation: "OpenAI 生成",
-  anthropic_generation: "Anthropic 生成",
-  gemini_generation: "Gemini 生成",
-  "openai/responses_compact": "Responses 压缩",
-  "openai/responses_input_tokens": "Responses 输入计数",
-  "openai/embeddings": "OpenAI 向量嵌入",
-  "openai/images_generations": "OpenAI 文本生图",
-  "openai/audio_speech": "OpenAI 语音合成",
-  "openai/moderations": "OpenAI 内容审核",
-  "anthropic/count_tokens": "Anthropic 计数",
-  "gemini/count_tokens": "Gemini 计数",
-  "gemini/embeddings": "Gemini 向量嵌入",
-};
+const validTimePresets = new Set<TimePresetKey>(timePresets.map((p) => p.key));
 
 const errorKindMeta: Record<AnalyticsErrorKind, { label: string; tone: "danger" | "warn" | "neutral" }> = {
   gateway: { label: "网关", tone: "warn" },
@@ -106,30 +95,59 @@ const gapReasonLabels: Record<CoverageGapReason, string> = {
   encoding_failed: "记录编码失败",
 };
 
-const ALL_OPERATION_OPTIONS: { value: string; label: string }[] = (Object.keys(endpointPaths) as Protocol[]).flatMap(
-  (proto) =>
-    Object.keys(endpointPaths[proto]).map((verOp) => {
-      const slash = verOp.indexOf("/");
-      const version = slash >= 0 ? verOp.slice(0, slash) : "";
-      const op = slash >= 0 ? verOp.slice(slash + 1) : verOp;
-      const value = `${proto}/${verOp}`;
-      const label = `${protocols[proto]} · ${operationNames[op] ?? op} (${version})`;
-      return { value, label };
-    }),
-);
-
-function pad2(v: number): string {
-  return String(v).padStart(2, "0");
+function parseLocalDateInputFromQuery(raw: string): string {
+  if (!raw) return "";
+  const parsed = new Date(raw);
+  if (Number.isNaN(parsed.getTime())) return "";
+  return toLocalDateTimeInput(parsed);
 }
 
-function toLocalDateTimeInput(date: Date): string {
-  return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}T${pad2(date.getHours())}:${pad2(date.getMinutes())}`;
-}
+function parseInitialAnalyticsState(searchStr: string): {
+  timeMode: TimeMode;
+  customSince: string;
+  customUntil: string;
+  filters: AnalyticsFilters;
+  showFilters: boolean;
+} {
+  const params = new URLSearchParams(searchStr.startsWith("?") ? searchStr.slice(1) : searchStr);
+  const rawRange = readQueryParam(params, "range").toLowerCase();
+  const parsedSince = parseLocalDateInputFromQuery(readQueryParam(params, "since"));
+  const parsedUntil = parseLocalDateInputFromQuery(readQueryParam(params, "until"));
 
-function parseLocalToISO(localVal: string): string {
-  if (!localVal) return "";
-  const d = new Date(localVal);
-  return Number.isNaN(d.getTime()) ? "" : d.toISOString();
+  const filters: AnalyticsFilters = {
+    caller_id: readQueryParam(params, "caller_id"),
+    request_profile_id: readQueryParam(params, "request_profile_id"),
+    model: readQueryParam(params, "model"),
+    operation: readQueryParam(params, "operation"),
+    reasoning_effort: readQueryParam(params, "reasoning_effort"),
+    upstream_id: readQueryParam(params, "upstream_id"),
+    credential_id: readQueryParam(params, "credential_id"),
+    wire_model: readQueryParam(params, "wire_model"),
+  };
+  const showFilters = Object.values(filters).some((v) => v !== "");
+
+  if (parsedSince || parsedUntil) {
+    return {
+      timeMode: "custom",
+      customSince: parsedSince,
+      customUntil: parsedUntil,
+      filters,
+      showFilters,
+    };
+  }
+
+  const timeMode: TimePresetKey = validTimePresets.has(rawRange as TimePresetKey)
+    ? (rawRange as TimePresetKey)
+    : "24h";
+  const preset = timePresets.find((p) => p.key === timeMode) ?? timePresets[2];
+  const now = Date.now();
+  return {
+    timeMode,
+    customSince: toLocalDateTimeInput(new Date(now - preset.durationMs)),
+    customUntil: toLocalDateTimeInput(new Date(now)),
+    filters,
+    showFilters,
+  };
 }
 
 function formatOffsetLabel(offsetMin: number): string {
@@ -139,112 +157,6 @@ function formatOffsetLabel(offsetMin: number): string {
   const h = Math.floor(abs / 60);
   const m = abs % 60;
   return m > 0 ? `UTC${sign}${h}:${pad2(m)}` : `UTC${sign}${h}`;
-}
-
-function formatCount(n: number): string {
-  if (!Number.isFinite(n)) return "0";
-  return Math.round(n).toLocaleString("en-US");
-}
-
-function formatCompact(n: number): string {
-  if (!Number.isFinite(n) || n <= 0) return "0";
-  if (n >= 1_000_000_000) return `${(n / 1_000_000_000).toFixed(2).replace(/\.?0+$/, "")}B`;
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1).replace(/\.0$/, "")}M`;
-  if (n >= 1_000) return `${(n / 1_000).toFixed(1).replace(/\.0$/, "")}k`;
-  return String(Math.round(n));
-}
-
-function formatPct(num: number, denom: number): string {
-  if (denom <= 0 || !Number.isFinite(num) || !Number.isFinite(denom)) return "—";
-  const pct = Math.max(0, Math.min(100, (num / denom) * 100));
-  return `${pct >= 99.95 ? "100" : pct.toFixed(1).replace(/\.0$/, "")}%`;
-}
-
-function parseCounter(counter?: UsageCounter): number {
-  if (!counter?.value) return 0;
-  const n = Number(counter.value);
-  return Number.isFinite(n) && n > 0 ? n : 0;
-}
-
-interface SemanticTokenMetrics {
-  semantics: UsageSemantics;
-  totalInput: number;
-  freshInput: number;
-  cacheRead: number;
-  cacheCreate: number;
-  cachePct: number;
-  output: number;
-  reasoning: number;
-  total: number;
-  hasSeparateCache: boolean;
-  extraCounters: { key: string; label: string; value: number }[];
-}
-
-const extraCounterLabels: Record<string, string> = {
-  tool_use_prompt: "工具输入",
-  input_count: "预计输入",
-  total_count: "预计总计",
-  cached_input_count: "预计缓存",
-};
-
-function parseSemanticGroup(group?: UsageGroup): SemanticTokenMetrics | undefined {
-  if (!group?.counters) return undefined;
-  const c = group.counters;
-  const inputRaw = parseCounter(c.input) || parseCounter(c.input_count);
-  const output = parseCounter(c.output);
-  const cachedIncluded = parseCounter(c.cached_input) || parseCounter(c.cached_input_count);
-  const cacheReadSeparate = parseCounter(c.cache_read_input);
-  const cacheCreate = parseCounter(c.cache_creation_input);
-  const reasoning = parseCounter(c.reasoning) || parseCounter(c.thinking_output) || parseCounter(c.thoughts);
-  const explicitTotal = parseCounter(c.total) || parseCounter(c.total_count);
-
-  const hasSeparateCache = c.cache_read_input !== undefined || c.cache_creation_input !== undefined;
-  const cacheRead = hasSeparateCache ? cacheReadSeparate : cachedIncluded;
-  const totalInput = hasSeparateCache ? inputRaw + cacheReadSeparate + cacheCreate : inputRaw;
-  const freshInput = hasSeparateCache ? inputRaw + cacheCreate : Math.max(0, inputRaw - cachedIncluded);
-  const total = explicitTotal > 0 ? explicitTotal : totalInput + output;
-
-  const cachePct = cacheRead > 0 && totalInput > 0
-    ? Math.min(100, (cacheRead / totalInput) * 100)
-    : 0;
-
-  const knownKeys = new Set([
-    "input", "input_count", "output", "cached_input", "cached_input_count",
-    "cache_read_input", "cache_creation_input", "reasoning", "thinking_output",
-    "thoughts", "total", "total_count",
-  ]);
-  const extraCounters = Object.entries(c)
-    .filter(([k]) => !knownKeys.has(k))
-    .map(([k, v]) => ({ key: k, label: extraCounterLabels[k] ?? k, value: parseCounter(v) }))
-    .filter((x) => x.value > 0);
-
-  return {
-    semantics: group.semantics,
-    totalInput,
-    freshInput,
-    cacheRead,
-    cacheCreate,
-    cachePct,
-    output,
-    reasoning,
-    total,
-    hasSeparateCache,
-    extraCounters,
-  };
-}
-
-function formatOperationShort(operation?: string): string {
-  if (!operation) return "—";
-  const parts = operation.split("/");
-  if (parts.length >= 3) {
-    const family = parts[0];
-    const version = parts[1];
-    const op = parts.slice(2).join("/");
-    const protoLabel = Object.hasOwn(protocols, family) ? protocols[family as Protocol] : family;
-    const opLabel = operationNames[op] ?? op;
-    return `${protoLabel} · ${opLabel} (${version})`;
-  }
-  return operationNames[operation] ?? operation;
 }
 
 function formatBucketTick(iso: string, step: "5m" | "1h" | "day", tzMode: TzMode): string {
@@ -298,12 +210,6 @@ function parseCoverageGaps(coverage?: ObservationCoverage): CoverageGap[] {
   return Array.isArray(coverage.known_gaps) ? coverage.known_gaps : [];
 }
 
-function healthTone(tier?: HealthTier): "good" | "warn" | "danger" {
-  if (tier === "suspended") return "danger";
-  if (tier === "degraded") return "warn";
-  return "good";
-}
-
 function niceAxisMax(maxVal: number): number {
   if (maxVal <= 0) return 4;
   const mag = Math.pow(10, Math.floor(Math.log10(maxVal)));
@@ -312,34 +218,46 @@ function niceAxisMax(maxVal: number): number {
   return nice * mag;
 }
 
-function buildObservationsSearch(params: Record<string, string | undefined>): Record<string, string> {
-  const out: Record<string, string> = {};
-  for (const [k, v] of Object.entries(params)) {
-    if (v?.trim()) out[k] = v.trim();
-  }
-  return out;
-}
-
 export function AnalyticsPage() {
   const navigate = useNavigate();
   const baseId = useId();
   const localTzOffsetMin = useMemo(() => -new Date().getTimezoneOffset(), []);
 
-  const [timeMode, setTimeMode] = useState<TimeMode>("24h");
+  const searchStr = useRouterState({ select: (state) => state.location.searchStr });
+  const initialStateRef = useRef<ReturnType<typeof parseInitialAnalyticsState> | null>(null);
+  if (!initialStateRef.current) {
+    initialStateRef.current = parseInitialAnalyticsState(searchStr);
+  }
+  const lastSearchRef = useRef(searchStr);
+
+  const [timeMode, setTimeMode] = useState<TimeMode>(initialStateRef.current.timeMode);
   const [nowAnchor, setNowAnchor] = useState<number>(() => Date.now());
-  const [customSince, setCustomSince] = useState<string>(() => toLocalDateTimeInput(new Date(Date.now() - 24 * 60 * 60 * 1000)));
-  const [customUntil, setCustomUntil] = useState<string>(() => toLocalDateTimeInput(new Date()));
+  const [customSince, setCustomSince] = useState<string>(initialStateRef.current.customSince);
+  const [customUntil, setCustomUntil] = useState<string>(initialStateRef.current.customUntil);
   const [seriesStep, setSeriesStep] = useState<AnalyticsSeriesStep>("auto");
   const [tzMode, setTzMode] = useState<TzMode>("local");
-  const [showFilters, setShowFilters] = useState(false);
-  const [draftFilters, setDraftFilters] = useState<AnalyticsFilters>(emptyFilters);
-  const [appliedFilters, setAppliedFilters] = useState<AnalyticsFilters>(emptyFilters);
+  const [showFilters, setShowFilters] = useState<boolean>(initialStateRef.current.showFilters);
+  const [draftFilters, setDraftFilters] = useState<AnalyticsFilters>(initialStateRef.current.filters);
+  const [appliedFilters, setAppliedFilters] = useState<AnalyticsFilters>(initialStateRef.current.filters);
   const [autoRefresh, setAutoRefresh] = useState(false);
 
   const [selectedSemantics, setSelectedSemantics] = useState<UsageSemantics | "">("");
   const [chartMode, setChartMode] = useState<ChartMode>("requests");
   const [breakdownBy, setBreakdownBy] = useState<AnalyticsBreakdownDimension>("model");
-  const [healthView, setHealthView] = useState<HealthViewMode>("upstream");
+
+  useEffect(() => {
+    if (searchStr === lastSearchRef.current) return;
+    lastSearchRef.current = searchStr;
+    if (!searchStr || searchStr === "?") return;
+    const parsed = parseInitialAnalyticsState(searchStr);
+    setTimeMode(parsed.timeMode);
+    setNowAnchor(Date.now());
+    setCustomSince(parsed.customSince);
+    setCustomUntil(parsed.customUntil);
+    setDraftFilters(parsed.filters);
+    setAppliedFilters(parsed.filters);
+    setShowFilters(parsed.showFilters);
+  }, [searchStr]);
 
   // Catalog lookups for readable names
   const keysQuery = useQuery(listQuery<GatewayKey>("/gateway-keys"));
@@ -401,11 +319,6 @@ export function AnalyticsPage() {
     refetchInterval: autoRefresh ? 30_000 : false,
   });
 
-  const runtimeHealth = useQuery({
-    ...runtimeHealthQuery(),
-    refetchInterval: autoRefresh ? 15_000 : false,
-  });
-
   const data = analyticsQuery.data;
 
   // Available semantic usage groups (prefer request groups, fallback to attempt groups)
@@ -423,7 +336,7 @@ export function AnalyticsPage() {
     return availableGroups[0].semantics;
   }, [availableGroups, selectedSemantics]);
 
-  const activeGroupMetrics = useMemo(() => {
+  const activeGroupMetrics: SemanticTokenMetrics | undefined = useMemo(() => {
     if (!activeSemantics) return undefined;
     const match = availableGroups.find((g) => g.semantics === activeSemantics);
     return parseSemanticGroup(match);
@@ -438,11 +351,15 @@ export function AnalyticsPage() {
 
   function handleRefresh() {
     if (timeMode !== "custom") {
-      setNowAnchor(Date.now());
+      const next = Date.now();
+      if (next === nowAnchor) {
+        void analyticsQuery.refetch();
+      } else {
+        setNowAnchor(next);
+      }
     } else {
       void analyticsQuery.refetch();
     }
-    void runtimeHealth.refetch();
   }
 
   function applyFilterSubmit() {
@@ -459,7 +376,9 @@ export function AnalyticsPage() {
     until?: string;
     view?: "request" | "attempt";
     caller_id?: string;
+    request_profile_id?: string;
     model?: string;
+    operation?: string;
     reasoning_effort?: string;
     outcome?: string;
     upstream_id?: string;
@@ -468,20 +387,22 @@ export function AnalyticsPage() {
   }) {
     const hasAttemptFilter = Boolean(
       overrides.view === "attempt" ||
-      overrides.upstream_id ||
-      overrides.credential_id ||
-      overrides.wire_model ||
-      appliedFilters.upstream_id ||
-      appliedFilters.credential_id ||
-      appliedFilters.wire_model,
+      overrides.upstream_id?.trim() ||
+      overrides.credential_id?.trim() ||
+      overrides.wire_model?.trim() ||
+      appliedFilters.upstream_id.trim() ||
+      appliedFilters.credential_id.trim() ||
+      appliedFilters.wire_model.trim(),
     );
     const view = overrides.view ?? (hasAttemptFilter ? "attempt" : "request");
-    const search = buildObservationsSearch({
+    const search = buildSearchParams({
       since: overrides.since ?? sinceISO,
       until: overrides.until ?? untilISO,
       view,
       caller_id: overrides.caller_id ?? appliedFilters.caller_id,
+      request_profile_id: view === "request" ? (overrides.request_profile_id ?? appliedFilters.request_profile_id) : undefined,
       model: view === "request" ? (overrides.model ?? appliedFilters.model) : undefined,
+      operation: view === "request" ? (overrides.operation ?? appliedFilters.operation) : undefined,
       reasoning_effort: overrides.reasoning_effort ?? appliedFilters.reasoning_effort,
       outcome: overrides.outcome,
       upstream_id: view === "attempt" ? (overrides.upstream_id ?? appliedFilters.upstream_id) : undefined,
@@ -528,27 +449,28 @@ export function AnalyticsPage() {
     <>
       <PageHeader
         title="统计分析"
-        description="基于预聚合统计桶查看多周期流量趋势、Token 消耗、估算延迟分位、多维排行与实时渠道表现。"
+        description="基于预聚合统计桶查看多周期流量趋势、Token 消耗、估算延迟分位、多维排行与故障归因。"
         actions={
           <>
-            <Link
-              className="button button-quiet !text-xs"
-              to="/$category"
-              params={{ category: "observations" }}
+            <Button
+              variant="quiet"
+              className="!text-xs"
+              title="携带当前时间范围与生效筛选前往「明细观测」"
+              onClick={() => drillDownToObservations({})}
             >
               前往明细观测 <ArrowUpRight size={13} />
-            </Link>
+            </Button>
             <Button
               variant={autoRefresh ? "default" : "outline"}
               aria-pressed={autoRefresh}
-              title={autoRefresh ? "每 30 秒自动刷新统计与实时健康，点击暂停" : "开启后每 30 秒自动刷新统计与实时健康"}
+              title={autoRefresh ? "每 30 秒自动刷新统计分析，点击暂停" : "开启后每 30 秒自动刷新统计分析"}
               onClick={() => setAutoRefresh((prev) => !prev)}
             >
               <Activity size={14} className={autoRefresh ? "animate-pulse" : undefined} />
               {autoRefresh ? "自动刷新 30s" : "自动刷新"}
             </Button>
             <RefreshButton
-              busy={analyticsQuery.isFetching || runtimeHealth.isFetching}
+              busy={analyticsQuery.isFetching}
               onClick={handleRefresh}
             />
           </>
@@ -675,61 +597,57 @@ export function AnalyticsPage() {
                 }}
               >
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                  <Field label="调用方 Key">
-                    <select
-                      aria-label="调用方 Key"
-                      value={draftFilters.caller_id}
-                      onChange={(e) => setDraftFilters((prev) => ({ ...prev, caller_id: e.target.value }))}
-                    >
-                      <option value="">全部调用方</option>
-                      {(keysQuery.data ?? []).map((k) => (
-                        <option key={k.id} value={k.id}>{nameOf(k)} (#{k.id})</option>
-                      ))}
-                    </select>
-                  </Field>
+                  <ResourceIdFilter
+                    label="调用方 Key"
+                    allLabel="全部调用方"
+                    manualOptionLabel="手动输入历史调用方编号…"
+                    manualPlaceholder="输入历史调用方数字编号…"
+                    items={keysQuery.data}
+                    isPending={keysQuery.isPending}
+                    formatOption={(k) => `${nameOf(k)} (#${k.id})`}
+                    value={draftFilters.caller_id}
+                    onChange={(caller_id) => setDraftFilters((prev) => ({ ...prev, caller_id }))}
+                  />
 
-                  <Field label="请求配置">
-                    <select
-                      aria-label="请求配置"
-                      value={draftFilters.request_profile_id}
-                      onChange={(e) => setDraftFilters((prev) => ({ ...prev, request_profile_id: e.target.value }))}
-                    >
-                      <option value="">全部请求配置</option>
-                      {(profilesQuery.data ?? []).map((p) => (
-                        <option key={p.id} value={p.id}>{nameOf(p)} (#{p.id})</option>
-                      ))}
-                    </select>
-                  </Field>
+                  <ResourceIdFilter
+                    label="请求配置"
+                    allLabel="全部请求配置"
+                    manualOptionLabel="手动输入历史请求配置编号…"
+                    manualPlaceholder="输入历史请求配置数字编号…"
+                    items={profilesQuery.data}
+                    isPending={profilesQuery.isPending}
+                    formatOption={(p) => `${nameOf(p)} (#${p.id})`}
+                    value={draftFilters.request_profile_id}
+                    onChange={(request_profile_id) => setDraftFilters((prev) => ({ ...prev, request_profile_id }))}
+                  />
 
-                  <Field label="上游接入">
-                    <select
-                      aria-label="上游接入"
-                      value={draftFilters.upstream_id}
-                      onChange={(e) => setDraftFilters((prev) => ({ ...prev, upstream_id: e.target.value }))}
-                    >
-                      <option value="">全部上游接入</option>
-                      {(upstreamsQuery.data ?? []).map((u) => (
-                        <option key={u.id} value={u.id}>{nameOf(u)} (#{u.id})</option>
-                      ))}
-                    </select>
-                  </Field>
+                  <ResourceIdFilter
+                    label="上游接入"
+                    allLabel="全部上游接入"
+                    manualOptionLabel="手动输入历史上游编号…"
+                    manualPlaceholder="输入历史上游数字编号…"
+                    items={upstreamsQuery.data}
+                    isPending={upstreamsQuery.isPending}
+                    formatOption={(u) => `${nameOf(u)} (#${u.id})`}
+                    value={draftFilters.upstream_id}
+                    onChange={(upstream_id) => setDraftFilters((prev) => ({ ...prev, upstream_id }))}
+                  />
 
-                  <Field label="上游凭据">
-                    <select
-                      aria-label="上游凭据"
-                      value={draftFilters.credential_id}
-                      onChange={(e) => setDraftFilters((prev) => ({ ...prev, credential_id: e.target.value }))}
-                    >
-                      <option value="">全部上游凭据</option>
-                      {(credentialsQuery.data ?? []).map((c) => (
-                        <option key={c.id} value={c.id}>{nameOf(c)} (#{c.id})</option>
-                      ))}
-                    </select>
-                  </Field>
+                  <ResourceIdFilter
+                    label="上游凭据"
+                    allLabel="全部上游凭据"
+                    manualOptionLabel="手动输入历史凭据编号…"
+                    manualPlaceholder="输入历史凭据数字编号…"
+                    items={credentialsQuery.data}
+                    isPending={credentialsQuery.isPending}
+                    formatOption={(c) => `${nameOf(c)} (#${c.id})`}
+                    value={draftFilters.credential_id}
+                    onChange={(credential_id) => setDraftFilters((prev) => ({ ...prev, credential_id }))}
+                  />
 
-                  <Field label="公开模型">
+                  <Field label="请求模型">
                     <input
-                      placeholder="精确匹配公开请求模型…"
+                      placeholder="精确匹配请求模型…"
                       value={draftFilters.model}
                       onChange={(e) => setDraftFilters((prev) => ({ ...prev, model: e.target.value }))}
                     />
@@ -764,20 +682,16 @@ export function AnalyticsPage() {
                       onChange={(e) => setDraftFilters((prev) => ({ ...prev, reasoning_effort: e.target.value }))}
                     />
                     <datalist id={`${baseId}-effort`}>
-                      <option value="none" />
-                      <option value="minimal" />
-                      <option value="low" />
-                      <option value="medium" />
-                      <option value="high" />
-                      <option value="xhigh" />
-                      <option value="max" />
+                      {REASONING_EFFORT_OPTIONS.map((effort) => (
+                        <option key={effort} value={effort} />
+                      ))}
                     </datalist>
                   </Field>
                 </div>
 
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="text-xs text-muted-foreground">
-                    提示：上游 / 凭据 / 出站模型筛选作用于上游尝试统计与趋势；公开模型 / 请求配置 / 接口操作作用于请求统计。
+                    提示：上游 / 凭据 / 出站模型筛选作用于上游尝试统计与趋势；请求模型 / 请求配置 / 接口操作作用于请求统计。
                   </span>
                   <div className="form-actions">
                     <Button type="submit" disabled={!hasDraftFilterChanges && activeFilterCount === 0}>
@@ -871,39 +785,39 @@ export function AnalyticsPage() {
             {/* 板块 1：核心汇总卡片 */}
             <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2 xl:grid-cols-4">
               {/* 卡片 1：请求总量 */}
-              <div className="surface flex flex-col justify-between gap-2.5 p-4">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-medium text-muted-foreground">请求总量</span>
+              <MetricCard
+                label="请求总量"
+                action={
                   <Badge tone={reqSummary.failed > 0 ? "warn" : "good"} dot={false} className="mono-num">
                     一次成功 {formatPct(reqSummary.first_try_ok, reqSummary.total - reqSummary.canceled)}
                   </Badge>
-                </div>
-                <div>
-                  <div className="mono-num text-[26px] leading-none font-semibold text-foreground">
-                    {formatCount(reqSummary.total)}
+                }
+                value={formatCount(reqSummary.total)}
+                sub={
+                  <div className="grid gap-2">
+                    <div className="mono-num flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs">
+                      <span style={{ color: "var(--good-fg)" }}>成功 {formatCount(reqSummary.ok)}</span>
+                      <span style={{ color: reqSummary.failed > 0 ? "var(--danger-fg)" : "var(--muted-fg)" }}>
+                        失败 {formatCount(reqSummary.failed)}
+                      </span>
+                      <span className="text-muted-foreground">取消 {formatCount(reqSummary.canceled)}</span>
+                    </div>
+                    <div className="mono-num flex flex-wrap items-center justify-between gap-1 border-t border-border pt-2 text-[11.5px] text-muted-foreground">
+                      <span>重试请求 {formatCount(reqSummary.retried_requests)}</span>
+                      <span>
+                        重试兜底 {reqSummary.retried_requests > 0
+                          ? `${formatCount(reqSummary.retry_recovered)} (${formatPct(reqSummary.retry_recovered, reqSummary.retried_requests)})`
+                          : "—"}
+                      </span>
+                    </div>
                   </div>
-                  <div className="mono-num mt-2 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs">
-                    <span style={{ color: "var(--good-fg)" }}>成功 {formatCount(reqSummary.ok)}</span>
-                    <span style={{ color: reqSummary.failed > 0 ? "var(--danger-fg)" : "var(--muted-fg)" }}>
-                      失败 {formatCount(reqSummary.failed)}
-                    </span>
-                    <span className="text-muted-foreground">取消 {formatCount(reqSummary.canceled)}</span>
-                  </div>
-                </div>
-                <div className="mono-num flex flex-wrap items-center justify-between gap-1 border-t border-border pt-2 text-[11.5px] text-muted-foreground">
-                  <span>重试请求 {formatCount(reqSummary.retried_requests)}</span>
-                  <span>
-                    重试兜底 {reqSummary.retried_requests > 0
-                      ? `${formatCount(reqSummary.retry_recovered)} (${formatPct(reqSummary.retry_recovered, reqSummary.retried_requests)})`
-                      : "—"}
-                  </span>
-                </div>
-              </div>
+                }
+              />
 
               {/* 卡片 2：尝试成功率与结果分布 */}
-              <div className="surface flex flex-col justify-between gap-2.5 p-4">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-medium text-muted-foreground">上游尝试成功率</span>
+              <MetricCard
+                label="上游尝试成功率"
+                action={
                   <Badge
                     tone={
                       attSummary.outcomes.server_or_transport > 0
@@ -917,50 +831,51 @@ export function AnalyticsPage() {
                   >
                     总尝试 {formatCount(attSummary.total)}
                   </Badge>
-                </div>
-                <div>
-                  <div className="mono-num text-[26px] leading-none font-semibold text-foreground">
-                    {formatSuccessRate(attSummary.outcomes) ?? "—"}
+                }
+                value={formatSuccessRate(attSummary.outcomes) ?? "—"}
+                sub={
+                  <div className="grid gap-2">
+                    <div className="mono-num flex flex-wrap items-center gap-1.5 text-[11.5px]">
+                      <span className="rounded px-1.5 py-0.5" style={{ background: "var(--good-bg)", color: "var(--good-fg)" }}>
+                        2xx {formatCount(attSummary.outcomes.success_2xx)}
+                      </span>
+                      {attSummary.outcomes.rate_limited_429 > 0 && (
+                        <span className="rounded px-1.5 py-0.5" style={{ background: "var(--warn-bg)", color: "var(--warn-fg)" }}>
+                          429 {formatCount(attSummary.outcomes.rate_limited_429)}
+                        </span>
+                      )}
+                      {attSummary.outcomes.client_4xx > 0 && (
+                        <span className="rounded px-1.5 py-0.5" style={{ background: "var(--warn-bg)", color: "var(--warn-fg)" }}>
+                          4xx {formatCount(attSummary.outcomes.client_4xx)}
+                        </span>
+                      )}
+                      {attSummary.outcomes.server_or_transport > 0 && (
+                        <span className="rounded px-1.5 py-0.5" style={{ background: "var(--danger-bg)", color: "var(--danger-fg)" }}>
+                          5xx/传输 {formatCount(attSummary.outcomes.server_or_transport)}
+                        </span>
+                      )}
+                      {attSummary.outcomes.canceled > 0 && (
+                        <span className="rounded bg-muted px-1.5 py-0.5 text-muted-foreground">
+                          取消 {formatCount(attSummary.outcomes.canceled)}
+                        </span>
+                      )}
+                    </div>
+                    <div className="mono-num flex items-center justify-between border-t border-border pt-2 text-[11.5px] text-muted-foreground">
+                      <span>平均尝试/请求</span>
+                      <span className="text-foreground">
+                        {reqSummary.total > 0 ? (attSummary.total / reqSummary.total).toFixed(2) : "—"}
+                      </span>
+                    </div>
                   </div>
-                  <div className="mono-num mt-2 flex flex-wrap items-center gap-1.5 text-[11.5px]">
-                    <span className="rounded px-1.5 py-0.5" style={{ background: "var(--good-bg)", color: "var(--good-fg)" }}>
-                      2xx {formatCount(attSummary.outcomes.success_2xx)}
-                    </span>
-                    {attSummary.outcomes.rate_limited_429 > 0 && (
-                      <span className="rounded px-1.5 py-0.5" style={{ background: "var(--warn-bg)", color: "var(--warn-fg)" }}>
-                        429 {formatCount(attSummary.outcomes.rate_limited_429)}
-                      </span>
-                    )}
-                    {attSummary.outcomes.client_4xx > 0 && (
-                      <span className="rounded px-1.5 py-0.5" style={{ background: "var(--warn-bg)", color: "var(--warn-fg)" }}>
-                        4xx {formatCount(attSummary.outcomes.client_4xx)}
-                      </span>
-                    )}
-                    {attSummary.outcomes.server_or_transport > 0 && (
-                      <span className="rounded px-1.5 py-0.5" style={{ background: "var(--danger-bg)", color: "var(--danger-fg)" }}>
-                        5xx/传输 {formatCount(attSummary.outcomes.server_or_transport)}
-                      </span>
-                    )}
-                    {attSummary.outcomes.canceled > 0 && (
-                      <span className="rounded bg-muted px-1.5 py-0.5 text-muted-foreground">
-                        取消 {formatCount(attSummary.outcomes.canceled)}
-                      </span>
-                    )}
-                  </div>
-                </div>
-                <div className="mono-num flex items-center justify-between border-t border-border pt-2 text-[11.5px] text-muted-foreground">
-                  <span>平均尝试/请求</span>
-                  <span className="text-foreground">
-                    {reqSummary.total > 0 ? (attSummary.total / reqSummary.total).toFixed(2) : "—"}
-                  </span>
-                </div>
-              </div>
+                }
+              />
 
               {/* 卡片 3：Token 用量摘要（按单语义分组，不跨组硬加） */}
-              <div className="surface flex flex-col justify-between gap-2.5 p-4">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-medium text-muted-foreground">Token 用量（按语义组）</span>
-                  {availableGroups.length > 1 ? (
+              <MetricCard
+                label="Token 用量（按语义组）"
+                title={activeGroupMetrics ? `总计 ${formatCount(activeGroupMetrics.total)} Tokens` : undefined}
+                action={
+                  availableGroups.length > 1 ? (
                     <select
                       aria-label="选择计量语义分组"
                       className="!min-h-6 !w-auto max-w-[10.5rem] !rounded-md !px-2 !py-0.5 !text-[11px]"
@@ -977,54 +892,52 @@ export function AnalyticsPage() {
                     <Badge tone="neutral" dot={false} className="!text-[11px]">
                       {usageSemanticsLabels[activeSemantics] ?? activeSemantics}
                     </Badge>
-                  ) : null}
-                </div>
-                {activeGroupMetrics ? (
-                  <>
-                    <div>
-                      <div
-                        className="mono-num text-[26px] leading-none font-semibold text-foreground"
-                        title={`总计 ${formatCount(activeGroupMetrics.total)} Tokens`}
-                      >
-                        {formatCompact(activeGroupMetrics.total)}
-                      </div>
-                      <div className="mono-num mt-2 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-muted-foreground">
-                        <span>输入 <strong className="text-foreground">{formatCompact(activeGroupMetrics.totalInput)}</strong></span>
-                        <span>输出 <strong className="text-foreground">{formatCompact(activeGroupMetrics.output)}</strong></span>
+                  ) : undefined
+                }
+                value={activeGroupMetrics ? formatCompactNumber(activeGroupMetrics.total) : "—"}
+                sub={
+                  activeGroupMetrics ? (
+                    <div className="grid gap-2">
+                      <div className="mono-num flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-muted-foreground">
+                        <span>输入 <strong className="text-foreground">{formatCompactNumber(activeGroupMetrics.totalInput)}</strong></span>
+                        <span>输出 <strong className="text-foreground">{formatCompactNumber(activeGroupMetrics.output)}</strong></span>
                         {activeGroupMetrics.reasoning > 0 && (
                           <span className="text-violet-600 dark:text-violet-400">
-                            思考 {formatCompact(activeGroupMetrics.reasoning)}
+                            思考 {formatCompactNumber(activeGroupMetrics.reasoning)}
                           </span>
                         )}
                       </div>
+                      <div className="mono-num flex flex-wrap items-center justify-between gap-1 border-t border-border pt-2 text-[11.5px] text-muted-foreground">
+                        <span>
+                          缓存命中{" "}
+                          <strong style={{ color: activeGroupMetrics.cacheRead > 0 ? "var(--good-fg)" : undefined }}>
+                            {activeGroupMetrics.cacheRead > 0
+                              ? `${formatCompactNumber(activeGroupMetrics.cacheRead)} (${activeGroupMetrics.cachePct.toFixed(1).replace(/\.0$/, "")}%)`
+                              : "0"}
+                          </strong>
+                        </span>
+                        {activeGroupMetrics.hasSeparateCache && activeGroupMetrics.cacheCreate > 0 ? (
+                          <span title="Anthropic 缓存写入 Tokens">建缓存 {formatCompactNumber(activeGroupMetrics.cacheCreate)}</span>
+                        ) : availableGroups.length > 1 ? (
+                          <span>共 {availableGroups.length} 语义组</span>
+                        ) : null}
+                      </div>
                     </div>
-                    <div className="mono-num flex flex-wrap items-center justify-between gap-1 border-t border-border pt-2 text-[11.5px] text-muted-foreground">
-                      <span>
-                        缓存命中{" "}
-                        <strong style={{ color: activeGroupMetrics.cacheRead > 0 ? "var(--good-fg)" : undefined }}>
-                          {activeGroupMetrics.cacheRead > 0
-                            ? `${formatCompact(activeGroupMetrics.cacheRead)} (${activeGroupMetrics.cachePct.toFixed(1).replace(/\.0$/, "")}%)`
-                            : "0"}
-                        </strong>
-                      </span>
-                      {activeGroupMetrics.hasSeparateCache && activeGroupMetrics.cacheCreate > 0 ? (
-                        <span title="Anthropic 缓存写入 Tokens">建缓存 {formatCompact(activeGroupMetrics.cacheCreate)}</span>
-                      ) : availableGroups.length > 1 ? (
-                        <span>共 {availableGroups.length} 语义组</span>
-                      ) : null}
-                    </div>
-                  </>
-                ) : (
-                  <div className="py-3 text-xs text-muted-foreground">当前时段暂无已归类 Token 用量。</div>
-                )}
-              </div>
+                  ) : (
+                    <span>当前时段暂无已归类 Token 用量。</span>
+                  )
+                }
+              />
 
               {/* 卡片 4：延迟与输出速率 */}
-              <div className="surface flex flex-col justify-between gap-2.5 p-4">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-medium text-muted-foreground">延迟与流式速率</span>
+              <div
+                className="flex min-w-0 flex-col justify-between gap-2 rounded-[10px] border border-border bg-card px-4 py-3.5"
+                style={{ boxShadow: "var(--card-shadow)" }}
+              >
+                <div className="flex min-w-0 items-center justify-between gap-2">
+                  <span className="min-w-0 text-xs font-medium text-muted-foreground">延迟与流式速率</span>
                   <span
-                    className="rounded bg-muted px-1.5 py-0.5 text-[10.5px] text-muted-foreground"
+                    className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[10.5px] text-muted-foreground"
                     title="P50/P95 由对数桶直方图估算，均值由精确累计和计算"
                   >
                     直方图估算 · 均值精确
@@ -1074,7 +987,7 @@ export function AnalyticsPage() {
             {/* 板块 2：交互式趋势总览图表 */}
             <Panel
               title="趋势总览"
-              description="点击任意时间桶可直接下钻至「用量与观测」查看该时段原始明细。"
+              description="点击任意时间桶可直接下钻至「明细观测」查看该时段原始明细。"
               actions={
                 <div className="flex flex-wrap items-center gap-2">
                   {chartMode === "tokens" && availableGroups.length > 1 && (
@@ -1181,6 +1094,10 @@ export function AnalyticsPage() {
                     drillDownToObservations({ view: "request", caller_id: item.key });
                   } else if (breakdownBy === "model") {
                     drillDownToObservations({ view: "request", model: item.key });
+                  } else if (breakdownBy === "request_profile") {
+                    drillDownToObservations({ view: "request", request_profile_id: item.key });
+                  } else if (breakdownBy === "operation") {
+                    drillDownToObservations({ view: "request", operation: item.key });
                   } else if (breakdownBy === "reasoning_effort") {
                     drillDownToObservations({ view: "request", reasoning_effort: item.key });
                   } else {
@@ -1190,51 +1107,53 @@ export function AnalyticsPage() {
               />
             </Panel>
 
-            {/* 板块 4：故障与重试归因 + 实时渠道横评 */}
-            <div className="grid grid-cols-1 gap-4 xl:grid-cols-12">
-              {/* 左栏：故障与重试归因 */}
-              <div className="min-w-0 xl:col-span-5">
-                <Panel
-                  title="故障与重试归因"
-                  description="统计重试触发、重试兜底成功率及四类错误分布；点击错误原因下钻排查失败记录。"
-                  actions={
-                    <Badge tone={data.errors.total > 0 ? "danger" : "good"} dot={false} className="mono-num">
-                      错误事件 {formatCount(data.errors.total)}
-                    </Badge>
-                  }
-                >
-                  <div className="grid gap-3.5 p-4">
-                    {/* 重试与一次成功率三格 */}
-                    <div className="grid grid-cols-3 gap-2">
-                      <div className="rounded-[8px] border border-border bg-muted/25 px-3 py-2">
-                        <div className="text-[11px] text-muted-foreground">一次成功率</div>
-                        <div className="mono-num mt-0.5 text-sm font-semibold" style={{ color: "var(--good-fg)" }}>
-                          {formatPct(reqSummary.first_try_ok, reqSummary.total - reqSummary.canceled)}
-                        </div>
-                      </div>
-                      <div className="rounded-[8px] border border-border bg-muted/25 px-3 py-2">
-                        <div className="text-[11px] text-muted-foreground">重试触发率</div>
-                        <div className="mono-num mt-0.5 text-sm font-semibold text-foreground">
-                          {formatPct(reqSummary.retried_requests, reqSummary.total)}
-                        </div>
-                      </div>
-                      <div className="rounded-[8px] border border-border bg-muted/25 px-3 py-2">
-                        <div className="text-[11px] text-muted-foreground">重试兜底率</div>
-                        <div className="mono-num mt-0.5 text-sm font-semibold text-foreground">
-                          {reqSummary.retried_requests > 0
-                            ? formatPct(reqSummary.retry_recovered, reqSummary.retried_requests)
-                            : "—"}
-                        </div>
-                      </div>
-                    </div>
+            {/* 板块 4：故障与重试归因 */}
+            <Panel
+              title="故障与重试归因"
+              description="统计重试触发、重试兜底成功率及四类错误分布；点击错误原因下钻排查失败记录。"
+              actions={
+                <Badge tone={data.errors.total > 0 ? "danger" : "good"} dot={false} className="mono-num">
+                  错误事件 {formatCount(data.errors.total)}
+                </Badge>
+              }
+            >
+              <div className="grid grid-cols-1 gap-4 p-4 lg:grid-cols-12">
+                {/* 左侧 5 列：重试指标 + 四类错误分布 */}
+                <div className="flex min-w-0 flex-col gap-3.5 lg:col-span-5">
+                  <div className="grid grid-cols-3 gap-2">
+                    <MetricCard
+                      size="compact"
+                      label="一次成功率"
+                      tone="good"
+                      value={formatPct(reqSummary.first_try_ok, reqSummary.total - reqSummary.canceled)}
+                    />
+                    <MetricCard
+                      size="compact"
+                      label="重试触发率"
+                      value={formatPct(reqSummary.retried_requests, reqSummary.total)}
+                    />
+                    <MetricCard
+                      size="compact"
+                      label="重试兜底率"
+                      value={
+                        reqSummary.retried_requests > 0
+                          ? formatPct(reqSummary.retry_recovered, reqSummary.retried_requests)
+                          : "—"
+                      }
+                    />
+                  </div>
 
-                    {/* 四类错误分布 */}
-                    <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                  <div className="grid gap-1.5">
+                    <div className="text-xs font-medium text-muted-foreground">四类错误分布</div>
+                    <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-2">
                       {(["gateway", "upstream", "transport", "policy"] as AnalyticsErrorKind[]).map((kind) => {
                         const count = data.errors.by_kind[kind] ?? 0;
                         const meta = errorKindMeta[kind];
                         return (
-                          <div key={kind} className="flex items-center justify-between rounded-[7px] border border-border bg-card px-2.5 py-1.5 text-xs">
+                          <div
+                            key={kind}
+                            className="flex items-center justify-between rounded-[7px] border border-border bg-card px-3 py-2 text-xs"
+                          >
                             <span className="text-muted-foreground">{meta.label}</span>
                             <strong
                               className="mono-num"
@@ -1246,123 +1165,75 @@ export function AnalyticsPage() {
                         );
                       })}
                     </div>
-
-                    {/* 错误原因 Top N */}
-                    {data.errors.items.length === 0 ? (
-                      <div className="rounded-[8px] border border-border bg-muted/20 py-6 text-center text-xs text-muted-foreground">
-                        当前筛选时段内暂无错误归因记录
-                      </div>
-                    ) : (
-                      <div className="grid gap-1.5">
-                        {(() => {
-                          const maxErr = Math.max(1, ...data.errors.items.map((x) => x.count));
-                          return data.errors.items.slice(0, 12).map((err, idx) => {
-                            const meta = errorKindMeta[err.kind] ?? { label: err.kind, tone: "neutral" as const };
-                            const pct = Math.max(3, Math.round((err.count / maxErr) * 100));
-                            const upName = err.upstream_id
-                              ? (upstreamMap.get(err.upstream_id) ? nameOf(upstreamMap.get(err.upstream_id)!) : `上游 #${err.upstream_id}`)
-                              : undefined;
-                            return (
-                              <button
-                                key={`${err.kind}:${err.code}:${err.upstream_id ?? ""}:${err.model ?? ""}:${idx}`}
-                                type="button"
-                                className="group relative flex w-full items-center justify-between gap-2 overflow-hidden rounded-[7px] border border-border bg-card px-3 py-2 text-left text-xs transition-colors hover:border-[var(--border-strong)] hover:bg-muted/40"
-                                title="点击下钻「用量与观测」查看对应失败记录"
-                                onClick={() => {
-                                  if (err.upstream_id) {
-                                    drillDownToObservations({
-                                      view: "attempt",
-                                      upstream_id: err.upstream_id,
-                                      outcome: "failed",
-                                    });
-                                  } else {
-                                    drillDownToObservations({
-                                      view: "request",
-                                      model: err.model || undefined,
-                                      outcome: "failed",
-                                    });
-                                  }
-                                }}
-                              >
-                                <span
-                                  aria-hidden="true"
-                                  className="pointer-events-none absolute inset-y-0 left-0 opacity-20 transition-opacity group-hover:opacity-30"
-                                  style={{
-                                    width: `${pct}%`,
-                                    background: meta.tone === "danger" ? "var(--danger-fg)" : "var(--warn-fg)",
-                                  }}
-                                />
-                                <div className="relative flex min-w-0 flex-wrap items-center gap-1.5">
-                                  <Badge tone={meta.tone} dot={false} className="!px-1.5 !py-0 !text-[11px]">
-                                    {meta.label}
-                                  </Badge>
-                                  <code className="truncate font-semibold text-foreground">{err.code}</code>
-                                  {upName && <span className="text-[11px] text-muted-foreground">· {upName}</span>}
-                                  {err.model && <span className="mono-num text-[11px] text-muted-foreground">· {err.model}</span>}
-                                </div>
-                                <span className="mono-num relative shrink-0 font-semibold text-foreground">
-                                  {formatCount(err.count)}
-                                </span>
-                              </button>
-                            );
-                          });
-                        })()}
-                      </div>
-                    )}
                   </div>
-                </Panel>
-              </div>
+                </div>
 
-              {/* 右栏：实时渠道表现横评（零数据库开销，复用 /runtime/health） */}
-              <div className="min-w-0 xl:col-span-7">
-                <Panel
-                  title="实时渠道表现横评"
-                  description="来自当前进程内存滑窗（零数据库查询开销），点击渠道名称跳转资源详情。"
-                  actions={
-                    <div className="flex flex-wrap items-center gap-2">
-                      {runtimeHealth.data && (
-                        <Badge tone="neutral" dot={false} className="mono-num">
-                          在途 {runtimeHealth.data.in_flight_total}
-                        </Badge>
-                      )}
-                      <div className="view-switcher" role="group" aria-label="实时横评视角">
-                        <button
-                          type="button"
-                          data-active={healthView === "upstream"}
-                          aria-pressed={healthView === "upstream"}
-                          onClick={() => setHealthView("upstream")}
-                        >
-                          按上游
-                        </button>
-                        <button
-                          type="button"
-                          data-active={healthView === "credential"}
-                          aria-pressed={healthView === "credential"}
-                          onClick={() => setHealthView("credential")}
-                        >
-                          按凭据
-                        </button>
-                      </div>
+                {/* 右侧 7 列：错误原因 Top N */}
+                <div className="min-w-0 lg:col-span-7">
+                  {data.errors.items.length === 0 ? (
+                    <div className="flex h-full min-h-28 items-center justify-center rounded-[8px] border border-border bg-muted/20 px-4 py-6 text-center text-xs text-muted-foreground">
+                      当前筛选时段内暂无错误归因记录
                     </div>
-                  }
-                >
-                  {runtimeHealth.isLoading && <Loading />}
-                  {runtimeHealth.error && (
-                    <div className="p-4">
-                      <ErrorNotice error={runtimeHealth.error} reload={() => void runtimeHealth.refetch()} />
+                  ) : (
+                    <div className="grid gap-1.5">
+                      {(() => {
+                        const maxErr = Math.max(1, ...data.errors.items.map((x) => x.count));
+                        return data.errors.items.slice(0, 12).map((err, idx) => {
+                          const meta = errorKindMeta[err.kind] ?? { label: err.kind, tone: "neutral" as const };
+                          const pct = Math.max(3, Math.round((err.count / maxErr) * 100));
+                          const upName = err.upstream_id
+                            ? (upstreamMap.get(err.upstream_id) ? nameOf(upstreamMap.get(err.upstream_id)!) : `上游 #${err.upstream_id}`)
+                            : undefined;
+                          return (
+                            <button
+                              key={`${err.kind}:${err.code}:${err.upstream_id ?? ""}:${err.model ?? ""}:${idx}`}
+                              type="button"
+                              className="group relative flex w-full items-center justify-between gap-2 overflow-hidden rounded-[7px] border border-border bg-card px-3 py-2 text-left text-xs transition-colors hover:border-[var(--border-strong)] hover:bg-muted/40"
+                              title="点击下钻「明细观测」查看对应失败记录"
+                              onClick={() => {
+                                if (err.upstream_id) {
+                                  drillDownToObservations({
+                                    view: "attempt",
+                                    upstream_id: err.upstream_id,
+                                    outcome: "failed",
+                                  });
+                                } else {
+                                  drillDownToObservations({
+                                    view: "request",
+                                    model: err.model || undefined,
+                                    outcome: "failed",
+                                  });
+                                }
+                              }}
+                            >
+                              <span
+                                aria-hidden="true"
+                                className="pointer-events-none absolute inset-y-0 left-0 opacity-20 transition-opacity group-hover:opacity-30"
+                                style={{
+                                  width: `${pct}%`,
+                                  background: meta.tone === "danger" ? "var(--danger-fg)" : "var(--warn-fg)",
+                                }}
+                              />
+                              <div className="relative flex min-w-0 flex-wrap items-center gap-1.5">
+                                <Badge tone={meta.tone} dot={false} className="!px-1.5 !py-0 !text-[11px]">
+                                  {meta.label}
+                                </Badge>
+                                <code className="truncate font-semibold text-foreground">{err.code}</code>
+                                {upName && <span className="text-[11px] text-muted-foreground">· {upName}</span>}
+                                {err.model && <span className="mono-num text-[11px] text-muted-foreground">· {err.model}</span>}
+                              </div>
+                              <span className="mono-num relative shrink-0 font-semibold text-foreground">
+                                {formatCount(err.count)}
+                              </span>
+                            </button>
+                          );
+                        });
+                      })()}
                     </div>
                   )}
-                  {runtimeHealth.data && (
-                    <RuntimeHealthComparisonTable
-                      mode={healthView}
-                      upstreams={runtimeHealth.data.upstreams}
-                      credentials={runtimeHealth.data.credentials}
-                      upstreamMap={upstreamMap}
-                    />
-                  )}
-                </Panel>
+                </div>
               </div>
-            </div>
+            </Panel>
           </>
         )}
       </div>
@@ -1546,7 +1417,7 @@ function TrendChart({
             const label =
               mode === "latency"
                 ? formatDurationMs(tick)
-                : formatCompact(tick);
+                : formatCompactNumber(tick);
             return (
               <g key={i}>
                 <line
@@ -1913,7 +1784,7 @@ function BreakdownTable({
             const chosenGroup = activeSemantics
               ? item.groups.find((g) => g.semantics === activeSemantics) ?? item.groups[0]
               : item.groups[0];
-            const usage = parseSemanticGroup(chosenGroup);
+            const usage: SemanticTokenMetrics | undefined = parseSemanticGroup(chosenGroup);
             const clickable = Boolean(item.key);
             return (
               <tr key={item.key || "__empty__"}>
@@ -1922,7 +1793,7 @@ function BreakdownTable({
                     <button
                       type="button"
                       className="group inline-flex max-w-full items-center gap-1.5 text-left hover:text-primary"
-                      title="点击下钻至「用量与观测」查看明细"
+                      title="点击下钻至「明细观测」查看明细"
                       onClick={() => onDrillDown(item)}
                     >
                       {renderDimensionLabel(item.key)}
@@ -1979,7 +1850,7 @@ function BreakdownTable({
                   {usage ? (
                     <div className="grid gap-0.5">
                       <div className="flex flex-wrap items-baseline gap-1.5">
-                        <strong className="text-foreground">{formatCompact(usage.total)}</strong>
+                        <strong className="text-foreground">{formatCompactNumber(usage.total)}</strong>
                         {usage.cacheRead > 0 && (
                           <span className="text-[11px]" style={{ color: "var(--good-fg)" }}>
                             缓 {usage.cachePct.toFixed(0)}%
@@ -1987,12 +1858,12 @@ function BreakdownTable({
                         )}
                         {usage.reasoning > 0 && (
                           <span className="text-[11px] text-violet-600 dark:text-violet-400">
-                            思 {formatCompact(usage.reasoning)}
+                            思 {formatCompactNumber(usage.reasoning)}
                           </span>
                         )}
                       </div>
                       <div className="text-[11px] text-muted-foreground">
-                        ↑{formatCompact(usage.totalInput)} ↓{formatCompact(usage.output)}
+                        ↑{formatCompactNumber(usage.totalInput)} ↓{formatCompactNumber(usage.output)}
                         {item.groups.length > 1 ? ` · ${usageSemanticsLabels[usage.semantics] ?? usage.semantics}` : ""}
                       </div>
                     </div>
@@ -2032,164 +1903,6 @@ function BreakdownTable({
               </tr>
             );
           })}
-        </tbody>
-      </table>
-    </div>
-  );
-}
-
-/* ============================================================================
- * 实时渠道表现横评表格（复用 GET /runtime/health）
- * ============================================================================ */
-
-function RuntimeHealthComparisonTable({
-  mode,
-  upstreams,
-  credentials,
-  upstreamMap,
-}: {
-  mode: HealthViewMode;
-  upstreams: RuntimeUpstream[];
-  credentials: RuntimeCredential[];
-  upstreamMap: Map<string, Upstream>;
-}) {
-  const rows = mode === "upstream" ? upstreams : credentials;
-  if (!rows.length) {
-    return (
-      <Empty>
-        <div className="inline-flex items-center gap-1.5">
-          <Sparkles size={14} />当前进程暂无活跃上游或凭据运行态记录
-        </div>
-      </Empty>
-    );
-  }
-
-  return (
-    <div className="table-scroll">
-      <table className="data-table">
-        <thead>
-          <tr>
-            <th scope="col">{mode === "upstream" ? "上游接入" : "上游凭据"}</th>
-            <th scope="col">健康状态</th>
-            <th scope="col" className="text-right">并发 / 上限</th>
-            <th scope="col">短窗错误率 / TTFB / tok/s</th>
-            <th scope="col">近 1h 成功率 & P50/P95</th>
-          </tr>
-        </thead>
-        <tbody>
-          {mode === "upstream"
-            ? upstreams.map((u) => {
-                const sw = u.short_window;
-                const rate = formatSuccessRate(u.window);
-                const errPct = sw && sw.sample_count > 0 ? `${(sw.error_rate * 100).toFixed(1).replace(/\.0$/, "")}%` : "—";
-                return (
-                  <tr key={u.upstream_id}>
-                    <td className="whitespace-nowrap">
-                      <ResourceReference category="upstreams" id={u.upstream_id} />
-                    </td>
-                    <td className="whitespace-nowrap">
-                      <div className="flex flex-wrap items-center gap-1">
-                        <Badge tone={healthTone(u.health_tier)}>
-                          {healthTierLabel(u.health_tier)}
-                        </Badge>
-                        {u.active_cooldowns > 0 && (
-                          <Badge tone="warn" dot={false} className="mono-num !text-[11px]">
-                            冷却 {u.active_cooldowns}
-                          </Badge>
-                        )}
-                        {(u.active_suspensions ?? 0) > 0 && (
-                          <Badge tone="danger" dot={false} className="mono-num !text-[11px]">
-                            <AlertTriangle size={10} />隔离 {u.active_suspensions}
-                          </Badge>
-                        )}
-                      </div>
-                    </td>
-                    <td className="mono-num whitespace-nowrap text-right text-xs">
-                      <strong className="text-foreground">{u.in_flight}</strong>
-                      <span className="text-muted-foreground"> / {u.concurrency_limit > 0 ? u.concurrency_limit : "∞"}</span>
-                    </td>
-                    <td className="mono-num whitespace-nowrap text-xs text-muted-foreground">
-                      <div>
-                        错 <strong className={sw && sw.error_rate > 0 ? "text-foreground" : ""}>{errPct}</strong>
-                        {" · "}TTFB {formatDurationMs(sw?.smoothed_ttfb_ms)}
-                      </div>
-                      <div className="text-[11px]">
-                        {formatTokensPerSec(sw?.tokens_per_sec) ?? "速率 —"}
-                        {sw ? ` (${sw.sample_count} 样本)` : ""}
-                      </div>
-                    </td>
-                    <td className="mono-num whitespace-nowrap text-xs text-muted-foreground">
-                      <div>
-                        <strong className="text-foreground">{rate ?? "—"}</strong>
-                        <span className="ml-1 text-[11px]">({u.window.total} 次)</span>
-                      </div>
-                      <div className="text-[11px]">
-                        B {formatDurationMs(u.window.ttfb_p50_ms)}/{formatDurationMs(u.window.ttfb_p95_ms)}
-                        {" · "}总 {formatDurationMs(u.window.duration_p50_ms)}
-                      </div>
-                    </td>
-                  </tr>
-                );
-              })
-            : credentials.map((c) => {
-                const sw = c.short_window;
-                const rate = formatSuccessRate(c.window);
-                const errPct = sw && sw.sample_count > 0 ? `${(sw.error_rate * 100).toFixed(1).replace(/\.0$/, "")}%` : "—";
-                const parentUpstream = upstreamMap.get(c.upstream_id);
-                return (
-                  <tr key={c.credential_id}>
-                    <td className="whitespace-nowrap">
-                      <div className="grid gap-0.5">
-                        <ResourceReference category="credentials" id={c.credential_id} />
-                        <span className="text-[11px] text-muted-foreground">
-                          {parentUpstream ? nameOf(parentUpstream) : `上游 #${c.upstream_id}`}
-                        </span>
-                      </div>
-                    </td>
-                    <td className="whitespace-nowrap">
-                      <div className="flex flex-wrap items-center gap-1">
-                        <Badge tone={healthTone(c.health_tier)}>
-                          {healthTierLabel(c.health_tier)}
-                        </Badge>
-                        {c.active_cooldowns > 0 && (
-                          <Badge tone="warn" dot={false} className="mono-num !text-[11px]">
-                            冷却 {c.active_cooldowns}
-                          </Badge>
-                        )}
-                        {(c.active_suspensions ?? 0) > 0 && (
-                          <Badge tone="danger" dot={false} className="mono-num !text-[11px]">
-                            <AlertTriangle size={10} />隔离 {c.active_suspensions}
-                          </Badge>
-                        )}
-                      </div>
-                    </td>
-                    <td className="mono-num whitespace-nowrap text-right text-xs">
-                      <strong className="text-foreground">{c.in_flight}</strong>
-                      <span className="text-muted-foreground"> / {c.concurrency_limit > 0 ? c.concurrency_limit : "∞"}</span>
-                    </td>
-                    <td className="mono-num whitespace-nowrap text-xs text-muted-foreground">
-                      <div>
-                        错 <strong className={sw && sw.error_rate > 0 ? "text-foreground" : ""}>{errPct}</strong>
-                        {" · "}TTFB {formatDurationMs(sw?.smoothed_ttfb_ms)}
-                      </div>
-                      <div className="text-[11px]">
-                        {formatTokensPerSec(sw?.tokens_per_sec) ?? "速率 —"}
-                        {sw ? ` (${sw.sample_count} 样本)` : ""}
-                      </div>
-                    </td>
-                    <td className="mono-num whitespace-nowrap text-xs text-muted-foreground">
-                      <div>
-                        <strong className="text-foreground">{rate ?? "—"}</strong>
-                        <span className="ml-1 text-[11px]">({c.window.total} 次)</span>
-                      </div>
-                      <div className="text-[11px]">
-                        B {formatDurationMs(c.window.ttfb_p50_ms)}/{formatDurationMs(c.window.ttfb_p95_ms)}
-                        {" · "}总 {formatDurationMs(c.window.duration_p50_ms)}
-                      </div>
-                    </td>
-                  </tr>
-                );
-              })}
         </tbody>
       </table>
     </div>
