@@ -10,15 +10,20 @@ import (
 )
 
 const (
-	RetryModeFailoverOnly             = "failover_only"
-	RetryModeSameTargetOnly           = "same_target_only"
-	RetryModeFailoverFirst            = "failover_first"
-	RetryModeSameTargetFirst          = "same_target_first"
-	ModelListModeDisabled             = "disabled"
-	ModelListModePublicOnly           = "public_only"
-	ModelListModePublicAndPassthrough = "public_and_passthrough_models"
-	maxUpstreamTimeoutSec             = 3600
-	maxRetryRules                     = 16
+	RetryModeFailoverOnly               = "failover_only"
+	RetryModeSameTargetOnly             = "same_target_only"
+	RetryModeFailoverFirst              = "failover_first"
+	RetryModeSameTargetFirst            = "same_target_first"
+	ModelListModeDisabled               = "disabled"
+	ModelListModePublicOnly             = "public_only"
+	ModelListModePublicAndPassthrough   = "public_and_passthrough_models"
+	CapacityWaitModeReject              = "reject"
+	CapacityWaitModeWaitWhenExhausted   = "wait_when_exhausted"
+	CapacityWaitModeWaitHighestPriority = "wait_highest_priority"
+	MaxCapacityWaitTimeoutMs            = 300000
+	MaxCapacityWaitQueue                = 1000
+	maxUpstreamTimeoutSec               = 3600
+	maxRetryRules                       = 16
 )
 
 // RetryRule defines a per-error-class retry dispatch rule evaluated in order.
@@ -62,6 +67,23 @@ type Routing struct {
 	StreamIdleTimeoutSec             int                 `json:"stream_idle_timeout_sec,omitempty"`
 	NonStreamTimeoutSec              int                 `json:"non_stream_timeout_sec,omitempty"`
 	ModelListMode                    string              `json:"model_list_mode,omitempty"`
+	CapacityWaitMode                 string              `json:"capacity_wait_mode,omitempty"`
+	CapacityWaitTimeoutMs            int                 `json:"capacity_wait_timeout_ms,omitempty"`
+	CapacityWaitMaxQueue             int                 `json:"capacity_wait_max_queue,omitempty"`
+}
+
+func (routing Routing) EffectiveCapacityWaitMode() string {
+	if routing.CapacityWaitMode == "" {
+		return CapacityWaitModeReject
+	}
+	return routing.CapacityWaitMode
+}
+
+func (routing Routing) CapacityWaitTimeout() time.Duration {
+	if routing.CapacityWaitTimeoutMs <= 0 {
+		return 0
+	}
+	return time.Duration(routing.CapacityWaitTimeoutMs) * time.Millisecond
 }
 
 func (routing Routing) EffectiveModelListMode() string {
@@ -299,6 +321,29 @@ func normalizeRouting(routing Routing) (Routing, error) {
 	case "", ModelListModeDisabled, ModelListModePublicOnly, ModelListModePublicAndPassthrough:
 	default:
 		return Routing{}, fmt.Errorf("%w: invalid model list mode", ErrInvalidRequestProfile)
+	}
+	switch routing.CapacityWaitMode {
+	case "", CapacityWaitModeReject, CapacityWaitModeWaitWhenExhausted, CapacityWaitModeWaitHighestPriority:
+	default:
+		return Routing{}, &FieldInputError{Field: "routing.capacity_wait_mode", Err: fmt.Errorf("%w: invalid capacity wait mode", ErrInvalidRequestProfile)}
+	}
+	if routing.CapacityWaitTimeoutMs < 0 || routing.CapacityWaitTimeoutMs > MaxCapacityWaitTimeoutMs {
+		return Routing{}, &FieldInputError{Field: "routing.capacity_wait_timeout_ms", Err: fmt.Errorf("%w: invalid capacity wait timeout", ErrInvalidRequestProfile)}
+	}
+	if routing.CapacityWaitMaxQueue < 0 || routing.CapacityWaitMaxQueue > MaxCapacityWaitQueue {
+		return Routing{}, &FieldInputError{Field: "routing.capacity_wait_max_queue", Err: fmt.Errorf("%w: invalid capacity wait max queue", ErrInvalidRequestProfile)}
+	}
+	if routing.EffectiveCapacityWaitMode() == CapacityWaitModeReject {
+		routing.CapacityWaitMode = ""
+		routing.CapacityWaitTimeoutMs = 0
+		routing.CapacityWaitMaxQueue = 0
+	} else {
+		if routing.CapacityWaitTimeoutMs <= 0 {
+			return Routing{}, &FieldInputError{Field: "routing.capacity_wait_timeout_ms", Err: fmt.Errorf("%w: capacity wait timeout must be positive when waiting is enabled", ErrInvalidRequestProfile)}
+		}
+		if routing.CapacityWaitMaxQueue <= 0 {
+			return Routing{}, &FieldInputError{Field: "routing.capacity_wait_max_queue", Err: fmt.Errorf("%w: capacity wait max queue must be positive when waiting is enabled", ErrInvalidRequestProfile)}
+		}
 	}
 	if routing.SSEKeepAliveIntervalSec == 0 {
 		routing.SSEKeepAlivePrecommit = false

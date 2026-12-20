@@ -830,3 +830,186 @@ func TestRoutingRetryRulesValidationAndNormalization(t *testing.T) {
 		}
 	})
 }
+
+func TestRoutingCapacityWaitValidationAndNormalization(t *testing.T) {
+	t.Run("default and reject normalize and omit fields", func(t *testing.T) {
+		for _, tc := range []struct {
+			name    string
+			routing Routing
+		}{
+			{name: "empty default", routing: Routing{}},
+			{name: "empty mode clears positive subfields", routing: Routing{CapacityWaitTimeoutMs: 5000, CapacityWaitMaxQueue: 10}},
+			{name: "explicit reject clears subfields", routing: Routing{CapacityWaitMode: CapacityWaitModeReject, CapacityWaitTimeoutMs: 5000, CapacityWaitMaxQueue: 10}},
+			{name: "explicit reject with zero subfields", routing: Routing{CapacityWaitMode: CapacityWaitModeReject}},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				raw, err := encodeRouting(tc.routing)
+				if err != nil {
+					t.Fatalf("encodeRouting failed: %v", err)
+				}
+				var obj map[string]any
+				if err := json.Unmarshal(raw, &obj); err != nil {
+					t.Fatal(err)
+				}
+				for _, key := range []string{"capacity_wait_mode", "capacity_wait_timeout_ms", "capacity_wait_max_queue"} {
+					if _, exists := obj[key]; exists {
+						t.Fatalf("expected %q to be omitted for reject mode, got %s", key, raw)
+					}
+				}
+				decoded, err := decodeRouting(raw)
+				if err != nil {
+					t.Fatalf("decodeRouting failed: %v", err)
+				}
+				if decoded.CapacityWaitMode != "" || decoded.EffectiveCapacityWaitMode() != CapacityWaitModeReject ||
+					decoded.CapacityWaitTimeoutMs != 0 || decoded.CapacityWaitTimeout() != 0 ||
+					decoded.CapacityWaitMaxQueue != 0 {
+					t.Fatalf("unexpected normalized reject routing: %+v (effective=%q)", decoded, decoded.EffectiveCapacityWaitMode())
+				}
+			})
+		}
+	})
+
+	t.Run("valid waiting modes and boundaries round-trip idempotently", func(t *testing.T) {
+		for _, tc := range []struct {
+			name      string
+			routing   Routing
+			wantMode  string
+			wantMs    int
+			wantQueue int
+		}{
+			{
+				name: "wait_when_exhausted min boundaries",
+				routing: Routing{
+					CapacityWaitMode:      CapacityWaitModeWaitWhenExhausted,
+					CapacityWaitTimeoutMs: 1,
+					CapacityWaitMaxQueue:  1,
+				},
+				wantMode:  CapacityWaitModeWaitWhenExhausted,
+				wantMs:    1,
+				wantQueue: 1,
+			},
+			{
+				name: "wait_when_exhausted max boundaries",
+				routing: Routing{
+					CapacityWaitMode:      CapacityWaitModeWaitWhenExhausted,
+					CapacityWaitTimeoutMs: MaxCapacityWaitTimeoutMs,
+					CapacityWaitMaxQueue:  MaxCapacityWaitQueue,
+				},
+				wantMode:  CapacityWaitModeWaitWhenExhausted,
+				wantMs:    300000,
+				wantQueue: 1000,
+			},
+			{
+				name: "wait_highest_priority typical",
+				routing: Routing{
+					Selection:             "priority",
+					CapacityWaitMode:      CapacityWaitModeWaitHighestPriority,
+					CapacityWaitTimeoutMs: 2500,
+					CapacityWaitMaxQueue:  32,
+				},
+				wantMode:  CapacityWaitModeWaitHighestPriority,
+				wantMs:    2500,
+				wantQueue: 32,
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				raw1, err := encodeRouting(tc.routing)
+				if err != nil {
+					t.Fatalf("encodeRouting failed: %v", err)
+				}
+				decoded, err := decodeRouting(raw1)
+				if err != nil {
+					t.Fatalf("decodeRouting failed: %v", err)
+				}
+				if decoded.CapacityWaitMode != tc.wantMode ||
+					decoded.EffectiveCapacityWaitMode() != tc.wantMode ||
+					decoded.CapacityWaitTimeoutMs != tc.wantMs ||
+					decoded.CapacityWaitTimeout() != time.Duration(tc.wantMs)*time.Millisecond ||
+					decoded.CapacityWaitMaxQueue != tc.wantQueue {
+					t.Fatalf("round-trip mismatch: got %+v", decoded)
+				}
+				raw2, err := encodeRouting(decoded)
+				if err != nil {
+					t.Fatalf("re-encode failed: %v", err)
+				}
+				if string(raw1) != string(raw2) {
+					t.Fatalf("encodeRouting not idempotent:\nfirst:  %s\nsecond: %s", raw1, raw2)
+				}
+			})
+		}
+	})
+
+	t.Run("invalid values return FieldInputError wrapping ErrInvalidRequestProfile", func(t *testing.T) {
+		for _, tc := range []struct {
+			name      string
+			routing   Routing
+			wantField string
+		}{
+			{
+				name:      "unknown mode",
+				routing:   Routing{CapacityWaitMode: "always", CapacityWaitTimeoutMs: 1000, CapacityWaitMaxQueue: 10},
+				wantField: "routing.capacity_wait_mode",
+			},
+			{
+				name:      "uppercase mode",
+				routing:   Routing{CapacityWaitMode: "REJECT"},
+				wantField: "routing.capacity_wait_mode",
+			},
+			{
+				name:      "negative timeout with reject",
+				routing:   Routing{CapacityWaitMode: CapacityWaitModeReject, CapacityWaitTimeoutMs: -1},
+				wantField: "routing.capacity_wait_timeout_ms",
+			},
+			{
+				name:      "timeout over max with reject",
+				routing:   Routing{CapacityWaitMode: CapacityWaitModeReject, CapacityWaitTimeoutMs: MaxCapacityWaitTimeoutMs + 1},
+				wantField: "routing.capacity_wait_timeout_ms",
+			},
+			{
+				name:      "timeout zero when wait_when_exhausted",
+				routing:   Routing{CapacityWaitMode: CapacityWaitModeWaitWhenExhausted, CapacityWaitTimeoutMs: 0, CapacityWaitMaxQueue: 10},
+				wantField: "routing.capacity_wait_timeout_ms",
+			},
+			{
+				name:      "timeout over max when wait_highest_priority",
+				routing:   Routing{CapacityWaitMode: CapacityWaitModeWaitHighestPriority, CapacityWaitTimeoutMs: MaxCapacityWaitTimeoutMs + 1, CapacityWaitMaxQueue: 10},
+				wantField: "routing.capacity_wait_timeout_ms",
+			},
+			{
+				name:      "negative max_queue with reject",
+				routing:   Routing{CapacityWaitMode: CapacityWaitModeReject, CapacityWaitMaxQueue: -1},
+				wantField: "routing.capacity_wait_max_queue",
+			},
+			{
+				name:      "max_queue over max with reject",
+				routing:   Routing{CapacityWaitMode: CapacityWaitModeReject, CapacityWaitMaxQueue: MaxCapacityWaitQueue + 1},
+				wantField: "routing.capacity_wait_max_queue",
+			},
+			{
+				name:      "max_queue zero when wait_when_exhausted",
+				routing:   Routing{CapacityWaitMode: CapacityWaitModeWaitWhenExhausted, CapacityWaitTimeoutMs: 1000, CapacityWaitMaxQueue: 0},
+				wantField: "routing.capacity_wait_max_queue",
+			},
+			{
+				name:      "max_queue over max when wait_highest_priority",
+				routing:   Routing{CapacityWaitMode: CapacityWaitModeWaitHighestPriority, CapacityWaitTimeoutMs: 1000, CapacityWaitMaxQueue: MaxCapacityWaitQueue + 1},
+				wantField: "routing.capacity_wait_max_queue",
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				_, err := encodeRouting(tc.routing)
+				if !errors.Is(err, ErrInvalidRequestProfile) {
+					t.Fatalf("error = %v, want ErrInvalidRequestProfile", err)
+				}
+				var fieldErr *FieldInputError
+				if !errors.As(err, &fieldErr) || fieldErr.Field != tc.wantField {
+					t.Fatalf("FieldInputError = %#v, want field %q", fieldErr, tc.wantField)
+				}
+			})
+		}
+
+		if _, err := decodeRouting([]byte(`{"capacity_wait_mode":"wait_when_exhausted","capacity_wait_timeout_ms":0,"capacity_wait_max_queue":5}`)); !errors.Is(err, ErrUnverifiedDatabase) {
+			t.Fatalf("decodeRouting invalid error = %v, want ErrUnverifiedDatabase", err)
+		}
+	})
+}
