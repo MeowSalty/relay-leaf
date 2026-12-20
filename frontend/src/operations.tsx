@@ -102,7 +102,7 @@ function AccessQualification({ upstreamId, credentialId, initial }: {
       </>}
       <div className="form-actions">
         <Button variant="outline" disabled={query.isFetching} onClick={() => void query.refetch()}>重新核实覆盖与缺项</Button>
-        <Link className="button button-quiet" to="/$category" params={{ category: "publication" }}>查看运行与发布状态</Link>
+        <Link className="button button-quiet" to="/$category" params={{ category: "publication" }}>查看运行概览</Link>
       </div>
     </div>
   </Panel>;

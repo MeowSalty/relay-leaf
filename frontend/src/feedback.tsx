@@ -90,8 +90,8 @@ export function notifyMutation(
       duration: Number.POSITIVE_INFINITY,
       dedupeKey: options?.dedupeKey,
       description: app === "pending"
-        ? "配置已保存，正在等待运行资源准备；可在「运行与发布」查看进度。"
-        : "配置已保存，但本进程未能使其生效；请前往「运行与发布」核实原因。",
+        ? "配置已保存，正在等待运行资源准备；可在「运行概览」查看进度。"
+        : "配置已保存，但本进程未能使其生效；请前往「运行概览」核实原因。",
     });
     return;
   }

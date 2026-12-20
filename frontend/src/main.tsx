@@ -3,8 +3,8 @@ import {
   createRootRoute, createRoute, createRouter, Link, Outlet, RouterProvider, useRouterState,
 } from "@tanstack/react-router";
 import {
-  Activity, ArrowUpRight, BarChart3, Cable, CircleUserRound, CodeXml, Database, GitFork, KeyRound,
-  LogOut, Menu, Moon, ScanLine, Settings2, Shuffle, SlidersHorizontal, Sun, Users, Waypoints,
+  Activity, ArrowUpRight, BarChart3, Cable, CircleUserRound, CodeXml, GitFork, KeyRound,
+  ListTree, LogOut, Menu, Moon, ScanLine, Settings2, Shuffle, SlidersHorizontal, Sun, Users, Waypoints,
 } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { createRoot } from "react-dom/client";
@@ -23,9 +23,9 @@ import "./styles.css";
 
 const groups = [
   { label: "工作区", links: [
-    { path: "publication", title: "运行与发布", icon: Activity },
+    { path: "publication", title: "运行概览", icon: Activity },
     { path: "analytics", title: "统计分析", icon: BarChart3 },
-    { path: "observations", title: "用量与观测", icon: Database },
+    { path: "observations", title: "明细观测", icon: ListTree },
   ] },
   { label: "网关配置", links: [
     { path: "upstreams", title: "上游接入", icon: Cable },
@@ -89,7 +89,7 @@ function RecordPage() {
 }
 
 function NotFound() {
-  return <><PageHeader title="页面不存在" description="所访问的管理路径不存在或已调整。" /><Panel><Empty><Link to="/">返回运行与发布</Link></Empty></Panel></>;
+  return <><PageHeader title="页面不存在" description="所访问的管理路径不存在或已调整。" /><Panel><Empty><Link to="/">返回运行概览</Link></Empty></Panel></>;
 }
 
 function Brand({ busy = false }: { busy?: boolean }) {
@@ -181,7 +181,7 @@ function Workspace({ session }: { session: Session }) {
   const indexActive = !category;
   const credentialPage = category === "credentials" || category === "replace-credential";
   const title = credentialPage ? resourceNames.credentials.title
-    : groups.flatMap((group) => group.links).find((link) => link.path === category)?.title ?? "运行与发布";
+    : groups.flatMap((group) => group.links).find((link) => link.path === category)?.title ?? "运行概览";
 
   async function handleLogout() {
     if (loggingOut) return;

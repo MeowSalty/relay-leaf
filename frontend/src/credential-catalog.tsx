@@ -506,7 +506,7 @@ export function CredentialCatalogFields({ id, family, access, savedAccess, onCha
       titleOverride="目录刷新提交结果未知"
       descriptionOverride={snapshotChecked
         ? "已重新读取当前目录快照，原次刷新结果仍保持未知。"
-        : "请先核实当前已存目录快照及运行发布状态。"}
+        : "请先核实当前已存目录快照及配置生效状态。"}
       onReload={() => void verify()}
       verifyLabel="核实当前目录"
       extraAction={
@@ -517,7 +517,7 @@ export function CredentialCatalogFields({ id, family, access, savedAccess, onCha
           target="_blank"
           rel="noopener"
         >
-          查看发布状态（新标签页）
+          查看运行概览（新标签页）
         </Link>
       }
     />
@@ -525,11 +525,11 @@ export function CredentialCatalogFields({ id, family, access, savedAccess, onCha
     {updateError && (updateUnknown ? (!problemModal.open && <div role="alert" className="notice notice-warn">
       <div className="grid min-w-0 gap-2">
         <strong>目录刷新提交结果未知</strong>
-        <p>{snapshotChecked ? "已重新读取当前目录快照，原次刷新结果仍保持未知。" : "请先核实当前已存目录快照及运行发布状态。"}</p>
+        <p>{snapshotChecked ? "已重新读取当前目录快照，原次刷新结果仍保持未知。" : "请先核实当前已存目录快照及配置生效状态。"}</p>
         <div className="form-actions">
           <Button variant="outline" disabled={snapshot.isFetching} onClick={() => void verify()}>核实当前目录</Button>
           <Link to="/$category" params={{ category: "publication" }} className="button button-quiet"
-            target="_blank" rel="noopener">查看发布状态（新标签页）</Link>
+            target="_blank" rel="noopener">查看运行概览（新标签页）</Link>
         </div>
       </div>
     </div>) : <ErrorNotice error={updateError} message={catalogError(updateError, "未能刷新完整目录。")}

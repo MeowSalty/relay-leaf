@@ -32,7 +32,7 @@ const scopeDefinitions: {
     value: "read",
     label: "只读（read）",
     badge: "只读",
-    description: "读取配置列表与详情、发布与运行态、用量与观测，以及只读无出网预览（永久不含密钥原文）。",
+    description: "读取配置列表与详情、运行概览、统计分析与明细观测，以及只读无出网预览（永久不含密钥原文）。",
   },
   {
     value: "config:write",
