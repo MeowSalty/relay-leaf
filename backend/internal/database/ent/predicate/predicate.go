@@ -15,6 +15,9 @@ type AdminCredential func(*sql.Selector)
 // AdminToken is the predicate function for admintoken builders.
 type AdminToken func(*sql.Selector)
 
+// AttemptObservation is the predicate function for attemptobservation builders.
+type AttemptObservation func(*sql.Selector)
+
 // DirectorySnapshot is the predicate function for directorysnapshot builders.
 type DirectorySnapshot func(*sql.Selector)
 
@@ -26,6 +29,15 @@ type Initialization func(*sql.Selector)
 
 // ModelRule is the predicate function for modelrule builders.
 type ModelRule func(*sql.Selector)
+
+// ObservationAttemptRollup is the predicate function for observationattemptrollup builders.
+type ObservationAttemptRollup func(*sql.Selector)
+
+// ObservationErrorRollup is the predicate function for observationerrorrollup builders.
+type ObservationErrorRollup func(*sql.Selector)
+
+// ObservationRequestRollup is the predicate function for observationrequestrollup builders.
+type ObservationRequestRollup func(*sql.Selector)
 
 // ObservationRetention is the predicate function for observationretention builders.
 type ObservationRetention func(*sql.Selector)

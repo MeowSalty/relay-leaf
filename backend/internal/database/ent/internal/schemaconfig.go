@@ -10,10 +10,14 @@ type SchemaConfig struct {
 	AdminAccount                    string // AdminAccount table.
 	AdminCredential                 string // AdminCredential table.
 	AdminToken                      string // AdminToken table.
+	AttemptObservation              string // AttemptObservation table.
 	DirectorySnapshot               string // DirectorySnapshot table.
 	GatewayKey                      string // GatewayKey table.
 	Initialization                  string // Initialization table.
 	ModelRule                       string // ModelRule table.
+	ObservationAttemptRollup        string // ObservationAttemptRollup table.
+	ObservationErrorRollup          string // ObservationErrorRollup table.
+	ObservationRequestRollup        string // ObservationRequestRollup table.
 	ObservationRetention            string // ObservationRetention table.
 	OutboundProxy                   string // OutboundProxy table.
 	PolicySource                    string // PolicySource table.

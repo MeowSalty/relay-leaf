@@ -10,10 +10,14 @@ import (
 	"relay-leaf/backend/internal/database/ent/adminaccount"
 	"relay-leaf/backend/internal/database/ent/admincredential"
 	"relay-leaf/backend/internal/database/ent/admintoken"
+	"relay-leaf/backend/internal/database/ent/attemptobservation"
 	"relay-leaf/backend/internal/database/ent/directorysnapshot"
 	"relay-leaf/backend/internal/database/ent/gatewaykey"
 	"relay-leaf/backend/internal/database/ent/initialization"
 	"relay-leaf/backend/internal/database/ent/modelrule"
+	"relay-leaf/backend/internal/database/ent/observationattemptrollup"
+	"relay-leaf/backend/internal/database/ent/observationerrorrollup"
+	"relay-leaf/backend/internal/database/ent/observationrequestrollup"
 	"relay-leaf/backend/internal/database/ent/observationretention"
 	"relay-leaf/backend/internal/database/ent/outboundproxy"
 	"relay-leaf/backend/internal/database/ent/policysource"
@@ -100,10 +104,14 @@ func checkColumn(t, c string) error {
 			adminaccount.Table:                    adminaccount.ValidColumn,
 			admincredential.Table:                 admincredential.ValidColumn,
 			admintoken.Table:                      admintoken.ValidColumn,
+			attemptobservation.Table:              attemptobservation.ValidColumn,
 			directorysnapshot.Table:               directorysnapshot.ValidColumn,
 			gatewaykey.Table:                      gatewaykey.ValidColumn,
 			initialization.Table:                  initialization.ValidColumn,
 			modelrule.Table:                       modelrule.ValidColumn,
+			observationattemptrollup.Table:        observationattemptrollup.ValidColumn,
+			observationerrorrollup.Table:          observationerrorrollup.ValidColumn,
+			observationrequestrollup.Table:        observationrequestrollup.ValidColumn,
 			observationretention.Table:            observationretention.ValidColumn,
 			outboundproxy.Table:                   outboundproxy.ValidColumn,
 			policysource.Table:                    policysource.ValidColumn,

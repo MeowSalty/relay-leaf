@@ -84,6 +84,26 @@ func MaxGroups(v int) predicate.ObservationRetention {
 	return predicate.ObservationRetention(sql.FieldEQ(FieldMaxGroups, v))
 }
 
+// Rollup5mUntil applies equality check predicate on the "rollup_5m_until" field. It's identical to Rollup5mUntilEQ.
+func Rollup5mUntil(v time.Time) predicate.ObservationRetention {
+	return predicate.ObservationRetention(sql.FieldEQ(FieldRollup5mUntil, v))
+}
+
+// Rollup1hUntil applies equality check predicate on the "rollup_1h_until" field. It's identical to Rollup1hUntilEQ.
+func Rollup1hUntil(v time.Time) predicate.ObservationRetention {
+	return predicate.ObservationRetention(sql.FieldEQ(FieldRollup1hUntil, v))
+}
+
+// Rollup5mSeconds applies equality check predicate on the "rollup_5m_seconds" field. It's identical to Rollup5mSecondsEQ.
+func Rollup5mSeconds(v int) predicate.ObservationRetention {
+	return predicate.ObservationRetention(sql.FieldEQ(FieldRollup5mSeconds, v))
+}
+
+// Rollup1hSeconds applies equality check predicate on the "rollup_1h_seconds" field. It's identical to Rollup1hSecondsEQ.
+func Rollup1hSeconds(v int) predicate.ObservationRetention {
+	return predicate.ObservationRetention(sql.FieldEQ(FieldRollup1hSeconds, v))
+}
+
 // MainUntilEQ applies the EQ predicate on the "main_until" field.
 func MainUntilEQ(v time.Time) predicate.ObservationRetention {
 	return predicate.ObservationRetention(sql.FieldEQ(FieldMainUntil, v))
@@ -322,6 +342,166 @@ func MaxGroupsLT(v int) predicate.ObservationRetention {
 // MaxGroupsLTE applies the LTE predicate on the "max_groups" field.
 func MaxGroupsLTE(v int) predicate.ObservationRetention {
 	return predicate.ObservationRetention(sql.FieldLTE(FieldMaxGroups, v))
+}
+
+// Rollup5mUntilEQ applies the EQ predicate on the "rollup_5m_until" field.
+func Rollup5mUntilEQ(v time.Time) predicate.ObservationRetention {
+	return predicate.ObservationRetention(sql.FieldEQ(FieldRollup5mUntil, v))
+}
+
+// Rollup5mUntilNEQ applies the NEQ predicate on the "rollup_5m_until" field.
+func Rollup5mUntilNEQ(v time.Time) predicate.ObservationRetention {
+	return predicate.ObservationRetention(sql.FieldNEQ(FieldRollup5mUntil, v))
+}
+
+// Rollup5mUntilIn applies the In predicate on the "rollup_5m_until" field.
+func Rollup5mUntilIn(vs ...time.Time) predicate.ObservationRetention {
+	return predicate.ObservationRetention(sql.FieldIn(FieldRollup5mUntil, vs...))
+}
+
+// Rollup5mUntilNotIn applies the NotIn predicate on the "rollup_5m_until" field.
+func Rollup5mUntilNotIn(vs ...time.Time) predicate.ObservationRetention {
+	return predicate.ObservationRetention(sql.FieldNotIn(FieldRollup5mUntil, vs...))
+}
+
+// Rollup5mUntilGT applies the GT predicate on the "rollup_5m_until" field.
+func Rollup5mUntilGT(v time.Time) predicate.ObservationRetention {
+	return predicate.ObservationRetention(sql.FieldGT(FieldRollup5mUntil, v))
+}
+
+// Rollup5mUntilGTE applies the GTE predicate on the "rollup_5m_until" field.
+func Rollup5mUntilGTE(v time.Time) predicate.ObservationRetention {
+	return predicate.ObservationRetention(sql.FieldGTE(FieldRollup5mUntil, v))
+}
+
+// Rollup5mUntilLT applies the LT predicate on the "rollup_5m_until" field.
+func Rollup5mUntilLT(v time.Time) predicate.ObservationRetention {
+	return predicate.ObservationRetention(sql.FieldLT(FieldRollup5mUntil, v))
+}
+
+// Rollup5mUntilLTE applies the LTE predicate on the "rollup_5m_until" field.
+func Rollup5mUntilLTE(v time.Time) predicate.ObservationRetention {
+	return predicate.ObservationRetention(sql.FieldLTE(FieldRollup5mUntil, v))
+}
+
+// Rollup1hUntilEQ applies the EQ predicate on the "rollup_1h_until" field.
+func Rollup1hUntilEQ(v time.Time) predicate.ObservationRetention {
+	return predicate.ObservationRetention(sql.FieldEQ(FieldRollup1hUntil, v))
+}
+
+// Rollup1hUntilNEQ applies the NEQ predicate on the "rollup_1h_until" field.
+func Rollup1hUntilNEQ(v time.Time) predicate.ObservationRetention {
+	return predicate.ObservationRetention(sql.FieldNEQ(FieldRollup1hUntil, v))
+}
+
+// Rollup1hUntilIn applies the In predicate on the "rollup_1h_until" field.
+func Rollup1hUntilIn(vs ...time.Time) predicate.ObservationRetention {
+	return predicate.ObservationRetention(sql.FieldIn(FieldRollup1hUntil, vs...))
+}
+
+// Rollup1hUntilNotIn applies the NotIn predicate on the "rollup_1h_until" field.
+func Rollup1hUntilNotIn(vs ...time.Time) predicate.ObservationRetention {
+	return predicate.ObservationRetention(sql.FieldNotIn(FieldRollup1hUntil, vs...))
+}
+
+// Rollup1hUntilGT applies the GT predicate on the "rollup_1h_until" field.
+func Rollup1hUntilGT(v time.Time) predicate.ObservationRetention {
+	return predicate.ObservationRetention(sql.FieldGT(FieldRollup1hUntil, v))
+}
+
+// Rollup1hUntilGTE applies the GTE predicate on the "rollup_1h_until" field.
+func Rollup1hUntilGTE(v time.Time) predicate.ObservationRetention {
+	return predicate.ObservationRetention(sql.FieldGTE(FieldRollup1hUntil, v))
+}
+
+// Rollup1hUntilLT applies the LT predicate on the "rollup_1h_until" field.
+func Rollup1hUntilLT(v time.Time) predicate.ObservationRetention {
+	return predicate.ObservationRetention(sql.FieldLT(FieldRollup1hUntil, v))
+}
+
+// Rollup1hUntilLTE applies the LTE predicate on the "rollup_1h_until" field.
+func Rollup1hUntilLTE(v time.Time) predicate.ObservationRetention {
+	return predicate.ObservationRetention(sql.FieldLTE(FieldRollup1hUntil, v))
+}
+
+// Rollup5mSecondsEQ applies the EQ predicate on the "rollup_5m_seconds" field.
+func Rollup5mSecondsEQ(v int) predicate.ObservationRetention {
+	return predicate.ObservationRetention(sql.FieldEQ(FieldRollup5mSeconds, v))
+}
+
+// Rollup5mSecondsNEQ applies the NEQ predicate on the "rollup_5m_seconds" field.
+func Rollup5mSecondsNEQ(v int) predicate.ObservationRetention {
+	return predicate.ObservationRetention(sql.FieldNEQ(FieldRollup5mSeconds, v))
+}
+
+// Rollup5mSecondsIn applies the In predicate on the "rollup_5m_seconds" field.
+func Rollup5mSecondsIn(vs ...int) predicate.ObservationRetention {
+	return predicate.ObservationRetention(sql.FieldIn(FieldRollup5mSeconds, vs...))
+}
+
+// Rollup5mSecondsNotIn applies the NotIn predicate on the "rollup_5m_seconds" field.
+func Rollup5mSecondsNotIn(vs ...int) predicate.ObservationRetention {
+	return predicate.ObservationRetention(sql.FieldNotIn(FieldRollup5mSeconds, vs...))
+}
+
+// Rollup5mSecondsGT applies the GT predicate on the "rollup_5m_seconds" field.
+func Rollup5mSecondsGT(v int) predicate.ObservationRetention {
+	return predicate.ObservationRetention(sql.FieldGT(FieldRollup5mSeconds, v))
+}
+
+// Rollup5mSecondsGTE applies the GTE predicate on the "rollup_5m_seconds" field.
+func Rollup5mSecondsGTE(v int) predicate.ObservationRetention {
+	return predicate.ObservationRetention(sql.FieldGTE(FieldRollup5mSeconds, v))
+}
+
+// Rollup5mSecondsLT applies the LT predicate on the "rollup_5m_seconds" field.
+func Rollup5mSecondsLT(v int) predicate.ObservationRetention {
+	return predicate.ObservationRetention(sql.FieldLT(FieldRollup5mSeconds, v))
+}
+
+// Rollup5mSecondsLTE applies the LTE predicate on the "rollup_5m_seconds" field.
+func Rollup5mSecondsLTE(v int) predicate.ObservationRetention {
+	return predicate.ObservationRetention(sql.FieldLTE(FieldRollup5mSeconds, v))
+}
+
+// Rollup1hSecondsEQ applies the EQ predicate on the "rollup_1h_seconds" field.
+func Rollup1hSecondsEQ(v int) predicate.ObservationRetention {
+	return predicate.ObservationRetention(sql.FieldEQ(FieldRollup1hSeconds, v))
+}
+
+// Rollup1hSecondsNEQ applies the NEQ predicate on the "rollup_1h_seconds" field.
+func Rollup1hSecondsNEQ(v int) predicate.ObservationRetention {
+	return predicate.ObservationRetention(sql.FieldNEQ(FieldRollup1hSeconds, v))
+}
+
+// Rollup1hSecondsIn applies the In predicate on the "rollup_1h_seconds" field.
+func Rollup1hSecondsIn(vs ...int) predicate.ObservationRetention {
+	return predicate.ObservationRetention(sql.FieldIn(FieldRollup1hSeconds, vs...))
+}
+
+// Rollup1hSecondsNotIn applies the NotIn predicate on the "rollup_1h_seconds" field.
+func Rollup1hSecondsNotIn(vs ...int) predicate.ObservationRetention {
+	return predicate.ObservationRetention(sql.FieldNotIn(FieldRollup1hSeconds, vs...))
+}
+
+// Rollup1hSecondsGT applies the GT predicate on the "rollup_1h_seconds" field.
+func Rollup1hSecondsGT(v int) predicate.ObservationRetention {
+	return predicate.ObservationRetention(sql.FieldGT(FieldRollup1hSeconds, v))
+}
+
+// Rollup1hSecondsGTE applies the GTE predicate on the "rollup_1h_seconds" field.
+func Rollup1hSecondsGTE(v int) predicate.ObservationRetention {
+	return predicate.ObservationRetention(sql.FieldGTE(FieldRollup1hSeconds, v))
+}
+
+// Rollup1hSecondsLT applies the LT predicate on the "rollup_1h_seconds" field.
+func Rollup1hSecondsLT(v int) predicate.ObservationRetention {
+	return predicate.ObservationRetention(sql.FieldLT(FieldRollup1hSeconds, v))
+}
+
+// Rollup1hSecondsLTE applies the LTE predicate on the "rollup_1h_seconds" field.
+func Rollup1hSecondsLTE(v int) predicate.ObservationRetention {
+	return predicate.ObservationRetention(sql.FieldLTE(FieldRollup1hSeconds, v))
 }
 
 // And groups predicates with the AND operator between them.

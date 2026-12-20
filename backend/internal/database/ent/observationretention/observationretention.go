@@ -25,6 +25,14 @@ const (
 	FieldTextSeconds = "text_seconds"
 	// FieldMaxGroups holds the string denoting the max_groups field in the database.
 	FieldMaxGroups = "max_groups"
+	// FieldRollup5mUntil holds the string denoting the rollup_5m_until field in the database.
+	FieldRollup5mUntil = "rollup_5m_until"
+	// FieldRollup1hUntil holds the string denoting the rollup_1h_until field in the database.
+	FieldRollup1hUntil = "rollup_1h_until"
+	// FieldRollup5mSeconds holds the string denoting the rollup_5m_seconds field in the database.
+	FieldRollup5mSeconds = "rollup_5m_seconds"
+	// FieldRollup1hSeconds holds the string denoting the rollup_1h_seconds field in the database.
+	FieldRollup1hSeconds = "rollup_1h_seconds"
 	// Table holds the table name of the observationretention in the database.
 	Table = "relay_observation_retention"
 )
@@ -38,6 +46,10 @@ var Columns = []string{
 	FieldMainSeconds,
 	FieldTextSeconds,
 	FieldMaxGroups,
+	FieldRollup5mUntil,
+	FieldRollup1hUntil,
+	FieldRollup5mSeconds,
+	FieldRollup1hSeconds,
 }
 
 // ValidColumn reports if the column name is valid (part of the table columns).
@@ -63,6 +75,14 @@ var (
 	DefaultTextSeconds int
 	// DefaultMaxGroups holds the default value on creation for the "max_groups" field.
 	DefaultMaxGroups int
+	// DefaultRollup5mUntil holds the default value on creation for the "rollup_5m_until" field.
+	DefaultRollup5mUntil func() time.Time
+	// DefaultRollup1hUntil holds the default value on creation for the "rollup_1h_until" field.
+	DefaultRollup1hUntil func() time.Time
+	// DefaultRollup5mSeconds holds the default value on creation for the "rollup_5m_seconds" field.
+	DefaultRollup5mSeconds int
+	// DefaultRollup1hSeconds holds the default value on creation for the "rollup_1h_seconds" field.
+	DefaultRollup1hSeconds int
 )
 
 // OrderOption defines the ordering options for the ObservationRetention queries.
@@ -101,4 +121,24 @@ func ByTextSeconds(opts ...sql.OrderTermOption) OrderOption {
 // ByMaxGroups orders the results by the max_groups field.
 func ByMaxGroups(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldMaxGroups, opts...).ToFunc()
+}
+
+// ByRollup5mUntil orders the results by the rollup_5m_until field.
+func ByRollup5mUntil(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldRollup5mUntil, opts...).ToFunc()
+}
+
+// ByRollup1hUntil orders the results by the rollup_1h_until field.
+func ByRollup1hUntil(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldRollup1hUntil, opts...).ToFunc()
+}
+
+// ByRollup5mSeconds orders the results by the rollup_5m_seconds field.
+func ByRollup5mSeconds(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldRollup5mSeconds, opts...).ToFunc()
+}
+
+// ByRollup1hSeconds orders the results by the rollup_1h_seconds field.
+func ByRollup1hSeconds(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldRollup1hSeconds, opts...).ToFunc()
 }

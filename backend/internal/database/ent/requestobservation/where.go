@@ -74,6 +74,51 @@ func CallerID(v int64) predicate.RequestObservation {
 	return predicate.RequestObservation(sql.FieldEQ(FieldCallerID, v))
 }
 
+// RequestProfileID applies equality check predicate on the "request_profile_id" field. It's identical to RequestProfileIDEQ.
+func RequestProfileID(v int64) predicate.RequestObservation {
+	return predicate.RequestObservation(sql.FieldEQ(FieldRequestProfileID, v))
+}
+
+// Operation applies equality check predicate on the "operation" field. It's identical to OperationEQ.
+func Operation(v string) predicate.RequestObservation {
+	return predicate.RequestObservation(sql.FieldEQ(FieldOperation, v))
+}
+
+// Model applies equality check predicate on the "model" field. It's identical to ModelEQ.
+func Model(v string) predicate.RequestObservation {
+	return predicate.RequestObservation(sql.FieldEQ(FieldModel, v))
+}
+
+// ReasoningEffort applies equality check predicate on the "reasoning_effort" field. It's identical to ReasoningEffortEQ.
+func ReasoningEffort(v string) predicate.RequestObservation {
+	return predicate.RequestObservation(sql.FieldEQ(FieldReasoningEffort, v))
+}
+
+// Outcome applies equality check predicate on the "outcome" field. It's identical to OutcomeEQ.
+func Outcome(v string) predicate.RequestObservation {
+	return predicate.RequestObservation(sql.FieldEQ(FieldOutcome, v))
+}
+
+// ErrorCode applies equality check predicate on the "error_code" field. It's identical to ErrorCodeEQ.
+func ErrorCode(v string) predicate.RequestObservation {
+	return predicate.RequestObservation(sql.FieldEQ(FieldErrorCode, v))
+}
+
+// AttemptCount applies equality check predicate on the "attempt_count" field. It's identical to AttemptCountEQ.
+func AttemptCount(v int) predicate.RequestObservation {
+	return predicate.RequestObservation(sql.FieldEQ(FieldAttemptCount, v))
+}
+
+// DeliveryState applies equality check predicate on the "delivery_state" field. It's identical to DeliveryStateEQ.
+func DeliveryState(v string) predicate.RequestObservation {
+	return predicate.RequestObservation(sql.FieldEQ(FieldDeliveryState, v))
+}
+
+// LastAttemptStartedAt applies equality check predicate on the "last_attempt_started_at" field. It's identical to LastAttemptStartedAtEQ.
+func LastAttemptStartedAt(v time.Time) predicate.RequestObservation {
+	return predicate.RequestObservation(sql.FieldEQ(FieldLastAttemptStartedAt, v))
+}
+
 // StartedAtEQ applies the EQ predicate on the "started_at" field.
 func StartedAtEQ(v time.Time) predicate.RequestObservation {
 	return predicate.RequestObservation(sql.FieldEQ(FieldStartedAt, v))
@@ -162,6 +207,536 @@ func CallerIDIsNil() predicate.RequestObservation {
 // CallerIDNotNil applies the NotNil predicate on the "caller_id" field.
 func CallerIDNotNil() predicate.RequestObservation {
 	return predicate.RequestObservation(sql.FieldNotNull(FieldCallerID))
+}
+
+// RequestProfileIDEQ applies the EQ predicate on the "request_profile_id" field.
+func RequestProfileIDEQ(v int64) predicate.RequestObservation {
+	return predicate.RequestObservation(sql.FieldEQ(FieldRequestProfileID, v))
+}
+
+// RequestProfileIDNEQ applies the NEQ predicate on the "request_profile_id" field.
+func RequestProfileIDNEQ(v int64) predicate.RequestObservation {
+	return predicate.RequestObservation(sql.FieldNEQ(FieldRequestProfileID, v))
+}
+
+// RequestProfileIDIn applies the In predicate on the "request_profile_id" field.
+func RequestProfileIDIn(vs ...int64) predicate.RequestObservation {
+	return predicate.RequestObservation(sql.FieldIn(FieldRequestProfileID, vs...))
+}
+
+// RequestProfileIDNotIn applies the NotIn predicate on the "request_profile_id" field.
+func RequestProfileIDNotIn(vs ...int64) predicate.RequestObservation {
+	return predicate.RequestObservation(sql.FieldNotIn(FieldRequestProfileID, vs...))
+}
+
+// RequestProfileIDGT applies the GT predicate on the "request_profile_id" field.
+func RequestProfileIDGT(v int64) predicate.RequestObservation {
+	return predicate.RequestObservation(sql.FieldGT(FieldRequestProfileID, v))
+}
+
+// RequestProfileIDGTE applies the GTE predicate on the "request_profile_id" field.
+func RequestProfileIDGTE(v int64) predicate.RequestObservation {
+	return predicate.RequestObservation(sql.FieldGTE(FieldRequestProfileID, v))
+}
+
+// RequestProfileIDLT applies the LT predicate on the "request_profile_id" field.
+func RequestProfileIDLT(v int64) predicate.RequestObservation {
+	return predicate.RequestObservation(sql.FieldLT(FieldRequestProfileID, v))
+}
+
+// RequestProfileIDLTE applies the LTE predicate on the "request_profile_id" field.
+func RequestProfileIDLTE(v int64) predicate.RequestObservation {
+	return predicate.RequestObservation(sql.FieldLTE(FieldRequestProfileID, v))
+}
+
+// RequestProfileIDIsNil applies the IsNil predicate on the "request_profile_id" field.
+func RequestProfileIDIsNil() predicate.RequestObservation {
+	return predicate.RequestObservation(sql.FieldIsNull(FieldRequestProfileID))
+}
+
+// RequestProfileIDNotNil applies the NotNil predicate on the "request_profile_id" field.
+func RequestProfileIDNotNil() predicate.RequestObservation {
+	return predicate.RequestObservation(sql.FieldNotNull(FieldRequestProfileID))
+}
+
+// OperationEQ applies the EQ predicate on the "operation" field.
+func OperationEQ(v string) predicate.RequestObservation {
+	return predicate.RequestObservation(sql.FieldEQ(FieldOperation, v))
+}
+
+// OperationNEQ applies the NEQ predicate on the "operation" field.
+func OperationNEQ(v string) predicate.RequestObservation {
+	return predicate.RequestObservation(sql.FieldNEQ(FieldOperation, v))
+}
+
+// OperationIn applies the In predicate on the "operation" field.
+func OperationIn(vs ...string) predicate.RequestObservation {
+	return predicate.RequestObservation(sql.FieldIn(FieldOperation, vs...))
+}
+
+// OperationNotIn applies the NotIn predicate on the "operation" field.
+func OperationNotIn(vs ...string) predicate.RequestObservation {
+	return predicate.RequestObservation(sql.FieldNotIn(FieldOperation, vs...))
+}
+
+// OperationGT applies the GT predicate on the "operation" field.
+func OperationGT(v string) predicate.RequestObservation {
+	return predicate.RequestObservation(sql.FieldGT(FieldOperation, v))
+}
+
+// OperationGTE applies the GTE predicate on the "operation" field.
+func OperationGTE(v string) predicate.RequestObservation {
+	return predicate.RequestObservation(sql.FieldGTE(FieldOperation, v))
+}
+
+// OperationLT applies the LT predicate on the "operation" field.
+func OperationLT(v string) predicate.RequestObservation {
+	return predicate.RequestObservation(sql.FieldLT(FieldOperation, v))
+}
+
+// OperationLTE applies the LTE predicate on the "operation" field.
+func OperationLTE(v string) predicate.RequestObservation {
+	return predicate.RequestObservation(sql.FieldLTE(FieldOperation, v))
+}
+
+// OperationContains applies the Contains predicate on the "operation" field.
+func OperationContains(v string) predicate.RequestObservation {
+	return predicate.RequestObservation(sql.FieldContains(FieldOperation, v))
+}
+
+// OperationHasPrefix applies the HasPrefix predicate on the "operation" field.
+func OperationHasPrefix(v string) predicate.RequestObservation {
+	return predicate.RequestObservation(sql.FieldHasPrefix(FieldOperation, v))
+}
+
+// OperationHasSuffix applies the HasSuffix predicate on the "operation" field.
+func OperationHasSuffix(v string) predicate.RequestObservation {
+	return predicate.RequestObservation(sql.FieldHasSuffix(FieldOperation, v))
+}
+
+// OperationEqualFold applies the EqualFold predicate on the "operation" field.
+func OperationEqualFold(v string) predicate.RequestObservation {
+	return predicate.RequestObservation(sql.FieldEqualFold(FieldOperation, v))
+}
+
+// OperationContainsFold applies the ContainsFold predicate on the "operation" field.
+func OperationContainsFold(v string) predicate.RequestObservation {
+	return predicate.RequestObservation(sql.FieldContainsFold(FieldOperation, v))
+}
+
+// ModelEQ applies the EQ predicate on the "model" field.
+func ModelEQ(v string) predicate.RequestObservation {
+	return predicate.RequestObservation(sql.FieldEQ(FieldModel, v))
+}
+
+// ModelNEQ applies the NEQ predicate on the "model" field.
+func ModelNEQ(v string) predicate.RequestObservation {
+	return predicate.RequestObservation(sql.FieldNEQ(FieldModel, v))
+}
+
+// ModelIn applies the In predicate on the "model" field.
+func ModelIn(vs ...string) predicate.RequestObservation {
+	return predicate.RequestObservation(sql.FieldIn(FieldModel, vs...))
+}
+
+// ModelNotIn applies the NotIn predicate on the "model" field.
+func ModelNotIn(vs ...string) predicate.RequestObservation {
+	return predicate.RequestObservation(sql.FieldNotIn(FieldModel, vs...))
+}
+
+// ModelGT applies the GT predicate on the "model" field.
+func ModelGT(v string) predicate.RequestObservation {
+	return predicate.RequestObservation(sql.FieldGT(FieldModel, v))
+}
+
+// ModelGTE applies the GTE predicate on the "model" field.
+func ModelGTE(v string) predicate.RequestObservation {
+	return predicate.RequestObservation(sql.FieldGTE(FieldModel, v))
+}
+
+// ModelLT applies the LT predicate on the "model" field.
+func ModelLT(v string) predicate.RequestObservation {
+	return predicate.RequestObservation(sql.FieldLT(FieldModel, v))
+}
+
+// ModelLTE applies the LTE predicate on the "model" field.
+func ModelLTE(v string) predicate.RequestObservation {
+	return predicate.RequestObservation(sql.FieldLTE(FieldModel, v))
+}
+
+// ModelContains applies the Contains predicate on the "model" field.
+func ModelContains(v string) predicate.RequestObservation {
+	return predicate.RequestObservation(sql.FieldContains(FieldModel, v))
+}
+
+// ModelHasPrefix applies the HasPrefix predicate on the "model" field.
+func ModelHasPrefix(v string) predicate.RequestObservation {
+	return predicate.RequestObservation(sql.FieldHasPrefix(FieldModel, v))
+}
+
+// ModelHasSuffix applies the HasSuffix predicate on the "model" field.
+func ModelHasSuffix(v string) predicate.RequestObservation {
+	return predicate.RequestObservation(sql.FieldHasSuffix(FieldModel, v))
+}
+
+// ModelEqualFold applies the EqualFold predicate on the "model" field.
+func ModelEqualFold(v string) predicate.RequestObservation {
+	return predicate.RequestObservation(sql.FieldEqualFold(FieldModel, v))
+}
+
+// ModelContainsFold applies the ContainsFold predicate on the "model" field.
+func ModelContainsFold(v string) predicate.RequestObservation {
+	return predicate.RequestObservation(sql.FieldContainsFold(FieldModel, v))
+}
+
+// ReasoningEffortEQ applies the EQ predicate on the "reasoning_effort" field.
+func ReasoningEffortEQ(v string) predicate.RequestObservation {
+	return predicate.RequestObservation(sql.FieldEQ(FieldReasoningEffort, v))
+}
+
+// ReasoningEffortNEQ applies the NEQ predicate on the "reasoning_effort" field.
+func ReasoningEffortNEQ(v string) predicate.RequestObservation {
+	return predicate.RequestObservation(sql.FieldNEQ(FieldReasoningEffort, v))
+}
+
+// ReasoningEffortIn applies the In predicate on the "reasoning_effort" field.
+func ReasoningEffortIn(vs ...string) predicate.RequestObservation {
+	return predicate.RequestObservation(sql.FieldIn(FieldReasoningEffort, vs...))
+}
+
+// ReasoningEffortNotIn applies the NotIn predicate on the "reasoning_effort" field.
+func ReasoningEffortNotIn(vs ...string) predicate.RequestObservation {
+	return predicate.RequestObservation(sql.FieldNotIn(FieldReasoningEffort, vs...))
+}
+
+// ReasoningEffortGT applies the GT predicate on the "reasoning_effort" field.
+func ReasoningEffortGT(v string) predicate.RequestObservation {
+	return predicate.RequestObservation(sql.FieldGT(FieldReasoningEffort, v))
+}
+
+// ReasoningEffortGTE applies the GTE predicate on the "reasoning_effort" field.
+func ReasoningEffortGTE(v string) predicate.RequestObservation {
+	return predicate.RequestObservation(sql.FieldGTE(FieldReasoningEffort, v))
+}
+
+// ReasoningEffortLT applies the LT predicate on the "reasoning_effort" field.
+func ReasoningEffortLT(v string) predicate.RequestObservation {
+	return predicate.RequestObservation(sql.FieldLT(FieldReasoningEffort, v))
+}
+
+// ReasoningEffortLTE applies the LTE predicate on the "reasoning_effort" field.
+func ReasoningEffortLTE(v string) predicate.RequestObservation {
+	return predicate.RequestObservation(sql.FieldLTE(FieldReasoningEffort, v))
+}
+
+// ReasoningEffortContains applies the Contains predicate on the "reasoning_effort" field.
+func ReasoningEffortContains(v string) predicate.RequestObservation {
+	return predicate.RequestObservation(sql.FieldContains(FieldReasoningEffort, v))
+}
+
+// ReasoningEffortHasPrefix applies the HasPrefix predicate on the "reasoning_effort" field.
+func ReasoningEffortHasPrefix(v string) predicate.RequestObservation {
+	return predicate.RequestObservation(sql.FieldHasPrefix(FieldReasoningEffort, v))
+}
+
+// ReasoningEffortHasSuffix applies the HasSuffix predicate on the "reasoning_effort" field.
+func ReasoningEffortHasSuffix(v string) predicate.RequestObservation {
+	return predicate.RequestObservation(sql.FieldHasSuffix(FieldReasoningEffort, v))
+}
+
+// ReasoningEffortEqualFold applies the EqualFold predicate on the "reasoning_effort" field.
+func ReasoningEffortEqualFold(v string) predicate.RequestObservation {
+	return predicate.RequestObservation(sql.FieldEqualFold(FieldReasoningEffort, v))
+}
+
+// ReasoningEffortContainsFold applies the ContainsFold predicate on the "reasoning_effort" field.
+func ReasoningEffortContainsFold(v string) predicate.RequestObservation {
+	return predicate.RequestObservation(sql.FieldContainsFold(FieldReasoningEffort, v))
+}
+
+// OutcomeEQ applies the EQ predicate on the "outcome" field.
+func OutcomeEQ(v string) predicate.RequestObservation {
+	return predicate.RequestObservation(sql.FieldEQ(FieldOutcome, v))
+}
+
+// OutcomeNEQ applies the NEQ predicate on the "outcome" field.
+func OutcomeNEQ(v string) predicate.RequestObservation {
+	return predicate.RequestObservation(sql.FieldNEQ(FieldOutcome, v))
+}
+
+// OutcomeIn applies the In predicate on the "outcome" field.
+func OutcomeIn(vs ...string) predicate.RequestObservation {
+	return predicate.RequestObservation(sql.FieldIn(FieldOutcome, vs...))
+}
+
+// OutcomeNotIn applies the NotIn predicate on the "outcome" field.
+func OutcomeNotIn(vs ...string) predicate.RequestObservation {
+	return predicate.RequestObservation(sql.FieldNotIn(FieldOutcome, vs...))
+}
+
+// OutcomeGT applies the GT predicate on the "outcome" field.
+func OutcomeGT(v string) predicate.RequestObservation {
+	return predicate.RequestObservation(sql.FieldGT(FieldOutcome, v))
+}
+
+// OutcomeGTE applies the GTE predicate on the "outcome" field.
+func OutcomeGTE(v string) predicate.RequestObservation {
+	return predicate.RequestObservation(sql.FieldGTE(FieldOutcome, v))
+}
+
+// OutcomeLT applies the LT predicate on the "outcome" field.
+func OutcomeLT(v string) predicate.RequestObservation {
+	return predicate.RequestObservation(sql.FieldLT(FieldOutcome, v))
+}
+
+// OutcomeLTE applies the LTE predicate on the "outcome" field.
+func OutcomeLTE(v string) predicate.RequestObservation {
+	return predicate.RequestObservation(sql.FieldLTE(FieldOutcome, v))
+}
+
+// OutcomeContains applies the Contains predicate on the "outcome" field.
+func OutcomeContains(v string) predicate.RequestObservation {
+	return predicate.RequestObservation(sql.FieldContains(FieldOutcome, v))
+}
+
+// OutcomeHasPrefix applies the HasPrefix predicate on the "outcome" field.
+func OutcomeHasPrefix(v string) predicate.RequestObservation {
+	return predicate.RequestObservation(sql.FieldHasPrefix(FieldOutcome, v))
+}
+
+// OutcomeHasSuffix applies the HasSuffix predicate on the "outcome" field.
+func OutcomeHasSuffix(v string) predicate.RequestObservation {
+	return predicate.RequestObservation(sql.FieldHasSuffix(FieldOutcome, v))
+}
+
+// OutcomeEqualFold applies the EqualFold predicate on the "outcome" field.
+func OutcomeEqualFold(v string) predicate.RequestObservation {
+	return predicate.RequestObservation(sql.FieldEqualFold(FieldOutcome, v))
+}
+
+// OutcomeContainsFold applies the ContainsFold predicate on the "outcome" field.
+func OutcomeContainsFold(v string) predicate.RequestObservation {
+	return predicate.RequestObservation(sql.FieldContainsFold(FieldOutcome, v))
+}
+
+// ErrorCodeEQ applies the EQ predicate on the "error_code" field.
+func ErrorCodeEQ(v string) predicate.RequestObservation {
+	return predicate.RequestObservation(sql.FieldEQ(FieldErrorCode, v))
+}
+
+// ErrorCodeNEQ applies the NEQ predicate on the "error_code" field.
+func ErrorCodeNEQ(v string) predicate.RequestObservation {
+	return predicate.RequestObservation(sql.FieldNEQ(FieldErrorCode, v))
+}
+
+// ErrorCodeIn applies the In predicate on the "error_code" field.
+func ErrorCodeIn(vs ...string) predicate.RequestObservation {
+	return predicate.RequestObservation(sql.FieldIn(FieldErrorCode, vs...))
+}
+
+// ErrorCodeNotIn applies the NotIn predicate on the "error_code" field.
+func ErrorCodeNotIn(vs ...string) predicate.RequestObservation {
+	return predicate.RequestObservation(sql.FieldNotIn(FieldErrorCode, vs...))
+}
+
+// ErrorCodeGT applies the GT predicate on the "error_code" field.
+func ErrorCodeGT(v string) predicate.RequestObservation {
+	return predicate.RequestObservation(sql.FieldGT(FieldErrorCode, v))
+}
+
+// ErrorCodeGTE applies the GTE predicate on the "error_code" field.
+func ErrorCodeGTE(v string) predicate.RequestObservation {
+	return predicate.RequestObservation(sql.FieldGTE(FieldErrorCode, v))
+}
+
+// ErrorCodeLT applies the LT predicate on the "error_code" field.
+func ErrorCodeLT(v string) predicate.RequestObservation {
+	return predicate.RequestObservation(sql.FieldLT(FieldErrorCode, v))
+}
+
+// ErrorCodeLTE applies the LTE predicate on the "error_code" field.
+func ErrorCodeLTE(v string) predicate.RequestObservation {
+	return predicate.RequestObservation(sql.FieldLTE(FieldErrorCode, v))
+}
+
+// ErrorCodeContains applies the Contains predicate on the "error_code" field.
+func ErrorCodeContains(v string) predicate.RequestObservation {
+	return predicate.RequestObservation(sql.FieldContains(FieldErrorCode, v))
+}
+
+// ErrorCodeHasPrefix applies the HasPrefix predicate on the "error_code" field.
+func ErrorCodeHasPrefix(v string) predicate.RequestObservation {
+	return predicate.RequestObservation(sql.FieldHasPrefix(FieldErrorCode, v))
+}
+
+// ErrorCodeHasSuffix applies the HasSuffix predicate on the "error_code" field.
+func ErrorCodeHasSuffix(v string) predicate.RequestObservation {
+	return predicate.RequestObservation(sql.FieldHasSuffix(FieldErrorCode, v))
+}
+
+// ErrorCodeEqualFold applies the EqualFold predicate on the "error_code" field.
+func ErrorCodeEqualFold(v string) predicate.RequestObservation {
+	return predicate.RequestObservation(sql.FieldEqualFold(FieldErrorCode, v))
+}
+
+// ErrorCodeContainsFold applies the ContainsFold predicate on the "error_code" field.
+func ErrorCodeContainsFold(v string) predicate.RequestObservation {
+	return predicate.RequestObservation(sql.FieldContainsFold(FieldErrorCode, v))
+}
+
+// AttemptCountEQ applies the EQ predicate on the "attempt_count" field.
+func AttemptCountEQ(v int) predicate.RequestObservation {
+	return predicate.RequestObservation(sql.FieldEQ(FieldAttemptCount, v))
+}
+
+// AttemptCountNEQ applies the NEQ predicate on the "attempt_count" field.
+func AttemptCountNEQ(v int) predicate.RequestObservation {
+	return predicate.RequestObservation(sql.FieldNEQ(FieldAttemptCount, v))
+}
+
+// AttemptCountIn applies the In predicate on the "attempt_count" field.
+func AttemptCountIn(vs ...int) predicate.RequestObservation {
+	return predicate.RequestObservation(sql.FieldIn(FieldAttemptCount, vs...))
+}
+
+// AttemptCountNotIn applies the NotIn predicate on the "attempt_count" field.
+func AttemptCountNotIn(vs ...int) predicate.RequestObservation {
+	return predicate.RequestObservation(sql.FieldNotIn(FieldAttemptCount, vs...))
+}
+
+// AttemptCountGT applies the GT predicate on the "attempt_count" field.
+func AttemptCountGT(v int) predicate.RequestObservation {
+	return predicate.RequestObservation(sql.FieldGT(FieldAttemptCount, v))
+}
+
+// AttemptCountGTE applies the GTE predicate on the "attempt_count" field.
+func AttemptCountGTE(v int) predicate.RequestObservation {
+	return predicate.RequestObservation(sql.FieldGTE(FieldAttemptCount, v))
+}
+
+// AttemptCountLT applies the LT predicate on the "attempt_count" field.
+func AttemptCountLT(v int) predicate.RequestObservation {
+	return predicate.RequestObservation(sql.FieldLT(FieldAttemptCount, v))
+}
+
+// AttemptCountLTE applies the LTE predicate on the "attempt_count" field.
+func AttemptCountLTE(v int) predicate.RequestObservation {
+	return predicate.RequestObservation(sql.FieldLTE(FieldAttemptCount, v))
+}
+
+// DeliveryStateEQ applies the EQ predicate on the "delivery_state" field.
+func DeliveryStateEQ(v string) predicate.RequestObservation {
+	return predicate.RequestObservation(sql.FieldEQ(FieldDeliveryState, v))
+}
+
+// DeliveryStateNEQ applies the NEQ predicate on the "delivery_state" field.
+func DeliveryStateNEQ(v string) predicate.RequestObservation {
+	return predicate.RequestObservation(sql.FieldNEQ(FieldDeliveryState, v))
+}
+
+// DeliveryStateIn applies the In predicate on the "delivery_state" field.
+func DeliveryStateIn(vs ...string) predicate.RequestObservation {
+	return predicate.RequestObservation(sql.FieldIn(FieldDeliveryState, vs...))
+}
+
+// DeliveryStateNotIn applies the NotIn predicate on the "delivery_state" field.
+func DeliveryStateNotIn(vs ...string) predicate.RequestObservation {
+	return predicate.RequestObservation(sql.FieldNotIn(FieldDeliveryState, vs...))
+}
+
+// DeliveryStateGT applies the GT predicate on the "delivery_state" field.
+func DeliveryStateGT(v string) predicate.RequestObservation {
+	return predicate.RequestObservation(sql.FieldGT(FieldDeliveryState, v))
+}
+
+// DeliveryStateGTE applies the GTE predicate on the "delivery_state" field.
+func DeliveryStateGTE(v string) predicate.RequestObservation {
+	return predicate.RequestObservation(sql.FieldGTE(FieldDeliveryState, v))
+}
+
+// DeliveryStateLT applies the LT predicate on the "delivery_state" field.
+func DeliveryStateLT(v string) predicate.RequestObservation {
+	return predicate.RequestObservation(sql.FieldLT(FieldDeliveryState, v))
+}
+
+// DeliveryStateLTE applies the LTE predicate on the "delivery_state" field.
+func DeliveryStateLTE(v string) predicate.RequestObservation {
+	return predicate.RequestObservation(sql.FieldLTE(FieldDeliveryState, v))
+}
+
+// DeliveryStateContains applies the Contains predicate on the "delivery_state" field.
+func DeliveryStateContains(v string) predicate.RequestObservation {
+	return predicate.RequestObservation(sql.FieldContains(FieldDeliveryState, v))
+}
+
+// DeliveryStateHasPrefix applies the HasPrefix predicate on the "delivery_state" field.
+func DeliveryStateHasPrefix(v string) predicate.RequestObservation {
+	return predicate.RequestObservation(sql.FieldHasPrefix(FieldDeliveryState, v))
+}
+
+// DeliveryStateHasSuffix applies the HasSuffix predicate on the "delivery_state" field.
+func DeliveryStateHasSuffix(v string) predicate.RequestObservation {
+	return predicate.RequestObservation(sql.FieldHasSuffix(FieldDeliveryState, v))
+}
+
+// DeliveryStateEqualFold applies the EqualFold predicate on the "delivery_state" field.
+func DeliveryStateEqualFold(v string) predicate.RequestObservation {
+	return predicate.RequestObservation(sql.FieldEqualFold(FieldDeliveryState, v))
+}
+
+// DeliveryStateContainsFold applies the ContainsFold predicate on the "delivery_state" field.
+func DeliveryStateContainsFold(v string) predicate.RequestObservation {
+	return predicate.RequestObservation(sql.FieldContainsFold(FieldDeliveryState, v))
+}
+
+// LastAttemptStartedAtEQ applies the EQ predicate on the "last_attempt_started_at" field.
+func LastAttemptStartedAtEQ(v time.Time) predicate.RequestObservation {
+	return predicate.RequestObservation(sql.FieldEQ(FieldLastAttemptStartedAt, v))
+}
+
+// LastAttemptStartedAtNEQ applies the NEQ predicate on the "last_attempt_started_at" field.
+func LastAttemptStartedAtNEQ(v time.Time) predicate.RequestObservation {
+	return predicate.RequestObservation(sql.FieldNEQ(FieldLastAttemptStartedAt, v))
+}
+
+// LastAttemptStartedAtIn applies the In predicate on the "last_attempt_started_at" field.
+func LastAttemptStartedAtIn(vs ...time.Time) predicate.RequestObservation {
+	return predicate.RequestObservation(sql.FieldIn(FieldLastAttemptStartedAt, vs...))
+}
+
+// LastAttemptStartedAtNotIn applies the NotIn predicate on the "last_attempt_started_at" field.
+func LastAttemptStartedAtNotIn(vs ...time.Time) predicate.RequestObservation {
+	return predicate.RequestObservation(sql.FieldNotIn(FieldLastAttemptStartedAt, vs...))
+}
+
+// LastAttemptStartedAtGT applies the GT predicate on the "last_attempt_started_at" field.
+func LastAttemptStartedAtGT(v time.Time) predicate.RequestObservation {
+	return predicate.RequestObservation(sql.FieldGT(FieldLastAttemptStartedAt, v))
+}
+
+// LastAttemptStartedAtGTE applies the GTE predicate on the "last_attempt_started_at" field.
+func LastAttemptStartedAtGTE(v time.Time) predicate.RequestObservation {
+	return predicate.RequestObservation(sql.FieldGTE(FieldLastAttemptStartedAt, v))
+}
+
+// LastAttemptStartedAtLT applies the LT predicate on the "last_attempt_started_at" field.
+func LastAttemptStartedAtLT(v time.Time) predicate.RequestObservation {
+	return predicate.RequestObservation(sql.FieldLT(FieldLastAttemptStartedAt, v))
+}
+
+// LastAttemptStartedAtLTE applies the LTE predicate on the "last_attempt_started_at" field.
+func LastAttemptStartedAtLTE(v time.Time) predicate.RequestObservation {
+	return predicate.RequestObservation(sql.FieldLTE(FieldLastAttemptStartedAt, v))
+}
+
+// LastAttemptStartedAtIsNil applies the IsNil predicate on the "last_attempt_started_at" field.
+func LastAttemptStartedAtIsNil() predicate.RequestObservation {
+	return predicate.RequestObservation(sql.FieldIsNull(FieldLastAttemptStartedAt))
+}
+
+// LastAttemptStartedAtNotNil applies the NotNil predicate on the "last_attempt_started_at" field.
+func LastAttemptStartedAtNotNil() predicate.RequestObservation {
+	return predicate.RequestObservation(sql.FieldNotNull(FieldLastAttemptStartedAt))
 }
 
 // DiagnosticTextIsNil applies the IsNil predicate on the "diagnostic_text" field.

@@ -135,6 +135,76 @@ func (_u *ObservationRetentionUpdate) AddMaxGroups(v int) *ObservationRetentionU
 	return _u
 }
 
+// SetRollup5mUntil sets the "rollup_5m_until" field.
+func (_u *ObservationRetentionUpdate) SetRollup5mUntil(v time.Time) *ObservationRetentionUpdate {
+	_u.mutation.SetRollup5mUntil(v)
+	return _u
+}
+
+// SetNillableRollup5mUntil sets the "rollup_5m_until" field if the given value is not nil.
+func (_u *ObservationRetentionUpdate) SetNillableRollup5mUntil(v *time.Time) *ObservationRetentionUpdate {
+	if v != nil {
+		_u.SetRollup5mUntil(*v)
+	}
+	return _u
+}
+
+// SetRollup1hUntil sets the "rollup_1h_until" field.
+func (_u *ObservationRetentionUpdate) SetRollup1hUntil(v time.Time) *ObservationRetentionUpdate {
+	_u.mutation.SetRollup1hUntil(v)
+	return _u
+}
+
+// SetNillableRollup1hUntil sets the "rollup_1h_until" field if the given value is not nil.
+func (_u *ObservationRetentionUpdate) SetNillableRollup1hUntil(v *time.Time) *ObservationRetentionUpdate {
+	if v != nil {
+		_u.SetRollup1hUntil(*v)
+	}
+	return _u
+}
+
+// SetRollup5mSeconds sets the "rollup_5m_seconds" field.
+func (_u *ObservationRetentionUpdate) SetRollup5mSeconds(v int) *ObservationRetentionUpdate {
+	_u.mutation.ResetRollup5mSeconds()
+	_u.mutation.SetRollup5mSeconds(v)
+	return _u
+}
+
+// SetNillableRollup5mSeconds sets the "rollup_5m_seconds" field if the given value is not nil.
+func (_u *ObservationRetentionUpdate) SetNillableRollup5mSeconds(v *int) *ObservationRetentionUpdate {
+	if v != nil {
+		_u.SetRollup5mSeconds(*v)
+	}
+	return _u
+}
+
+// AddRollup5mSeconds adds value to the "rollup_5m_seconds" field.
+func (_u *ObservationRetentionUpdate) AddRollup5mSeconds(v int) *ObservationRetentionUpdate {
+	_u.mutation.AddRollup5mSeconds(v)
+	return _u
+}
+
+// SetRollup1hSeconds sets the "rollup_1h_seconds" field.
+func (_u *ObservationRetentionUpdate) SetRollup1hSeconds(v int) *ObservationRetentionUpdate {
+	_u.mutation.ResetRollup1hSeconds()
+	_u.mutation.SetRollup1hSeconds(v)
+	return _u
+}
+
+// SetNillableRollup1hSeconds sets the "rollup_1h_seconds" field if the given value is not nil.
+func (_u *ObservationRetentionUpdate) SetNillableRollup1hSeconds(v *int) *ObservationRetentionUpdate {
+	if v != nil {
+		_u.SetRollup1hSeconds(*v)
+	}
+	return _u
+}
+
+// AddRollup1hSeconds adds value to the "rollup_1h_seconds" field.
+func (_u *ObservationRetentionUpdate) AddRollup1hSeconds(v int) *ObservationRetentionUpdate {
+	_u.mutation.AddRollup1hSeconds(v)
+	return _u
+}
+
 // Mutation returns the ObservationRetentionMutation object of the builder.
 func (_u *ObservationRetentionUpdate) Mutation() *ObservationRetentionMutation {
 	return _u.mutation
@@ -208,6 +278,24 @@ func (_u *ObservationRetentionUpdate) sqlSave(ctx context.Context) (_node int, e
 	}
 	if value, ok := _u.mutation.AddedMaxGroups(); ok {
 		_spec.AddField(observationretention.FieldMaxGroups, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.Rollup5mUntil(); ok {
+		_spec.SetField(observationretention.FieldRollup5mUntil, field.TypeTime, value)
+	}
+	if value, ok := _u.mutation.Rollup1hUntil(); ok {
+		_spec.SetField(observationretention.FieldRollup1hUntil, field.TypeTime, value)
+	}
+	if value, ok := _u.mutation.Rollup5mSeconds(); ok {
+		_spec.SetField(observationretention.FieldRollup5mSeconds, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.AddedRollup5mSeconds(); ok {
+		_spec.AddField(observationretention.FieldRollup5mSeconds, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.Rollup1hSeconds(); ok {
+		_spec.SetField(observationretention.FieldRollup1hSeconds, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.AddedRollup1hSeconds(); ok {
+		_spec.AddField(observationretention.FieldRollup1hSeconds, field.TypeInt, value)
 	}
 	_spec.Node.Schema = _u.schemaConfig.ObservationRetention
 	ctx = internal.NewSchemaConfigContext(ctx, _u.schemaConfig)
@@ -338,6 +426,76 @@ func (_u *ObservationRetentionUpdateOne) AddMaxGroups(v int) *ObservationRetenti
 	return _u
 }
 
+// SetRollup5mUntil sets the "rollup_5m_until" field.
+func (_u *ObservationRetentionUpdateOne) SetRollup5mUntil(v time.Time) *ObservationRetentionUpdateOne {
+	_u.mutation.SetRollup5mUntil(v)
+	return _u
+}
+
+// SetNillableRollup5mUntil sets the "rollup_5m_until" field if the given value is not nil.
+func (_u *ObservationRetentionUpdateOne) SetNillableRollup5mUntil(v *time.Time) *ObservationRetentionUpdateOne {
+	if v != nil {
+		_u.SetRollup5mUntil(*v)
+	}
+	return _u
+}
+
+// SetRollup1hUntil sets the "rollup_1h_until" field.
+func (_u *ObservationRetentionUpdateOne) SetRollup1hUntil(v time.Time) *ObservationRetentionUpdateOne {
+	_u.mutation.SetRollup1hUntil(v)
+	return _u
+}
+
+// SetNillableRollup1hUntil sets the "rollup_1h_until" field if the given value is not nil.
+func (_u *ObservationRetentionUpdateOne) SetNillableRollup1hUntil(v *time.Time) *ObservationRetentionUpdateOne {
+	if v != nil {
+		_u.SetRollup1hUntil(*v)
+	}
+	return _u
+}
+
+// SetRollup5mSeconds sets the "rollup_5m_seconds" field.
+func (_u *ObservationRetentionUpdateOne) SetRollup5mSeconds(v int) *ObservationRetentionUpdateOne {
+	_u.mutation.ResetRollup5mSeconds()
+	_u.mutation.SetRollup5mSeconds(v)
+	return _u
+}
+
+// SetNillableRollup5mSeconds sets the "rollup_5m_seconds" field if the given value is not nil.
+func (_u *ObservationRetentionUpdateOne) SetNillableRollup5mSeconds(v *int) *ObservationRetentionUpdateOne {
+	if v != nil {
+		_u.SetRollup5mSeconds(*v)
+	}
+	return _u
+}
+
+// AddRollup5mSeconds adds value to the "rollup_5m_seconds" field.
+func (_u *ObservationRetentionUpdateOne) AddRollup5mSeconds(v int) *ObservationRetentionUpdateOne {
+	_u.mutation.AddRollup5mSeconds(v)
+	return _u
+}
+
+// SetRollup1hSeconds sets the "rollup_1h_seconds" field.
+func (_u *ObservationRetentionUpdateOne) SetRollup1hSeconds(v int) *ObservationRetentionUpdateOne {
+	_u.mutation.ResetRollup1hSeconds()
+	_u.mutation.SetRollup1hSeconds(v)
+	return _u
+}
+
+// SetNillableRollup1hSeconds sets the "rollup_1h_seconds" field if the given value is not nil.
+func (_u *ObservationRetentionUpdateOne) SetNillableRollup1hSeconds(v *int) *ObservationRetentionUpdateOne {
+	if v != nil {
+		_u.SetRollup1hSeconds(*v)
+	}
+	return _u
+}
+
+// AddRollup1hSeconds adds value to the "rollup_1h_seconds" field.
+func (_u *ObservationRetentionUpdateOne) AddRollup1hSeconds(v int) *ObservationRetentionUpdateOne {
+	_u.mutation.AddRollup1hSeconds(v)
+	return _u
+}
+
 // Mutation returns the ObservationRetentionMutation object of the builder.
 func (_u *ObservationRetentionUpdateOne) Mutation() *ObservationRetentionMutation {
 	return _u.mutation
@@ -441,6 +599,24 @@ func (_u *ObservationRetentionUpdateOne) sqlSave(ctx context.Context) (_node *Ob
 	}
 	if value, ok := _u.mutation.AddedMaxGroups(); ok {
 		_spec.AddField(observationretention.FieldMaxGroups, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.Rollup5mUntil(); ok {
+		_spec.SetField(observationretention.FieldRollup5mUntil, field.TypeTime, value)
+	}
+	if value, ok := _u.mutation.Rollup1hUntil(); ok {
+		_spec.SetField(observationretention.FieldRollup1hUntil, field.TypeTime, value)
+	}
+	if value, ok := _u.mutation.Rollup5mSeconds(); ok {
+		_spec.SetField(observationretention.FieldRollup5mSeconds, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.AddedRollup5mSeconds(); ok {
+		_spec.AddField(observationretention.FieldRollup5mSeconds, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.Rollup1hSeconds(); ok {
+		_spec.SetField(observationretention.FieldRollup1hSeconds, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.AddedRollup1hSeconds(); ok {
+		_spec.AddField(observationretention.FieldRollup1hSeconds, field.TypeInt, value)
 	}
 	_spec.Node.Schema = _u.schemaConfig.ObservationRetention
 	ctx = internal.NewSchemaConfigContext(ctx, _u.schemaConfig)

@@ -71,7 +71,9 @@ func (s *Store) transact(ctx context.Context, opts sql.TxOptions, commit string,
 		RequestProfile: namespace, RequestProfileCondition: namespace, RequestProfileConditionObject: namespace, RequestProfilePolicyBinding: namespace,
 		GatewayKey:  namespace,
 		PublicModel: namespace, ModelRule: namespace, PolicySource: namespace,
-		ResponseBinding: namespace, RequestObservation: namespace, ObservationRetention: namespace,
+		ResponseBinding: namespace, RequestObservation: namespace, AttemptObservation: namespace,
+		ObservationRetention: namespace, ObservationRequestRollup: namespace,
+		ObservationAttemptRollup: namespace, ObservationErrorRollup: namespace,
 		DirectorySnapshot: namespace, SystemSettings: namespace,
 	}))
 	current := transaction{Client: client, transactionDriver: driver}

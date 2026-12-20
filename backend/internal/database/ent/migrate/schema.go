@@ -76,6 +76,70 @@ var (
 			},
 		},
 	}
+	// RelayAttemptObservationsColumns holds the columns for the "relay_attempt_observations" table.
+	RelayAttemptObservationsColumns = []*schema.Column{
+		{Name: "id", Type: field.TypeString, Size: 2147483647},
+		{Name: "request_id", Type: field.TypeString, Size: 2147483647},
+		{Name: "request_started_at", Type: field.TypeTime},
+		{Name: "ordinal", Type: field.TypeInt},
+		{Name: "started_at", Type: field.TypeTime, Nullable: true},
+		{Name: "caller_id", Type: field.TypeInt64, Nullable: true},
+		{Name: "upstream_id", Type: field.TypeInt64, Nullable: true},
+		{Name: "credential_id", Type: field.TypeInt64, Nullable: true},
+		{Name: "wire_model", Type: field.TypeString, Size: 2147483647, Default: ""},
+		{Name: "reasoning_effort", Type: field.TypeString, Size: 2147483647, Default: ""},
+		{Name: "outcome", Type: field.TypeString, Size: 2147483647, Default: ""},
+		{Name: "response_mode", Type: field.TypeString, Size: 2147483647, Default: ""},
+		{Name: "ttfb_ms", Type: field.TypeInt64, Nullable: true},
+		{Name: "ttft_ms", Type: field.TypeInt64, Nullable: true},
+		{Name: "duration_ms", Type: field.TypeInt64, Nullable: true},
+		{Name: "semantics", Type: field.TypeString, Size: 2147483647, Default: ""},
+		{Name: "usage_json", Type: field.TypeJSON, Nullable: true},
+		{Name: "attempt_json", Type: field.TypeJSON},
+	}
+	// RelayAttemptObservationsTable holds the schema information for the "relay_attempt_observations" table.
+	RelayAttemptObservationsTable = &schema.Table{
+		Name:       "relay_attempt_observations",
+		Columns:    RelayAttemptObservationsColumns,
+		PrimaryKey: []*schema.Column{RelayAttemptObservationsColumns[0]},
+		Indexes: []*schema.Index{
+			{
+				Name:    "attemptobservation_request_id",
+				Unique:  false,
+				Columns: []*schema.Column{RelayAttemptObservationsColumns[1]},
+			},
+			{
+				Name:    "attemptobservation_request_started_at",
+				Unique:  false,
+				Columns: []*schema.Column{RelayAttemptObservationsColumns[2]},
+			},
+			{
+				Name:    "attemptobservation_started_at_request_id_ordinal",
+				Unique:  false,
+				Columns: []*schema.Column{RelayAttemptObservationsColumns[4], RelayAttemptObservationsColumns[1], RelayAttemptObservationsColumns[3]},
+			},
+			{
+				Name:    "attemptobservation_upstream_id_started_at",
+				Unique:  false,
+				Columns: []*schema.Column{RelayAttemptObservationsColumns[6], RelayAttemptObservationsColumns[4]},
+			},
+			{
+				Name:    "attemptobservation_credential_id_started_at",
+				Unique:  false,
+				Columns: []*schema.Column{RelayAttemptObservationsColumns[7], RelayAttemptObservationsColumns[4]},
+			},
+			{
+				Name:    "attemptobservation_wire_model_started_at",
+				Unique:  false,
+				Columns: []*schema.Column{RelayAttemptObservationsColumns[8], RelayAttemptObservationsColumns[4]},
+			},
+			{
+				Name:    "attemptobservation_caller_id_started_at",
+				Unique:  false,
+				Columns: []*schema.Column{RelayAttemptObservationsColumns[5], RelayAttemptObservationsColumns[4]},
+			},
+		},
+	}
 	// RelayDirectorySnapshotsColumns holds the columns for the "relay_directory_snapshots" table.
 	RelayDirectorySnapshotsColumns = []*schema.Column{
 		{Name: "id", Type: field.TypeString, Size: 2147483647},
@@ -168,6 +232,119 @@ var (
 			},
 		},
 	}
+	// RelayObservationAttemptRollupsColumns holds the columns for the "relay_observation_attempt_rollups" table.
+	RelayObservationAttemptRollupsColumns = []*schema.Column{
+		{Name: "id", Type: field.TypeInt64, Increment: true},
+		{Name: "granularity", Type: field.TypeString, Size: 2147483647},
+		{Name: "bucket_start", Type: field.TypeTime},
+		{Name: "upstream_id", Type: field.TypeInt64, Default: 0},
+		{Name: "credential_id", Type: field.TypeInt64, Default: 0},
+		{Name: "wire_model", Type: field.TypeString, Size: 2147483647, Default: ""},
+		{Name: "caller_id", Type: field.TypeInt64, Default: 0},
+		{Name: "reasoning_effort", Type: field.TypeString, Size: 2147483647, Default: ""},
+		{Name: "semantics", Type: field.TypeString, Size: 2147483647, Default: ""},
+		{Name: "attempt_count", Type: field.TypeInt64, Default: 0},
+		{Name: "success_2xx", Type: field.TypeInt64, Default: 0},
+		{Name: "rate_limited_429", Type: field.TypeInt64, Default: 0},
+		{Name: "client_4xx", Type: field.TypeInt64, Default: 0},
+		{Name: "server_or_transport", Type: field.TypeInt64, Default: 0},
+		{Name: "canceled", Type: field.TypeInt64, Default: 0},
+		{Name: "unclassified_count", Type: field.TypeInt64, Default: 0},
+		{Name: "stream_output_tokens", Type: field.TypeInt64, Default: 0},
+		{Name: "stream_gen_ms", Type: field.TypeInt64, Default: 0},
+		{Name: "usage_json", Type: field.TypeJSON, Nullable: true},
+		{Name: "ttfb_hist", Type: field.TypeJSON, Nullable: true},
+		{Name: "ttft_hist", Type: field.TypeJSON, Nullable: true},
+		{Name: "duration_hist", Type: field.TypeJSON, Nullable: true},
+	}
+	// RelayObservationAttemptRollupsTable holds the schema information for the "relay_observation_attempt_rollups" table.
+	RelayObservationAttemptRollupsTable = &schema.Table{
+		Name:       "relay_observation_attempt_rollups",
+		Columns:    RelayObservationAttemptRollupsColumns,
+		PrimaryKey: []*schema.Column{RelayObservationAttemptRollupsColumns[0]},
+		Indexes: []*schema.Index{
+			{
+				Name:    "idx_obs_attempt_rollup_key",
+				Unique:  true,
+				Columns: []*schema.Column{RelayObservationAttemptRollupsColumns[1], RelayObservationAttemptRollupsColumns[2], RelayObservationAttemptRollupsColumns[3], RelayObservationAttemptRollupsColumns[4], RelayObservationAttemptRollupsColumns[5], RelayObservationAttemptRollupsColumns[6], RelayObservationAttemptRollupsColumns[7], RelayObservationAttemptRollupsColumns[8]},
+			},
+			{
+				Name:    "idx_obs_attempt_rollup_bucket",
+				Unique:  false,
+				Columns: []*schema.Column{RelayObservationAttemptRollupsColumns[1], RelayObservationAttemptRollupsColumns[2]},
+			},
+		},
+	}
+	// RelayObservationErrorRollupsColumns holds the columns for the "relay_observation_error_rollups" table.
+	RelayObservationErrorRollupsColumns = []*schema.Column{
+		{Name: "id", Type: field.TypeInt64, Increment: true},
+		{Name: "granularity", Type: field.TypeString, Size: 2147483647},
+		{Name: "bucket_start", Type: field.TypeTime},
+		{Name: "kind", Type: field.TypeString, Size: 2147483647},
+		{Name: "code", Type: field.TypeString, Size: 2147483647},
+		{Name: "upstream_id", Type: field.TypeInt64, Default: 0},
+		{Name: "model", Type: field.TypeString, Size: 2147483647, Default: ""},
+		{Name: "count", Type: field.TypeInt64, Default: 0},
+	}
+	// RelayObservationErrorRollupsTable holds the schema information for the "relay_observation_error_rollups" table.
+	RelayObservationErrorRollupsTable = &schema.Table{
+		Name:       "relay_observation_error_rollups",
+		Columns:    RelayObservationErrorRollupsColumns,
+		PrimaryKey: []*schema.Column{RelayObservationErrorRollupsColumns[0]},
+		Indexes: []*schema.Index{
+			{
+				Name:    "idx_obs_error_rollup_key",
+				Unique:  true,
+				Columns: []*schema.Column{RelayObservationErrorRollupsColumns[1], RelayObservationErrorRollupsColumns[2], RelayObservationErrorRollupsColumns[3], RelayObservationErrorRollupsColumns[4], RelayObservationErrorRollupsColumns[5], RelayObservationErrorRollupsColumns[6]},
+			},
+			{
+				Name:    "idx_obs_error_rollup_bucket",
+				Unique:  false,
+				Columns: []*schema.Column{RelayObservationErrorRollupsColumns[1], RelayObservationErrorRollupsColumns[2]},
+			},
+		},
+	}
+	// RelayObservationRequestRollupsColumns holds the columns for the "relay_observation_request_rollups" table.
+	RelayObservationRequestRollupsColumns = []*schema.Column{
+		{Name: "id", Type: field.TypeInt64, Increment: true},
+		{Name: "granularity", Type: field.TypeString, Size: 2147483647},
+		{Name: "bucket_start", Type: field.TypeTime},
+		{Name: "caller_id", Type: field.TypeInt64, Default: 0},
+		{Name: "request_profile_id", Type: field.TypeInt64, Default: 0},
+		{Name: "model", Type: field.TypeString, Size: 2147483647, Default: ""},
+		{Name: "operation", Type: field.TypeString, Size: 2147483647, Default: ""},
+		{Name: "reasoning_effort", Type: field.TypeString, Size: 2147483647, Default: ""},
+		{Name: "semantics", Type: field.TypeString, Size: 2147483647, Default: ""},
+		{Name: "request_count", Type: field.TypeInt64, Default: 0},
+		{Name: "ok_count", Type: field.TypeInt64, Default: 0},
+		{Name: "failed_count", Type: field.TypeInt64, Default: 0},
+		{Name: "canceled_count", Type: field.TypeInt64, Default: 0},
+		{Name: "first_try_ok_count", Type: field.TypeInt64, Default: 0},
+		{Name: "retried_request_count", Type: field.TypeInt64, Default: 0},
+		{Name: "retry_recovered_count", Type: field.TypeInt64, Default: 0},
+		{Name: "total_attempts", Type: field.TypeInt64, Default: 0},
+		{Name: "unclassified_count", Type: field.TypeInt64, Default: 0},
+		{Name: "usage_json", Type: field.TypeJSON, Nullable: true},
+		{Name: "duration_hist", Type: field.TypeJSON, Nullable: true},
+	}
+	// RelayObservationRequestRollupsTable holds the schema information for the "relay_observation_request_rollups" table.
+	RelayObservationRequestRollupsTable = &schema.Table{
+		Name:       "relay_observation_request_rollups",
+		Columns:    RelayObservationRequestRollupsColumns,
+		PrimaryKey: []*schema.Column{RelayObservationRequestRollupsColumns[0]},
+		Indexes: []*schema.Index{
+			{
+				Name:    "idx_obs_req_rollup_key",
+				Unique:  true,
+				Columns: []*schema.Column{RelayObservationRequestRollupsColumns[1], RelayObservationRequestRollupsColumns[2], RelayObservationRequestRollupsColumns[3], RelayObservationRequestRollupsColumns[4], RelayObservationRequestRollupsColumns[5], RelayObservationRequestRollupsColumns[6], RelayObservationRequestRollupsColumns[7], RelayObservationRequestRollupsColumns[8]},
+			},
+			{
+				Name:    "idx_obs_req_rollup_bucket",
+				Unique:  false,
+				Columns: []*schema.Column{RelayObservationRequestRollupsColumns[1], RelayObservationRequestRollupsColumns[2]},
+			},
+		},
+	}
 	// RelayObservationRetentionColumns holds the columns for the "relay_observation_retention" table.
 	RelayObservationRetentionColumns = []*schema.Column{
 		{Name: "id", Type: field.TypeInt, Increment: true},
@@ -177,6 +354,10 @@ var (
 		{Name: "main_seconds", Type: field.TypeInt, Default: 604800},
 		{Name: "text_seconds", Type: field.TypeInt, Default: 86400},
 		{Name: "max_groups", Type: field.TypeInt, Default: 100000},
+		{Name: "rollup_5m_until", Type: field.TypeTime},
+		{Name: "rollup_1h_until", Type: field.TypeTime},
+		{Name: "rollup_5m_seconds", Type: field.TypeInt, Default: 172800},
+		{Name: "rollup_1h_seconds", Type: field.TypeInt, Default: 7776000},
 	}
 	// RelayObservationRetentionTable holds the schema information for the "relay_observation_retention" table.
 	RelayObservationRetentionTable = &schema.Table{
@@ -230,6 +411,15 @@ var (
 		{Name: "id", Type: field.TypeString, Size: 2147483647},
 		{Name: "started_at", Type: field.TypeTime},
 		{Name: "caller_id", Type: field.TypeInt64, Nullable: true},
+		{Name: "request_profile_id", Type: field.TypeInt64, Nullable: true},
+		{Name: "operation", Type: field.TypeString, Size: 2147483647, Default: ""},
+		{Name: "model", Type: field.TypeString, Size: 2147483647, Default: ""},
+		{Name: "reasoning_effort", Type: field.TypeString, Size: 2147483647, Default: ""},
+		{Name: "outcome", Type: field.TypeString, Size: 2147483647, Default: ""},
+		{Name: "error_code", Type: field.TypeString, Size: 2147483647, Default: ""},
+		{Name: "attempt_count", Type: field.TypeInt, Default: 0},
+		{Name: "delivery_state", Type: field.TypeString, Size: 2147483647, Default: ""},
+		{Name: "last_attempt_started_at", Type: field.TypeTime, Nullable: true},
 		{Name: "facts", Type: field.TypeJSON},
 		{Name: "diagnostic_text", Type: field.TypeJSON, Nullable: true},
 	}
@@ -248,6 +438,21 @@ var (
 				Name:    "requestobservation_caller_id_started_at",
 				Unique:  false,
 				Columns: []*schema.Column{RelayRequestObservationsColumns[2], RelayRequestObservationsColumns[1]},
+			},
+			{
+				Name:    "requestobservation_model_started_at",
+				Unique:  false,
+				Columns: []*schema.Column{RelayRequestObservationsColumns[5], RelayRequestObservationsColumns[1]},
+			},
+			{
+				Name:    "requestobservation_outcome_started_at",
+				Unique:  false,
+				Columns: []*schema.Column{RelayRequestObservationsColumns[7], RelayRequestObservationsColumns[1]},
+			},
+			{
+				Name:    "requestobservation_reasoning_effort_started_at",
+				Unique:  false,
+				Columns: []*schema.Column{RelayRequestObservationsColumns[6], RelayRequestObservationsColumns[1]},
 			},
 		},
 	}
@@ -691,10 +896,14 @@ var (
 		RelayAdminAccountsTable,
 		RelayAdminCredentialsTable,
 		RelayAdminTokensTable,
+		RelayAttemptObservationsTable,
 		RelayDirectorySnapshotsTable,
 		RelayGatewayKeysTable,
 		RelayInitializationTable,
 		RelayModelRulesTable,
+		RelayObservationAttemptRollupsTable,
+		RelayObservationErrorRollupsTable,
+		RelayObservationRequestRollupsTable,
 		RelayObservationRetentionTable,
 		RelayOutboundProxiesTable,
 		RelayPolicySourcesTable,
@@ -743,6 +952,9 @@ func init() {
 		"relay_admin_token_name_present":    "length(display_name) > 0",
 		"relay_admin_token_prefix_present":  "length(token_prefix) > 0",
 	}
+	RelayAttemptObservationsTable.Annotation = &entsql.Annotation{
+		Table: "relay_attempt_observations",
+	}
 	RelayDirectorySnapshotsTable.Annotation = &entsql.Annotation{
 		Table: "relay_directory_snapshots",
 	}
@@ -765,6 +977,15 @@ func init() {
 	RelayModelRulesTable.ForeignKeys[0].RefTable = RelayPublicModelsTable
 	RelayModelRulesTable.Annotation = &entsql.Annotation{
 		Table: "relay_model_rules",
+	}
+	RelayObservationAttemptRollupsTable.Annotation = &entsql.Annotation{
+		Table: "relay_observation_attempt_rollups",
+	}
+	RelayObservationErrorRollupsTable.Annotation = &entsql.Annotation{
+		Table: "relay_observation_error_rollups",
+	}
+	RelayObservationRequestRollupsTable.Annotation = &entsql.Annotation{
+		Table: "relay_observation_request_rollups",
 	}
 	RelayObservationRetentionTable.Annotation = &entsql.Annotation{
 		Table: "relay_observation_retention",

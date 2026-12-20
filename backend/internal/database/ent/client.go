@@ -14,10 +14,14 @@ import (
 	"relay-leaf/backend/internal/database/ent/adminaccount"
 	"relay-leaf/backend/internal/database/ent/admincredential"
 	"relay-leaf/backend/internal/database/ent/admintoken"
+	"relay-leaf/backend/internal/database/ent/attemptobservation"
 	"relay-leaf/backend/internal/database/ent/directorysnapshot"
 	"relay-leaf/backend/internal/database/ent/gatewaykey"
 	"relay-leaf/backend/internal/database/ent/initialization"
 	"relay-leaf/backend/internal/database/ent/modelrule"
+	"relay-leaf/backend/internal/database/ent/observationattemptrollup"
+	"relay-leaf/backend/internal/database/ent/observationerrorrollup"
+	"relay-leaf/backend/internal/database/ent/observationrequestrollup"
 	"relay-leaf/backend/internal/database/ent/observationretention"
 	"relay-leaf/backend/internal/database/ent/outboundproxy"
 	"relay-leaf/backend/internal/database/ent/policysource"
@@ -56,6 +60,8 @@ type Client struct {
 	AdminCredential *AdminCredentialClient
 	// AdminToken is the client for interacting with the AdminToken builders.
 	AdminToken *AdminTokenClient
+	// AttemptObservation is the client for interacting with the AttemptObservation builders.
+	AttemptObservation *AttemptObservationClient
 	// DirectorySnapshot is the client for interacting with the DirectorySnapshot builders.
 	DirectorySnapshot *DirectorySnapshotClient
 	// GatewayKey is the client for interacting with the GatewayKey builders.
@@ -64,6 +70,12 @@ type Client struct {
 	Initialization *InitializationClient
 	// ModelRule is the client for interacting with the ModelRule builders.
 	ModelRule *ModelRuleClient
+	// ObservationAttemptRollup is the client for interacting with the ObservationAttemptRollup builders.
+	ObservationAttemptRollup *ObservationAttemptRollupClient
+	// ObservationErrorRollup is the client for interacting with the ObservationErrorRollup builders.
+	ObservationErrorRollup *ObservationErrorRollupClient
+	// ObservationRequestRollup is the client for interacting with the ObservationRequestRollup builders.
+	ObservationRequestRollup *ObservationRequestRollupClient
 	// ObservationRetention is the client for interacting with the ObservationRetention builders.
 	ObservationRetention *ObservationRetentionClient
 	// OutboundProxy is the client for interacting with the OutboundProxy builders.
@@ -114,10 +126,14 @@ func (c *Client) init() {
 	c.AdminAccount = NewAdminAccountClient(c.config)
 	c.AdminCredential = NewAdminCredentialClient(c.config)
 	c.AdminToken = NewAdminTokenClient(c.config)
+	c.AttemptObservation = NewAttemptObservationClient(c.config)
 	c.DirectorySnapshot = NewDirectorySnapshotClient(c.config)
 	c.GatewayKey = NewGatewayKeyClient(c.config)
 	c.Initialization = NewInitializationClient(c.config)
 	c.ModelRule = NewModelRuleClient(c.config)
+	c.ObservationAttemptRollup = NewObservationAttemptRollupClient(c.config)
+	c.ObservationErrorRollup = NewObservationErrorRollupClient(c.config)
+	c.ObservationRequestRollup = NewObservationRequestRollupClient(c.config)
 	c.ObservationRetention = NewObservationRetentionClient(c.config)
 	c.OutboundProxy = NewOutboundProxyClient(c.config)
 	c.PolicySource = NewPolicySourceClient(c.config)
@@ -233,10 +249,14 @@ func (c *Client) Tx(ctx context.Context) (*Tx, error) {
 		AdminAccount:                    NewAdminAccountClient(cfg),
 		AdminCredential:                 NewAdminCredentialClient(cfg),
 		AdminToken:                      NewAdminTokenClient(cfg),
+		AttemptObservation:              NewAttemptObservationClient(cfg),
 		DirectorySnapshot:               NewDirectorySnapshotClient(cfg),
 		GatewayKey:                      NewGatewayKeyClient(cfg),
 		Initialization:                  NewInitializationClient(cfg),
 		ModelRule:                       NewModelRuleClient(cfg),
+		ObservationAttemptRollup:        NewObservationAttemptRollupClient(cfg),
+		ObservationErrorRollup:          NewObservationErrorRollupClient(cfg),
+		ObservationRequestRollup:        NewObservationRequestRollupClient(cfg),
 		ObservationRetention:            NewObservationRetentionClient(cfg),
 		OutboundProxy:                   NewOutboundProxyClient(cfg),
 		PolicySource:                    NewPolicySourceClient(cfg),
@@ -277,10 +297,14 @@ func (c *Client) BeginTx(ctx context.Context, opts *sql.TxOptions) (*Tx, error) 
 		AdminAccount:                    NewAdminAccountClient(cfg),
 		AdminCredential:                 NewAdminCredentialClient(cfg),
 		AdminToken:                      NewAdminTokenClient(cfg),
+		AttemptObservation:              NewAttemptObservationClient(cfg),
 		DirectorySnapshot:               NewDirectorySnapshotClient(cfg),
 		GatewayKey:                      NewGatewayKeyClient(cfg),
 		Initialization:                  NewInitializationClient(cfg),
 		ModelRule:                       NewModelRuleClient(cfg),
+		ObservationAttemptRollup:        NewObservationAttemptRollupClient(cfg),
+		ObservationErrorRollup:          NewObservationErrorRollupClient(cfg),
+		ObservationRequestRollup:        NewObservationRequestRollupClient(cfg),
 		ObservationRetention:            NewObservationRetentionClient(cfg),
 		OutboundProxy:                   NewOutboundProxyClient(cfg),
 		PolicySource:                    NewPolicySourceClient(cfg),
@@ -328,10 +352,12 @@ func (c *Client) Close() error {
 // In order to add hooks to a specific client, call: `client.Node.Use(...)`.
 func (c *Client) Use(hooks ...Hook) {
 	for _, n := range []interface{ Use(...Hook) }{
-		c.AdminAccount, c.AdminCredential, c.AdminToken, c.DirectorySnapshot,
-		c.GatewayKey, c.Initialization, c.ModelRule, c.ObservationRetention,
-		c.OutboundProxy, c.PolicySource, c.PublicModel, c.RequestObservation,
-		c.RequestProfile, c.RequestProfileCondition, c.RequestProfileConditionObject,
+		c.AdminAccount, c.AdminCredential, c.AdminToken, c.AttemptObservation,
+		c.DirectorySnapshot, c.GatewayKey, c.Initialization, c.ModelRule,
+		c.ObservationAttemptRollup, c.ObservationErrorRollup,
+		c.ObservationRequestRollup, c.ObservationRetention, c.OutboundProxy,
+		c.PolicySource, c.PublicModel, c.RequestObservation, c.RequestProfile,
+		c.RequestProfileCondition, c.RequestProfileConditionObject,
 		c.RequestProfilePolicyBinding, c.ResponseBinding, c.SystemSettings, c.Upstream,
 		c.UpstreamConnection, c.UpstreamCredential, c.UpstreamCredentialAuth,
 		c.UpstreamCredentialPolicyBinding, c.UpstreamEndpoint, c.UpstreamPolicyBinding,
@@ -344,10 +370,12 @@ func (c *Client) Use(hooks ...Hook) {
 // In order to add interceptors to a specific client, call: `client.Node.Intercept(...)`.
 func (c *Client) Intercept(interceptors ...Interceptor) {
 	for _, n := range []interface{ Intercept(...Interceptor) }{
-		c.AdminAccount, c.AdminCredential, c.AdminToken, c.DirectorySnapshot,
-		c.GatewayKey, c.Initialization, c.ModelRule, c.ObservationRetention,
-		c.OutboundProxy, c.PolicySource, c.PublicModel, c.RequestObservation,
-		c.RequestProfile, c.RequestProfileCondition, c.RequestProfileConditionObject,
+		c.AdminAccount, c.AdminCredential, c.AdminToken, c.AttemptObservation,
+		c.DirectorySnapshot, c.GatewayKey, c.Initialization, c.ModelRule,
+		c.ObservationAttemptRollup, c.ObservationErrorRollup,
+		c.ObservationRequestRollup, c.ObservationRetention, c.OutboundProxy,
+		c.PolicySource, c.PublicModel, c.RequestObservation, c.RequestProfile,
+		c.RequestProfileCondition, c.RequestProfileConditionObject,
 		c.RequestProfilePolicyBinding, c.ResponseBinding, c.SystemSettings, c.Upstream,
 		c.UpstreamConnection, c.UpstreamCredential, c.UpstreamCredentialAuth,
 		c.UpstreamCredentialPolicyBinding, c.UpstreamEndpoint, c.UpstreamPolicyBinding,
@@ -365,6 +393,8 @@ func (c *Client) Mutate(ctx context.Context, m Mutation) (Value, error) {
 		return c.AdminCredential.mutate(ctx, m)
 	case *AdminTokenMutation:
 		return c.AdminToken.mutate(ctx, m)
+	case *AttemptObservationMutation:
+		return c.AttemptObservation.mutate(ctx, m)
 	case *DirectorySnapshotMutation:
 		return c.DirectorySnapshot.mutate(ctx, m)
 	case *GatewayKeyMutation:
@@ -373,6 +403,12 @@ func (c *Client) Mutate(ctx context.Context, m Mutation) (Value, error) {
 		return c.Initialization.mutate(ctx, m)
 	case *ModelRuleMutation:
 		return c.ModelRule.mutate(ctx, m)
+	case *ObservationAttemptRollupMutation:
+		return c.ObservationAttemptRollup.mutate(ctx, m)
+	case *ObservationErrorRollupMutation:
+		return c.ObservationErrorRollup.mutate(ctx, m)
+	case *ObservationRequestRollupMutation:
+		return c.ObservationRequestRollup.mutate(ctx, m)
 	case *ObservationRetentionMutation:
 		return c.ObservationRetention.mutate(ctx, m)
 	case *OutboundProxyMutation:
@@ -886,6 +922,139 @@ func (c *AdminTokenClient) mutate(ctx context.Context, m *AdminTokenMutation) (V
 		return (&AdminTokenDelete{config: c.config, hooks: c.Hooks(), mutation: m}).Exec(ctx)
 	default:
 		return nil, fmt.Errorf("ent: unknown AdminToken mutation op: %q", m.Op())
+	}
+}
+
+// AttemptObservationClient is a client for the AttemptObservation schema.
+type AttemptObservationClient struct {
+	config
+}
+
+// NewAttemptObservationClient returns a client for the AttemptObservation from the given config.
+func NewAttemptObservationClient(c config) *AttemptObservationClient {
+	return &AttemptObservationClient{config: c}
+}
+
+// Use adds a list of mutation hooks to the hooks stack.
+// A call to `Use(f, g, h)` equals to `attemptobservation.Hooks(f(g(h())))`.
+func (c *AttemptObservationClient) Use(hooks ...Hook) {
+	c.hooks.AttemptObservation = append(c.hooks.AttemptObservation, hooks...)
+}
+
+// Intercept adds a list of query interceptors to the interceptors stack.
+// A call to `Intercept(f, g, h)` equals to `attemptobservation.Intercept(f(g(h())))`.
+func (c *AttemptObservationClient) Intercept(interceptors ...Interceptor) {
+	c.inters.AttemptObservation = append(c.inters.AttemptObservation, interceptors...)
+}
+
+// Create returns a builder for creating a AttemptObservation entity.
+func (c *AttemptObservationClient) Create() *AttemptObservationCreate {
+	mutation := newAttemptObservationMutation(c.config, OpCreate)
+	return &AttemptObservationCreate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// CreateBulk returns a builder for creating a bulk of AttemptObservation entities.
+func (c *AttemptObservationClient) CreateBulk(builders ...*AttemptObservationCreate) *AttemptObservationCreateBulk {
+	return &AttemptObservationCreateBulk{config: c.config, builders: builders}
+}
+
+// MapCreateBulk creates a bulk creation builder from the given slice. For each item in the slice, the function creates
+// a builder and applies setFunc on it.
+func (c *AttemptObservationClient) MapCreateBulk(slice any, setFunc func(*AttemptObservationCreate, int)) *AttemptObservationCreateBulk {
+	rv := reflect.ValueOf(slice)
+	if rv.Kind() != reflect.Slice {
+		return &AttemptObservationCreateBulk{err: fmt.Errorf("calling to AttemptObservationClient.MapCreateBulk with wrong type %T, need slice", slice)}
+	}
+	builders := make([]*AttemptObservationCreate, rv.Len())
+	for i := 0; i < rv.Len(); i++ {
+		builders[i] = c.Create()
+		setFunc(builders[i], i)
+	}
+	return &AttemptObservationCreateBulk{config: c.config, builders: builders}
+}
+
+// Update returns an update builder for AttemptObservation.
+func (c *AttemptObservationClient) Update() *AttemptObservationUpdate {
+	mutation := newAttemptObservationMutation(c.config, OpUpdate)
+	return &AttemptObservationUpdate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOne returns an update builder for the given entity.
+func (c *AttemptObservationClient) UpdateOne(_m *AttemptObservation) *AttemptObservationUpdateOne {
+	mutation := newAttemptObservationMutation(c.config, OpUpdateOne, withAttemptObservation(_m))
+	return &AttemptObservationUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOneID returns an update builder for the given id.
+func (c *AttemptObservationClient) UpdateOneID(id string) *AttemptObservationUpdateOne {
+	mutation := newAttemptObservationMutation(c.config, OpUpdateOne, withAttemptObservationID(id))
+	return &AttemptObservationUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// Delete returns a delete builder for AttemptObservation.
+func (c *AttemptObservationClient) Delete() *AttemptObservationDelete {
+	mutation := newAttemptObservationMutation(c.config, OpDelete)
+	return &AttemptObservationDelete{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// DeleteOne returns a builder for deleting the given entity.
+func (c *AttemptObservationClient) DeleteOne(_m *AttemptObservation) *AttemptObservationDeleteOne {
+	return c.DeleteOneID(_m.ID)
+}
+
+// DeleteOneID returns a builder for deleting the given entity by its id.
+func (c *AttemptObservationClient) DeleteOneID(id string) *AttemptObservationDeleteOne {
+	builder := c.Delete().Where(attemptobservation.ID(id))
+	builder.mutation.id = &id
+	builder.mutation.op = OpDeleteOne
+	return &AttemptObservationDeleteOne{builder}
+}
+
+// Query returns a query builder for AttemptObservation.
+func (c *AttemptObservationClient) Query() *AttemptObservationQuery {
+	return &AttemptObservationQuery{
+		config: c.config,
+		ctx:    &QueryContext{Type: TypeAttemptObservation},
+		inters: c.Interceptors(),
+	}
+}
+
+// Get returns a AttemptObservation entity by its id.
+func (c *AttemptObservationClient) Get(ctx context.Context, id string) (*AttemptObservation, error) {
+	return c.Query().Where(attemptobservation.ID(id)).Only(ctx)
+}
+
+// GetX is like Get, but panics if an error occurs.
+func (c *AttemptObservationClient) GetX(ctx context.Context, id string) *AttemptObservation {
+	obj, err := c.Get(ctx, id)
+	if err != nil {
+		panic(err)
+	}
+	return obj
+}
+
+// Hooks returns the client hooks.
+func (c *AttemptObservationClient) Hooks() []Hook {
+	return c.hooks.AttemptObservation
+}
+
+// Interceptors returns the client interceptors.
+func (c *AttemptObservationClient) Interceptors() []Interceptor {
+	return c.inters.AttemptObservation
+}
+
+func (c *AttemptObservationClient) mutate(ctx context.Context, m *AttemptObservationMutation) (Value, error) {
+	switch m.Op() {
+	case OpCreate:
+		return (&AttemptObservationCreate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdate:
+		return (&AttemptObservationUpdate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdateOne:
+		return (&AttemptObservationUpdateOne{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpDelete, OpDeleteOne:
+		return (&AttemptObservationDelete{config: c.config, hooks: c.Hooks(), mutation: m}).Exec(ctx)
+	default:
+		return nil, fmt.Errorf("ent: unknown AttemptObservation mutation op: %q", m.Op())
 	}
 }
 
@@ -1475,6 +1644,405 @@ func (c *ModelRuleClient) mutate(ctx context.Context, m *ModelRuleMutation) (Val
 		return (&ModelRuleDelete{config: c.config, hooks: c.Hooks(), mutation: m}).Exec(ctx)
 	default:
 		return nil, fmt.Errorf("ent: unknown ModelRule mutation op: %q", m.Op())
+	}
+}
+
+// ObservationAttemptRollupClient is a client for the ObservationAttemptRollup schema.
+type ObservationAttemptRollupClient struct {
+	config
+}
+
+// NewObservationAttemptRollupClient returns a client for the ObservationAttemptRollup from the given config.
+func NewObservationAttemptRollupClient(c config) *ObservationAttemptRollupClient {
+	return &ObservationAttemptRollupClient{config: c}
+}
+
+// Use adds a list of mutation hooks to the hooks stack.
+// A call to `Use(f, g, h)` equals to `observationattemptrollup.Hooks(f(g(h())))`.
+func (c *ObservationAttemptRollupClient) Use(hooks ...Hook) {
+	c.hooks.ObservationAttemptRollup = append(c.hooks.ObservationAttemptRollup, hooks...)
+}
+
+// Intercept adds a list of query interceptors to the interceptors stack.
+// A call to `Intercept(f, g, h)` equals to `observationattemptrollup.Intercept(f(g(h())))`.
+func (c *ObservationAttemptRollupClient) Intercept(interceptors ...Interceptor) {
+	c.inters.ObservationAttemptRollup = append(c.inters.ObservationAttemptRollup, interceptors...)
+}
+
+// Create returns a builder for creating a ObservationAttemptRollup entity.
+func (c *ObservationAttemptRollupClient) Create() *ObservationAttemptRollupCreate {
+	mutation := newObservationAttemptRollupMutation(c.config, OpCreate)
+	return &ObservationAttemptRollupCreate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// CreateBulk returns a builder for creating a bulk of ObservationAttemptRollup entities.
+func (c *ObservationAttemptRollupClient) CreateBulk(builders ...*ObservationAttemptRollupCreate) *ObservationAttemptRollupCreateBulk {
+	return &ObservationAttemptRollupCreateBulk{config: c.config, builders: builders}
+}
+
+// MapCreateBulk creates a bulk creation builder from the given slice. For each item in the slice, the function creates
+// a builder and applies setFunc on it.
+func (c *ObservationAttemptRollupClient) MapCreateBulk(slice any, setFunc func(*ObservationAttemptRollupCreate, int)) *ObservationAttemptRollupCreateBulk {
+	rv := reflect.ValueOf(slice)
+	if rv.Kind() != reflect.Slice {
+		return &ObservationAttemptRollupCreateBulk{err: fmt.Errorf("calling to ObservationAttemptRollupClient.MapCreateBulk with wrong type %T, need slice", slice)}
+	}
+	builders := make([]*ObservationAttemptRollupCreate, rv.Len())
+	for i := 0; i < rv.Len(); i++ {
+		builders[i] = c.Create()
+		setFunc(builders[i], i)
+	}
+	return &ObservationAttemptRollupCreateBulk{config: c.config, builders: builders}
+}
+
+// Update returns an update builder for ObservationAttemptRollup.
+func (c *ObservationAttemptRollupClient) Update() *ObservationAttemptRollupUpdate {
+	mutation := newObservationAttemptRollupMutation(c.config, OpUpdate)
+	return &ObservationAttemptRollupUpdate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOne returns an update builder for the given entity.
+func (c *ObservationAttemptRollupClient) UpdateOne(_m *ObservationAttemptRollup) *ObservationAttemptRollupUpdateOne {
+	mutation := newObservationAttemptRollupMutation(c.config, OpUpdateOne, withObservationAttemptRollup(_m))
+	return &ObservationAttemptRollupUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOneID returns an update builder for the given id.
+func (c *ObservationAttemptRollupClient) UpdateOneID(id int64) *ObservationAttemptRollupUpdateOne {
+	mutation := newObservationAttemptRollupMutation(c.config, OpUpdateOne, withObservationAttemptRollupID(id))
+	return &ObservationAttemptRollupUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// Delete returns a delete builder for ObservationAttemptRollup.
+func (c *ObservationAttemptRollupClient) Delete() *ObservationAttemptRollupDelete {
+	mutation := newObservationAttemptRollupMutation(c.config, OpDelete)
+	return &ObservationAttemptRollupDelete{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// DeleteOne returns a builder for deleting the given entity.
+func (c *ObservationAttemptRollupClient) DeleteOne(_m *ObservationAttemptRollup) *ObservationAttemptRollupDeleteOne {
+	return c.DeleteOneID(_m.ID)
+}
+
+// DeleteOneID returns a builder for deleting the given entity by its id.
+func (c *ObservationAttemptRollupClient) DeleteOneID(id int64) *ObservationAttemptRollupDeleteOne {
+	builder := c.Delete().Where(observationattemptrollup.ID(id))
+	builder.mutation.id = &id
+	builder.mutation.op = OpDeleteOne
+	return &ObservationAttemptRollupDeleteOne{builder}
+}
+
+// Query returns a query builder for ObservationAttemptRollup.
+func (c *ObservationAttemptRollupClient) Query() *ObservationAttemptRollupQuery {
+	return &ObservationAttemptRollupQuery{
+		config: c.config,
+		ctx:    &QueryContext{Type: TypeObservationAttemptRollup},
+		inters: c.Interceptors(),
+	}
+}
+
+// Get returns a ObservationAttemptRollup entity by its id.
+func (c *ObservationAttemptRollupClient) Get(ctx context.Context, id int64) (*ObservationAttemptRollup, error) {
+	return c.Query().Where(observationattemptrollup.ID(id)).Only(ctx)
+}
+
+// GetX is like Get, but panics if an error occurs.
+func (c *ObservationAttemptRollupClient) GetX(ctx context.Context, id int64) *ObservationAttemptRollup {
+	obj, err := c.Get(ctx, id)
+	if err != nil {
+		panic(err)
+	}
+	return obj
+}
+
+// Hooks returns the client hooks.
+func (c *ObservationAttemptRollupClient) Hooks() []Hook {
+	return c.hooks.ObservationAttemptRollup
+}
+
+// Interceptors returns the client interceptors.
+func (c *ObservationAttemptRollupClient) Interceptors() []Interceptor {
+	return c.inters.ObservationAttemptRollup
+}
+
+func (c *ObservationAttemptRollupClient) mutate(ctx context.Context, m *ObservationAttemptRollupMutation) (Value, error) {
+	switch m.Op() {
+	case OpCreate:
+		return (&ObservationAttemptRollupCreate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdate:
+		return (&ObservationAttemptRollupUpdate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdateOne:
+		return (&ObservationAttemptRollupUpdateOne{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpDelete, OpDeleteOne:
+		return (&ObservationAttemptRollupDelete{config: c.config, hooks: c.Hooks(), mutation: m}).Exec(ctx)
+	default:
+		return nil, fmt.Errorf("ent: unknown ObservationAttemptRollup mutation op: %q", m.Op())
+	}
+}
+
+// ObservationErrorRollupClient is a client for the ObservationErrorRollup schema.
+type ObservationErrorRollupClient struct {
+	config
+}
+
+// NewObservationErrorRollupClient returns a client for the ObservationErrorRollup from the given config.
+func NewObservationErrorRollupClient(c config) *ObservationErrorRollupClient {
+	return &ObservationErrorRollupClient{config: c}
+}
+
+// Use adds a list of mutation hooks to the hooks stack.
+// A call to `Use(f, g, h)` equals to `observationerrorrollup.Hooks(f(g(h())))`.
+func (c *ObservationErrorRollupClient) Use(hooks ...Hook) {
+	c.hooks.ObservationErrorRollup = append(c.hooks.ObservationErrorRollup, hooks...)
+}
+
+// Intercept adds a list of query interceptors to the interceptors stack.
+// A call to `Intercept(f, g, h)` equals to `observationerrorrollup.Intercept(f(g(h())))`.
+func (c *ObservationErrorRollupClient) Intercept(interceptors ...Interceptor) {
+	c.inters.ObservationErrorRollup = append(c.inters.ObservationErrorRollup, interceptors...)
+}
+
+// Create returns a builder for creating a ObservationErrorRollup entity.
+func (c *ObservationErrorRollupClient) Create() *ObservationErrorRollupCreate {
+	mutation := newObservationErrorRollupMutation(c.config, OpCreate)
+	return &ObservationErrorRollupCreate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// CreateBulk returns a builder for creating a bulk of ObservationErrorRollup entities.
+func (c *ObservationErrorRollupClient) CreateBulk(builders ...*ObservationErrorRollupCreate) *ObservationErrorRollupCreateBulk {
+	return &ObservationErrorRollupCreateBulk{config: c.config, builders: builders}
+}
+
+// MapCreateBulk creates a bulk creation builder from the given slice. For each item in the slice, the function creates
+// a builder and applies setFunc on it.
+func (c *ObservationErrorRollupClient) MapCreateBulk(slice any, setFunc func(*ObservationErrorRollupCreate, int)) *ObservationErrorRollupCreateBulk {
+	rv := reflect.ValueOf(slice)
+	if rv.Kind() != reflect.Slice {
+		return &ObservationErrorRollupCreateBulk{err: fmt.Errorf("calling to ObservationErrorRollupClient.MapCreateBulk with wrong type %T, need slice", slice)}
+	}
+	builders := make([]*ObservationErrorRollupCreate, rv.Len())
+	for i := 0; i < rv.Len(); i++ {
+		builders[i] = c.Create()
+		setFunc(builders[i], i)
+	}
+	return &ObservationErrorRollupCreateBulk{config: c.config, builders: builders}
+}
+
+// Update returns an update builder for ObservationErrorRollup.
+func (c *ObservationErrorRollupClient) Update() *ObservationErrorRollupUpdate {
+	mutation := newObservationErrorRollupMutation(c.config, OpUpdate)
+	return &ObservationErrorRollupUpdate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOne returns an update builder for the given entity.
+func (c *ObservationErrorRollupClient) UpdateOne(_m *ObservationErrorRollup) *ObservationErrorRollupUpdateOne {
+	mutation := newObservationErrorRollupMutation(c.config, OpUpdateOne, withObservationErrorRollup(_m))
+	return &ObservationErrorRollupUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOneID returns an update builder for the given id.
+func (c *ObservationErrorRollupClient) UpdateOneID(id int64) *ObservationErrorRollupUpdateOne {
+	mutation := newObservationErrorRollupMutation(c.config, OpUpdateOne, withObservationErrorRollupID(id))
+	return &ObservationErrorRollupUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// Delete returns a delete builder for ObservationErrorRollup.
+func (c *ObservationErrorRollupClient) Delete() *ObservationErrorRollupDelete {
+	mutation := newObservationErrorRollupMutation(c.config, OpDelete)
+	return &ObservationErrorRollupDelete{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// DeleteOne returns a builder for deleting the given entity.
+func (c *ObservationErrorRollupClient) DeleteOne(_m *ObservationErrorRollup) *ObservationErrorRollupDeleteOne {
+	return c.DeleteOneID(_m.ID)
+}
+
+// DeleteOneID returns a builder for deleting the given entity by its id.
+func (c *ObservationErrorRollupClient) DeleteOneID(id int64) *ObservationErrorRollupDeleteOne {
+	builder := c.Delete().Where(observationerrorrollup.ID(id))
+	builder.mutation.id = &id
+	builder.mutation.op = OpDeleteOne
+	return &ObservationErrorRollupDeleteOne{builder}
+}
+
+// Query returns a query builder for ObservationErrorRollup.
+func (c *ObservationErrorRollupClient) Query() *ObservationErrorRollupQuery {
+	return &ObservationErrorRollupQuery{
+		config: c.config,
+		ctx:    &QueryContext{Type: TypeObservationErrorRollup},
+		inters: c.Interceptors(),
+	}
+}
+
+// Get returns a ObservationErrorRollup entity by its id.
+func (c *ObservationErrorRollupClient) Get(ctx context.Context, id int64) (*ObservationErrorRollup, error) {
+	return c.Query().Where(observationerrorrollup.ID(id)).Only(ctx)
+}
+
+// GetX is like Get, but panics if an error occurs.
+func (c *ObservationErrorRollupClient) GetX(ctx context.Context, id int64) *ObservationErrorRollup {
+	obj, err := c.Get(ctx, id)
+	if err != nil {
+		panic(err)
+	}
+	return obj
+}
+
+// Hooks returns the client hooks.
+func (c *ObservationErrorRollupClient) Hooks() []Hook {
+	return c.hooks.ObservationErrorRollup
+}
+
+// Interceptors returns the client interceptors.
+func (c *ObservationErrorRollupClient) Interceptors() []Interceptor {
+	return c.inters.ObservationErrorRollup
+}
+
+func (c *ObservationErrorRollupClient) mutate(ctx context.Context, m *ObservationErrorRollupMutation) (Value, error) {
+	switch m.Op() {
+	case OpCreate:
+		return (&ObservationErrorRollupCreate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdate:
+		return (&ObservationErrorRollupUpdate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdateOne:
+		return (&ObservationErrorRollupUpdateOne{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpDelete, OpDeleteOne:
+		return (&ObservationErrorRollupDelete{config: c.config, hooks: c.Hooks(), mutation: m}).Exec(ctx)
+	default:
+		return nil, fmt.Errorf("ent: unknown ObservationErrorRollup mutation op: %q", m.Op())
+	}
+}
+
+// ObservationRequestRollupClient is a client for the ObservationRequestRollup schema.
+type ObservationRequestRollupClient struct {
+	config
+}
+
+// NewObservationRequestRollupClient returns a client for the ObservationRequestRollup from the given config.
+func NewObservationRequestRollupClient(c config) *ObservationRequestRollupClient {
+	return &ObservationRequestRollupClient{config: c}
+}
+
+// Use adds a list of mutation hooks to the hooks stack.
+// A call to `Use(f, g, h)` equals to `observationrequestrollup.Hooks(f(g(h())))`.
+func (c *ObservationRequestRollupClient) Use(hooks ...Hook) {
+	c.hooks.ObservationRequestRollup = append(c.hooks.ObservationRequestRollup, hooks...)
+}
+
+// Intercept adds a list of query interceptors to the interceptors stack.
+// A call to `Intercept(f, g, h)` equals to `observationrequestrollup.Intercept(f(g(h())))`.
+func (c *ObservationRequestRollupClient) Intercept(interceptors ...Interceptor) {
+	c.inters.ObservationRequestRollup = append(c.inters.ObservationRequestRollup, interceptors...)
+}
+
+// Create returns a builder for creating a ObservationRequestRollup entity.
+func (c *ObservationRequestRollupClient) Create() *ObservationRequestRollupCreate {
+	mutation := newObservationRequestRollupMutation(c.config, OpCreate)
+	return &ObservationRequestRollupCreate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// CreateBulk returns a builder for creating a bulk of ObservationRequestRollup entities.
+func (c *ObservationRequestRollupClient) CreateBulk(builders ...*ObservationRequestRollupCreate) *ObservationRequestRollupCreateBulk {
+	return &ObservationRequestRollupCreateBulk{config: c.config, builders: builders}
+}
+
+// MapCreateBulk creates a bulk creation builder from the given slice. For each item in the slice, the function creates
+// a builder and applies setFunc on it.
+func (c *ObservationRequestRollupClient) MapCreateBulk(slice any, setFunc func(*ObservationRequestRollupCreate, int)) *ObservationRequestRollupCreateBulk {
+	rv := reflect.ValueOf(slice)
+	if rv.Kind() != reflect.Slice {
+		return &ObservationRequestRollupCreateBulk{err: fmt.Errorf("calling to ObservationRequestRollupClient.MapCreateBulk with wrong type %T, need slice", slice)}
+	}
+	builders := make([]*ObservationRequestRollupCreate, rv.Len())
+	for i := 0; i < rv.Len(); i++ {
+		builders[i] = c.Create()
+		setFunc(builders[i], i)
+	}
+	return &ObservationRequestRollupCreateBulk{config: c.config, builders: builders}
+}
+
+// Update returns an update builder for ObservationRequestRollup.
+func (c *ObservationRequestRollupClient) Update() *ObservationRequestRollupUpdate {
+	mutation := newObservationRequestRollupMutation(c.config, OpUpdate)
+	return &ObservationRequestRollupUpdate{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOne returns an update builder for the given entity.
+func (c *ObservationRequestRollupClient) UpdateOne(_m *ObservationRequestRollup) *ObservationRequestRollupUpdateOne {
+	mutation := newObservationRequestRollupMutation(c.config, OpUpdateOne, withObservationRequestRollup(_m))
+	return &ObservationRequestRollupUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// UpdateOneID returns an update builder for the given id.
+func (c *ObservationRequestRollupClient) UpdateOneID(id int64) *ObservationRequestRollupUpdateOne {
+	mutation := newObservationRequestRollupMutation(c.config, OpUpdateOne, withObservationRequestRollupID(id))
+	return &ObservationRequestRollupUpdateOne{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// Delete returns a delete builder for ObservationRequestRollup.
+func (c *ObservationRequestRollupClient) Delete() *ObservationRequestRollupDelete {
+	mutation := newObservationRequestRollupMutation(c.config, OpDelete)
+	return &ObservationRequestRollupDelete{config: c.config, hooks: c.Hooks(), mutation: mutation}
+}
+
+// DeleteOne returns a builder for deleting the given entity.
+func (c *ObservationRequestRollupClient) DeleteOne(_m *ObservationRequestRollup) *ObservationRequestRollupDeleteOne {
+	return c.DeleteOneID(_m.ID)
+}
+
+// DeleteOneID returns a builder for deleting the given entity by its id.
+func (c *ObservationRequestRollupClient) DeleteOneID(id int64) *ObservationRequestRollupDeleteOne {
+	builder := c.Delete().Where(observationrequestrollup.ID(id))
+	builder.mutation.id = &id
+	builder.mutation.op = OpDeleteOne
+	return &ObservationRequestRollupDeleteOne{builder}
+}
+
+// Query returns a query builder for ObservationRequestRollup.
+func (c *ObservationRequestRollupClient) Query() *ObservationRequestRollupQuery {
+	return &ObservationRequestRollupQuery{
+		config: c.config,
+		ctx:    &QueryContext{Type: TypeObservationRequestRollup},
+		inters: c.Interceptors(),
+	}
+}
+
+// Get returns a ObservationRequestRollup entity by its id.
+func (c *ObservationRequestRollupClient) Get(ctx context.Context, id int64) (*ObservationRequestRollup, error) {
+	return c.Query().Where(observationrequestrollup.ID(id)).Only(ctx)
+}
+
+// GetX is like Get, but panics if an error occurs.
+func (c *ObservationRequestRollupClient) GetX(ctx context.Context, id int64) *ObservationRequestRollup {
+	obj, err := c.Get(ctx, id)
+	if err != nil {
+		panic(err)
+	}
+	return obj
+}
+
+// Hooks returns the client hooks.
+func (c *ObservationRequestRollupClient) Hooks() []Hook {
+	return c.hooks.ObservationRequestRollup
+}
+
+// Interceptors returns the client interceptors.
+func (c *ObservationRequestRollupClient) Interceptors() []Interceptor {
+	return c.inters.ObservationRequestRollup
+}
+
+func (c *ObservationRequestRollupClient) mutate(ctx context.Context, m *ObservationRequestRollupMutation) (Value, error) {
+	switch m.Op() {
+	case OpCreate:
+		return (&ObservationRequestRollupCreate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdate:
+		return (&ObservationRequestRollupUpdate{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpUpdateOne:
+		return (&ObservationRequestRollupUpdateOne{config: c.config, hooks: c.Hooks(), mutation: m}).Save(ctx)
+	case OpDelete, OpDeleteOne:
+		return (&ObservationRequestRollupDelete{config: c.config, hooks: c.Hooks(), mutation: m}).Exec(ctx)
+	default:
+		return nil, fmt.Errorf("ent: unknown ObservationRequestRollup mutation op: %q", m.Op())
 	}
 }
 
@@ -4217,18 +4785,22 @@ func (c *UpstreamPolicyBindingClient) mutate(ctx context.Context, m *UpstreamPol
 // hooks and interceptors per client, for fast access.
 type (
 	hooks struct {
-		AdminAccount, AdminCredential, AdminToken, DirectorySnapshot, GatewayKey,
-		Initialization, ModelRule, ObservationRetention, OutboundProxy, PolicySource,
-		PublicModel, RequestObservation, RequestProfile, RequestProfileCondition,
+		AdminAccount, AdminCredential, AdminToken, AttemptObservation,
+		DirectorySnapshot, GatewayKey, Initialization, ModelRule,
+		ObservationAttemptRollup, ObservationErrorRollup, ObservationRequestRollup,
+		ObservationRetention, OutboundProxy, PolicySource, PublicModel,
+		RequestObservation, RequestProfile, RequestProfileCondition,
 		RequestProfileConditionObject, RequestProfilePolicyBinding, ResponseBinding,
 		SystemSettings, Upstream, UpstreamConnection, UpstreamCredential,
 		UpstreamCredentialAuth, UpstreamCredentialPolicyBinding, UpstreamEndpoint,
 		UpstreamPolicyBinding []ent.Hook
 	}
 	inters struct {
-		AdminAccount, AdminCredential, AdminToken, DirectorySnapshot, GatewayKey,
-		Initialization, ModelRule, ObservationRetention, OutboundProxy, PolicySource,
-		PublicModel, RequestObservation, RequestProfile, RequestProfileCondition,
+		AdminAccount, AdminCredential, AdminToken, AttemptObservation,
+		DirectorySnapshot, GatewayKey, Initialization, ModelRule,
+		ObservationAttemptRollup, ObservationErrorRollup, ObservationRequestRollup,
+		ObservationRetention, OutboundProxy, PolicySource, PublicModel,
+		RequestObservation, RequestProfile, RequestProfileCondition,
 		RequestProfileConditionObject, RequestProfilePolicyBinding, ResponseBinding,
 		SystemSettings, Upstream, UpstreamConnection, UpstreamCredential,
 		UpstreamCredentialAuth, UpstreamCredentialPolicyBinding, UpstreamEndpoint,

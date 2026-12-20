@@ -18,6 +18,8 @@ type Tx struct {
 	AdminCredential *AdminCredentialClient
 	// AdminToken is the client for interacting with the AdminToken builders.
 	AdminToken *AdminTokenClient
+	// AttemptObservation is the client for interacting with the AttemptObservation builders.
+	AttemptObservation *AttemptObservationClient
 	// DirectorySnapshot is the client for interacting with the DirectorySnapshot builders.
 	DirectorySnapshot *DirectorySnapshotClient
 	// GatewayKey is the client for interacting with the GatewayKey builders.
@@ -26,6 +28,12 @@ type Tx struct {
 	Initialization *InitializationClient
 	// ModelRule is the client for interacting with the ModelRule builders.
 	ModelRule *ModelRuleClient
+	// ObservationAttemptRollup is the client for interacting with the ObservationAttemptRollup builders.
+	ObservationAttemptRollup *ObservationAttemptRollupClient
+	// ObservationErrorRollup is the client for interacting with the ObservationErrorRollup builders.
+	ObservationErrorRollup *ObservationErrorRollupClient
+	// ObservationRequestRollup is the client for interacting with the ObservationRequestRollup builders.
+	ObservationRequestRollup *ObservationRequestRollupClient
 	// ObservationRetention is the client for interacting with the ObservationRetention builders.
 	ObservationRetention *ObservationRetentionClient
 	// OutboundProxy is the client for interacting with the OutboundProxy builders.
@@ -196,10 +204,14 @@ func (tx *Tx) init() {
 	tx.AdminAccount = NewAdminAccountClient(tx.config)
 	tx.AdminCredential = NewAdminCredentialClient(tx.config)
 	tx.AdminToken = NewAdminTokenClient(tx.config)
+	tx.AttemptObservation = NewAttemptObservationClient(tx.config)
 	tx.DirectorySnapshot = NewDirectorySnapshotClient(tx.config)
 	tx.GatewayKey = NewGatewayKeyClient(tx.config)
 	tx.Initialization = NewInitializationClient(tx.config)
 	tx.ModelRule = NewModelRuleClient(tx.config)
+	tx.ObservationAttemptRollup = NewObservationAttemptRollupClient(tx.config)
+	tx.ObservationErrorRollup = NewObservationErrorRollupClient(tx.config)
+	tx.ObservationRequestRollup = NewObservationRequestRollupClient(tx.config)
 	tx.ObservationRetention = NewObservationRetentionClient(tx.config)
 	tx.OutboundProxy = NewOutboundProxyClient(tx.config)
 	tx.PolicySource = NewPolicySourceClient(tx.config)

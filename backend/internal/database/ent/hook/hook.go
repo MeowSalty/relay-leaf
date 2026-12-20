@@ -44,6 +44,18 @@ func (f AdminTokenFunc) Mutate(ctx context.Context, m ent.Mutation) (ent.Value, 
 	return nil, fmt.Errorf("unexpected mutation type %T. expect *ent.AdminTokenMutation", m)
 }
 
+// The AttemptObservationFunc type is an adapter to allow the use of ordinary
+// function as AttemptObservation mutator.
+type AttemptObservationFunc func(context.Context, *ent.AttemptObservationMutation) (ent.Value, error)
+
+// Mutate calls f(ctx, m).
+func (f AttemptObservationFunc) Mutate(ctx context.Context, m ent.Mutation) (ent.Value, error) {
+	if mv, ok := m.(*ent.AttemptObservationMutation); ok {
+		return f(ctx, mv)
+	}
+	return nil, fmt.Errorf("unexpected mutation type %T. expect *ent.AttemptObservationMutation", m)
+}
+
 // The DirectorySnapshotFunc type is an adapter to allow the use of ordinary
 // function as DirectorySnapshot mutator.
 type DirectorySnapshotFunc func(context.Context, *ent.DirectorySnapshotMutation) (ent.Value, error)
@@ -90,6 +102,42 @@ func (f ModelRuleFunc) Mutate(ctx context.Context, m ent.Mutation) (ent.Value, e
 		return f(ctx, mv)
 	}
 	return nil, fmt.Errorf("unexpected mutation type %T. expect *ent.ModelRuleMutation", m)
+}
+
+// The ObservationAttemptRollupFunc type is an adapter to allow the use of ordinary
+// function as ObservationAttemptRollup mutator.
+type ObservationAttemptRollupFunc func(context.Context, *ent.ObservationAttemptRollupMutation) (ent.Value, error)
+
+// Mutate calls f(ctx, m).
+func (f ObservationAttemptRollupFunc) Mutate(ctx context.Context, m ent.Mutation) (ent.Value, error) {
+	if mv, ok := m.(*ent.ObservationAttemptRollupMutation); ok {
+		return f(ctx, mv)
+	}
+	return nil, fmt.Errorf("unexpected mutation type %T. expect *ent.ObservationAttemptRollupMutation", m)
+}
+
+// The ObservationErrorRollupFunc type is an adapter to allow the use of ordinary
+// function as ObservationErrorRollup mutator.
+type ObservationErrorRollupFunc func(context.Context, *ent.ObservationErrorRollupMutation) (ent.Value, error)
+
+// Mutate calls f(ctx, m).
+func (f ObservationErrorRollupFunc) Mutate(ctx context.Context, m ent.Mutation) (ent.Value, error) {
+	if mv, ok := m.(*ent.ObservationErrorRollupMutation); ok {
+		return f(ctx, mv)
+	}
+	return nil, fmt.Errorf("unexpected mutation type %T. expect *ent.ObservationErrorRollupMutation", m)
+}
+
+// The ObservationRequestRollupFunc type is an adapter to allow the use of ordinary
+// function as ObservationRequestRollup mutator.
+type ObservationRequestRollupFunc func(context.Context, *ent.ObservationRequestRollupMutation) (ent.Value, error)
+
+// Mutate calls f(ctx, m).
+func (f ObservationRequestRollupFunc) Mutate(ctx context.Context, m ent.Mutation) (ent.Value, error) {
+	if mv, ok := m.(*ent.ObservationRequestRollupMutation); ok {
+		return f(ctx, mv)
+	}
+	return nil, fmt.Errorf("unexpected mutation type %T. expect *ent.ObservationRequestRollupMutation", m)
 }
 
 // The ObservationRetentionFunc type is an adapter to allow the use of ordinary

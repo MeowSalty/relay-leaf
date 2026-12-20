@@ -15,6 +15,24 @@ const (
 	FieldStartedAt = "started_at"
 	// FieldCallerID holds the string denoting the caller_id field in the database.
 	FieldCallerID = "caller_id"
+	// FieldRequestProfileID holds the string denoting the request_profile_id field in the database.
+	FieldRequestProfileID = "request_profile_id"
+	// FieldOperation holds the string denoting the operation field in the database.
+	FieldOperation = "operation"
+	// FieldModel holds the string denoting the model field in the database.
+	FieldModel = "model"
+	// FieldReasoningEffort holds the string denoting the reasoning_effort field in the database.
+	FieldReasoningEffort = "reasoning_effort"
+	// FieldOutcome holds the string denoting the outcome field in the database.
+	FieldOutcome = "outcome"
+	// FieldErrorCode holds the string denoting the error_code field in the database.
+	FieldErrorCode = "error_code"
+	// FieldAttemptCount holds the string denoting the attempt_count field in the database.
+	FieldAttemptCount = "attempt_count"
+	// FieldDeliveryState holds the string denoting the delivery_state field in the database.
+	FieldDeliveryState = "delivery_state"
+	// FieldLastAttemptStartedAt holds the string denoting the last_attempt_started_at field in the database.
+	FieldLastAttemptStartedAt = "last_attempt_started_at"
 	// FieldFacts holds the string denoting the facts field in the database.
 	FieldFacts = "facts"
 	// FieldDiagnosticText holds the string denoting the diagnostic_text field in the database.
@@ -28,6 +46,15 @@ var Columns = []string{
 	FieldID,
 	FieldStartedAt,
 	FieldCallerID,
+	FieldRequestProfileID,
+	FieldOperation,
+	FieldModel,
+	FieldReasoningEffort,
+	FieldOutcome,
+	FieldErrorCode,
+	FieldAttemptCount,
+	FieldDeliveryState,
+	FieldLastAttemptStartedAt,
 	FieldFacts,
 	FieldDiagnosticText,
 }
@@ -41,6 +68,23 @@ func ValidColumn(column string) bool {
 	}
 	return false
 }
+
+var (
+	// DefaultOperation holds the default value on creation for the "operation" field.
+	DefaultOperation string
+	// DefaultModel holds the default value on creation for the "model" field.
+	DefaultModel string
+	// DefaultReasoningEffort holds the default value on creation for the "reasoning_effort" field.
+	DefaultReasoningEffort string
+	// DefaultOutcome holds the default value on creation for the "outcome" field.
+	DefaultOutcome string
+	// DefaultErrorCode holds the default value on creation for the "error_code" field.
+	DefaultErrorCode string
+	// DefaultAttemptCount holds the default value on creation for the "attempt_count" field.
+	DefaultAttemptCount int
+	// DefaultDeliveryState holds the default value on creation for the "delivery_state" field.
+	DefaultDeliveryState string
+)
 
 // OrderOption defines the ordering options for the RequestObservation queries.
 type OrderOption func(*sql.Selector)
@@ -58,4 +102,49 @@ func ByStartedAt(opts ...sql.OrderTermOption) OrderOption {
 // ByCallerID orders the results by the caller_id field.
 func ByCallerID(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldCallerID, opts...).ToFunc()
+}
+
+// ByRequestProfileID orders the results by the request_profile_id field.
+func ByRequestProfileID(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldRequestProfileID, opts...).ToFunc()
+}
+
+// ByOperation orders the results by the operation field.
+func ByOperation(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldOperation, opts...).ToFunc()
+}
+
+// ByModel orders the results by the model field.
+func ByModel(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldModel, opts...).ToFunc()
+}
+
+// ByReasoningEffort orders the results by the reasoning_effort field.
+func ByReasoningEffort(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldReasoningEffort, opts...).ToFunc()
+}
+
+// ByOutcome orders the results by the outcome field.
+func ByOutcome(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldOutcome, opts...).ToFunc()
+}
+
+// ByErrorCode orders the results by the error_code field.
+func ByErrorCode(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldErrorCode, opts...).ToFunc()
+}
+
+// ByAttemptCount orders the results by the attempt_count field.
+func ByAttemptCount(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldAttemptCount, opts...).ToFunc()
+}
+
+// ByDeliveryState orders the results by the delivery_state field.
+func ByDeliveryState(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldDeliveryState, opts...).ToFunc()
+}
+
+// ByLastAttemptStartedAt orders the results by the last_attempt_started_at field.
+func ByLastAttemptStartedAt(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldLastAttemptStartedAt, opts...).ToFunc()
 }

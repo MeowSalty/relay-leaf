@@ -28,8 +28,16 @@ type ObservationRetention struct {
 	// TextSeconds holds the value of the "text_seconds" field.
 	TextSeconds int `json:"text_seconds,omitempty"`
 	// MaxGroups holds the value of the "max_groups" field.
-	MaxGroups    int `json:"max_groups,omitempty"`
-	selectValues sql.SelectValues
+	MaxGroups int `json:"max_groups,omitempty"`
+	// Rollup5mUntil holds the value of the "rollup_5m_until" field.
+	Rollup5mUntil time.Time `json:"rollup_5m_until,omitempty"`
+	// Rollup1hUntil holds the value of the "rollup_1h_until" field.
+	Rollup1hUntil time.Time `json:"rollup_1h_until,omitempty"`
+	// Rollup5mSeconds holds the value of the "rollup_5m_seconds" field.
+	Rollup5mSeconds int `json:"rollup_5m_seconds,omitempty"`
+	// Rollup1hSeconds holds the value of the "rollup_1h_seconds" field.
+	Rollup1hSeconds int `json:"rollup_1h_seconds,omitempty"`
+	selectValues    sql.SelectValues
 }
 
 // scanValues returns the types for scanning values from sql.Rows.
@@ -37,9 +45,9 @@ func (*ObservationRetention) scanValues(columns []string) ([]any, error) {
 	values := make([]any, len(columns))
 	for i := range columns {
 		switch columns[i] {
-		case observationretention.FieldID, observationretention.FieldMainSeconds, observationretention.FieldTextSeconds, observationretention.FieldMaxGroups:
+		case observationretention.FieldID, observationretention.FieldMainSeconds, observationretention.FieldTextSeconds, observationretention.FieldMaxGroups, observationretention.FieldRollup5mSeconds, observationretention.FieldRollup1hSeconds:
 			values[i] = new(sql.NullInt64)
-		case observationretention.FieldMainUntil, observationretention.FieldTextUntil, observationretention.FieldTextFormedUntil:
+		case observationretention.FieldMainUntil, observationretention.FieldTextUntil, observationretention.FieldTextFormedUntil, observationretention.FieldRollup5mUntil, observationretention.FieldRollup1hUntil:
 			values[i] = new(sql.NullTime)
 		default:
 			values[i] = new(sql.UnknownType)
@@ -98,6 +106,30 @@ func (_m *ObservationRetention) assignValues(columns []string, values []any) err
 			} else if value.Valid {
 				_m.MaxGroups = int(value.Int64)
 			}
+		case observationretention.FieldRollup5mUntil:
+			if value, ok := values[i].(*sql.NullTime); !ok {
+				return fmt.Errorf("unexpected type %T for field rollup_5m_until", values[i])
+			} else if value.Valid {
+				_m.Rollup5mUntil = value.Time
+			}
+		case observationretention.FieldRollup1hUntil:
+			if value, ok := values[i].(*sql.NullTime); !ok {
+				return fmt.Errorf("unexpected type %T for field rollup_1h_until", values[i])
+			} else if value.Valid {
+				_m.Rollup1hUntil = value.Time
+			}
+		case observationretention.FieldRollup5mSeconds:
+			if value, ok := values[i].(*sql.NullInt64); !ok {
+				return fmt.Errorf("unexpected type %T for field rollup_5m_seconds", values[i])
+			} else if value.Valid {
+				_m.Rollup5mSeconds = int(value.Int64)
+			}
+		case observationretention.FieldRollup1hSeconds:
+			if value, ok := values[i].(*sql.NullInt64); !ok {
+				return fmt.Errorf("unexpected type %T for field rollup_1h_seconds", values[i])
+			} else if value.Valid {
+				_m.Rollup1hSeconds = int(value.Int64)
+			}
 		default:
 			_m.selectValues.Set(columns[i], values[i])
 		}
@@ -151,6 +183,18 @@ func (_m *ObservationRetention) String() string {
 	builder.WriteString(", ")
 	builder.WriteString("max_groups=")
 	builder.WriteString(fmt.Sprintf("%v", _m.MaxGroups))
+	builder.WriteString(", ")
+	builder.WriteString("rollup_5m_until=")
+	builder.WriteString(_m.Rollup5mUntil.Format(time.ANSIC))
+	builder.WriteString(", ")
+	builder.WriteString("rollup_1h_until=")
+	builder.WriteString(_m.Rollup1hUntil.Format(time.ANSIC))
+	builder.WriteString(", ")
+	builder.WriteString("rollup_5m_seconds=")
+	builder.WriteString(fmt.Sprintf("%v", _m.Rollup5mSeconds))
+	builder.WriteString(", ")
+	builder.WriteString("rollup_1h_seconds=")
+	builder.WriteString(fmt.Sprintf("%v", _m.Rollup1hSeconds))
 	builder.WriteByte(')')
 	return builder.String()
 }

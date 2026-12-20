@@ -11,11 +11,12 @@ import (
 	"math/big"
 	"slices"
 	"strconv"
-	"strings"
 	"time"
 
 	entsql "entgo.io/ent/dialect/sql"
 	"relay-leaf/backend/internal/database/ent"
+	"relay-leaf/backend/internal/database/ent/attemptobservation"
+	"relay-leaf/backend/internal/database/ent/predicate"
 	"relay-leaf/backend/internal/database/ent/requestobservation"
 	"relay-leaf/backend/internal/observation"
 )
@@ -93,6 +94,33 @@ func (a *attemptAccumulator) add(attempt observation.Attempt) {
 	}
 }
 
+func (a *attemptAccumulator) addRow(row *ent.AttemptObservation) error {
+	a.count++
+	a.outcomes.AddOutcome(row.Outcome)
+	if row.TtfbMs != nil {
+		a.ttfb = append(a.ttfb, *row.TtfbMs)
+	}
+	if row.TtftMs != nil {
+		a.ttft = append(a.ttft, *row.TtftMs)
+	}
+	if row.DurationMs != nil {
+		a.duration = append(a.duration, *row.DurationMs)
+	}
+	if row.Semantics == "" || len(row.UsageJSON) == 0 {
+		a.unclassified++
+		return nil
+	}
+	var group observation.UsageGroup
+	if err := json.Unmarshal(row.UsageJSON, &group); err != nil {
+		return ErrUnverifiedDatabase
+	}
+	if group.Semantics == "" {
+		group.Semantics = row.Semantics
+	}
+	a.totals.add(group)
+	return nil
+}
+
 func validRequestOutcome(outcome string) bool {
 	switch outcome {
 	case "", "ok", "failed", "canceled":
@@ -139,26 +167,22 @@ func validAttemptOutcome(outcome string) bool {
 	}
 }
 
-func matchesAttemptOutcome(attempt observation.Attempt, filter string) bool {
-	if filter == "" {
-		return true
-	}
-	classified := observation.ClassifyAttemptOutcome(attempt)
+func attemptOutcomePredicate(filter string) predicate.AttemptObservation {
 	switch filter {
 	case "ok":
-		return classified == "success_2xx"
+		return attemptobservation.OutcomeEQ("success_2xx")
 	case "rate_limited":
-		return classified == "rate_limited_429"
+		return attemptobservation.OutcomeEQ("rate_limited_429")
 	case "client_error":
-		return classified == "client_4xx"
+		return attemptobservation.OutcomeEQ("client_4xx")
 	case "server_or_transport_error":
-		return classified == "server_or_transport"
+		return attemptobservation.OutcomeEQ("server_or_transport")
 	case "canceled":
-		return classified == "canceled"
+		return attemptobservation.OutcomeEQ("canceled")
 	case "failed":
-		return classified == "rate_limited_429" || classified == "client_4xx" || classified == "server_or_transport"
+		return attemptobservation.OutcomeIn("rate_limited_429", "client_4xx", "server_or_transport")
 	default:
-		return false
+		return nil
 	}
 }
 
@@ -171,27 +195,27 @@ func validAttemptGroupBy(groupBy string) bool {
 	}
 }
 
-func attemptGroupKey(groupBy string, req observation.Request, attempt observation.Attempt) string {
+func attemptRowGroupKey(groupBy string, row *ent.AttemptObservation) string {
 	switch groupBy {
 	case "upstream":
-		if attempt.UpstreamID > 0 {
-			return strconv.FormatInt(attempt.UpstreamID, 10)
+		if row.UpstreamID != nil && *row.UpstreamID > 0 {
+			return strconv.FormatInt(*row.UpstreamID, 10)
 		}
 		return ""
 	case "credential":
-		if attempt.CredentialID > 0 {
-			return strconv.FormatInt(attempt.CredentialID, 10)
+		if row.CredentialID != nil && *row.CredentialID > 0 {
+			return strconv.FormatInt(*row.CredentialID, 10)
 		}
 		return ""
 	case "wire_model":
-		return attempt.WireModel
+		return row.WireModel
 	case "caller":
-		if req.CallerID > 0 {
-			return strconv.FormatInt(req.CallerID, 10)
+		if row.CallerID != nil && *row.CallerID > 0 {
+			return strconv.FormatInt(*row.CallerID, 10)
 		}
 		return ""
 	case "reasoning_effort":
-		return attempt.ReasoningEffort
+		return row.ReasoningEffort
 	default:
 		return ""
 	}
@@ -240,24 +264,41 @@ func decodeAttemptCursor(encoded string) (SavedAttempt, error) {
 	return anchor, nil
 }
 
+func validateAttemptQuery(filter AttemptQuery) error {
+	if filter.Limit < 1 || filter.Limit > 200 ||
+		(!filter.Since.IsZero() && !filter.Until.IsZero() && filter.Since.After(filter.Until)) ||
+		!validAttemptGroupBy(filter.GroupBy) || !validAttemptOutcome(filter.Outcome) {
+		return ErrInvalidObservationRange
+	}
+	return nil
+}
+
+func applyAttemptBaseFilters(query *ent.AttemptObservationQuery, mainCutoff time.Time, filter AttemptQuery) *ent.AttemptObservationQuery {
+	query.Where(attemptobservation.RequestStartedAtGT(mainCutoff))
+	if filter.CallerID > 0 {
+		query.Where(attemptobservation.CallerIDEQ(filter.CallerID))
+	}
+	if filter.UpstreamID > 0 {
+		query.Where(attemptobservation.UpstreamIDEQ(filter.UpstreamID))
+	}
+	if filter.CredentialID > 0 {
+		query.Where(attemptobservation.CredentialIDEQ(filter.CredentialID))
+	}
+	if filter.WireModel != "" {
+		query.Where(attemptobservation.WireModelEQ(filter.WireModel))
+	}
+	if filter.ReasoningEffort != "" {
+		query.Where(attemptobservation.ReasoningEffortEQ(filter.ReasoningEffort))
+	}
+	if pred := attemptOutcomePredicate(filter.Outcome); pred != nil {
+		query.Where(pred)
+	}
+	return query
+}
+
 func (s *Store) QueryAttempts(ctx context.Context, filter AttemptQuery, withList bool) ([]SavedAttempt, ObservationStats, error) {
-	items, _, stats, _, err := s.queryAttempts(ctx, filter, withList)
-	return items, stats, err
-}
-
-func (s *Store) QueryAttemptsPage(ctx context.Context, filter AttemptQuery) ([]SavedAttempt, string, error) {
-	items, nextCursor, _, _, err := s.queryAttempts(ctx, filter, true)
-	return items, nextCursor, err
-}
-
-func (s *Store) QueryAttemptStats(ctx context.Context, filter AttemptQuery) (ObservationStats, *AttemptBreakdown, error) {
-	_, _, stats, breakdown, err := s.queryAttempts(ctx, filter, false)
-	return stats, breakdown, err
-}
-
-func (s *Store) queryAttempts(ctx context.Context, filter AttemptQuery, withList bool) ([]SavedAttempt, string, ObservationStats, *AttemptBreakdown, error) {
-	if filter.Limit < 1 || filter.Limit > 200 || (!filter.Since.IsZero() && !filter.Until.IsZero() && filter.Since.After(filter.Until)) || !validAttemptGroupBy(filter.GroupBy) || !validAttemptOutcome(filter.Outcome) {
-		return nil, "", ObservationStats{}, nil, ErrInvalidObservationRange
+	if err := validateAttemptQuery(filter); err != nil {
+		return nil, ObservationStats{}, err
 	}
 	var cursorAnchor SavedAttempt
 	hasCursor := withList && filter.Cursor != ""
@@ -265,66 +306,309 @@ func (s *Store) queryAttempts(ctx context.Context, filter AttemptQuery, withList
 		var err error
 		cursorAnchor, err = decodeAttemptCursor(filter.Cursor)
 		if err != nil {
-			return nil, "", ObservationStats{}, nil, err
+			return nil, ObservationStats{}, err
 		}
 	}
 	items := make([]SavedAttempt, 0)
+	var stats ObservationStats
+	err := s.readConfig(ctx, func(tx transaction) error {
+		retention, err := readObservationRetention(ctx, tx)
+		if err != nil {
+			return err
+		}
+		mainCutoff := retention.mainCutoff(time.Now())
+		stats, _, err = queryAttemptStatsTx(ctx, tx, mainCutoff, filter)
+		if err != nil {
+			return err
+		}
+		if withList {
+			items, _, err = queryAttemptsPageTx(ctx, tx, mainCutoff, filter, hasCursor, cursorAnchor)
+			if err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	return items, stats, err
+}
+
+func (s *Store) QueryAttemptsPage(ctx context.Context, filter AttemptQuery) ([]SavedAttempt, string, error) {
+	if err := validateAttemptQuery(filter); err != nil {
+		return nil, "", err
+	}
+	var cursorAnchor SavedAttempt
+	hasCursor := filter.Cursor != ""
+	if hasCursor {
+		var err error
+		cursorAnchor, err = decodeAttemptCursor(filter.Cursor)
+		if err != nil {
+			return nil, "", err
+		}
+	}
+	var (
+		items      []SavedAttempt
+		nextCursor string
+	)
+	err := s.readConfig(ctx, func(tx transaction) error {
+		retention, err := readObservationRetention(ctx, tx)
+		if err != nil {
+			return err
+		}
+		items, nextCursor, err = queryAttemptsPageTx(ctx, tx, retention.mainCutoff(time.Now()), filter, hasCursor, cursorAnchor)
+		return err
+	})
+	if items == nil {
+		items = make([]SavedAttempt, 0)
+	}
+	return items, nextCursor, err
+}
+
+func (s *Store) QueryAttemptStats(ctx context.Context, filter AttemptQuery) (ObservationStats, *AttemptBreakdown, error) {
+	if err := validateAttemptQuery(filter); err != nil {
+		return ObservationStats{}, nil, err
+	}
+	var (
+		stats     ObservationStats
+		breakdown *AttemptBreakdown
+	)
+	err := s.readConfig(ctx, func(tx transaction) error {
+		retention, err := readObservationRetention(ctx, tx)
+		if err != nil {
+			return err
+		}
+		stats, breakdown, err = queryAttemptStatsTx(ctx, tx, retention.mainCutoff(time.Now()), filter)
+		return err
+	})
+	return stats, breakdown, err
+}
+
+func queryAttemptsPageTx(ctx context.Context, tx transaction, mainCutoff time.Time, filter AttemptQuery, hasCursor bool, cursorAnchor SavedAttempt) ([]SavedAttempt, string, error) {
+	hasTimeBound := !filter.Since.IsZero() || !filter.Until.IsZero()
+	if hasCursor && cursorAnchor.StartedAt.IsZero() && hasTimeBound {
+		return make([]SavedAttempt, 0), "", nil
+	}
+	query := applyAttemptBaseFilters(tx.AttemptObservation.Query(), mainCutoff, filter)
+	if hasTimeBound {
+		query.Where(attemptobservation.StartedAtNotNil())
+		if !filter.Since.IsZero() {
+			query.Where(attemptobservation.StartedAtGTE(filter.Since.UTC()))
+		}
+		if !filter.Until.IsZero() {
+			query.Where(attemptobservation.StartedAtLTE(filter.Until.UTC()))
+		}
+	}
+	if hasCursor {
+		if cursorAnchor.StartedAt.IsZero() {
+			query.Where(
+				attemptobservation.StartedAtIsNil(),
+				attemptobservation.Or(
+					attemptobservation.RequestIDLT(cursorAnchor.RequestID),
+					attemptobservation.And(
+						attemptobservation.RequestIDEQ(cursorAnchor.RequestID),
+						attemptobservation.OrdinalLT(cursorAnchor.Ordinal),
+					),
+				),
+			)
+		} else {
+			afterAnchor := []predicate.AttemptObservation{
+				attemptobservation.StartedAtLT(cursorAnchor.StartedAt),
+				attemptobservation.And(
+					attemptobservation.StartedAtEQ(cursorAnchor.StartedAt),
+					attemptobservation.RequestIDLT(cursorAnchor.RequestID),
+				),
+				attemptobservation.And(
+					attemptobservation.StartedAtEQ(cursorAnchor.StartedAt),
+					attemptobservation.RequestIDEQ(cursorAnchor.RequestID),
+					attemptobservation.OrdinalLT(cursorAnchor.Ordinal),
+				),
+			}
+			if !hasTimeBound {
+				afterAnchor = append(afterAnchor, attemptobservation.StartedAtIsNil())
+			}
+			query.Where(attemptobservation.Or(afterAnchor...))
+		}
+	}
+	rows, err := query.
+		Order(
+			attemptobservation.ByStartedAt(entsql.OrderDesc(), entsql.OrderNullsLast()),
+			attemptobservation.ByRequestID(entsql.OrderDesc()),
+			attemptobservation.ByOrdinal(entsql.OrderDesc()),
+		).
+		Limit(filter.Limit + 1).
+		Select(
+			attemptobservation.FieldRequestID,
+			attemptobservation.FieldOrdinal,
+			attemptobservation.FieldStartedAt,
+			attemptobservation.FieldAttemptJSON,
+		).
+		All(ctx)
+	if err != nil {
+		return nil, "", dbError("read attempt observations", err)
+	}
+	var nextCursor string
+	if len(rows) > filter.Limit {
+		rows = rows[:filter.Limit]
+		lastRow := rows[len(rows)-1]
+		var lastStarted time.Time
+		if lastRow.StartedAt != nil {
+			lastStarted = lastRow.StartedAt.UTC()
+		}
+		nextCursor = encodeAttemptCursor(lastStarted, lastRow.RequestID, lastRow.Ordinal)
+	}
+	items := make([]SavedAttempt, 0, len(rows))
+	for _, row := range rows {
+		var attempt observation.Attempt
+		if err := json.Unmarshal(row.AttemptJSON, &attempt); err != nil {
+			return nil, "", ErrUnverifiedDatabase
+		}
+		items = append(items, SavedAttempt{
+			RequestID: row.RequestID,
+			Ordinal:   row.Ordinal,
+			Attempt:   attempt,
+		})
+	}
+	return items, nextCursor, nil
+}
+
+func queryAttemptStatsTx(ctx context.Context, tx transaction, mainCutoff time.Time, filter AttemptQuery) (ObservationStats, *AttemptBreakdown, error) {
 	overall := newAttemptAccumulator()
 	var grouped map[string]*attemptAccumulator
 	if filter.GroupBy != "" {
 		grouped = make(map[string]*attemptAccumulator)
 	}
 	var stats ObservationStats
-	err := s.readConfig(ctx, func(tx transaction) error {
-		groupFilter := filter.ObservationQuery
-		groupFilter.Since = time.Time{}
-		groupFilter.Cursor = ""
-		return walkObservationRows(ctx, tx, groupFilter, func(row *ent.RequestObservation, _ observationRetention) error {
-			var request observation.Request
-			if err := json.Unmarshal(row.Facts, &request); err != nil {
-				return ErrUnverifiedDatabase
+	consumeRow := func(row *ent.AttemptObservation) error {
+		if err := overall.addRow(row); err != nil {
+			return err
+		}
+		if grouped != nil {
+			key := attemptRowGroupKey(filter.GroupBy, row)
+			bucket := grouped[key]
+			if bucket == nil {
+				bucket = newAttemptAccumulator()
+				grouped[key] = bucket
 			}
-			for i, attempt := range request.Attempts {
-				if filter.UpstreamID > 0 && attempt.UpstreamID != filter.UpstreamID ||
-					filter.CredentialID > 0 && attempt.CredentialID != filter.CredentialID ||
-					filter.WireModel != "" && attempt.WireModel != filter.WireModel ||
-					filter.ReasoningEffort != "" && attempt.ReasoningEffort != filter.ReasoningEffort ||
-					!matchesAttemptOutcome(attempt, filter.Outcome) {
-					continue
-				}
-				if attempt.StartedAt.IsZero() {
-					stats.UnknownStart++
-					if !filter.Since.IsZero() || !filter.Until.IsZero() {
-						continue
-					}
-				}
-				if !filter.Since.IsZero() && attempt.StartedAt.Before(filter.Since) ||
-					!filter.Until.IsZero() && attempt.StartedAt.After(filter.Until) {
-					continue
-				}
-				overall.add(attempt)
-				if grouped != nil {
-					key := attemptGroupKey(filter.GroupBy, request, attempt)
-					bucket := grouped[key]
-					if bucket == nil {
-						bucket = newAttemptAccumulator()
-						grouped[key] = bucket
-					}
-					bucket.add(attempt)
-				}
-				if withList {
-					candidate := SavedAttempt{RequestID: row.ID, Ordinal: i + 1, Attempt: attempt}
-					if !hasCursor || compareSavedAttemptsDesc(cursorAnchor, candidate) < 0 {
-						items = append(items, candidate)
-					}
+			if err := bucket.addRow(row); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+
+	statsFields := []string{
+		attemptobservation.FieldRequestID,
+		attemptobservation.FieldOrdinal,
+		attemptobservation.FieldStartedAt,
+		attemptobservation.FieldCallerID,
+		attemptobservation.FieldUpstreamID,
+		attemptobservation.FieldCredentialID,
+		attemptobservation.FieldWireModel,
+		attemptobservation.FieldReasoningEffort,
+		attemptobservation.FieldOutcome,
+		attemptobservation.FieldTtfbMs,
+		attemptobservation.FieldTtftMs,
+		attemptobservation.FieldDurationMs,
+		attemptobservation.FieldSemantics,
+		attemptobservation.FieldUsageJSON,
+	}
+
+	// Pass 1: known-start attempts (started_at IS NOT NULL) using index keyset scan.
+	var lastKnown *ent.AttemptObservation
+	for {
+		query := applyAttemptBaseFilters(tx.AttemptObservation.Query(), mainCutoff, filter).
+			Where(attemptobservation.StartedAtNotNil())
+		if !filter.Since.IsZero() {
+			query.Where(attemptobservation.StartedAtGTE(filter.Since.UTC()))
+		}
+		if !filter.Until.IsZero() {
+			query.Where(attemptobservation.StartedAtLTE(filter.Until.UTC()))
+		}
+		if lastKnown != nil && lastKnown.StartedAt != nil {
+			ts := lastKnown.StartedAt.UTC()
+			query.Where(attemptobservation.Or(
+				attemptobservation.StartedAtLT(ts),
+				attemptobservation.And(
+					attemptobservation.StartedAtEQ(ts),
+					attemptobservation.RequestIDLT(lastKnown.RequestID),
+				),
+				attemptobservation.And(
+					attemptobservation.StartedAtEQ(ts),
+					attemptobservation.RequestIDEQ(lastKnown.RequestID),
+					attemptobservation.OrdinalLT(lastKnown.Ordinal),
+				),
+			))
+		}
+		rows, err := query.
+			Order(
+				attemptobservation.ByStartedAt(entsql.OrderDesc()),
+				attemptobservation.ByRequestID(entsql.OrderDesc()),
+				attemptobservation.ByOrdinal(entsql.OrderDesc()),
+			).
+			Limit(observationReclaimBatch).
+			Select(statsFields...).
+			All(ctx)
+		if err != nil {
+			return ObservationStats{}, nil, dbError("read attempt observation stats", err)
+		}
+		for _, row := range rows {
+			if err := consumeRow(row); err != nil {
+				return ObservationStats{}, nil, err
+			}
+		}
+		if len(rows) < observationReclaimBatch {
+			break
+		}
+		lastKnown = rows[len(rows)-1]
+	}
+
+	// Pass 2: unknown-start attempts (started_at IS NULL).
+	hasTimeBound := !filter.Since.IsZero() || !filter.Until.IsZero()
+	if hasTimeBound {
+		unknownCount, err := applyAttemptBaseFilters(tx.AttemptObservation.Query(), mainCutoff, filter).
+			Where(attemptobservation.StartedAtIsNil()).
+			Count(ctx)
+		if err != nil {
+			return ObservationStats{}, nil, dbError("count unknown-start attempts", err)
+		}
+		stats.UnknownStart = unknownCount
+	} else {
+		var lastUnknown *ent.AttemptObservation
+		for {
+			query := applyAttemptBaseFilters(tx.AttemptObservation.Query(), mainCutoff, filter).
+				Where(attemptobservation.StartedAtIsNil())
+			if lastUnknown != nil {
+				query.Where(attemptobservation.Or(
+					attemptobservation.RequestIDLT(lastUnknown.RequestID),
+					attemptobservation.And(
+						attemptobservation.RequestIDEQ(lastUnknown.RequestID),
+						attemptobservation.OrdinalLT(lastUnknown.Ordinal),
+					),
+				))
+			}
+			rows, err := query.
+				Order(
+					attemptobservation.ByRequestID(entsql.OrderDesc()),
+					attemptobservation.ByOrdinal(entsql.OrderDesc()),
+				).
+				Limit(observationReclaimBatch).
+				Select(statsFields...).
+				All(ctx)
+			if err != nil {
+				return ObservationStats{}, nil, dbError("read unknown-start attempt stats", err)
+			}
+			for _, row := range rows {
+				stats.UnknownStart++
+				if err := consumeRow(row); err != nil {
+					return ObservationStats{}, nil, err
 				}
 			}
-			if len(items) > filter.Limit+1+observationReclaimBatch {
-				items = limitAttempts(items, filter.Limit+1)
+			if len(rows) < observationReclaimBatch {
+				break
 			}
-			return nil
-		})
-	})
+			lastUnknown = rows[len(rows)-1]
+		}
+	}
+
 	outcomes := overall.outcomes
 	latency := observation.SummarizeLatency(overall.ttfb, overall.ttft, overall.duration)
 	stats.Count = overall.count
@@ -354,29 +638,7 @@ func (s *Store) queryAttempts(ctx context.Context, filter AttemptQuery, withList
 			Items:   breakdownItems,
 		}
 	}
-	items = limitAttempts(items, filter.Limit+1)
-	var nextCursor string
-	if len(items) > filter.Limit {
-		items = items[:filter.Limit]
-		last := items[len(items)-1]
-		nextCursor = encodeAttemptCursor(last.StartedAt, last.RequestID, last.Ordinal)
-	}
-	return items, nextCursor, stats, breakdown, err
-}
-
-func compareSavedAttemptsDesc(a, b SavedAttempt) int {
-	if order := b.StartedAt.Compare(a.StartedAt); order != 0 {
-		return order
-	}
-	if order := strings.Compare(b.RequestID, a.RequestID); order != 0 {
-		return order
-	}
-	return b.Ordinal - a.Ordinal
-}
-
-func limitAttempts(items []SavedAttempt, limit int) []SavedAttempt {
-	slices.SortFunc(items, compareSavedAttemptsDesc)
-	return items[:min(limit, len(items))]
+	return stats, breakdown, nil
 }
 
 func (s *Store) RequestObservationStats(ctx context.Context, filter ObservationQuery, view string) (ObservationStats, error) {
@@ -390,15 +652,6 @@ func (s *Store) RequestObservationStats(ctx context.Context, filter ObservationQ
 			var request observation.Request
 			if err := json.Unmarshal(row.Facts, &request); err != nil {
 				return ErrUnverifiedDatabase
-			}
-			if filter.Model != "" && request.Model != filter.Model {
-				return nil
-			}
-			if filter.ReasoningEffort != "" && request.ReasoningEffort != filter.ReasoningEffort {
-				return nil
-			}
-			if filter.Outcome != "" && classifyRequestOutcome(request) != filter.Outcome {
-				return nil
 			}
 			stats.Count++
 			attempts := request.Attempts
@@ -502,9 +755,10 @@ func walkObservationRows(ctx context.Context, tx transaction, filter Observation
 	if err != nil {
 		return err
 	}
+	cutoff := retention.mainCutoff(time.Now())
 	var last *ent.RequestObservation
 	for {
-		query := tx.RequestObservation.Query().Where(requestobservation.StartedAtGT(retention.mainCutoff(time.Now())))
+		query := tx.RequestObservation.Query().Where(requestobservation.StartedAtGT(cutoff))
 		if !filter.Since.IsZero() {
 			query.Where(requestobservation.StartedAtGTE(filter.Since.UTC()))
 		}
@@ -514,13 +768,22 @@ func walkObservationRows(ctx context.Context, tx transaction, filter Observation
 		if filter.CallerID > 0 {
 			query.Where(requestobservation.CallerIDEQ(filter.CallerID))
 		}
+		if filter.Model != "" {
+			query.Where(requestobservation.ModelEQ(filter.Model))
+		}
+		if filter.ReasoningEffort != "" {
+			query.Where(requestobservation.ReasoningEffortEQ(filter.ReasoningEffort))
+		}
+		if filter.Outcome != "" {
+			query.Where(requestobservation.OutcomeEQ(filter.Outcome))
+		}
 		if last != nil {
 			query.Where(requestobservation.Or(
 				requestobservation.StartedAtLT(last.StartedAt),
 				requestobservation.And(requestobservation.StartedAtEQ(last.StartedAt), requestobservation.IDLT(last.ID))))
 		}
 		rows, err := query.Order(requestobservation.ByStartedAt(entsql.OrderDesc()), requestobservation.ByID(entsql.OrderDesc())).
-			Limit(observationReclaimBatch).Select(requestobservation.FieldStartedAt, requestobservation.FieldFacts).All(ctx)
+			Limit(observationReclaimBatch).Select(requestobservation.FieldID, requestobservation.FieldStartedAt, requestobservation.FieldFacts).All(ctx)
 		if err != nil {
 			return dbError("read observation groups", err)
 		}

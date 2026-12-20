@@ -104,13 +104,28 @@ func (RequestObservation) Fields() []ent.Field {
 		field.Text("id").Immutable(),
 		field.Time("started_at").Immutable(),
 		field.Int64("caller_id").Optional().Nillable().Immutable(),
+		field.Int64("request_profile_id").Optional().Nillable().Immutable(),
+		field.Text("operation").Default("").Immutable(),
+		field.Text("model").Default("").Immutable(),
+		field.Text("reasoning_effort").Default("").Immutable(),
+		field.Text("outcome").Default("").Immutable(),
+		field.Text("error_code").Default("").Immutable(),
+		field.Int("attempt_count").Default(0).Immutable(),
+		field.Text("delivery_state").Default("").Immutable(),
+		field.Time("last_attempt_started_at").Optional().Nillable().Immutable(),
 		field.JSON("facts", json.RawMessage{}).Immutable(),
 		field.JSON("diagnostic_text", json.RawMessage{}).Optional(),
 	}
 }
 
 func (RequestObservation) Indexes() []ent.Index {
-	return []ent.Index{index.Fields("started_at"), index.Fields("caller_id", "started_at")}
+	return []ent.Index{
+		index.Fields("started_at"),
+		index.Fields("caller_id", "started_at"),
+		index.Fields("model", "started_at"),
+		index.Fields("outcome", "started_at"),
+		index.Fields("reasoning_effort", "started_at"),
+	}
 }
 
 type ObservationRetention struct{ ent.Schema }
@@ -142,6 +157,10 @@ func (ObservationRetention) Fields() []ent.Field {
 		field.Int("main_seconds").Default(604800),
 		field.Int("text_seconds").Default(86400),
 		field.Int("max_groups").Default(100000),
+		field.Time("rollup_5m_until").Default(func() time.Time { return time.Unix(0, 0).UTC() }),
+		field.Time("rollup_1h_until").Default(func() time.Time { return time.Unix(0, 0).UTC() }),
+		field.Int("rollup_5m_seconds").Default(172800),
+		field.Int("rollup_1h_seconds").Default(7776000),
 	}
 }
 

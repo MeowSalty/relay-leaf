@@ -51,6 +51,8 @@ type ObservationSettings struct {
 	MainTTLSec       int `json:"main_ttl_sec"`
 	DiagnosticTTLSec int `json:"diagnostic_ttl_sec"`
 	MaxGroups        int `json:"max_groups"`
+	Rollup5mTTLSec   int `json:"rollup_5m_ttl_sec"`
+	Rollup1hTTLSec   int `json:"rollup_1h_ttl_sec"`
 }
 
 type CleanupSettings struct {
@@ -98,6 +100,8 @@ type ObservationRetentionState struct {
 	MainUntil       *time.Time `json:"main_until,omitempty"`
 	TextUntil       *time.Time `json:"text_until,omitempty"`
 	TextFormedUntil *time.Time `json:"text_formed_until,omitempty"`
+	Rollup5mUntil   *time.Time `json:"rollup_5m_until,omitempty"`
+	Rollup1hUntil   *time.Time `json:"rollup_1h_until,omitempty"`
 }
 
 type SystemSettingsEdit struct {
@@ -121,10 +125,13 @@ type EnvObservationRetention struct {
 	MainTTLSec       *int
 	DiagnosticTTLSec *int
 	MaxGroups        *int
+	Rollup5mTTLSec   *int
+	Rollup1hTTLSec   *int
 }
 
 func (e EnvObservationRetention) IsEmpty() bool {
-	return e.MainTTLSec == nil && e.DiagnosticTTLSec == nil && e.MaxGroups == nil
+	return e.MainTTLSec == nil && e.DiagnosticTTLSec == nil && e.MaxGroups == nil &&
+		e.Rollup5mTTLSec == nil && e.Rollup1hTTLSec == nil
 }
 
 // persistedSystemSettings stores the four non-observation setting groups in
@@ -143,6 +150,8 @@ func DefaultSystemSettings() SystemSettings {
 			MainTTLSec:       604800,
 			DiagnosticTTLSec: 86400,
 			MaxGroups:        100000,
+			Rollup5mTTLSec:   172800,
+			Rollup1hTTLSec:   7776000,
 		},
 		Cleanup: CleanupSettings{
 			ObservationReclaimIntervalSec:  60,
@@ -196,6 +205,12 @@ func normalizeSystemSettings(s SystemSettings) SystemSettings {
 	}
 	if s.Observation.MaxGroups < 1 || s.Observation.MaxGroups > 1000000 {
 		s.Observation.MaxGroups = d.Observation.MaxGroups
+	}
+	if s.Observation.Rollup5mTTLSec < 3600 || s.Observation.Rollup5mTTLSec > 2592000 {
+		s.Observation.Rollup5mTTLSec = d.Observation.Rollup5mTTLSec
+	}
+	if s.Observation.Rollup1hTTLSec < 86400 || s.Observation.Rollup1hTTLSec > 31536000 {
+		s.Observation.Rollup1hTTLSec = d.Observation.Rollup1hTTLSec
 	}
 
 	if s.Cleanup.ObservationReclaimIntervalSec < 10 || s.Cleanup.ObservationReclaimIntervalSec > 86400 {
@@ -265,6 +280,12 @@ func validateObservationSettings(v ObservationSettings) error {
 	}
 	if v.MaxGroups < 1 || v.MaxGroups > 1000000 {
 		return settingsFieldError("observation.max_groups", "max_groups must be between 1 and 1000000")
+	}
+	if v.Rollup5mTTLSec < 3600 || v.Rollup5mTTLSec > 2592000 {
+		return settingsFieldError("observation.rollup_5m_ttl_sec", "rollup_5m_ttl_sec must be between 3600 and 2592000")
+	}
+	if v.Rollup1hTTLSec < 86400 || v.Rollup1hTTLSec > 31536000 {
+		return settingsFieldError("observation.rollup_1h_ttl_sec", "rollup_1h_ttl_sec must be between 86400 and 31536000")
 	}
 	return nil
 }
@@ -343,6 +364,8 @@ func retentionStateView(r observationRetention) ObservationRetentionState {
 		MainUntil:       optionalRetentionTime(r.mainUntil),
 		TextUntil:       optionalRetentionTime(r.textUntil),
 		TextFormedUntil: optionalRetentionTime(r.textFormedUntil),
+		Rollup5mUntil:   optionalRetentionTime(r.rollup5mUntil),
+		Rollup1hUntil:   optionalRetentionTime(r.rollup1hUntil),
 	}
 }
 
@@ -376,6 +399,8 @@ func readSystemSettingsWithRetention(ctx context.Context, tx transaction) (Syste
 			MainTTLSec:       int(retention.policy.Main / time.Second),
 			DiagnosticTTLSec: int(retention.policy.Text / time.Second),
 			MaxGroups:        retention.policy.MaxGroups,
+			Rollup5mTTLSec:   int(retention.policy.Rollup5m / time.Second),
+			Rollup1hTTLSec:   int(retention.policy.Rollup1h / time.Second),
 		},
 		Cleanup:   persisted.Cleanup,
 		Catalog:   persisted.Catalog,
@@ -427,6 +452,14 @@ func saveObservationRetentionUpdate(ctx context.Context, tx transaction, previou
 	mainChanged := next.Main != previous.policy.Main
 	textChanged := next.Text != previous.policy.Text
 	maxChanged := next.MaxGroups != previous.policy.MaxGroups
+	if next.Rollup5m <= 0 {
+		next.Rollup5m = previous.policy.Rollup5m
+	}
+	if next.Rollup1h <= 0 {
+		next.Rollup1h = previous.policy.Rollup1h
+	}
+	rollup5mChanged := next.Rollup5m != previous.policy.Rollup5m
+	rollup1hChanged := next.Rollup1h != previous.policy.Rollup1h
 
 	effectiveMainUntil := previous.mainUntil
 	if mainChanged {
@@ -450,25 +483,33 @@ func saveObservationRetentionUpdate(ctx context.Context, tx transaction, previou
 			cutoff = effectiveMainUntil
 		}
 		limitGroups := min(previous.policy.MaxGroups, next.MaxGroups)
-		extra, err := tx.RequestObservation.Query().
-			Where(requestobservation.StartedAtGT(cutoff)).
-			Order(requestobservation.ByStartedAt(entsql.OrderDesc())).
-			Offset(limitGroups).
-			Limit(1).
-			Select(requestobservation.FieldStartedAt).
-			All(ctx)
+		overflowAt, found, _, err := findObservationOverflowCutoff(ctx, tx, cutoff, limitGroups)
 		if err != nil {
-			return dbError("check observation capacity", err)
+			return err
 		}
-		if len(extra) == 1 {
-			if err := advanceObservationCutoff(ctx, tx, "main", extra[0].StartedAt); err != nil {
+		if found {
+			if err := advanceObservationCutoff(ctx, tx, "main", overflowAt); err != nil {
 				return err
 			}
+		}
+	}
+	if rollup5mChanged {
+		target := alignRollupBucket(now.Add(-min(previous.policy.Rollup5m, next.Rollup5m)), rollupGranularity5m)
+		if err := advanceObservationCutoff(ctx, tx, "rollup_5m", target); err != nil {
+			return err
+		}
+	}
+	if rollup1hChanged {
+		target := alignRollupBucket(now.Add(-min(previous.policy.Rollup1h, next.Rollup1h)), rollupGranularity1h)
+		if err := advanceObservationCutoff(ctx, tx, "rollup_1h", target); err != nil {
+			return err
 		}
 	}
 
 	mainSec := int(next.Main / time.Second)
 	textSec := int(next.Text / time.Second)
+	rollup5mSec := int(next.Rollup5m / time.Second)
+	rollup1hSec := int(next.Rollup1h / time.Second)
 	exists, err := tx.ObservationRetention.Query().Where(observationretention.IDEQ(1)).Exist(ctx)
 	if err != nil {
 		return dbError("check observation retention record", err)
@@ -479,6 +520,8 @@ func saveObservationRetentionUpdate(ctx context.Context, tx transaction, previou
 			SetMainSeconds(mainSec).
 			SetTextSeconds(textSec).
 			SetMaxGroups(next.MaxGroups).
+			SetRollup5mSeconds(rollup5mSec).
+			SetRollup1hSeconds(rollup1hSec).
 			Exec(ctx); err != nil {
 			return dbError("create observation retention policy", err)
 		}
@@ -488,6 +531,8 @@ func saveObservationRetentionUpdate(ctx context.Context, tx transaction, previou
 		SetMainSeconds(mainSec).
 		SetTextSeconds(textSec).
 		SetMaxGroups(next.MaxGroups).
+		SetRollup5mSeconds(rollup5mSec).
+		SetRollup1hSeconds(rollup1hSec).
 		Exec(ctx); err != nil {
 		return dbError("update observation retention policy", err)
 	}
@@ -510,12 +555,18 @@ func (s *Store) ApplyEnvObservationRetention(ctx context.Context, env EnvObserva
 	if env.MaxGroups != nil && (*env.MaxGroups < 1 || *env.MaxGroups > 1000000) {
 		return settingsFieldError("observation.max_groups", "max_groups must be between 1 and 1000000")
 	}
+	if env.Rollup5mTTLSec != nil && (*env.Rollup5mTTLSec < 3600 || *env.Rollup5mTTLSec > 2592000) {
+		return settingsFieldError("observation.rollup_5m_ttl_sec", "rollup_5m_ttl_sec must be between 3600 and 2592000")
+	}
+	if env.Rollup1hTTLSec != nil && (*env.Rollup1hTTLSec < 86400 || *env.Rollup1hTTLSec > 31536000) {
+		return settingsFieldError("observation.rollup_1h_ttl_sec", "rollup_1h_ttl_sec must be between 86400 and 31536000")
+	}
 	if now.IsZero() {
 		now = time.Now().UTC()
 	} else {
 		now = now.UTC()
 	}
-	return s.maintainConfig(ctx, "apply environment observation retention", []string{observationretention.Table, requestobservation.Table}, func(tx transaction) error {
+	err := s.maintainConfig(ctx, "apply environment observation retention", []string{observationretention.Table, requestobservation.Table}, func(tx transaction) error {
 		previous, err := readObservationRetention(ctx, tx)
 		if err != nil {
 			return err
@@ -530,8 +581,18 @@ func (s *Store) ApplyEnvObservationRetention(ctx context.Context, env EnvObserva
 		if env.MaxGroups != nil {
 			next.MaxGroups = *env.MaxGroups
 		}
+		if env.Rollup5mTTLSec != nil {
+			next.Rollup5m = time.Duration(*env.Rollup5mTTLSec) * time.Second
+		}
+		if env.Rollup1hTTLSec != nil {
+			next.Rollup1h = time.Duration(*env.Rollup1hTTLSec) * time.Second
+		}
 		return saveObservationRetentionUpdate(ctx, tx, previous, next, now)
 	})
+	if err == nil {
+		s.invalidateObservationCount()
+	}
+	return err
 }
 
 func (s *Store) UpdateSystemSettings(ctx context.Context, patch SystemSettingsPatch, envLocks map[string]string, now time.Time) (SystemSettingsEdit, error) {
@@ -578,6 +639,12 @@ func (s *Store) UpdateSystemSettings(ctx context.Context, patch SystemSettingsPa
 			if envName, locked := envLocks["observation.max_groups"]; locked && candidate.MaxGroups != current.Observation.MaxGroups {
 				return &EnvLockedError{Field: "observation.max_groups", Env: envName}
 			}
+			if envName, locked := envLocks["observation.rollup_5m_ttl_sec"]; locked && candidate.Rollup5mTTLSec != current.Observation.Rollup5mTTLSec {
+				return &EnvLockedError{Field: "observation.rollup_5m_ttl_sec", Env: envName}
+			}
+			if envName, locked := envLocks["observation.rollup_1h_ttl_sec"]; locked && candidate.Rollup1hTTLSec != current.Observation.Rollup1hTTLSec {
+				return &EnvLockedError{Field: "observation.rollup_1h_ttl_sec", Env: envName}
+			}
 			if err := validateObservationSettings(candidate); err != nil {
 				return err
 			}
@@ -613,6 +680,8 @@ func (s *Store) UpdateSystemSettings(ctx context.Context, patch SystemSettingsPa
 				Main:      time.Duration(next.Observation.MainTTLSec) * time.Second,
 				Text:      time.Duration(next.Observation.DiagnosticTTLSec) * time.Second,
 				MaxGroups: next.Observation.MaxGroups,
+				Rollup5m:  time.Duration(next.Observation.Rollup5mTTLSec) * time.Second,
+				Rollup1h:  time.Duration(next.Observation.Rollup1hTTLSec) * time.Second,
 			}
 			if err := saveObservationRetentionUpdate(ctx, tx, retention, policy, now); err != nil {
 				return err
@@ -656,6 +725,9 @@ func (s *Store) UpdateSystemSettings(ctx context.Context, patch SystemSettingsPa
 		}
 		return nil
 	})
+	if err == nil && patch.Observation != nil {
+		s.invalidateObservationCount()
+	}
 	return result, err
 }
 
@@ -905,13 +977,17 @@ type PostgresStorageStats struct {
 }
 
 type TableStorageStats struct {
-	ObservationsTotal       int        `json:"observations_total"`
-	ObservationsWithText    int        `json:"observations_with_text"`
-	ObservationsOldestAt    *time.Time `json:"observations_oldest_at,omitempty"`
-	ResponseBindingsTotal   int        `json:"response_bindings_total"`
-	ResponseBindingsExpired int        `json:"response_bindings_expired"`
-	AdminTokensTotal        int        `json:"admin_tokens_total"`
-	AdminTokensInactive     int        `json:"admin_tokens_inactive"`
+	ObservationsTotal        int        `json:"observations_total"`
+	ObservationsWithText     int        `json:"observations_with_text"`
+	ObservationsOldestAt     *time.Time `json:"observations_oldest_at,omitempty"`
+	AttemptObservationsTotal int        `json:"attempt_observations_total"`
+	RollupRequestRows        int        `json:"rollup_request_rows"`
+	RollupAttemptRows        int        `json:"rollup_attempt_rows"`
+	RollupErrorRows          int        `json:"rollup_error_rows"`
+	ResponseBindingsTotal    int        `json:"response_bindings_total"`
+	ResponseBindingsExpired  int        `json:"response_bindings_expired"`
+	AdminTokensTotal         int        `json:"admin_tokens_total"`
+	AdminTokensInactive      int        `json:"admin_tokens_inactive"`
 }
 
 type CatalogCacheStats struct {
@@ -1011,6 +1087,22 @@ func (s *Store) StorageOverview(ctx context.Context, now time.Time) (StorageOver
 			u := oldestRows[0].StartedAt.UTC()
 			oldestAt = &u
 		}
+		attemptTotal, err := tx.AttemptObservation.Query().Count(ctx)
+		if err != nil {
+			return dbError("count attempt observations", err)
+		}
+		rollupReqRows, err := tx.ObservationRequestRollup.Query().Count(ctx)
+		if err != nil {
+			return dbError("count observation request rollups", err)
+		}
+		rollupAttRows, err := tx.ObservationAttemptRollup.Query().Count(ctx)
+		if err != nil {
+			return dbError("count observation attempt rollups", err)
+		}
+		rollupErrRows, err := tx.ObservationErrorRollup.Query().Count(ctx)
+		if err != nil {
+			return dbError("count observation error rollups", err)
+		}
 
 		respTotal, err := tx.ResponseBinding.Query().Count(ctx)
 		if err != nil {
@@ -1080,13 +1172,17 @@ func (s *Store) StorageOverview(ctx context.Context, now time.Time) (StorageOver
 		}
 
 		overview.Tables = TableStorageStats{
-			ObservationsTotal:       obsTotal,
-			ObservationsWithText:    obsWithText,
-			ObservationsOldestAt:    oldestAt,
-			ResponseBindingsTotal:   respTotal,
-			ResponseBindingsExpired: respExpired,
-			AdminTokensTotal:        tokenTotal,
-			AdminTokensInactive:     tokenInactive,
+			ObservationsTotal:        obsTotal,
+			ObservationsWithText:     obsWithText,
+			ObservationsOldestAt:     oldestAt,
+			AttemptObservationsTotal: attemptTotal,
+			RollupRequestRows:        rollupReqRows,
+			RollupAttemptRows:        rollupAttRows,
+			RollupErrorRows:          rollupErrRows,
+			ResponseBindingsTotal:    respTotal,
+			ResponseBindingsExpired:  respExpired,
+			AdminTokensTotal:         tokenTotal,
+			AdminTokensInactive:      tokenInactive,
 		}
 
 		snapshotRow, err := tx.DirectorySnapshot.Get(ctx, modelsDev)

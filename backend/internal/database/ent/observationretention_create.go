@@ -104,6 +104,62 @@ func (_c *ObservationRetentionCreate) SetNillableMaxGroups(v *int) *ObservationR
 	return _c
 }
 
+// SetRollup5mUntil sets the "rollup_5m_until" field.
+func (_c *ObservationRetentionCreate) SetRollup5mUntil(v time.Time) *ObservationRetentionCreate {
+	_c.mutation.SetRollup5mUntil(v)
+	return _c
+}
+
+// SetNillableRollup5mUntil sets the "rollup_5m_until" field if the given value is not nil.
+func (_c *ObservationRetentionCreate) SetNillableRollup5mUntil(v *time.Time) *ObservationRetentionCreate {
+	if v != nil {
+		_c.SetRollup5mUntil(*v)
+	}
+	return _c
+}
+
+// SetRollup1hUntil sets the "rollup_1h_until" field.
+func (_c *ObservationRetentionCreate) SetRollup1hUntil(v time.Time) *ObservationRetentionCreate {
+	_c.mutation.SetRollup1hUntil(v)
+	return _c
+}
+
+// SetNillableRollup1hUntil sets the "rollup_1h_until" field if the given value is not nil.
+func (_c *ObservationRetentionCreate) SetNillableRollup1hUntil(v *time.Time) *ObservationRetentionCreate {
+	if v != nil {
+		_c.SetRollup1hUntil(*v)
+	}
+	return _c
+}
+
+// SetRollup5mSeconds sets the "rollup_5m_seconds" field.
+func (_c *ObservationRetentionCreate) SetRollup5mSeconds(v int) *ObservationRetentionCreate {
+	_c.mutation.SetRollup5mSeconds(v)
+	return _c
+}
+
+// SetNillableRollup5mSeconds sets the "rollup_5m_seconds" field if the given value is not nil.
+func (_c *ObservationRetentionCreate) SetNillableRollup5mSeconds(v *int) *ObservationRetentionCreate {
+	if v != nil {
+		_c.SetRollup5mSeconds(*v)
+	}
+	return _c
+}
+
+// SetRollup1hSeconds sets the "rollup_1h_seconds" field.
+func (_c *ObservationRetentionCreate) SetRollup1hSeconds(v int) *ObservationRetentionCreate {
+	_c.mutation.SetRollup1hSeconds(v)
+	return _c
+}
+
+// SetNillableRollup1hSeconds sets the "rollup_1h_seconds" field if the given value is not nil.
+func (_c *ObservationRetentionCreate) SetNillableRollup1hSeconds(v *int) *ObservationRetentionCreate {
+	if v != nil {
+		_c.SetRollup1hSeconds(*v)
+	}
+	return _c
+}
+
 // SetID sets the "id" field.
 func (_c *ObservationRetentionCreate) SetID(v int) *ObservationRetentionCreate {
 	_c.mutation.SetID(v)
@@ -169,6 +225,22 @@ func (_c *ObservationRetentionCreate) defaults() {
 		v := observationretention.DefaultMaxGroups
 		_c.mutation.SetMaxGroups(v)
 	}
+	if _, ok := _c.mutation.Rollup5mUntil(); !ok {
+		v := observationretention.DefaultRollup5mUntil()
+		_c.mutation.SetRollup5mUntil(v)
+	}
+	if _, ok := _c.mutation.Rollup1hUntil(); !ok {
+		v := observationretention.DefaultRollup1hUntil()
+		_c.mutation.SetRollup1hUntil(v)
+	}
+	if _, ok := _c.mutation.Rollup5mSeconds(); !ok {
+		v := observationretention.DefaultRollup5mSeconds
+		_c.mutation.SetRollup5mSeconds(v)
+	}
+	if _, ok := _c.mutation.Rollup1hSeconds(); !ok {
+		v := observationretention.DefaultRollup1hSeconds
+		_c.mutation.SetRollup1hSeconds(v)
+	}
 }
 
 // check runs all checks and user-defined validators on the builder.
@@ -190,6 +262,18 @@ func (_c *ObservationRetentionCreate) check() error {
 	}
 	if _, ok := _c.mutation.MaxGroups(); !ok {
 		return &ValidationError{Name: "max_groups", err: errors.New(`ent: missing required field "ObservationRetention.max_groups"`)}
+	}
+	if _, ok := _c.mutation.Rollup5mUntil(); !ok {
+		return &ValidationError{Name: "rollup_5m_until", err: errors.New(`ent: missing required field "ObservationRetention.rollup_5m_until"`)}
+	}
+	if _, ok := _c.mutation.Rollup1hUntil(); !ok {
+		return &ValidationError{Name: "rollup_1h_until", err: errors.New(`ent: missing required field "ObservationRetention.rollup_1h_until"`)}
+	}
+	if _, ok := _c.mutation.Rollup5mSeconds(); !ok {
+		return &ValidationError{Name: "rollup_5m_seconds", err: errors.New(`ent: missing required field "ObservationRetention.rollup_5m_seconds"`)}
+	}
+	if _, ok := _c.mutation.Rollup1hSeconds(); !ok {
+		return &ValidationError{Name: "rollup_1h_seconds", err: errors.New(`ent: missing required field "ObservationRetention.rollup_1h_seconds"`)}
 	}
 	return nil
 }
@@ -247,6 +331,22 @@ func (_c *ObservationRetentionCreate) createSpec() (*ObservationRetention, *sqlg
 	if value, ok := _c.mutation.MaxGroups(); ok {
 		_spec.SetField(observationretention.FieldMaxGroups, field.TypeInt, value)
 		_node.MaxGroups = value
+	}
+	if value, ok := _c.mutation.Rollup5mUntil(); ok {
+		_spec.SetField(observationretention.FieldRollup5mUntil, field.TypeTime, value)
+		_node.Rollup5mUntil = value
+	}
+	if value, ok := _c.mutation.Rollup1hUntil(); ok {
+		_spec.SetField(observationretention.FieldRollup1hUntil, field.TypeTime, value)
+		_node.Rollup1hUntil = value
+	}
+	if value, ok := _c.mutation.Rollup5mSeconds(); ok {
+		_spec.SetField(observationretention.FieldRollup5mSeconds, field.TypeInt, value)
+		_node.Rollup5mSeconds = value
+	}
+	if value, ok := _c.mutation.Rollup1hSeconds(); ok {
+		_spec.SetField(observationretention.FieldRollup1hSeconds, field.TypeInt, value)
+		_node.Rollup1hSeconds = value
 	}
 	return _node, _spec
 }

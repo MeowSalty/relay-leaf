@@ -99,6 +99,12 @@ func (_u *RequestObservationUpdate) sqlSave(ctx context.Context) (_node int, err
 	if _u.mutation.CallerIDCleared() {
 		_spec.ClearField(requestobservation.FieldCallerID, field.TypeInt64)
 	}
+	if _u.mutation.RequestProfileIDCleared() {
+		_spec.ClearField(requestobservation.FieldRequestProfileID, field.TypeInt64)
+	}
+	if _u.mutation.LastAttemptStartedAtCleared() {
+		_spec.ClearField(requestobservation.FieldLastAttemptStartedAt, field.TypeTime)
+	}
 	if value, ok := _u.mutation.DiagnosticText(); ok {
 		_spec.SetField(requestobservation.FieldDiagnosticText, field.TypeJSON, value)
 	}
@@ -231,6 +237,12 @@ func (_u *RequestObservationUpdateOne) sqlSave(ctx context.Context) (_node *Requ
 	}
 	if _u.mutation.CallerIDCleared() {
 		_spec.ClearField(requestobservation.FieldCallerID, field.TypeInt64)
+	}
+	if _u.mutation.RequestProfileIDCleared() {
+		_spec.ClearField(requestobservation.FieldRequestProfileID, field.TypeInt64)
+	}
+	if _u.mutation.LastAttemptStartedAtCleared() {
+		_spec.ClearField(requestobservation.FieldLastAttemptStartedAt, field.TypeTime)
 	}
 	if value, ok := _u.mutation.DiagnosticText(); ok {
 		_spec.SetField(requestobservation.FieldDiagnosticText, field.TypeJSON, value)

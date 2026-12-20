@@ -4,11 +4,16 @@ package ent
 
 import (
 	"relay-leaf/backend/internal/database/ent/adminaccount"
+	"relay-leaf/backend/internal/database/ent/attemptobservation"
 	"relay-leaf/backend/internal/database/ent/directorysnapshot"
 	"relay-leaf/backend/internal/database/ent/gatewaykey"
 	"relay-leaf/backend/internal/database/ent/modelrule"
+	"relay-leaf/backend/internal/database/ent/observationattemptrollup"
+	"relay-leaf/backend/internal/database/ent/observationerrorrollup"
+	"relay-leaf/backend/internal/database/ent/observationrequestrollup"
 	"relay-leaf/backend/internal/database/ent/observationretention"
 	"relay-leaf/backend/internal/database/ent/publicmodel"
+	"relay-leaf/backend/internal/database/ent/requestobservation"
 	"relay-leaf/backend/internal/database/ent/requestprofilepolicybinding"
 	"relay-leaf/backend/internal/database/ent/schema"
 	"relay-leaf/backend/internal/database/ent/upstream"
@@ -29,6 +34,28 @@ func init() {
 	adminaccountDescAuthGeneration := adminaccountFields[3].Descriptor()
 	// adminaccount.DefaultAuthGeneration holds the default value on creation for the auth_generation field.
 	adminaccount.DefaultAuthGeneration = adminaccountDescAuthGeneration.Default.(int64)
+	attemptobservationFields := schema.AttemptObservation{}.Fields()
+	_ = attemptobservationFields
+	// attemptobservationDescWireModel is the schema descriptor for wire_model field.
+	attemptobservationDescWireModel := attemptobservationFields[8].Descriptor()
+	// attemptobservation.DefaultWireModel holds the default value on creation for the wire_model field.
+	attemptobservation.DefaultWireModel = attemptobservationDescWireModel.Default.(string)
+	// attemptobservationDescReasoningEffort is the schema descriptor for reasoning_effort field.
+	attemptobservationDescReasoningEffort := attemptobservationFields[9].Descriptor()
+	// attemptobservation.DefaultReasoningEffort holds the default value on creation for the reasoning_effort field.
+	attemptobservation.DefaultReasoningEffort = attemptobservationDescReasoningEffort.Default.(string)
+	// attemptobservationDescOutcome is the schema descriptor for outcome field.
+	attemptobservationDescOutcome := attemptobservationFields[10].Descriptor()
+	// attemptobservation.DefaultOutcome holds the default value on creation for the outcome field.
+	attemptobservation.DefaultOutcome = attemptobservationDescOutcome.Default.(string)
+	// attemptobservationDescResponseMode is the schema descriptor for response_mode field.
+	attemptobservationDescResponseMode := attemptobservationFields[11].Descriptor()
+	// attemptobservation.DefaultResponseMode holds the default value on creation for the response_mode field.
+	attemptobservation.DefaultResponseMode = attemptobservationDescResponseMode.Default.(string)
+	// attemptobservationDescSemantics is the schema descriptor for semantics field.
+	attemptobservationDescSemantics := attemptobservationFields[15].Descriptor()
+	// attemptobservation.DefaultSemantics holds the default value on creation for the semantics field.
+	attemptobservation.DefaultSemantics = attemptobservationDescSemantics.Default.(string)
 	directorysnapshotFields := schema.DirectorySnapshot{}.Fields()
 	_ = directorysnapshotFields
 	// directorysnapshotDescContentHash is the schema descriptor for content_hash field.
@@ -69,6 +96,144 @@ func init() {
 	modelruleDescEnabled := modelruleFields[5].Descriptor()
 	// modelrule.DefaultEnabled holds the default value on creation for the enabled field.
 	modelrule.DefaultEnabled = modelruleDescEnabled.Default.(bool)
+	observationattemptrollupFields := schema.ObservationAttemptRollup{}.Fields()
+	_ = observationattemptrollupFields
+	// observationattemptrollupDescUpstreamID is the schema descriptor for upstream_id field.
+	observationattemptrollupDescUpstreamID := observationattemptrollupFields[3].Descriptor()
+	// observationattemptrollup.DefaultUpstreamID holds the default value on creation for the upstream_id field.
+	observationattemptrollup.DefaultUpstreamID = observationattemptrollupDescUpstreamID.Default.(int64)
+	// observationattemptrollupDescCredentialID is the schema descriptor for credential_id field.
+	observationattemptrollupDescCredentialID := observationattemptrollupFields[4].Descriptor()
+	// observationattemptrollup.DefaultCredentialID holds the default value on creation for the credential_id field.
+	observationattemptrollup.DefaultCredentialID = observationattemptrollupDescCredentialID.Default.(int64)
+	// observationattemptrollupDescWireModel is the schema descriptor for wire_model field.
+	observationattemptrollupDescWireModel := observationattemptrollupFields[5].Descriptor()
+	// observationattemptrollup.DefaultWireModel holds the default value on creation for the wire_model field.
+	observationattemptrollup.DefaultWireModel = observationattemptrollupDescWireModel.Default.(string)
+	// observationattemptrollupDescCallerID is the schema descriptor for caller_id field.
+	observationattemptrollupDescCallerID := observationattemptrollupFields[6].Descriptor()
+	// observationattemptrollup.DefaultCallerID holds the default value on creation for the caller_id field.
+	observationattemptrollup.DefaultCallerID = observationattemptrollupDescCallerID.Default.(int64)
+	// observationattemptrollupDescReasoningEffort is the schema descriptor for reasoning_effort field.
+	observationattemptrollupDescReasoningEffort := observationattemptrollupFields[7].Descriptor()
+	// observationattemptrollup.DefaultReasoningEffort holds the default value on creation for the reasoning_effort field.
+	observationattemptrollup.DefaultReasoningEffort = observationattemptrollupDescReasoningEffort.Default.(string)
+	// observationattemptrollupDescSemantics is the schema descriptor for semantics field.
+	observationattemptrollupDescSemantics := observationattemptrollupFields[8].Descriptor()
+	// observationattemptrollup.DefaultSemantics holds the default value on creation for the semantics field.
+	observationattemptrollup.DefaultSemantics = observationattemptrollupDescSemantics.Default.(string)
+	// observationattemptrollupDescAttemptCount is the schema descriptor for attempt_count field.
+	observationattemptrollupDescAttemptCount := observationattemptrollupFields[9].Descriptor()
+	// observationattemptrollup.DefaultAttemptCount holds the default value on creation for the attempt_count field.
+	observationattemptrollup.DefaultAttemptCount = observationattemptrollupDescAttemptCount.Default.(int64)
+	// observationattemptrollupDescSuccess2xx is the schema descriptor for success_2xx field.
+	observationattemptrollupDescSuccess2xx := observationattemptrollupFields[10].Descriptor()
+	// observationattemptrollup.DefaultSuccess2xx holds the default value on creation for the success_2xx field.
+	observationattemptrollup.DefaultSuccess2xx = observationattemptrollupDescSuccess2xx.Default.(int64)
+	// observationattemptrollupDescRateLimited429 is the schema descriptor for rate_limited_429 field.
+	observationattemptrollupDescRateLimited429 := observationattemptrollupFields[11].Descriptor()
+	// observationattemptrollup.DefaultRateLimited429 holds the default value on creation for the rate_limited_429 field.
+	observationattemptrollup.DefaultRateLimited429 = observationattemptrollupDescRateLimited429.Default.(int64)
+	// observationattemptrollupDescClient4xx is the schema descriptor for client_4xx field.
+	observationattemptrollupDescClient4xx := observationattemptrollupFields[12].Descriptor()
+	// observationattemptrollup.DefaultClient4xx holds the default value on creation for the client_4xx field.
+	observationattemptrollup.DefaultClient4xx = observationattemptrollupDescClient4xx.Default.(int64)
+	// observationattemptrollupDescServerOrTransport is the schema descriptor for server_or_transport field.
+	observationattemptrollupDescServerOrTransport := observationattemptrollupFields[13].Descriptor()
+	// observationattemptrollup.DefaultServerOrTransport holds the default value on creation for the server_or_transport field.
+	observationattemptrollup.DefaultServerOrTransport = observationattemptrollupDescServerOrTransport.Default.(int64)
+	// observationattemptrollupDescCanceled is the schema descriptor for canceled field.
+	observationattemptrollupDescCanceled := observationattemptrollupFields[14].Descriptor()
+	// observationattemptrollup.DefaultCanceled holds the default value on creation for the canceled field.
+	observationattemptrollup.DefaultCanceled = observationattemptrollupDescCanceled.Default.(int64)
+	// observationattemptrollupDescUnclassifiedCount is the schema descriptor for unclassified_count field.
+	observationattemptrollupDescUnclassifiedCount := observationattemptrollupFields[15].Descriptor()
+	// observationattemptrollup.DefaultUnclassifiedCount holds the default value on creation for the unclassified_count field.
+	observationattemptrollup.DefaultUnclassifiedCount = observationattemptrollupDescUnclassifiedCount.Default.(int64)
+	// observationattemptrollupDescStreamOutputTokens is the schema descriptor for stream_output_tokens field.
+	observationattemptrollupDescStreamOutputTokens := observationattemptrollupFields[16].Descriptor()
+	// observationattemptrollup.DefaultStreamOutputTokens holds the default value on creation for the stream_output_tokens field.
+	observationattemptrollup.DefaultStreamOutputTokens = observationattemptrollupDescStreamOutputTokens.Default.(int64)
+	// observationattemptrollupDescStreamGenMs is the schema descriptor for stream_gen_ms field.
+	observationattemptrollupDescStreamGenMs := observationattemptrollupFields[17].Descriptor()
+	// observationattemptrollup.DefaultStreamGenMs holds the default value on creation for the stream_gen_ms field.
+	observationattemptrollup.DefaultStreamGenMs = observationattemptrollupDescStreamGenMs.Default.(int64)
+	observationerrorrollupFields := schema.ObservationErrorRollup{}.Fields()
+	_ = observationerrorrollupFields
+	// observationerrorrollupDescUpstreamID is the schema descriptor for upstream_id field.
+	observationerrorrollupDescUpstreamID := observationerrorrollupFields[5].Descriptor()
+	// observationerrorrollup.DefaultUpstreamID holds the default value on creation for the upstream_id field.
+	observationerrorrollup.DefaultUpstreamID = observationerrorrollupDescUpstreamID.Default.(int64)
+	// observationerrorrollupDescModel is the schema descriptor for model field.
+	observationerrorrollupDescModel := observationerrorrollupFields[6].Descriptor()
+	// observationerrorrollup.DefaultModel holds the default value on creation for the model field.
+	observationerrorrollup.DefaultModel = observationerrorrollupDescModel.Default.(string)
+	// observationerrorrollupDescCount is the schema descriptor for count field.
+	observationerrorrollupDescCount := observationerrorrollupFields[7].Descriptor()
+	// observationerrorrollup.DefaultCount holds the default value on creation for the count field.
+	observationerrorrollup.DefaultCount = observationerrorrollupDescCount.Default.(int64)
+	observationrequestrollupFields := schema.ObservationRequestRollup{}.Fields()
+	_ = observationrequestrollupFields
+	// observationrequestrollupDescCallerID is the schema descriptor for caller_id field.
+	observationrequestrollupDescCallerID := observationrequestrollupFields[3].Descriptor()
+	// observationrequestrollup.DefaultCallerID holds the default value on creation for the caller_id field.
+	observationrequestrollup.DefaultCallerID = observationrequestrollupDescCallerID.Default.(int64)
+	// observationrequestrollupDescRequestProfileID is the schema descriptor for request_profile_id field.
+	observationrequestrollupDescRequestProfileID := observationrequestrollupFields[4].Descriptor()
+	// observationrequestrollup.DefaultRequestProfileID holds the default value on creation for the request_profile_id field.
+	observationrequestrollup.DefaultRequestProfileID = observationrequestrollupDescRequestProfileID.Default.(int64)
+	// observationrequestrollupDescModel is the schema descriptor for model field.
+	observationrequestrollupDescModel := observationrequestrollupFields[5].Descriptor()
+	// observationrequestrollup.DefaultModel holds the default value on creation for the model field.
+	observationrequestrollup.DefaultModel = observationrequestrollupDescModel.Default.(string)
+	// observationrequestrollupDescOperation is the schema descriptor for operation field.
+	observationrequestrollupDescOperation := observationrequestrollupFields[6].Descriptor()
+	// observationrequestrollup.DefaultOperation holds the default value on creation for the operation field.
+	observationrequestrollup.DefaultOperation = observationrequestrollupDescOperation.Default.(string)
+	// observationrequestrollupDescReasoningEffort is the schema descriptor for reasoning_effort field.
+	observationrequestrollupDescReasoningEffort := observationrequestrollupFields[7].Descriptor()
+	// observationrequestrollup.DefaultReasoningEffort holds the default value on creation for the reasoning_effort field.
+	observationrequestrollup.DefaultReasoningEffort = observationrequestrollupDescReasoningEffort.Default.(string)
+	// observationrequestrollupDescSemantics is the schema descriptor for semantics field.
+	observationrequestrollupDescSemantics := observationrequestrollupFields[8].Descriptor()
+	// observationrequestrollup.DefaultSemantics holds the default value on creation for the semantics field.
+	observationrequestrollup.DefaultSemantics = observationrequestrollupDescSemantics.Default.(string)
+	// observationrequestrollupDescRequestCount is the schema descriptor for request_count field.
+	observationrequestrollupDescRequestCount := observationrequestrollupFields[9].Descriptor()
+	// observationrequestrollup.DefaultRequestCount holds the default value on creation for the request_count field.
+	observationrequestrollup.DefaultRequestCount = observationrequestrollupDescRequestCount.Default.(int64)
+	// observationrequestrollupDescOkCount is the schema descriptor for ok_count field.
+	observationrequestrollupDescOkCount := observationrequestrollupFields[10].Descriptor()
+	// observationrequestrollup.DefaultOkCount holds the default value on creation for the ok_count field.
+	observationrequestrollup.DefaultOkCount = observationrequestrollupDescOkCount.Default.(int64)
+	// observationrequestrollupDescFailedCount is the schema descriptor for failed_count field.
+	observationrequestrollupDescFailedCount := observationrequestrollupFields[11].Descriptor()
+	// observationrequestrollup.DefaultFailedCount holds the default value on creation for the failed_count field.
+	observationrequestrollup.DefaultFailedCount = observationrequestrollupDescFailedCount.Default.(int64)
+	// observationrequestrollupDescCanceledCount is the schema descriptor for canceled_count field.
+	observationrequestrollupDescCanceledCount := observationrequestrollupFields[12].Descriptor()
+	// observationrequestrollup.DefaultCanceledCount holds the default value on creation for the canceled_count field.
+	observationrequestrollup.DefaultCanceledCount = observationrequestrollupDescCanceledCount.Default.(int64)
+	// observationrequestrollupDescFirstTryOkCount is the schema descriptor for first_try_ok_count field.
+	observationrequestrollupDescFirstTryOkCount := observationrequestrollupFields[13].Descriptor()
+	// observationrequestrollup.DefaultFirstTryOkCount holds the default value on creation for the first_try_ok_count field.
+	observationrequestrollup.DefaultFirstTryOkCount = observationrequestrollupDescFirstTryOkCount.Default.(int64)
+	// observationrequestrollupDescRetriedRequestCount is the schema descriptor for retried_request_count field.
+	observationrequestrollupDescRetriedRequestCount := observationrequestrollupFields[14].Descriptor()
+	// observationrequestrollup.DefaultRetriedRequestCount holds the default value on creation for the retried_request_count field.
+	observationrequestrollup.DefaultRetriedRequestCount = observationrequestrollupDescRetriedRequestCount.Default.(int64)
+	// observationrequestrollupDescRetryRecoveredCount is the schema descriptor for retry_recovered_count field.
+	observationrequestrollupDescRetryRecoveredCount := observationrequestrollupFields[15].Descriptor()
+	// observationrequestrollup.DefaultRetryRecoveredCount holds the default value on creation for the retry_recovered_count field.
+	observationrequestrollup.DefaultRetryRecoveredCount = observationrequestrollupDescRetryRecoveredCount.Default.(int64)
+	// observationrequestrollupDescTotalAttempts is the schema descriptor for total_attempts field.
+	observationrequestrollupDescTotalAttempts := observationrequestrollupFields[16].Descriptor()
+	// observationrequestrollup.DefaultTotalAttempts holds the default value on creation for the total_attempts field.
+	observationrequestrollup.DefaultTotalAttempts = observationrequestrollupDescTotalAttempts.Default.(int64)
+	// observationrequestrollupDescUnclassifiedCount is the schema descriptor for unclassified_count field.
+	observationrequestrollupDescUnclassifiedCount := observationrequestrollupFields[17].Descriptor()
+	// observationrequestrollup.DefaultUnclassifiedCount holds the default value on creation for the unclassified_count field.
+	observationrequestrollup.DefaultUnclassifiedCount = observationrequestrollupDescUnclassifiedCount.Default.(int64)
 	observationretentionFields := schema.ObservationRetention{}.Fields()
 	_ = observationretentionFields
 	// observationretentionDescMainUntil is the schema descriptor for main_until field.
@@ -95,12 +260,58 @@ func init() {
 	observationretentionDescMaxGroups := observationretentionFields[6].Descriptor()
 	// observationretention.DefaultMaxGroups holds the default value on creation for the max_groups field.
 	observationretention.DefaultMaxGroups = observationretentionDescMaxGroups.Default.(int)
+	// observationretentionDescRollup5mUntil is the schema descriptor for rollup_5m_until field.
+	observationretentionDescRollup5mUntil := observationretentionFields[7].Descriptor()
+	// observationretention.DefaultRollup5mUntil holds the default value on creation for the rollup_5m_until field.
+	observationretention.DefaultRollup5mUntil = observationretentionDescRollup5mUntil.Default.(func() time.Time)
+	// observationretentionDescRollup1hUntil is the schema descriptor for rollup_1h_until field.
+	observationretentionDescRollup1hUntil := observationretentionFields[8].Descriptor()
+	// observationretention.DefaultRollup1hUntil holds the default value on creation for the rollup_1h_until field.
+	observationretention.DefaultRollup1hUntil = observationretentionDescRollup1hUntil.Default.(func() time.Time)
+	// observationretentionDescRollup5mSeconds is the schema descriptor for rollup_5m_seconds field.
+	observationretentionDescRollup5mSeconds := observationretentionFields[9].Descriptor()
+	// observationretention.DefaultRollup5mSeconds holds the default value on creation for the rollup_5m_seconds field.
+	observationretention.DefaultRollup5mSeconds = observationretentionDescRollup5mSeconds.Default.(int)
+	// observationretentionDescRollup1hSeconds is the schema descriptor for rollup_1h_seconds field.
+	observationretentionDescRollup1hSeconds := observationretentionFields[10].Descriptor()
+	// observationretention.DefaultRollup1hSeconds holds the default value on creation for the rollup_1h_seconds field.
+	observationretention.DefaultRollup1hSeconds = observationretentionDescRollup1hSeconds.Default.(int)
 	publicmodelFields := schema.PublicModel{}.Fields()
 	_ = publicmodelFields
 	// publicmodelDescFollowCatalog is the schema descriptor for follow_catalog field.
 	publicmodelDescFollowCatalog := publicmodelFields[4].Descriptor()
 	// publicmodel.DefaultFollowCatalog holds the default value on creation for the follow_catalog field.
 	publicmodel.DefaultFollowCatalog = publicmodelDescFollowCatalog.Default.(bool)
+	requestobservationFields := schema.RequestObservation{}.Fields()
+	_ = requestobservationFields
+	// requestobservationDescOperation is the schema descriptor for operation field.
+	requestobservationDescOperation := requestobservationFields[4].Descriptor()
+	// requestobservation.DefaultOperation holds the default value on creation for the operation field.
+	requestobservation.DefaultOperation = requestobservationDescOperation.Default.(string)
+	// requestobservationDescModel is the schema descriptor for model field.
+	requestobservationDescModel := requestobservationFields[5].Descriptor()
+	// requestobservation.DefaultModel holds the default value on creation for the model field.
+	requestobservation.DefaultModel = requestobservationDescModel.Default.(string)
+	// requestobservationDescReasoningEffort is the schema descriptor for reasoning_effort field.
+	requestobservationDescReasoningEffort := requestobservationFields[6].Descriptor()
+	// requestobservation.DefaultReasoningEffort holds the default value on creation for the reasoning_effort field.
+	requestobservation.DefaultReasoningEffort = requestobservationDescReasoningEffort.Default.(string)
+	// requestobservationDescOutcome is the schema descriptor for outcome field.
+	requestobservationDescOutcome := requestobservationFields[7].Descriptor()
+	// requestobservation.DefaultOutcome holds the default value on creation for the outcome field.
+	requestobservation.DefaultOutcome = requestobservationDescOutcome.Default.(string)
+	// requestobservationDescErrorCode is the schema descriptor for error_code field.
+	requestobservationDescErrorCode := requestobservationFields[8].Descriptor()
+	// requestobservation.DefaultErrorCode holds the default value on creation for the error_code field.
+	requestobservation.DefaultErrorCode = requestobservationDescErrorCode.Default.(string)
+	// requestobservationDescAttemptCount is the schema descriptor for attempt_count field.
+	requestobservationDescAttemptCount := requestobservationFields[9].Descriptor()
+	// requestobservation.DefaultAttemptCount holds the default value on creation for the attempt_count field.
+	requestobservation.DefaultAttemptCount = requestobservationDescAttemptCount.Default.(int)
+	// requestobservationDescDeliveryState is the schema descriptor for delivery_state field.
+	requestobservationDescDeliveryState := requestobservationFields[10].Descriptor()
+	// requestobservation.DefaultDeliveryState holds the default value on creation for the delivery_state field.
+	requestobservation.DefaultDeliveryState = requestobservationDescDeliveryState.Default.(string)
 	requestprofileFields := schema.RequestProfile{}.Fields()
 	_ = requestprofileFields
 	requestprofilepolicybindingFields := schema.RequestProfilePolicyBinding{}.Fields()

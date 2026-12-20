@@ -41,6 +41,132 @@ func (_c *RequestObservationCreate) SetNillableCallerID(v *int64) *RequestObserv
 	return _c
 }
 
+// SetRequestProfileID sets the "request_profile_id" field.
+func (_c *RequestObservationCreate) SetRequestProfileID(v int64) *RequestObservationCreate {
+	_c.mutation.SetRequestProfileID(v)
+	return _c
+}
+
+// SetNillableRequestProfileID sets the "request_profile_id" field if the given value is not nil.
+func (_c *RequestObservationCreate) SetNillableRequestProfileID(v *int64) *RequestObservationCreate {
+	if v != nil {
+		_c.SetRequestProfileID(*v)
+	}
+	return _c
+}
+
+// SetOperation sets the "operation" field.
+func (_c *RequestObservationCreate) SetOperation(v string) *RequestObservationCreate {
+	_c.mutation.SetOperation(v)
+	return _c
+}
+
+// SetNillableOperation sets the "operation" field if the given value is not nil.
+func (_c *RequestObservationCreate) SetNillableOperation(v *string) *RequestObservationCreate {
+	if v != nil {
+		_c.SetOperation(*v)
+	}
+	return _c
+}
+
+// SetModel sets the "model" field.
+func (_c *RequestObservationCreate) SetModel(v string) *RequestObservationCreate {
+	_c.mutation.SetModel(v)
+	return _c
+}
+
+// SetNillableModel sets the "model" field if the given value is not nil.
+func (_c *RequestObservationCreate) SetNillableModel(v *string) *RequestObservationCreate {
+	if v != nil {
+		_c.SetModel(*v)
+	}
+	return _c
+}
+
+// SetReasoningEffort sets the "reasoning_effort" field.
+func (_c *RequestObservationCreate) SetReasoningEffort(v string) *RequestObservationCreate {
+	_c.mutation.SetReasoningEffort(v)
+	return _c
+}
+
+// SetNillableReasoningEffort sets the "reasoning_effort" field if the given value is not nil.
+func (_c *RequestObservationCreate) SetNillableReasoningEffort(v *string) *RequestObservationCreate {
+	if v != nil {
+		_c.SetReasoningEffort(*v)
+	}
+	return _c
+}
+
+// SetOutcome sets the "outcome" field.
+func (_c *RequestObservationCreate) SetOutcome(v string) *RequestObservationCreate {
+	_c.mutation.SetOutcome(v)
+	return _c
+}
+
+// SetNillableOutcome sets the "outcome" field if the given value is not nil.
+func (_c *RequestObservationCreate) SetNillableOutcome(v *string) *RequestObservationCreate {
+	if v != nil {
+		_c.SetOutcome(*v)
+	}
+	return _c
+}
+
+// SetErrorCode sets the "error_code" field.
+func (_c *RequestObservationCreate) SetErrorCode(v string) *RequestObservationCreate {
+	_c.mutation.SetErrorCode(v)
+	return _c
+}
+
+// SetNillableErrorCode sets the "error_code" field if the given value is not nil.
+func (_c *RequestObservationCreate) SetNillableErrorCode(v *string) *RequestObservationCreate {
+	if v != nil {
+		_c.SetErrorCode(*v)
+	}
+	return _c
+}
+
+// SetAttemptCount sets the "attempt_count" field.
+func (_c *RequestObservationCreate) SetAttemptCount(v int) *RequestObservationCreate {
+	_c.mutation.SetAttemptCount(v)
+	return _c
+}
+
+// SetNillableAttemptCount sets the "attempt_count" field if the given value is not nil.
+func (_c *RequestObservationCreate) SetNillableAttemptCount(v *int) *RequestObservationCreate {
+	if v != nil {
+		_c.SetAttemptCount(*v)
+	}
+	return _c
+}
+
+// SetDeliveryState sets the "delivery_state" field.
+func (_c *RequestObservationCreate) SetDeliveryState(v string) *RequestObservationCreate {
+	_c.mutation.SetDeliveryState(v)
+	return _c
+}
+
+// SetNillableDeliveryState sets the "delivery_state" field if the given value is not nil.
+func (_c *RequestObservationCreate) SetNillableDeliveryState(v *string) *RequestObservationCreate {
+	if v != nil {
+		_c.SetDeliveryState(*v)
+	}
+	return _c
+}
+
+// SetLastAttemptStartedAt sets the "last_attempt_started_at" field.
+func (_c *RequestObservationCreate) SetLastAttemptStartedAt(v time.Time) *RequestObservationCreate {
+	_c.mutation.SetLastAttemptStartedAt(v)
+	return _c
+}
+
+// SetNillableLastAttemptStartedAt sets the "last_attempt_started_at" field if the given value is not nil.
+func (_c *RequestObservationCreate) SetNillableLastAttemptStartedAt(v *time.Time) *RequestObservationCreate {
+	if v != nil {
+		_c.SetLastAttemptStartedAt(*v)
+	}
+	return _c
+}
+
 // SetFacts sets the "facts" field.
 func (_c *RequestObservationCreate) SetFacts(v json.RawMessage) *RequestObservationCreate {
 	_c.mutation.SetFacts(v)
@@ -66,6 +192,7 @@ func (_c *RequestObservationCreate) Mutation() *RequestObservationMutation {
 
 // Save creates the RequestObservation in the database.
 func (_c *RequestObservationCreate) Save(ctx context.Context) (*RequestObservation, error) {
+	_c.defaults()
 	return withHooks(ctx, _c.sqlSave, _c.mutation, _c.hooks)
 }
 
@@ -91,10 +218,63 @@ func (_c *RequestObservationCreate) ExecX(ctx context.Context) {
 	}
 }
 
+// defaults sets the default values of the builder before save.
+func (_c *RequestObservationCreate) defaults() {
+	if _, ok := _c.mutation.Operation(); !ok {
+		v := requestobservation.DefaultOperation
+		_c.mutation.SetOperation(v)
+	}
+	if _, ok := _c.mutation.Model(); !ok {
+		v := requestobservation.DefaultModel
+		_c.mutation.SetModel(v)
+	}
+	if _, ok := _c.mutation.ReasoningEffort(); !ok {
+		v := requestobservation.DefaultReasoningEffort
+		_c.mutation.SetReasoningEffort(v)
+	}
+	if _, ok := _c.mutation.Outcome(); !ok {
+		v := requestobservation.DefaultOutcome
+		_c.mutation.SetOutcome(v)
+	}
+	if _, ok := _c.mutation.ErrorCode(); !ok {
+		v := requestobservation.DefaultErrorCode
+		_c.mutation.SetErrorCode(v)
+	}
+	if _, ok := _c.mutation.AttemptCount(); !ok {
+		v := requestobservation.DefaultAttemptCount
+		_c.mutation.SetAttemptCount(v)
+	}
+	if _, ok := _c.mutation.DeliveryState(); !ok {
+		v := requestobservation.DefaultDeliveryState
+		_c.mutation.SetDeliveryState(v)
+	}
+}
+
 // check runs all checks and user-defined validators on the builder.
 func (_c *RequestObservationCreate) check() error {
 	if _, ok := _c.mutation.StartedAt(); !ok {
 		return &ValidationError{Name: "started_at", err: errors.New(`ent: missing required field "RequestObservation.started_at"`)}
+	}
+	if _, ok := _c.mutation.Operation(); !ok {
+		return &ValidationError{Name: "operation", err: errors.New(`ent: missing required field "RequestObservation.operation"`)}
+	}
+	if _, ok := _c.mutation.Model(); !ok {
+		return &ValidationError{Name: "model", err: errors.New(`ent: missing required field "RequestObservation.model"`)}
+	}
+	if _, ok := _c.mutation.ReasoningEffort(); !ok {
+		return &ValidationError{Name: "reasoning_effort", err: errors.New(`ent: missing required field "RequestObservation.reasoning_effort"`)}
+	}
+	if _, ok := _c.mutation.Outcome(); !ok {
+		return &ValidationError{Name: "outcome", err: errors.New(`ent: missing required field "RequestObservation.outcome"`)}
+	}
+	if _, ok := _c.mutation.ErrorCode(); !ok {
+		return &ValidationError{Name: "error_code", err: errors.New(`ent: missing required field "RequestObservation.error_code"`)}
+	}
+	if _, ok := _c.mutation.AttemptCount(); !ok {
+		return &ValidationError{Name: "attempt_count", err: errors.New(`ent: missing required field "RequestObservation.attempt_count"`)}
+	}
+	if _, ok := _c.mutation.DeliveryState(); !ok {
+		return &ValidationError{Name: "delivery_state", err: errors.New(`ent: missing required field "RequestObservation.delivery_state"`)}
 	}
 	if _, ok := _c.mutation.Facts(); !ok {
 		return &ValidationError{Name: "facts", err: errors.New(`ent: missing required field "RequestObservation.facts"`)}
@@ -143,6 +323,42 @@ func (_c *RequestObservationCreate) createSpec() (*RequestObservation, *sqlgraph
 		_spec.SetField(requestobservation.FieldCallerID, field.TypeInt64, value)
 		_node.CallerID = &value
 	}
+	if value, ok := _c.mutation.RequestProfileID(); ok {
+		_spec.SetField(requestobservation.FieldRequestProfileID, field.TypeInt64, value)
+		_node.RequestProfileID = &value
+	}
+	if value, ok := _c.mutation.Operation(); ok {
+		_spec.SetField(requestobservation.FieldOperation, field.TypeString, value)
+		_node.Operation = value
+	}
+	if value, ok := _c.mutation.Model(); ok {
+		_spec.SetField(requestobservation.FieldModel, field.TypeString, value)
+		_node.Model = value
+	}
+	if value, ok := _c.mutation.ReasoningEffort(); ok {
+		_spec.SetField(requestobservation.FieldReasoningEffort, field.TypeString, value)
+		_node.ReasoningEffort = value
+	}
+	if value, ok := _c.mutation.Outcome(); ok {
+		_spec.SetField(requestobservation.FieldOutcome, field.TypeString, value)
+		_node.Outcome = value
+	}
+	if value, ok := _c.mutation.ErrorCode(); ok {
+		_spec.SetField(requestobservation.FieldErrorCode, field.TypeString, value)
+		_node.ErrorCode = value
+	}
+	if value, ok := _c.mutation.AttemptCount(); ok {
+		_spec.SetField(requestobservation.FieldAttemptCount, field.TypeInt, value)
+		_node.AttemptCount = value
+	}
+	if value, ok := _c.mutation.DeliveryState(); ok {
+		_spec.SetField(requestobservation.FieldDeliveryState, field.TypeString, value)
+		_node.DeliveryState = value
+	}
+	if value, ok := _c.mutation.LastAttemptStartedAt(); ok {
+		_spec.SetField(requestobservation.FieldLastAttemptStartedAt, field.TypeTime, value)
+		_node.LastAttemptStartedAt = &value
+	}
 	if value, ok := _c.mutation.Facts(); ok {
 		_spec.SetField(requestobservation.FieldFacts, field.TypeJSON, value)
 		_node.Facts = value
@@ -172,6 +388,7 @@ func (_c *RequestObservationCreateBulk) Save(ctx context.Context) ([]*RequestObs
 	for i := range _c.builders {
 		func(i int, root context.Context) {
 			builder := _c.builders[i]
+			builder.defaults()
 			var mut Mutator = MutateFunc(func(ctx context.Context, m Mutation) (Value, error) {
 				mutation, ok := m.(*RequestObservationMutation)
 				if !ok {

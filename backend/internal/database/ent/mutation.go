@@ -10,10 +10,14 @@ import (
 	"relay-leaf/backend/internal/database/ent/adminaccount"
 	"relay-leaf/backend/internal/database/ent/admincredential"
 	"relay-leaf/backend/internal/database/ent/admintoken"
+	"relay-leaf/backend/internal/database/ent/attemptobservation"
 	"relay-leaf/backend/internal/database/ent/directorysnapshot"
 	"relay-leaf/backend/internal/database/ent/gatewaykey"
 	"relay-leaf/backend/internal/database/ent/initialization"
 	"relay-leaf/backend/internal/database/ent/modelrule"
+	"relay-leaf/backend/internal/database/ent/observationattemptrollup"
+	"relay-leaf/backend/internal/database/ent/observationerrorrollup"
+	"relay-leaf/backend/internal/database/ent/observationrequestrollup"
 	"relay-leaf/backend/internal/database/ent/observationretention"
 	"relay-leaf/backend/internal/database/ent/outboundproxy"
 	"relay-leaf/backend/internal/database/ent/policysource"
@@ -52,10 +56,14 @@ const (
 	TypeAdminAccount                    = "AdminAccount"
 	TypeAdminCredential                 = "AdminCredential"
 	TypeAdminToken                      = "AdminToken"
+	TypeAttemptObservation              = "AttemptObservation"
 	TypeDirectorySnapshot               = "DirectorySnapshot"
 	TypeGatewayKey                      = "GatewayKey"
 	TypeInitialization                  = "Initialization"
 	TypeModelRule                       = "ModelRule"
+	TypeObservationAttemptRollup        = "ObservationAttemptRollup"
+	TypeObservationErrorRollup          = "ObservationErrorRollup"
+	TypeObservationRequestRollup        = "ObservationRequestRollup"
 	TypeObservationRetention            = "ObservationRetention"
 	TypeOutboundProxy                   = "OutboundProxy"
 	TypePolicySource                    = "PolicySource"
@@ -2036,6 +2044,1630 @@ func (m *AdminTokenMutation) ResetEdge(name string) error {
 		return nil
 	}
 	return fmt.Errorf("unknown AdminToken edge %s", name)
+}
+
+// AttemptObservationMutation represents an operation that mutates the AttemptObservation nodes in the graph.
+type AttemptObservationMutation struct {
+	config
+	op                 Op
+	typ                string
+	id                 *string
+	request_id         *string
+	request_started_at *time.Time
+	ordinal            *int
+	addordinal         *int
+	started_at         *time.Time
+	caller_id          *int64
+	addcaller_id       *int64
+	upstream_id        *int64
+	addupstream_id     *int64
+	credential_id      *int64
+	addcredential_id   *int64
+	wire_model         *string
+	reasoning_effort   *string
+	outcome            *string
+	response_mode      *string
+	ttfb_ms            *int64
+	addttfb_ms         *int64
+	ttft_ms            *int64
+	addttft_ms         *int64
+	duration_ms        *int64
+	addduration_ms     *int64
+	semantics          *string
+	usage_json         *json.RawMessage
+	appendusage_json   json.RawMessage
+	attempt_json       *json.RawMessage
+	appendattempt_json json.RawMessage
+	clearedFields      map[string]struct{}
+	done               bool
+	oldValue           func(context.Context) (*AttemptObservation, error)
+	predicates         []predicate.AttemptObservation
+}
+
+var _ ent.Mutation = (*AttemptObservationMutation)(nil)
+
+// attemptobservationOption allows management of the mutation configuration using functional options.
+type attemptobservationOption func(*AttemptObservationMutation)
+
+// newAttemptObservationMutation creates new mutation for the AttemptObservation entity.
+func newAttemptObservationMutation(c config, op Op, opts ...attemptobservationOption) *AttemptObservationMutation {
+	m := &AttemptObservationMutation{
+		config:        c,
+		op:            op,
+		typ:           TypeAttemptObservation,
+		clearedFields: make(map[string]struct{}),
+	}
+	for _, opt := range opts {
+		opt(m)
+	}
+	return m
+}
+
+// withAttemptObservationID sets the ID field of the mutation.
+func withAttemptObservationID(id string) attemptobservationOption {
+	return func(m *AttemptObservationMutation) {
+		var (
+			err   error
+			once  sync.Once
+			value *AttemptObservation
+		)
+		m.oldValue = func(ctx context.Context) (*AttemptObservation, error) {
+			once.Do(func() {
+				if m.done {
+					err = errors.New("querying old values post mutation is not allowed")
+				} else {
+					value, err = m.Client().AttemptObservation.Get(ctx, id)
+				}
+			})
+			return value, err
+		}
+		m.id = &id
+	}
+}
+
+// withAttemptObservation sets the old AttemptObservation of the mutation.
+func withAttemptObservation(node *AttemptObservation) attemptobservationOption {
+	return func(m *AttemptObservationMutation) {
+		m.oldValue = func(context.Context) (*AttemptObservation, error) {
+			return node, nil
+		}
+		m.id = &node.ID
+	}
+}
+
+// Client returns a new `ent.Client` from the mutation. If the mutation was
+// executed in a transaction (ent.Tx), a transactional client is returned.
+func (m AttemptObservationMutation) Client() *Client {
+	client := &Client{config: m.config}
+	client.init()
+	return client
+}
+
+// Tx returns an `ent.Tx` for mutations that were executed in transactions;
+// it returns an error otherwise.
+func (m AttemptObservationMutation) Tx() (*Tx, error) {
+	if _, ok := m.driver.(*txDriver); !ok {
+		return nil, errors.New("ent: mutation is not running in a transaction")
+	}
+	tx := &Tx{config: m.config}
+	tx.init()
+	return tx, nil
+}
+
+// SetID sets the value of the id field. Note that this
+// operation is only accepted on creation of AttemptObservation entities.
+func (m *AttemptObservationMutation) SetID(id string) {
+	m.id = &id
+}
+
+// ID returns the ID value in the mutation. Note that the ID is only available
+// if it was provided to the builder or after it was returned from the database.
+func (m *AttemptObservationMutation) ID() (id string, exists bool) {
+	if m.id == nil {
+		return
+	}
+	return *m.id, true
+}
+
+// IDs queries the database and returns the entity ids that match the mutation's predicate.
+// That means, if the mutation is applied within a transaction with an isolation level such
+// as sql.LevelSerializable, the returned ids match the ids of the rows that will be updated
+// or updated by the mutation.
+func (m *AttemptObservationMutation) IDs(ctx context.Context) ([]string, error) {
+	switch {
+	case m.op.Is(OpUpdateOne | OpDeleteOne):
+		id, exists := m.ID()
+		if exists {
+			return []string{id}, nil
+		}
+		fallthrough
+	case m.op.Is(OpUpdate | OpDelete):
+		return m.Client().AttemptObservation.Query().Where(m.predicates...).IDs(ctx)
+	default:
+		return nil, fmt.Errorf("IDs is not allowed on %s operations", m.op)
+	}
+}
+
+// SetRequestID sets the "request_id" field.
+func (m *AttemptObservationMutation) SetRequestID(s string) {
+	m.request_id = &s
+}
+
+// RequestID returns the value of the "request_id" field in the mutation.
+func (m *AttemptObservationMutation) RequestID() (r string, exists bool) {
+	v := m.request_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldRequestID returns the old "request_id" field's value of the AttemptObservation entity.
+// If the AttemptObservation object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *AttemptObservationMutation) OldRequestID(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldRequestID is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldRequestID requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldRequestID: %w", err)
+	}
+	return oldValue.RequestID, nil
+}
+
+// ResetRequestID resets all changes to the "request_id" field.
+func (m *AttemptObservationMutation) ResetRequestID() {
+	m.request_id = nil
+}
+
+// SetRequestStartedAt sets the "request_started_at" field.
+func (m *AttemptObservationMutation) SetRequestStartedAt(t time.Time) {
+	m.request_started_at = &t
+}
+
+// RequestStartedAt returns the value of the "request_started_at" field in the mutation.
+func (m *AttemptObservationMutation) RequestStartedAt() (r time.Time, exists bool) {
+	v := m.request_started_at
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldRequestStartedAt returns the old "request_started_at" field's value of the AttemptObservation entity.
+// If the AttemptObservation object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *AttemptObservationMutation) OldRequestStartedAt(ctx context.Context) (v time.Time, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldRequestStartedAt is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldRequestStartedAt requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldRequestStartedAt: %w", err)
+	}
+	return oldValue.RequestStartedAt, nil
+}
+
+// ResetRequestStartedAt resets all changes to the "request_started_at" field.
+func (m *AttemptObservationMutation) ResetRequestStartedAt() {
+	m.request_started_at = nil
+}
+
+// SetOrdinal sets the "ordinal" field.
+func (m *AttemptObservationMutation) SetOrdinal(i int) {
+	m.ordinal = &i
+	m.addordinal = nil
+}
+
+// Ordinal returns the value of the "ordinal" field in the mutation.
+func (m *AttemptObservationMutation) Ordinal() (r int, exists bool) {
+	v := m.ordinal
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldOrdinal returns the old "ordinal" field's value of the AttemptObservation entity.
+// If the AttemptObservation object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *AttemptObservationMutation) OldOrdinal(ctx context.Context) (v int, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldOrdinal is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldOrdinal requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldOrdinal: %w", err)
+	}
+	return oldValue.Ordinal, nil
+}
+
+// AddOrdinal adds i to the "ordinal" field.
+func (m *AttemptObservationMutation) AddOrdinal(i int) {
+	if m.addordinal != nil {
+		*m.addordinal += i
+	} else {
+		m.addordinal = &i
+	}
+}
+
+// AddedOrdinal returns the value that was added to the "ordinal" field in this mutation.
+func (m *AttemptObservationMutation) AddedOrdinal() (r int, exists bool) {
+	v := m.addordinal
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetOrdinal resets all changes to the "ordinal" field.
+func (m *AttemptObservationMutation) ResetOrdinal() {
+	m.ordinal = nil
+	m.addordinal = nil
+}
+
+// SetStartedAt sets the "started_at" field.
+func (m *AttemptObservationMutation) SetStartedAt(t time.Time) {
+	m.started_at = &t
+}
+
+// StartedAt returns the value of the "started_at" field in the mutation.
+func (m *AttemptObservationMutation) StartedAt() (r time.Time, exists bool) {
+	v := m.started_at
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldStartedAt returns the old "started_at" field's value of the AttemptObservation entity.
+// If the AttemptObservation object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *AttemptObservationMutation) OldStartedAt(ctx context.Context) (v *time.Time, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldStartedAt is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldStartedAt requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldStartedAt: %w", err)
+	}
+	return oldValue.StartedAt, nil
+}
+
+// ClearStartedAt clears the value of the "started_at" field.
+func (m *AttemptObservationMutation) ClearStartedAt() {
+	m.started_at = nil
+	m.clearedFields[attemptobservation.FieldStartedAt] = struct{}{}
+}
+
+// StartedAtCleared returns if the "started_at" field was cleared in this mutation.
+func (m *AttemptObservationMutation) StartedAtCleared() bool {
+	_, ok := m.clearedFields[attemptobservation.FieldStartedAt]
+	return ok
+}
+
+// ResetStartedAt resets all changes to the "started_at" field.
+func (m *AttemptObservationMutation) ResetStartedAt() {
+	m.started_at = nil
+	delete(m.clearedFields, attemptobservation.FieldStartedAt)
+}
+
+// SetCallerID sets the "caller_id" field.
+func (m *AttemptObservationMutation) SetCallerID(i int64) {
+	m.caller_id = &i
+	m.addcaller_id = nil
+}
+
+// CallerID returns the value of the "caller_id" field in the mutation.
+func (m *AttemptObservationMutation) CallerID() (r int64, exists bool) {
+	v := m.caller_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldCallerID returns the old "caller_id" field's value of the AttemptObservation entity.
+// If the AttemptObservation object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *AttemptObservationMutation) OldCallerID(ctx context.Context) (v *int64, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldCallerID is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldCallerID requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldCallerID: %w", err)
+	}
+	return oldValue.CallerID, nil
+}
+
+// AddCallerID adds i to the "caller_id" field.
+func (m *AttemptObservationMutation) AddCallerID(i int64) {
+	if m.addcaller_id != nil {
+		*m.addcaller_id += i
+	} else {
+		m.addcaller_id = &i
+	}
+}
+
+// AddedCallerID returns the value that was added to the "caller_id" field in this mutation.
+func (m *AttemptObservationMutation) AddedCallerID() (r int64, exists bool) {
+	v := m.addcaller_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ClearCallerID clears the value of the "caller_id" field.
+func (m *AttemptObservationMutation) ClearCallerID() {
+	m.caller_id = nil
+	m.addcaller_id = nil
+	m.clearedFields[attemptobservation.FieldCallerID] = struct{}{}
+}
+
+// CallerIDCleared returns if the "caller_id" field was cleared in this mutation.
+func (m *AttemptObservationMutation) CallerIDCleared() bool {
+	_, ok := m.clearedFields[attemptobservation.FieldCallerID]
+	return ok
+}
+
+// ResetCallerID resets all changes to the "caller_id" field.
+func (m *AttemptObservationMutation) ResetCallerID() {
+	m.caller_id = nil
+	m.addcaller_id = nil
+	delete(m.clearedFields, attemptobservation.FieldCallerID)
+}
+
+// SetUpstreamID sets the "upstream_id" field.
+func (m *AttemptObservationMutation) SetUpstreamID(i int64) {
+	m.upstream_id = &i
+	m.addupstream_id = nil
+}
+
+// UpstreamID returns the value of the "upstream_id" field in the mutation.
+func (m *AttemptObservationMutation) UpstreamID() (r int64, exists bool) {
+	v := m.upstream_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldUpstreamID returns the old "upstream_id" field's value of the AttemptObservation entity.
+// If the AttemptObservation object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *AttemptObservationMutation) OldUpstreamID(ctx context.Context) (v *int64, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldUpstreamID is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldUpstreamID requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldUpstreamID: %w", err)
+	}
+	return oldValue.UpstreamID, nil
+}
+
+// AddUpstreamID adds i to the "upstream_id" field.
+func (m *AttemptObservationMutation) AddUpstreamID(i int64) {
+	if m.addupstream_id != nil {
+		*m.addupstream_id += i
+	} else {
+		m.addupstream_id = &i
+	}
+}
+
+// AddedUpstreamID returns the value that was added to the "upstream_id" field in this mutation.
+func (m *AttemptObservationMutation) AddedUpstreamID() (r int64, exists bool) {
+	v := m.addupstream_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ClearUpstreamID clears the value of the "upstream_id" field.
+func (m *AttemptObservationMutation) ClearUpstreamID() {
+	m.upstream_id = nil
+	m.addupstream_id = nil
+	m.clearedFields[attemptobservation.FieldUpstreamID] = struct{}{}
+}
+
+// UpstreamIDCleared returns if the "upstream_id" field was cleared in this mutation.
+func (m *AttemptObservationMutation) UpstreamIDCleared() bool {
+	_, ok := m.clearedFields[attemptobservation.FieldUpstreamID]
+	return ok
+}
+
+// ResetUpstreamID resets all changes to the "upstream_id" field.
+func (m *AttemptObservationMutation) ResetUpstreamID() {
+	m.upstream_id = nil
+	m.addupstream_id = nil
+	delete(m.clearedFields, attemptobservation.FieldUpstreamID)
+}
+
+// SetCredentialID sets the "credential_id" field.
+func (m *AttemptObservationMutation) SetCredentialID(i int64) {
+	m.credential_id = &i
+	m.addcredential_id = nil
+}
+
+// CredentialID returns the value of the "credential_id" field in the mutation.
+func (m *AttemptObservationMutation) CredentialID() (r int64, exists bool) {
+	v := m.credential_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldCredentialID returns the old "credential_id" field's value of the AttemptObservation entity.
+// If the AttemptObservation object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *AttemptObservationMutation) OldCredentialID(ctx context.Context) (v *int64, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldCredentialID is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldCredentialID requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldCredentialID: %w", err)
+	}
+	return oldValue.CredentialID, nil
+}
+
+// AddCredentialID adds i to the "credential_id" field.
+func (m *AttemptObservationMutation) AddCredentialID(i int64) {
+	if m.addcredential_id != nil {
+		*m.addcredential_id += i
+	} else {
+		m.addcredential_id = &i
+	}
+}
+
+// AddedCredentialID returns the value that was added to the "credential_id" field in this mutation.
+func (m *AttemptObservationMutation) AddedCredentialID() (r int64, exists bool) {
+	v := m.addcredential_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ClearCredentialID clears the value of the "credential_id" field.
+func (m *AttemptObservationMutation) ClearCredentialID() {
+	m.credential_id = nil
+	m.addcredential_id = nil
+	m.clearedFields[attemptobservation.FieldCredentialID] = struct{}{}
+}
+
+// CredentialIDCleared returns if the "credential_id" field was cleared in this mutation.
+func (m *AttemptObservationMutation) CredentialIDCleared() bool {
+	_, ok := m.clearedFields[attemptobservation.FieldCredentialID]
+	return ok
+}
+
+// ResetCredentialID resets all changes to the "credential_id" field.
+func (m *AttemptObservationMutation) ResetCredentialID() {
+	m.credential_id = nil
+	m.addcredential_id = nil
+	delete(m.clearedFields, attemptobservation.FieldCredentialID)
+}
+
+// SetWireModel sets the "wire_model" field.
+func (m *AttemptObservationMutation) SetWireModel(s string) {
+	m.wire_model = &s
+}
+
+// WireModel returns the value of the "wire_model" field in the mutation.
+func (m *AttemptObservationMutation) WireModel() (r string, exists bool) {
+	v := m.wire_model
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldWireModel returns the old "wire_model" field's value of the AttemptObservation entity.
+// If the AttemptObservation object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *AttemptObservationMutation) OldWireModel(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldWireModel is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldWireModel requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldWireModel: %w", err)
+	}
+	return oldValue.WireModel, nil
+}
+
+// ResetWireModel resets all changes to the "wire_model" field.
+func (m *AttemptObservationMutation) ResetWireModel() {
+	m.wire_model = nil
+}
+
+// SetReasoningEffort sets the "reasoning_effort" field.
+func (m *AttemptObservationMutation) SetReasoningEffort(s string) {
+	m.reasoning_effort = &s
+}
+
+// ReasoningEffort returns the value of the "reasoning_effort" field in the mutation.
+func (m *AttemptObservationMutation) ReasoningEffort() (r string, exists bool) {
+	v := m.reasoning_effort
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldReasoningEffort returns the old "reasoning_effort" field's value of the AttemptObservation entity.
+// If the AttemptObservation object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *AttemptObservationMutation) OldReasoningEffort(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldReasoningEffort is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldReasoningEffort requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldReasoningEffort: %w", err)
+	}
+	return oldValue.ReasoningEffort, nil
+}
+
+// ResetReasoningEffort resets all changes to the "reasoning_effort" field.
+func (m *AttemptObservationMutation) ResetReasoningEffort() {
+	m.reasoning_effort = nil
+}
+
+// SetOutcome sets the "outcome" field.
+func (m *AttemptObservationMutation) SetOutcome(s string) {
+	m.outcome = &s
+}
+
+// Outcome returns the value of the "outcome" field in the mutation.
+func (m *AttemptObservationMutation) Outcome() (r string, exists bool) {
+	v := m.outcome
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldOutcome returns the old "outcome" field's value of the AttemptObservation entity.
+// If the AttemptObservation object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *AttemptObservationMutation) OldOutcome(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldOutcome is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldOutcome requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldOutcome: %w", err)
+	}
+	return oldValue.Outcome, nil
+}
+
+// ResetOutcome resets all changes to the "outcome" field.
+func (m *AttemptObservationMutation) ResetOutcome() {
+	m.outcome = nil
+}
+
+// SetResponseMode sets the "response_mode" field.
+func (m *AttemptObservationMutation) SetResponseMode(s string) {
+	m.response_mode = &s
+}
+
+// ResponseMode returns the value of the "response_mode" field in the mutation.
+func (m *AttemptObservationMutation) ResponseMode() (r string, exists bool) {
+	v := m.response_mode
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldResponseMode returns the old "response_mode" field's value of the AttemptObservation entity.
+// If the AttemptObservation object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *AttemptObservationMutation) OldResponseMode(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldResponseMode is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldResponseMode requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldResponseMode: %w", err)
+	}
+	return oldValue.ResponseMode, nil
+}
+
+// ResetResponseMode resets all changes to the "response_mode" field.
+func (m *AttemptObservationMutation) ResetResponseMode() {
+	m.response_mode = nil
+}
+
+// SetTtfbMs sets the "ttfb_ms" field.
+func (m *AttemptObservationMutation) SetTtfbMs(i int64) {
+	m.ttfb_ms = &i
+	m.addttfb_ms = nil
+}
+
+// TtfbMs returns the value of the "ttfb_ms" field in the mutation.
+func (m *AttemptObservationMutation) TtfbMs() (r int64, exists bool) {
+	v := m.ttfb_ms
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldTtfbMs returns the old "ttfb_ms" field's value of the AttemptObservation entity.
+// If the AttemptObservation object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *AttemptObservationMutation) OldTtfbMs(ctx context.Context) (v *int64, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldTtfbMs is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldTtfbMs requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldTtfbMs: %w", err)
+	}
+	return oldValue.TtfbMs, nil
+}
+
+// AddTtfbMs adds i to the "ttfb_ms" field.
+func (m *AttemptObservationMutation) AddTtfbMs(i int64) {
+	if m.addttfb_ms != nil {
+		*m.addttfb_ms += i
+	} else {
+		m.addttfb_ms = &i
+	}
+}
+
+// AddedTtfbMs returns the value that was added to the "ttfb_ms" field in this mutation.
+func (m *AttemptObservationMutation) AddedTtfbMs() (r int64, exists bool) {
+	v := m.addttfb_ms
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ClearTtfbMs clears the value of the "ttfb_ms" field.
+func (m *AttemptObservationMutation) ClearTtfbMs() {
+	m.ttfb_ms = nil
+	m.addttfb_ms = nil
+	m.clearedFields[attemptobservation.FieldTtfbMs] = struct{}{}
+}
+
+// TtfbMsCleared returns if the "ttfb_ms" field was cleared in this mutation.
+func (m *AttemptObservationMutation) TtfbMsCleared() bool {
+	_, ok := m.clearedFields[attemptobservation.FieldTtfbMs]
+	return ok
+}
+
+// ResetTtfbMs resets all changes to the "ttfb_ms" field.
+func (m *AttemptObservationMutation) ResetTtfbMs() {
+	m.ttfb_ms = nil
+	m.addttfb_ms = nil
+	delete(m.clearedFields, attemptobservation.FieldTtfbMs)
+}
+
+// SetTtftMs sets the "ttft_ms" field.
+func (m *AttemptObservationMutation) SetTtftMs(i int64) {
+	m.ttft_ms = &i
+	m.addttft_ms = nil
+}
+
+// TtftMs returns the value of the "ttft_ms" field in the mutation.
+func (m *AttemptObservationMutation) TtftMs() (r int64, exists bool) {
+	v := m.ttft_ms
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldTtftMs returns the old "ttft_ms" field's value of the AttemptObservation entity.
+// If the AttemptObservation object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *AttemptObservationMutation) OldTtftMs(ctx context.Context) (v *int64, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldTtftMs is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldTtftMs requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldTtftMs: %w", err)
+	}
+	return oldValue.TtftMs, nil
+}
+
+// AddTtftMs adds i to the "ttft_ms" field.
+func (m *AttemptObservationMutation) AddTtftMs(i int64) {
+	if m.addttft_ms != nil {
+		*m.addttft_ms += i
+	} else {
+		m.addttft_ms = &i
+	}
+}
+
+// AddedTtftMs returns the value that was added to the "ttft_ms" field in this mutation.
+func (m *AttemptObservationMutation) AddedTtftMs() (r int64, exists bool) {
+	v := m.addttft_ms
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ClearTtftMs clears the value of the "ttft_ms" field.
+func (m *AttemptObservationMutation) ClearTtftMs() {
+	m.ttft_ms = nil
+	m.addttft_ms = nil
+	m.clearedFields[attemptobservation.FieldTtftMs] = struct{}{}
+}
+
+// TtftMsCleared returns if the "ttft_ms" field was cleared in this mutation.
+func (m *AttemptObservationMutation) TtftMsCleared() bool {
+	_, ok := m.clearedFields[attemptobservation.FieldTtftMs]
+	return ok
+}
+
+// ResetTtftMs resets all changes to the "ttft_ms" field.
+func (m *AttemptObservationMutation) ResetTtftMs() {
+	m.ttft_ms = nil
+	m.addttft_ms = nil
+	delete(m.clearedFields, attemptobservation.FieldTtftMs)
+}
+
+// SetDurationMs sets the "duration_ms" field.
+func (m *AttemptObservationMutation) SetDurationMs(i int64) {
+	m.duration_ms = &i
+	m.addduration_ms = nil
+}
+
+// DurationMs returns the value of the "duration_ms" field in the mutation.
+func (m *AttemptObservationMutation) DurationMs() (r int64, exists bool) {
+	v := m.duration_ms
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldDurationMs returns the old "duration_ms" field's value of the AttemptObservation entity.
+// If the AttemptObservation object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *AttemptObservationMutation) OldDurationMs(ctx context.Context) (v *int64, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldDurationMs is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldDurationMs requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldDurationMs: %w", err)
+	}
+	return oldValue.DurationMs, nil
+}
+
+// AddDurationMs adds i to the "duration_ms" field.
+func (m *AttemptObservationMutation) AddDurationMs(i int64) {
+	if m.addduration_ms != nil {
+		*m.addduration_ms += i
+	} else {
+		m.addduration_ms = &i
+	}
+}
+
+// AddedDurationMs returns the value that was added to the "duration_ms" field in this mutation.
+func (m *AttemptObservationMutation) AddedDurationMs() (r int64, exists bool) {
+	v := m.addduration_ms
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ClearDurationMs clears the value of the "duration_ms" field.
+func (m *AttemptObservationMutation) ClearDurationMs() {
+	m.duration_ms = nil
+	m.addduration_ms = nil
+	m.clearedFields[attemptobservation.FieldDurationMs] = struct{}{}
+}
+
+// DurationMsCleared returns if the "duration_ms" field was cleared in this mutation.
+func (m *AttemptObservationMutation) DurationMsCleared() bool {
+	_, ok := m.clearedFields[attemptobservation.FieldDurationMs]
+	return ok
+}
+
+// ResetDurationMs resets all changes to the "duration_ms" field.
+func (m *AttemptObservationMutation) ResetDurationMs() {
+	m.duration_ms = nil
+	m.addduration_ms = nil
+	delete(m.clearedFields, attemptobservation.FieldDurationMs)
+}
+
+// SetSemantics sets the "semantics" field.
+func (m *AttemptObservationMutation) SetSemantics(s string) {
+	m.semantics = &s
+}
+
+// Semantics returns the value of the "semantics" field in the mutation.
+func (m *AttemptObservationMutation) Semantics() (r string, exists bool) {
+	v := m.semantics
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldSemantics returns the old "semantics" field's value of the AttemptObservation entity.
+// If the AttemptObservation object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *AttemptObservationMutation) OldSemantics(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldSemantics is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldSemantics requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldSemantics: %w", err)
+	}
+	return oldValue.Semantics, nil
+}
+
+// ResetSemantics resets all changes to the "semantics" field.
+func (m *AttemptObservationMutation) ResetSemantics() {
+	m.semantics = nil
+}
+
+// SetUsageJSON sets the "usage_json" field.
+func (m *AttemptObservationMutation) SetUsageJSON(jm json.RawMessage) {
+	m.usage_json = &jm
+	m.appendusage_json = nil
+}
+
+// UsageJSON returns the value of the "usage_json" field in the mutation.
+func (m *AttemptObservationMutation) UsageJSON() (r json.RawMessage, exists bool) {
+	v := m.usage_json
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldUsageJSON returns the old "usage_json" field's value of the AttemptObservation entity.
+// If the AttemptObservation object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *AttemptObservationMutation) OldUsageJSON(ctx context.Context) (v json.RawMessage, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldUsageJSON is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldUsageJSON requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldUsageJSON: %w", err)
+	}
+	return oldValue.UsageJSON, nil
+}
+
+// AppendUsageJSON adds jm to the "usage_json" field.
+func (m *AttemptObservationMutation) AppendUsageJSON(jm json.RawMessage) {
+	m.appendusage_json = append(m.appendusage_json, jm...)
+}
+
+// AppendedUsageJSON returns the list of values that were appended to the "usage_json" field in this mutation.
+func (m *AttemptObservationMutation) AppendedUsageJSON() (json.RawMessage, bool) {
+	if len(m.appendusage_json) == 0 {
+		return nil, false
+	}
+	return m.appendusage_json, true
+}
+
+// ClearUsageJSON clears the value of the "usage_json" field.
+func (m *AttemptObservationMutation) ClearUsageJSON() {
+	m.usage_json = nil
+	m.appendusage_json = nil
+	m.clearedFields[attemptobservation.FieldUsageJSON] = struct{}{}
+}
+
+// UsageJSONCleared returns if the "usage_json" field was cleared in this mutation.
+func (m *AttemptObservationMutation) UsageJSONCleared() bool {
+	_, ok := m.clearedFields[attemptobservation.FieldUsageJSON]
+	return ok
+}
+
+// ResetUsageJSON resets all changes to the "usage_json" field.
+func (m *AttemptObservationMutation) ResetUsageJSON() {
+	m.usage_json = nil
+	m.appendusage_json = nil
+	delete(m.clearedFields, attemptobservation.FieldUsageJSON)
+}
+
+// SetAttemptJSON sets the "attempt_json" field.
+func (m *AttemptObservationMutation) SetAttemptJSON(jm json.RawMessage) {
+	m.attempt_json = &jm
+	m.appendattempt_json = nil
+}
+
+// AttemptJSON returns the value of the "attempt_json" field in the mutation.
+func (m *AttemptObservationMutation) AttemptJSON() (r json.RawMessage, exists bool) {
+	v := m.attempt_json
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldAttemptJSON returns the old "attempt_json" field's value of the AttemptObservation entity.
+// If the AttemptObservation object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *AttemptObservationMutation) OldAttemptJSON(ctx context.Context) (v json.RawMessage, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldAttemptJSON is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldAttemptJSON requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldAttemptJSON: %w", err)
+	}
+	return oldValue.AttemptJSON, nil
+}
+
+// AppendAttemptJSON adds jm to the "attempt_json" field.
+func (m *AttemptObservationMutation) AppendAttemptJSON(jm json.RawMessage) {
+	m.appendattempt_json = append(m.appendattempt_json, jm...)
+}
+
+// AppendedAttemptJSON returns the list of values that were appended to the "attempt_json" field in this mutation.
+func (m *AttemptObservationMutation) AppendedAttemptJSON() (json.RawMessage, bool) {
+	if len(m.appendattempt_json) == 0 {
+		return nil, false
+	}
+	return m.appendattempt_json, true
+}
+
+// ResetAttemptJSON resets all changes to the "attempt_json" field.
+func (m *AttemptObservationMutation) ResetAttemptJSON() {
+	m.attempt_json = nil
+	m.appendattempt_json = nil
+}
+
+// Where appends a list predicates to the AttemptObservationMutation builder.
+func (m *AttemptObservationMutation) Where(ps ...predicate.AttemptObservation) {
+	m.predicates = append(m.predicates, ps...)
+}
+
+// WhereP appends storage-level predicates to the AttemptObservationMutation builder. Using this method,
+// users can use type-assertion to append predicates that do not depend on any generated package.
+func (m *AttemptObservationMutation) WhereP(ps ...func(*sql.Selector)) {
+	p := make([]predicate.AttemptObservation, len(ps))
+	for i := range ps {
+		p[i] = ps[i]
+	}
+	m.Where(p...)
+}
+
+// Op returns the operation name.
+func (m *AttemptObservationMutation) Op() Op {
+	return m.op
+}
+
+// SetOp allows setting the mutation operation.
+func (m *AttemptObservationMutation) SetOp(op Op) {
+	m.op = op
+}
+
+// Type returns the node type of this mutation (AttemptObservation).
+func (m *AttemptObservationMutation) Type() string {
+	return m.typ
+}
+
+// Fields returns all fields that were changed during this mutation. Note that in
+// order to get all numeric fields that were incremented/decremented, call
+// AddedFields().
+func (m *AttemptObservationMutation) Fields() []string {
+	fields := make([]string, 0, 17)
+	if m.request_id != nil {
+		fields = append(fields, attemptobservation.FieldRequestID)
+	}
+	if m.request_started_at != nil {
+		fields = append(fields, attemptobservation.FieldRequestStartedAt)
+	}
+	if m.ordinal != nil {
+		fields = append(fields, attemptobservation.FieldOrdinal)
+	}
+	if m.started_at != nil {
+		fields = append(fields, attemptobservation.FieldStartedAt)
+	}
+	if m.caller_id != nil {
+		fields = append(fields, attemptobservation.FieldCallerID)
+	}
+	if m.upstream_id != nil {
+		fields = append(fields, attemptobservation.FieldUpstreamID)
+	}
+	if m.credential_id != nil {
+		fields = append(fields, attemptobservation.FieldCredentialID)
+	}
+	if m.wire_model != nil {
+		fields = append(fields, attemptobservation.FieldWireModel)
+	}
+	if m.reasoning_effort != nil {
+		fields = append(fields, attemptobservation.FieldReasoningEffort)
+	}
+	if m.outcome != nil {
+		fields = append(fields, attemptobservation.FieldOutcome)
+	}
+	if m.response_mode != nil {
+		fields = append(fields, attemptobservation.FieldResponseMode)
+	}
+	if m.ttfb_ms != nil {
+		fields = append(fields, attemptobservation.FieldTtfbMs)
+	}
+	if m.ttft_ms != nil {
+		fields = append(fields, attemptobservation.FieldTtftMs)
+	}
+	if m.duration_ms != nil {
+		fields = append(fields, attemptobservation.FieldDurationMs)
+	}
+	if m.semantics != nil {
+		fields = append(fields, attemptobservation.FieldSemantics)
+	}
+	if m.usage_json != nil {
+		fields = append(fields, attemptobservation.FieldUsageJSON)
+	}
+	if m.attempt_json != nil {
+		fields = append(fields, attemptobservation.FieldAttemptJSON)
+	}
+	return fields
+}
+
+// Field returns the value of a field with the given name. The second boolean
+// return value indicates that this field was not set, or was not defined in the
+// schema.
+func (m *AttemptObservationMutation) Field(name string) (ent.Value, bool) {
+	switch name {
+	case attemptobservation.FieldRequestID:
+		return m.RequestID()
+	case attemptobservation.FieldRequestStartedAt:
+		return m.RequestStartedAt()
+	case attemptobservation.FieldOrdinal:
+		return m.Ordinal()
+	case attemptobservation.FieldStartedAt:
+		return m.StartedAt()
+	case attemptobservation.FieldCallerID:
+		return m.CallerID()
+	case attemptobservation.FieldUpstreamID:
+		return m.UpstreamID()
+	case attemptobservation.FieldCredentialID:
+		return m.CredentialID()
+	case attemptobservation.FieldWireModel:
+		return m.WireModel()
+	case attemptobservation.FieldReasoningEffort:
+		return m.ReasoningEffort()
+	case attemptobservation.FieldOutcome:
+		return m.Outcome()
+	case attemptobservation.FieldResponseMode:
+		return m.ResponseMode()
+	case attemptobservation.FieldTtfbMs:
+		return m.TtfbMs()
+	case attemptobservation.FieldTtftMs:
+		return m.TtftMs()
+	case attemptobservation.FieldDurationMs:
+		return m.DurationMs()
+	case attemptobservation.FieldSemantics:
+		return m.Semantics()
+	case attemptobservation.FieldUsageJSON:
+		return m.UsageJSON()
+	case attemptobservation.FieldAttemptJSON:
+		return m.AttemptJSON()
+	}
+	return nil, false
+}
+
+// OldField returns the old value of the field from the database. An error is
+// returned if the mutation operation is not UpdateOne, or the query to the
+// database failed.
+func (m *AttemptObservationMutation) OldField(ctx context.Context, name string) (ent.Value, error) {
+	switch name {
+	case attemptobservation.FieldRequestID:
+		return m.OldRequestID(ctx)
+	case attemptobservation.FieldRequestStartedAt:
+		return m.OldRequestStartedAt(ctx)
+	case attemptobservation.FieldOrdinal:
+		return m.OldOrdinal(ctx)
+	case attemptobservation.FieldStartedAt:
+		return m.OldStartedAt(ctx)
+	case attemptobservation.FieldCallerID:
+		return m.OldCallerID(ctx)
+	case attemptobservation.FieldUpstreamID:
+		return m.OldUpstreamID(ctx)
+	case attemptobservation.FieldCredentialID:
+		return m.OldCredentialID(ctx)
+	case attemptobservation.FieldWireModel:
+		return m.OldWireModel(ctx)
+	case attemptobservation.FieldReasoningEffort:
+		return m.OldReasoningEffort(ctx)
+	case attemptobservation.FieldOutcome:
+		return m.OldOutcome(ctx)
+	case attemptobservation.FieldResponseMode:
+		return m.OldResponseMode(ctx)
+	case attemptobservation.FieldTtfbMs:
+		return m.OldTtfbMs(ctx)
+	case attemptobservation.FieldTtftMs:
+		return m.OldTtftMs(ctx)
+	case attemptobservation.FieldDurationMs:
+		return m.OldDurationMs(ctx)
+	case attemptobservation.FieldSemantics:
+		return m.OldSemantics(ctx)
+	case attemptobservation.FieldUsageJSON:
+		return m.OldUsageJSON(ctx)
+	case attemptobservation.FieldAttemptJSON:
+		return m.OldAttemptJSON(ctx)
+	}
+	return nil, fmt.Errorf("unknown AttemptObservation field %s", name)
+}
+
+// SetField sets the value of a field with the given name. It returns an error if
+// the field is not defined in the schema, or if the type mismatched the field
+// type.
+func (m *AttemptObservationMutation) SetField(name string, value ent.Value) error {
+	switch name {
+	case attemptobservation.FieldRequestID:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetRequestID(v)
+		return nil
+	case attemptobservation.FieldRequestStartedAt:
+		v, ok := value.(time.Time)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetRequestStartedAt(v)
+		return nil
+	case attemptobservation.FieldOrdinal:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetOrdinal(v)
+		return nil
+	case attemptobservation.FieldStartedAt:
+		v, ok := value.(time.Time)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetStartedAt(v)
+		return nil
+	case attemptobservation.FieldCallerID:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetCallerID(v)
+		return nil
+	case attemptobservation.FieldUpstreamID:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetUpstreamID(v)
+		return nil
+	case attemptobservation.FieldCredentialID:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetCredentialID(v)
+		return nil
+	case attemptobservation.FieldWireModel:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetWireModel(v)
+		return nil
+	case attemptobservation.FieldReasoningEffort:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetReasoningEffort(v)
+		return nil
+	case attemptobservation.FieldOutcome:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetOutcome(v)
+		return nil
+	case attemptobservation.FieldResponseMode:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetResponseMode(v)
+		return nil
+	case attemptobservation.FieldTtfbMs:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetTtfbMs(v)
+		return nil
+	case attemptobservation.FieldTtftMs:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetTtftMs(v)
+		return nil
+	case attemptobservation.FieldDurationMs:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetDurationMs(v)
+		return nil
+	case attemptobservation.FieldSemantics:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetSemantics(v)
+		return nil
+	case attemptobservation.FieldUsageJSON:
+		v, ok := value.(json.RawMessage)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetUsageJSON(v)
+		return nil
+	case attemptobservation.FieldAttemptJSON:
+		v, ok := value.(json.RawMessage)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetAttemptJSON(v)
+		return nil
+	}
+	return fmt.Errorf("unknown AttemptObservation field %s", name)
+}
+
+// AddedFields returns all numeric fields that were incremented/decremented during
+// this mutation.
+func (m *AttemptObservationMutation) AddedFields() []string {
+	var fields []string
+	if m.addordinal != nil {
+		fields = append(fields, attemptobservation.FieldOrdinal)
+	}
+	if m.addcaller_id != nil {
+		fields = append(fields, attemptobservation.FieldCallerID)
+	}
+	if m.addupstream_id != nil {
+		fields = append(fields, attemptobservation.FieldUpstreamID)
+	}
+	if m.addcredential_id != nil {
+		fields = append(fields, attemptobservation.FieldCredentialID)
+	}
+	if m.addttfb_ms != nil {
+		fields = append(fields, attemptobservation.FieldTtfbMs)
+	}
+	if m.addttft_ms != nil {
+		fields = append(fields, attemptobservation.FieldTtftMs)
+	}
+	if m.addduration_ms != nil {
+		fields = append(fields, attemptobservation.FieldDurationMs)
+	}
+	return fields
+}
+
+// AddedField returns the numeric value that was incremented/decremented on a field
+// with the given name. The second boolean return value indicates that this field
+// was not set, or was not defined in the schema.
+func (m *AttemptObservationMutation) AddedField(name string) (ent.Value, bool) {
+	switch name {
+	case attemptobservation.FieldOrdinal:
+		return m.AddedOrdinal()
+	case attemptobservation.FieldCallerID:
+		return m.AddedCallerID()
+	case attemptobservation.FieldUpstreamID:
+		return m.AddedUpstreamID()
+	case attemptobservation.FieldCredentialID:
+		return m.AddedCredentialID()
+	case attemptobservation.FieldTtfbMs:
+		return m.AddedTtfbMs()
+	case attemptobservation.FieldTtftMs:
+		return m.AddedTtftMs()
+	case attemptobservation.FieldDurationMs:
+		return m.AddedDurationMs()
+	}
+	return nil, false
+}
+
+// AddField adds the value to the field with the given name. It returns an error if
+// the field is not defined in the schema, or if the type mismatched the field
+// type.
+func (m *AttemptObservationMutation) AddField(name string, value ent.Value) error {
+	switch name {
+	case attemptobservation.FieldOrdinal:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddOrdinal(v)
+		return nil
+	case attemptobservation.FieldCallerID:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddCallerID(v)
+		return nil
+	case attemptobservation.FieldUpstreamID:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddUpstreamID(v)
+		return nil
+	case attemptobservation.FieldCredentialID:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddCredentialID(v)
+		return nil
+	case attemptobservation.FieldTtfbMs:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddTtfbMs(v)
+		return nil
+	case attemptobservation.FieldTtftMs:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddTtftMs(v)
+		return nil
+	case attemptobservation.FieldDurationMs:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddDurationMs(v)
+		return nil
+	}
+	return fmt.Errorf("unknown AttemptObservation numeric field %s", name)
+}
+
+// ClearedFields returns all nullable fields that were cleared during this
+// mutation.
+func (m *AttemptObservationMutation) ClearedFields() []string {
+	var fields []string
+	if m.FieldCleared(attemptobservation.FieldStartedAt) {
+		fields = append(fields, attemptobservation.FieldStartedAt)
+	}
+	if m.FieldCleared(attemptobservation.FieldCallerID) {
+		fields = append(fields, attemptobservation.FieldCallerID)
+	}
+	if m.FieldCleared(attemptobservation.FieldUpstreamID) {
+		fields = append(fields, attemptobservation.FieldUpstreamID)
+	}
+	if m.FieldCleared(attemptobservation.FieldCredentialID) {
+		fields = append(fields, attemptobservation.FieldCredentialID)
+	}
+	if m.FieldCleared(attemptobservation.FieldTtfbMs) {
+		fields = append(fields, attemptobservation.FieldTtfbMs)
+	}
+	if m.FieldCleared(attemptobservation.FieldTtftMs) {
+		fields = append(fields, attemptobservation.FieldTtftMs)
+	}
+	if m.FieldCleared(attemptobservation.FieldDurationMs) {
+		fields = append(fields, attemptobservation.FieldDurationMs)
+	}
+	if m.FieldCleared(attemptobservation.FieldUsageJSON) {
+		fields = append(fields, attemptobservation.FieldUsageJSON)
+	}
+	return fields
+}
+
+// FieldCleared returns a boolean indicating if a field with the given name was
+// cleared in this mutation.
+func (m *AttemptObservationMutation) FieldCleared(name string) bool {
+	_, ok := m.clearedFields[name]
+	return ok
+}
+
+// ClearField clears the value of the field with the given name. It returns an
+// error if the field is not defined in the schema.
+func (m *AttemptObservationMutation) ClearField(name string) error {
+	switch name {
+	case attemptobservation.FieldStartedAt:
+		m.ClearStartedAt()
+		return nil
+	case attemptobservation.FieldCallerID:
+		m.ClearCallerID()
+		return nil
+	case attemptobservation.FieldUpstreamID:
+		m.ClearUpstreamID()
+		return nil
+	case attemptobservation.FieldCredentialID:
+		m.ClearCredentialID()
+		return nil
+	case attemptobservation.FieldTtfbMs:
+		m.ClearTtfbMs()
+		return nil
+	case attemptobservation.FieldTtftMs:
+		m.ClearTtftMs()
+		return nil
+	case attemptobservation.FieldDurationMs:
+		m.ClearDurationMs()
+		return nil
+	case attemptobservation.FieldUsageJSON:
+		m.ClearUsageJSON()
+		return nil
+	}
+	return fmt.Errorf("unknown AttemptObservation nullable field %s", name)
+}
+
+// ResetField resets all changes in the mutation for the field with the given name.
+// It returns an error if the field is not defined in the schema.
+func (m *AttemptObservationMutation) ResetField(name string) error {
+	switch name {
+	case attemptobservation.FieldRequestID:
+		m.ResetRequestID()
+		return nil
+	case attemptobservation.FieldRequestStartedAt:
+		m.ResetRequestStartedAt()
+		return nil
+	case attemptobservation.FieldOrdinal:
+		m.ResetOrdinal()
+		return nil
+	case attemptobservation.FieldStartedAt:
+		m.ResetStartedAt()
+		return nil
+	case attemptobservation.FieldCallerID:
+		m.ResetCallerID()
+		return nil
+	case attemptobservation.FieldUpstreamID:
+		m.ResetUpstreamID()
+		return nil
+	case attemptobservation.FieldCredentialID:
+		m.ResetCredentialID()
+		return nil
+	case attemptobservation.FieldWireModel:
+		m.ResetWireModel()
+		return nil
+	case attemptobservation.FieldReasoningEffort:
+		m.ResetReasoningEffort()
+		return nil
+	case attemptobservation.FieldOutcome:
+		m.ResetOutcome()
+		return nil
+	case attemptobservation.FieldResponseMode:
+		m.ResetResponseMode()
+		return nil
+	case attemptobservation.FieldTtfbMs:
+		m.ResetTtfbMs()
+		return nil
+	case attemptobservation.FieldTtftMs:
+		m.ResetTtftMs()
+		return nil
+	case attemptobservation.FieldDurationMs:
+		m.ResetDurationMs()
+		return nil
+	case attemptobservation.FieldSemantics:
+		m.ResetSemantics()
+		return nil
+	case attemptobservation.FieldUsageJSON:
+		m.ResetUsageJSON()
+		return nil
+	case attemptobservation.FieldAttemptJSON:
+		m.ResetAttemptJSON()
+		return nil
+	}
+	return fmt.Errorf("unknown AttemptObservation field %s", name)
+}
+
+// AddedEdges returns all edge names that were set/added in this mutation.
+func (m *AttemptObservationMutation) AddedEdges() []string {
+	edges := make([]string, 0, 0)
+	return edges
+}
+
+// AddedIDs returns all IDs (to other nodes) that were added for the given edge
+// name in this mutation.
+func (m *AttemptObservationMutation) AddedIDs(name string) []ent.Value {
+	return nil
+}
+
+// RemovedEdges returns all edge names that were removed in this mutation.
+func (m *AttemptObservationMutation) RemovedEdges() []string {
+	edges := make([]string, 0, 0)
+	return edges
+}
+
+// RemovedIDs returns all IDs (to other nodes) that were removed for the edge with
+// the given name in this mutation.
+func (m *AttemptObservationMutation) RemovedIDs(name string) []ent.Value {
+	return nil
+}
+
+// ClearedEdges returns all edge names that were cleared in this mutation.
+func (m *AttemptObservationMutation) ClearedEdges() []string {
+	edges := make([]string, 0, 0)
+	return edges
+}
+
+// EdgeCleared returns a boolean which indicates if the edge with the given name
+// was cleared in this mutation.
+func (m *AttemptObservationMutation) EdgeCleared(name string) bool {
+	return false
+}
+
+// ClearEdge clears the value of the edge with the given name. It returns an error
+// if that edge is not defined in the schema.
+func (m *AttemptObservationMutation) ClearEdge(name string) error {
+	return fmt.Errorf("unknown AttemptObservation unique edge %s", name)
+}
+
+// ResetEdge resets all changes to the edge with the given name in this mutation.
+// It returns an error if the edge is not defined in the schema.
+func (m *AttemptObservationMutation) ResetEdge(name string) error {
+	return fmt.Errorf("unknown AttemptObservation edge %s", name)
 }
 
 // DirectorySnapshotMutation represents an operation that mutates the DirectorySnapshot nodes in the graph.
@@ -4129,25 +5761,4459 @@ func (m *ModelRuleMutation) ResetEdge(name string) error {
 	return fmt.Errorf("unknown ModelRule edge %s", name)
 }
 
+// ObservationAttemptRollupMutation represents an operation that mutates the ObservationAttemptRollup nodes in the graph.
+type ObservationAttemptRollupMutation struct {
+	config
+	op                      Op
+	typ                     string
+	id                      *int64
+	granularity             *string
+	bucket_start            *time.Time
+	upstream_id             *int64
+	addupstream_id          *int64
+	credential_id           *int64
+	addcredential_id        *int64
+	wire_model              *string
+	caller_id               *int64
+	addcaller_id            *int64
+	reasoning_effort        *string
+	semantics               *string
+	attempt_count           *int64
+	addattempt_count        *int64
+	success_2xx             *int64
+	addsuccess_2xx          *int64
+	rate_limited_429        *int64
+	addrate_limited_429     *int64
+	client_4xx              *int64
+	addclient_4xx           *int64
+	server_or_transport     *int64
+	addserver_or_transport  *int64
+	canceled                *int64
+	addcanceled             *int64
+	unclassified_count      *int64
+	addunclassified_count   *int64
+	stream_output_tokens    *int64
+	addstream_output_tokens *int64
+	stream_gen_ms           *int64
+	addstream_gen_ms        *int64
+	usage_json              *json.RawMessage
+	appendusage_json        json.RawMessage
+	ttfb_hist               *json.RawMessage
+	appendttfb_hist         json.RawMessage
+	ttft_hist               *json.RawMessage
+	appendttft_hist         json.RawMessage
+	duration_hist           *json.RawMessage
+	appendduration_hist     json.RawMessage
+	clearedFields           map[string]struct{}
+	done                    bool
+	oldValue                func(context.Context) (*ObservationAttemptRollup, error)
+	predicates              []predicate.ObservationAttemptRollup
+}
+
+var _ ent.Mutation = (*ObservationAttemptRollupMutation)(nil)
+
+// observationattemptrollupOption allows management of the mutation configuration using functional options.
+type observationattemptrollupOption func(*ObservationAttemptRollupMutation)
+
+// newObservationAttemptRollupMutation creates new mutation for the ObservationAttemptRollup entity.
+func newObservationAttemptRollupMutation(c config, op Op, opts ...observationattemptrollupOption) *ObservationAttemptRollupMutation {
+	m := &ObservationAttemptRollupMutation{
+		config:        c,
+		op:            op,
+		typ:           TypeObservationAttemptRollup,
+		clearedFields: make(map[string]struct{}),
+	}
+	for _, opt := range opts {
+		opt(m)
+	}
+	return m
+}
+
+// withObservationAttemptRollupID sets the ID field of the mutation.
+func withObservationAttemptRollupID(id int64) observationattemptrollupOption {
+	return func(m *ObservationAttemptRollupMutation) {
+		var (
+			err   error
+			once  sync.Once
+			value *ObservationAttemptRollup
+		)
+		m.oldValue = func(ctx context.Context) (*ObservationAttemptRollup, error) {
+			once.Do(func() {
+				if m.done {
+					err = errors.New("querying old values post mutation is not allowed")
+				} else {
+					value, err = m.Client().ObservationAttemptRollup.Get(ctx, id)
+				}
+			})
+			return value, err
+		}
+		m.id = &id
+	}
+}
+
+// withObservationAttemptRollup sets the old ObservationAttemptRollup of the mutation.
+func withObservationAttemptRollup(node *ObservationAttemptRollup) observationattemptrollupOption {
+	return func(m *ObservationAttemptRollupMutation) {
+		m.oldValue = func(context.Context) (*ObservationAttemptRollup, error) {
+			return node, nil
+		}
+		m.id = &node.ID
+	}
+}
+
+// Client returns a new `ent.Client` from the mutation. If the mutation was
+// executed in a transaction (ent.Tx), a transactional client is returned.
+func (m ObservationAttemptRollupMutation) Client() *Client {
+	client := &Client{config: m.config}
+	client.init()
+	return client
+}
+
+// Tx returns an `ent.Tx` for mutations that were executed in transactions;
+// it returns an error otherwise.
+func (m ObservationAttemptRollupMutation) Tx() (*Tx, error) {
+	if _, ok := m.driver.(*txDriver); !ok {
+		return nil, errors.New("ent: mutation is not running in a transaction")
+	}
+	tx := &Tx{config: m.config}
+	tx.init()
+	return tx, nil
+}
+
+// SetID sets the value of the id field. Note that this
+// operation is only accepted on creation of ObservationAttemptRollup entities.
+func (m *ObservationAttemptRollupMutation) SetID(id int64) {
+	m.id = &id
+}
+
+// ID returns the ID value in the mutation. Note that the ID is only available
+// if it was provided to the builder or after it was returned from the database.
+func (m *ObservationAttemptRollupMutation) ID() (id int64, exists bool) {
+	if m.id == nil {
+		return
+	}
+	return *m.id, true
+}
+
+// IDs queries the database and returns the entity ids that match the mutation's predicate.
+// That means, if the mutation is applied within a transaction with an isolation level such
+// as sql.LevelSerializable, the returned ids match the ids of the rows that will be updated
+// or updated by the mutation.
+func (m *ObservationAttemptRollupMutation) IDs(ctx context.Context) ([]int64, error) {
+	switch {
+	case m.op.Is(OpUpdateOne | OpDeleteOne):
+		id, exists := m.ID()
+		if exists {
+			return []int64{id}, nil
+		}
+		fallthrough
+	case m.op.Is(OpUpdate | OpDelete):
+		return m.Client().ObservationAttemptRollup.Query().Where(m.predicates...).IDs(ctx)
+	default:
+		return nil, fmt.Errorf("IDs is not allowed on %s operations", m.op)
+	}
+}
+
+// SetGranularity sets the "granularity" field.
+func (m *ObservationAttemptRollupMutation) SetGranularity(s string) {
+	m.granularity = &s
+}
+
+// Granularity returns the value of the "granularity" field in the mutation.
+func (m *ObservationAttemptRollupMutation) Granularity() (r string, exists bool) {
+	v := m.granularity
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldGranularity returns the old "granularity" field's value of the ObservationAttemptRollup entity.
+// If the ObservationAttemptRollup object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *ObservationAttemptRollupMutation) OldGranularity(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldGranularity is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldGranularity requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldGranularity: %w", err)
+	}
+	return oldValue.Granularity, nil
+}
+
+// ResetGranularity resets all changes to the "granularity" field.
+func (m *ObservationAttemptRollupMutation) ResetGranularity() {
+	m.granularity = nil
+}
+
+// SetBucketStart sets the "bucket_start" field.
+func (m *ObservationAttemptRollupMutation) SetBucketStart(t time.Time) {
+	m.bucket_start = &t
+}
+
+// BucketStart returns the value of the "bucket_start" field in the mutation.
+func (m *ObservationAttemptRollupMutation) BucketStart() (r time.Time, exists bool) {
+	v := m.bucket_start
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldBucketStart returns the old "bucket_start" field's value of the ObservationAttemptRollup entity.
+// If the ObservationAttemptRollup object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *ObservationAttemptRollupMutation) OldBucketStart(ctx context.Context) (v time.Time, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldBucketStart is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldBucketStart requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldBucketStart: %w", err)
+	}
+	return oldValue.BucketStart, nil
+}
+
+// ResetBucketStart resets all changes to the "bucket_start" field.
+func (m *ObservationAttemptRollupMutation) ResetBucketStart() {
+	m.bucket_start = nil
+}
+
+// SetUpstreamID sets the "upstream_id" field.
+func (m *ObservationAttemptRollupMutation) SetUpstreamID(i int64) {
+	m.upstream_id = &i
+	m.addupstream_id = nil
+}
+
+// UpstreamID returns the value of the "upstream_id" field in the mutation.
+func (m *ObservationAttemptRollupMutation) UpstreamID() (r int64, exists bool) {
+	v := m.upstream_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldUpstreamID returns the old "upstream_id" field's value of the ObservationAttemptRollup entity.
+// If the ObservationAttemptRollup object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *ObservationAttemptRollupMutation) OldUpstreamID(ctx context.Context) (v int64, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldUpstreamID is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldUpstreamID requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldUpstreamID: %w", err)
+	}
+	return oldValue.UpstreamID, nil
+}
+
+// AddUpstreamID adds i to the "upstream_id" field.
+func (m *ObservationAttemptRollupMutation) AddUpstreamID(i int64) {
+	if m.addupstream_id != nil {
+		*m.addupstream_id += i
+	} else {
+		m.addupstream_id = &i
+	}
+}
+
+// AddedUpstreamID returns the value that was added to the "upstream_id" field in this mutation.
+func (m *ObservationAttemptRollupMutation) AddedUpstreamID() (r int64, exists bool) {
+	v := m.addupstream_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetUpstreamID resets all changes to the "upstream_id" field.
+func (m *ObservationAttemptRollupMutation) ResetUpstreamID() {
+	m.upstream_id = nil
+	m.addupstream_id = nil
+}
+
+// SetCredentialID sets the "credential_id" field.
+func (m *ObservationAttemptRollupMutation) SetCredentialID(i int64) {
+	m.credential_id = &i
+	m.addcredential_id = nil
+}
+
+// CredentialID returns the value of the "credential_id" field in the mutation.
+func (m *ObservationAttemptRollupMutation) CredentialID() (r int64, exists bool) {
+	v := m.credential_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldCredentialID returns the old "credential_id" field's value of the ObservationAttemptRollup entity.
+// If the ObservationAttemptRollup object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *ObservationAttemptRollupMutation) OldCredentialID(ctx context.Context) (v int64, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldCredentialID is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldCredentialID requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldCredentialID: %w", err)
+	}
+	return oldValue.CredentialID, nil
+}
+
+// AddCredentialID adds i to the "credential_id" field.
+func (m *ObservationAttemptRollupMutation) AddCredentialID(i int64) {
+	if m.addcredential_id != nil {
+		*m.addcredential_id += i
+	} else {
+		m.addcredential_id = &i
+	}
+}
+
+// AddedCredentialID returns the value that was added to the "credential_id" field in this mutation.
+func (m *ObservationAttemptRollupMutation) AddedCredentialID() (r int64, exists bool) {
+	v := m.addcredential_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetCredentialID resets all changes to the "credential_id" field.
+func (m *ObservationAttemptRollupMutation) ResetCredentialID() {
+	m.credential_id = nil
+	m.addcredential_id = nil
+}
+
+// SetWireModel sets the "wire_model" field.
+func (m *ObservationAttemptRollupMutation) SetWireModel(s string) {
+	m.wire_model = &s
+}
+
+// WireModel returns the value of the "wire_model" field in the mutation.
+func (m *ObservationAttemptRollupMutation) WireModel() (r string, exists bool) {
+	v := m.wire_model
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldWireModel returns the old "wire_model" field's value of the ObservationAttemptRollup entity.
+// If the ObservationAttemptRollup object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *ObservationAttemptRollupMutation) OldWireModel(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldWireModel is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldWireModel requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldWireModel: %w", err)
+	}
+	return oldValue.WireModel, nil
+}
+
+// ResetWireModel resets all changes to the "wire_model" field.
+func (m *ObservationAttemptRollupMutation) ResetWireModel() {
+	m.wire_model = nil
+}
+
+// SetCallerID sets the "caller_id" field.
+func (m *ObservationAttemptRollupMutation) SetCallerID(i int64) {
+	m.caller_id = &i
+	m.addcaller_id = nil
+}
+
+// CallerID returns the value of the "caller_id" field in the mutation.
+func (m *ObservationAttemptRollupMutation) CallerID() (r int64, exists bool) {
+	v := m.caller_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldCallerID returns the old "caller_id" field's value of the ObservationAttemptRollup entity.
+// If the ObservationAttemptRollup object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *ObservationAttemptRollupMutation) OldCallerID(ctx context.Context) (v int64, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldCallerID is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldCallerID requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldCallerID: %w", err)
+	}
+	return oldValue.CallerID, nil
+}
+
+// AddCallerID adds i to the "caller_id" field.
+func (m *ObservationAttemptRollupMutation) AddCallerID(i int64) {
+	if m.addcaller_id != nil {
+		*m.addcaller_id += i
+	} else {
+		m.addcaller_id = &i
+	}
+}
+
+// AddedCallerID returns the value that was added to the "caller_id" field in this mutation.
+func (m *ObservationAttemptRollupMutation) AddedCallerID() (r int64, exists bool) {
+	v := m.addcaller_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetCallerID resets all changes to the "caller_id" field.
+func (m *ObservationAttemptRollupMutation) ResetCallerID() {
+	m.caller_id = nil
+	m.addcaller_id = nil
+}
+
+// SetReasoningEffort sets the "reasoning_effort" field.
+func (m *ObservationAttemptRollupMutation) SetReasoningEffort(s string) {
+	m.reasoning_effort = &s
+}
+
+// ReasoningEffort returns the value of the "reasoning_effort" field in the mutation.
+func (m *ObservationAttemptRollupMutation) ReasoningEffort() (r string, exists bool) {
+	v := m.reasoning_effort
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldReasoningEffort returns the old "reasoning_effort" field's value of the ObservationAttemptRollup entity.
+// If the ObservationAttemptRollup object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *ObservationAttemptRollupMutation) OldReasoningEffort(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldReasoningEffort is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldReasoningEffort requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldReasoningEffort: %w", err)
+	}
+	return oldValue.ReasoningEffort, nil
+}
+
+// ResetReasoningEffort resets all changes to the "reasoning_effort" field.
+func (m *ObservationAttemptRollupMutation) ResetReasoningEffort() {
+	m.reasoning_effort = nil
+}
+
+// SetSemantics sets the "semantics" field.
+func (m *ObservationAttemptRollupMutation) SetSemantics(s string) {
+	m.semantics = &s
+}
+
+// Semantics returns the value of the "semantics" field in the mutation.
+func (m *ObservationAttemptRollupMutation) Semantics() (r string, exists bool) {
+	v := m.semantics
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldSemantics returns the old "semantics" field's value of the ObservationAttemptRollup entity.
+// If the ObservationAttemptRollup object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *ObservationAttemptRollupMutation) OldSemantics(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldSemantics is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldSemantics requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldSemantics: %w", err)
+	}
+	return oldValue.Semantics, nil
+}
+
+// ResetSemantics resets all changes to the "semantics" field.
+func (m *ObservationAttemptRollupMutation) ResetSemantics() {
+	m.semantics = nil
+}
+
+// SetAttemptCount sets the "attempt_count" field.
+func (m *ObservationAttemptRollupMutation) SetAttemptCount(i int64) {
+	m.attempt_count = &i
+	m.addattempt_count = nil
+}
+
+// AttemptCount returns the value of the "attempt_count" field in the mutation.
+func (m *ObservationAttemptRollupMutation) AttemptCount() (r int64, exists bool) {
+	v := m.attempt_count
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldAttemptCount returns the old "attempt_count" field's value of the ObservationAttemptRollup entity.
+// If the ObservationAttemptRollup object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *ObservationAttemptRollupMutation) OldAttemptCount(ctx context.Context) (v int64, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldAttemptCount is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldAttemptCount requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldAttemptCount: %w", err)
+	}
+	return oldValue.AttemptCount, nil
+}
+
+// AddAttemptCount adds i to the "attempt_count" field.
+func (m *ObservationAttemptRollupMutation) AddAttemptCount(i int64) {
+	if m.addattempt_count != nil {
+		*m.addattempt_count += i
+	} else {
+		m.addattempt_count = &i
+	}
+}
+
+// AddedAttemptCount returns the value that was added to the "attempt_count" field in this mutation.
+func (m *ObservationAttemptRollupMutation) AddedAttemptCount() (r int64, exists bool) {
+	v := m.addattempt_count
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetAttemptCount resets all changes to the "attempt_count" field.
+func (m *ObservationAttemptRollupMutation) ResetAttemptCount() {
+	m.attempt_count = nil
+	m.addattempt_count = nil
+}
+
+// SetSuccess2xx sets the "success_2xx" field.
+func (m *ObservationAttemptRollupMutation) SetSuccess2xx(i int64) {
+	m.success_2xx = &i
+	m.addsuccess_2xx = nil
+}
+
+// Success2xx returns the value of the "success_2xx" field in the mutation.
+func (m *ObservationAttemptRollupMutation) Success2xx() (r int64, exists bool) {
+	v := m.success_2xx
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldSuccess2xx returns the old "success_2xx" field's value of the ObservationAttemptRollup entity.
+// If the ObservationAttemptRollup object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *ObservationAttemptRollupMutation) OldSuccess2xx(ctx context.Context) (v int64, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldSuccess2xx is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldSuccess2xx requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldSuccess2xx: %w", err)
+	}
+	return oldValue.Success2xx, nil
+}
+
+// AddSuccess2xx adds i to the "success_2xx" field.
+func (m *ObservationAttemptRollupMutation) AddSuccess2xx(i int64) {
+	if m.addsuccess_2xx != nil {
+		*m.addsuccess_2xx += i
+	} else {
+		m.addsuccess_2xx = &i
+	}
+}
+
+// AddedSuccess2xx returns the value that was added to the "success_2xx" field in this mutation.
+func (m *ObservationAttemptRollupMutation) AddedSuccess2xx() (r int64, exists bool) {
+	v := m.addsuccess_2xx
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetSuccess2xx resets all changes to the "success_2xx" field.
+func (m *ObservationAttemptRollupMutation) ResetSuccess2xx() {
+	m.success_2xx = nil
+	m.addsuccess_2xx = nil
+}
+
+// SetRateLimited429 sets the "rate_limited_429" field.
+func (m *ObservationAttemptRollupMutation) SetRateLimited429(i int64) {
+	m.rate_limited_429 = &i
+	m.addrate_limited_429 = nil
+}
+
+// RateLimited429 returns the value of the "rate_limited_429" field in the mutation.
+func (m *ObservationAttemptRollupMutation) RateLimited429() (r int64, exists bool) {
+	v := m.rate_limited_429
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldRateLimited429 returns the old "rate_limited_429" field's value of the ObservationAttemptRollup entity.
+// If the ObservationAttemptRollup object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *ObservationAttemptRollupMutation) OldRateLimited429(ctx context.Context) (v int64, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldRateLimited429 is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldRateLimited429 requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldRateLimited429: %w", err)
+	}
+	return oldValue.RateLimited429, nil
+}
+
+// AddRateLimited429 adds i to the "rate_limited_429" field.
+func (m *ObservationAttemptRollupMutation) AddRateLimited429(i int64) {
+	if m.addrate_limited_429 != nil {
+		*m.addrate_limited_429 += i
+	} else {
+		m.addrate_limited_429 = &i
+	}
+}
+
+// AddedRateLimited429 returns the value that was added to the "rate_limited_429" field in this mutation.
+func (m *ObservationAttemptRollupMutation) AddedRateLimited429() (r int64, exists bool) {
+	v := m.addrate_limited_429
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetRateLimited429 resets all changes to the "rate_limited_429" field.
+func (m *ObservationAttemptRollupMutation) ResetRateLimited429() {
+	m.rate_limited_429 = nil
+	m.addrate_limited_429 = nil
+}
+
+// SetClient4xx sets the "client_4xx" field.
+func (m *ObservationAttemptRollupMutation) SetClient4xx(i int64) {
+	m.client_4xx = &i
+	m.addclient_4xx = nil
+}
+
+// Client4xx returns the value of the "client_4xx" field in the mutation.
+func (m *ObservationAttemptRollupMutation) Client4xx() (r int64, exists bool) {
+	v := m.client_4xx
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldClient4xx returns the old "client_4xx" field's value of the ObservationAttemptRollup entity.
+// If the ObservationAttemptRollup object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *ObservationAttemptRollupMutation) OldClient4xx(ctx context.Context) (v int64, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldClient4xx is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldClient4xx requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldClient4xx: %w", err)
+	}
+	return oldValue.Client4xx, nil
+}
+
+// AddClient4xx adds i to the "client_4xx" field.
+func (m *ObservationAttemptRollupMutation) AddClient4xx(i int64) {
+	if m.addclient_4xx != nil {
+		*m.addclient_4xx += i
+	} else {
+		m.addclient_4xx = &i
+	}
+}
+
+// AddedClient4xx returns the value that was added to the "client_4xx" field in this mutation.
+func (m *ObservationAttemptRollupMutation) AddedClient4xx() (r int64, exists bool) {
+	v := m.addclient_4xx
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetClient4xx resets all changes to the "client_4xx" field.
+func (m *ObservationAttemptRollupMutation) ResetClient4xx() {
+	m.client_4xx = nil
+	m.addclient_4xx = nil
+}
+
+// SetServerOrTransport sets the "server_or_transport" field.
+func (m *ObservationAttemptRollupMutation) SetServerOrTransport(i int64) {
+	m.server_or_transport = &i
+	m.addserver_or_transport = nil
+}
+
+// ServerOrTransport returns the value of the "server_or_transport" field in the mutation.
+func (m *ObservationAttemptRollupMutation) ServerOrTransport() (r int64, exists bool) {
+	v := m.server_or_transport
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldServerOrTransport returns the old "server_or_transport" field's value of the ObservationAttemptRollup entity.
+// If the ObservationAttemptRollup object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *ObservationAttemptRollupMutation) OldServerOrTransport(ctx context.Context) (v int64, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldServerOrTransport is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldServerOrTransport requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldServerOrTransport: %w", err)
+	}
+	return oldValue.ServerOrTransport, nil
+}
+
+// AddServerOrTransport adds i to the "server_or_transport" field.
+func (m *ObservationAttemptRollupMutation) AddServerOrTransport(i int64) {
+	if m.addserver_or_transport != nil {
+		*m.addserver_or_transport += i
+	} else {
+		m.addserver_or_transport = &i
+	}
+}
+
+// AddedServerOrTransport returns the value that was added to the "server_or_transport" field in this mutation.
+func (m *ObservationAttemptRollupMutation) AddedServerOrTransport() (r int64, exists bool) {
+	v := m.addserver_or_transport
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetServerOrTransport resets all changes to the "server_or_transport" field.
+func (m *ObservationAttemptRollupMutation) ResetServerOrTransport() {
+	m.server_or_transport = nil
+	m.addserver_or_transport = nil
+}
+
+// SetCanceled sets the "canceled" field.
+func (m *ObservationAttemptRollupMutation) SetCanceled(i int64) {
+	m.canceled = &i
+	m.addcanceled = nil
+}
+
+// Canceled returns the value of the "canceled" field in the mutation.
+func (m *ObservationAttemptRollupMutation) Canceled() (r int64, exists bool) {
+	v := m.canceled
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldCanceled returns the old "canceled" field's value of the ObservationAttemptRollup entity.
+// If the ObservationAttemptRollup object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *ObservationAttemptRollupMutation) OldCanceled(ctx context.Context) (v int64, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldCanceled is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldCanceled requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldCanceled: %w", err)
+	}
+	return oldValue.Canceled, nil
+}
+
+// AddCanceled adds i to the "canceled" field.
+func (m *ObservationAttemptRollupMutation) AddCanceled(i int64) {
+	if m.addcanceled != nil {
+		*m.addcanceled += i
+	} else {
+		m.addcanceled = &i
+	}
+}
+
+// AddedCanceled returns the value that was added to the "canceled" field in this mutation.
+func (m *ObservationAttemptRollupMutation) AddedCanceled() (r int64, exists bool) {
+	v := m.addcanceled
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetCanceled resets all changes to the "canceled" field.
+func (m *ObservationAttemptRollupMutation) ResetCanceled() {
+	m.canceled = nil
+	m.addcanceled = nil
+}
+
+// SetUnclassifiedCount sets the "unclassified_count" field.
+func (m *ObservationAttemptRollupMutation) SetUnclassifiedCount(i int64) {
+	m.unclassified_count = &i
+	m.addunclassified_count = nil
+}
+
+// UnclassifiedCount returns the value of the "unclassified_count" field in the mutation.
+func (m *ObservationAttemptRollupMutation) UnclassifiedCount() (r int64, exists bool) {
+	v := m.unclassified_count
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldUnclassifiedCount returns the old "unclassified_count" field's value of the ObservationAttemptRollup entity.
+// If the ObservationAttemptRollup object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *ObservationAttemptRollupMutation) OldUnclassifiedCount(ctx context.Context) (v int64, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldUnclassifiedCount is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldUnclassifiedCount requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldUnclassifiedCount: %w", err)
+	}
+	return oldValue.UnclassifiedCount, nil
+}
+
+// AddUnclassifiedCount adds i to the "unclassified_count" field.
+func (m *ObservationAttemptRollupMutation) AddUnclassifiedCount(i int64) {
+	if m.addunclassified_count != nil {
+		*m.addunclassified_count += i
+	} else {
+		m.addunclassified_count = &i
+	}
+}
+
+// AddedUnclassifiedCount returns the value that was added to the "unclassified_count" field in this mutation.
+func (m *ObservationAttemptRollupMutation) AddedUnclassifiedCount() (r int64, exists bool) {
+	v := m.addunclassified_count
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetUnclassifiedCount resets all changes to the "unclassified_count" field.
+func (m *ObservationAttemptRollupMutation) ResetUnclassifiedCount() {
+	m.unclassified_count = nil
+	m.addunclassified_count = nil
+}
+
+// SetStreamOutputTokens sets the "stream_output_tokens" field.
+func (m *ObservationAttemptRollupMutation) SetStreamOutputTokens(i int64) {
+	m.stream_output_tokens = &i
+	m.addstream_output_tokens = nil
+}
+
+// StreamOutputTokens returns the value of the "stream_output_tokens" field in the mutation.
+func (m *ObservationAttemptRollupMutation) StreamOutputTokens() (r int64, exists bool) {
+	v := m.stream_output_tokens
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldStreamOutputTokens returns the old "stream_output_tokens" field's value of the ObservationAttemptRollup entity.
+// If the ObservationAttemptRollup object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *ObservationAttemptRollupMutation) OldStreamOutputTokens(ctx context.Context) (v int64, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldStreamOutputTokens is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldStreamOutputTokens requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldStreamOutputTokens: %w", err)
+	}
+	return oldValue.StreamOutputTokens, nil
+}
+
+// AddStreamOutputTokens adds i to the "stream_output_tokens" field.
+func (m *ObservationAttemptRollupMutation) AddStreamOutputTokens(i int64) {
+	if m.addstream_output_tokens != nil {
+		*m.addstream_output_tokens += i
+	} else {
+		m.addstream_output_tokens = &i
+	}
+}
+
+// AddedStreamOutputTokens returns the value that was added to the "stream_output_tokens" field in this mutation.
+func (m *ObservationAttemptRollupMutation) AddedStreamOutputTokens() (r int64, exists bool) {
+	v := m.addstream_output_tokens
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetStreamOutputTokens resets all changes to the "stream_output_tokens" field.
+func (m *ObservationAttemptRollupMutation) ResetStreamOutputTokens() {
+	m.stream_output_tokens = nil
+	m.addstream_output_tokens = nil
+}
+
+// SetStreamGenMs sets the "stream_gen_ms" field.
+func (m *ObservationAttemptRollupMutation) SetStreamGenMs(i int64) {
+	m.stream_gen_ms = &i
+	m.addstream_gen_ms = nil
+}
+
+// StreamGenMs returns the value of the "stream_gen_ms" field in the mutation.
+func (m *ObservationAttemptRollupMutation) StreamGenMs() (r int64, exists bool) {
+	v := m.stream_gen_ms
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldStreamGenMs returns the old "stream_gen_ms" field's value of the ObservationAttemptRollup entity.
+// If the ObservationAttemptRollup object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *ObservationAttemptRollupMutation) OldStreamGenMs(ctx context.Context) (v int64, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldStreamGenMs is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldStreamGenMs requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldStreamGenMs: %w", err)
+	}
+	return oldValue.StreamGenMs, nil
+}
+
+// AddStreamGenMs adds i to the "stream_gen_ms" field.
+func (m *ObservationAttemptRollupMutation) AddStreamGenMs(i int64) {
+	if m.addstream_gen_ms != nil {
+		*m.addstream_gen_ms += i
+	} else {
+		m.addstream_gen_ms = &i
+	}
+}
+
+// AddedStreamGenMs returns the value that was added to the "stream_gen_ms" field in this mutation.
+func (m *ObservationAttemptRollupMutation) AddedStreamGenMs() (r int64, exists bool) {
+	v := m.addstream_gen_ms
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetStreamGenMs resets all changes to the "stream_gen_ms" field.
+func (m *ObservationAttemptRollupMutation) ResetStreamGenMs() {
+	m.stream_gen_ms = nil
+	m.addstream_gen_ms = nil
+}
+
+// SetUsageJSON sets the "usage_json" field.
+func (m *ObservationAttemptRollupMutation) SetUsageJSON(jm json.RawMessage) {
+	m.usage_json = &jm
+	m.appendusage_json = nil
+}
+
+// UsageJSON returns the value of the "usage_json" field in the mutation.
+func (m *ObservationAttemptRollupMutation) UsageJSON() (r json.RawMessage, exists bool) {
+	v := m.usage_json
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldUsageJSON returns the old "usage_json" field's value of the ObservationAttemptRollup entity.
+// If the ObservationAttemptRollup object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *ObservationAttemptRollupMutation) OldUsageJSON(ctx context.Context) (v json.RawMessage, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldUsageJSON is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldUsageJSON requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldUsageJSON: %w", err)
+	}
+	return oldValue.UsageJSON, nil
+}
+
+// AppendUsageJSON adds jm to the "usage_json" field.
+func (m *ObservationAttemptRollupMutation) AppendUsageJSON(jm json.RawMessage) {
+	m.appendusage_json = append(m.appendusage_json, jm...)
+}
+
+// AppendedUsageJSON returns the list of values that were appended to the "usage_json" field in this mutation.
+func (m *ObservationAttemptRollupMutation) AppendedUsageJSON() (json.RawMessage, bool) {
+	if len(m.appendusage_json) == 0 {
+		return nil, false
+	}
+	return m.appendusage_json, true
+}
+
+// ClearUsageJSON clears the value of the "usage_json" field.
+func (m *ObservationAttemptRollupMutation) ClearUsageJSON() {
+	m.usage_json = nil
+	m.appendusage_json = nil
+	m.clearedFields[observationattemptrollup.FieldUsageJSON] = struct{}{}
+}
+
+// UsageJSONCleared returns if the "usage_json" field was cleared in this mutation.
+func (m *ObservationAttemptRollupMutation) UsageJSONCleared() bool {
+	_, ok := m.clearedFields[observationattemptrollup.FieldUsageJSON]
+	return ok
+}
+
+// ResetUsageJSON resets all changes to the "usage_json" field.
+func (m *ObservationAttemptRollupMutation) ResetUsageJSON() {
+	m.usage_json = nil
+	m.appendusage_json = nil
+	delete(m.clearedFields, observationattemptrollup.FieldUsageJSON)
+}
+
+// SetTtfbHist sets the "ttfb_hist" field.
+func (m *ObservationAttemptRollupMutation) SetTtfbHist(jm json.RawMessage) {
+	m.ttfb_hist = &jm
+	m.appendttfb_hist = nil
+}
+
+// TtfbHist returns the value of the "ttfb_hist" field in the mutation.
+func (m *ObservationAttemptRollupMutation) TtfbHist() (r json.RawMessage, exists bool) {
+	v := m.ttfb_hist
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldTtfbHist returns the old "ttfb_hist" field's value of the ObservationAttemptRollup entity.
+// If the ObservationAttemptRollup object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *ObservationAttemptRollupMutation) OldTtfbHist(ctx context.Context) (v json.RawMessage, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldTtfbHist is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldTtfbHist requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldTtfbHist: %w", err)
+	}
+	return oldValue.TtfbHist, nil
+}
+
+// AppendTtfbHist adds jm to the "ttfb_hist" field.
+func (m *ObservationAttemptRollupMutation) AppendTtfbHist(jm json.RawMessage) {
+	m.appendttfb_hist = append(m.appendttfb_hist, jm...)
+}
+
+// AppendedTtfbHist returns the list of values that were appended to the "ttfb_hist" field in this mutation.
+func (m *ObservationAttemptRollupMutation) AppendedTtfbHist() (json.RawMessage, bool) {
+	if len(m.appendttfb_hist) == 0 {
+		return nil, false
+	}
+	return m.appendttfb_hist, true
+}
+
+// ClearTtfbHist clears the value of the "ttfb_hist" field.
+func (m *ObservationAttemptRollupMutation) ClearTtfbHist() {
+	m.ttfb_hist = nil
+	m.appendttfb_hist = nil
+	m.clearedFields[observationattemptrollup.FieldTtfbHist] = struct{}{}
+}
+
+// TtfbHistCleared returns if the "ttfb_hist" field was cleared in this mutation.
+func (m *ObservationAttemptRollupMutation) TtfbHistCleared() bool {
+	_, ok := m.clearedFields[observationattemptrollup.FieldTtfbHist]
+	return ok
+}
+
+// ResetTtfbHist resets all changes to the "ttfb_hist" field.
+func (m *ObservationAttemptRollupMutation) ResetTtfbHist() {
+	m.ttfb_hist = nil
+	m.appendttfb_hist = nil
+	delete(m.clearedFields, observationattemptrollup.FieldTtfbHist)
+}
+
+// SetTtftHist sets the "ttft_hist" field.
+func (m *ObservationAttemptRollupMutation) SetTtftHist(jm json.RawMessage) {
+	m.ttft_hist = &jm
+	m.appendttft_hist = nil
+}
+
+// TtftHist returns the value of the "ttft_hist" field in the mutation.
+func (m *ObservationAttemptRollupMutation) TtftHist() (r json.RawMessage, exists bool) {
+	v := m.ttft_hist
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldTtftHist returns the old "ttft_hist" field's value of the ObservationAttemptRollup entity.
+// If the ObservationAttemptRollup object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *ObservationAttemptRollupMutation) OldTtftHist(ctx context.Context) (v json.RawMessage, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldTtftHist is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldTtftHist requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldTtftHist: %w", err)
+	}
+	return oldValue.TtftHist, nil
+}
+
+// AppendTtftHist adds jm to the "ttft_hist" field.
+func (m *ObservationAttemptRollupMutation) AppendTtftHist(jm json.RawMessage) {
+	m.appendttft_hist = append(m.appendttft_hist, jm...)
+}
+
+// AppendedTtftHist returns the list of values that were appended to the "ttft_hist" field in this mutation.
+func (m *ObservationAttemptRollupMutation) AppendedTtftHist() (json.RawMessage, bool) {
+	if len(m.appendttft_hist) == 0 {
+		return nil, false
+	}
+	return m.appendttft_hist, true
+}
+
+// ClearTtftHist clears the value of the "ttft_hist" field.
+func (m *ObservationAttemptRollupMutation) ClearTtftHist() {
+	m.ttft_hist = nil
+	m.appendttft_hist = nil
+	m.clearedFields[observationattemptrollup.FieldTtftHist] = struct{}{}
+}
+
+// TtftHistCleared returns if the "ttft_hist" field was cleared in this mutation.
+func (m *ObservationAttemptRollupMutation) TtftHistCleared() bool {
+	_, ok := m.clearedFields[observationattemptrollup.FieldTtftHist]
+	return ok
+}
+
+// ResetTtftHist resets all changes to the "ttft_hist" field.
+func (m *ObservationAttemptRollupMutation) ResetTtftHist() {
+	m.ttft_hist = nil
+	m.appendttft_hist = nil
+	delete(m.clearedFields, observationattemptrollup.FieldTtftHist)
+}
+
+// SetDurationHist sets the "duration_hist" field.
+func (m *ObservationAttemptRollupMutation) SetDurationHist(jm json.RawMessage) {
+	m.duration_hist = &jm
+	m.appendduration_hist = nil
+}
+
+// DurationHist returns the value of the "duration_hist" field in the mutation.
+func (m *ObservationAttemptRollupMutation) DurationHist() (r json.RawMessage, exists bool) {
+	v := m.duration_hist
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldDurationHist returns the old "duration_hist" field's value of the ObservationAttemptRollup entity.
+// If the ObservationAttemptRollup object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *ObservationAttemptRollupMutation) OldDurationHist(ctx context.Context) (v json.RawMessage, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldDurationHist is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldDurationHist requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldDurationHist: %w", err)
+	}
+	return oldValue.DurationHist, nil
+}
+
+// AppendDurationHist adds jm to the "duration_hist" field.
+func (m *ObservationAttemptRollupMutation) AppendDurationHist(jm json.RawMessage) {
+	m.appendduration_hist = append(m.appendduration_hist, jm...)
+}
+
+// AppendedDurationHist returns the list of values that were appended to the "duration_hist" field in this mutation.
+func (m *ObservationAttemptRollupMutation) AppendedDurationHist() (json.RawMessage, bool) {
+	if len(m.appendduration_hist) == 0 {
+		return nil, false
+	}
+	return m.appendduration_hist, true
+}
+
+// ClearDurationHist clears the value of the "duration_hist" field.
+func (m *ObservationAttemptRollupMutation) ClearDurationHist() {
+	m.duration_hist = nil
+	m.appendduration_hist = nil
+	m.clearedFields[observationattemptrollup.FieldDurationHist] = struct{}{}
+}
+
+// DurationHistCleared returns if the "duration_hist" field was cleared in this mutation.
+func (m *ObservationAttemptRollupMutation) DurationHistCleared() bool {
+	_, ok := m.clearedFields[observationattemptrollup.FieldDurationHist]
+	return ok
+}
+
+// ResetDurationHist resets all changes to the "duration_hist" field.
+func (m *ObservationAttemptRollupMutation) ResetDurationHist() {
+	m.duration_hist = nil
+	m.appendduration_hist = nil
+	delete(m.clearedFields, observationattemptrollup.FieldDurationHist)
+}
+
+// Where appends a list predicates to the ObservationAttemptRollupMutation builder.
+func (m *ObservationAttemptRollupMutation) Where(ps ...predicate.ObservationAttemptRollup) {
+	m.predicates = append(m.predicates, ps...)
+}
+
+// WhereP appends storage-level predicates to the ObservationAttemptRollupMutation builder. Using this method,
+// users can use type-assertion to append predicates that do not depend on any generated package.
+func (m *ObservationAttemptRollupMutation) WhereP(ps ...func(*sql.Selector)) {
+	p := make([]predicate.ObservationAttemptRollup, len(ps))
+	for i := range ps {
+		p[i] = ps[i]
+	}
+	m.Where(p...)
+}
+
+// Op returns the operation name.
+func (m *ObservationAttemptRollupMutation) Op() Op {
+	return m.op
+}
+
+// SetOp allows setting the mutation operation.
+func (m *ObservationAttemptRollupMutation) SetOp(op Op) {
+	m.op = op
+}
+
+// Type returns the node type of this mutation (ObservationAttemptRollup).
+func (m *ObservationAttemptRollupMutation) Type() string {
+	return m.typ
+}
+
+// Fields returns all fields that were changed during this mutation. Note that in
+// order to get all numeric fields that were incremented/decremented, call
+// AddedFields().
+func (m *ObservationAttemptRollupMutation) Fields() []string {
+	fields := make([]string, 0, 21)
+	if m.granularity != nil {
+		fields = append(fields, observationattemptrollup.FieldGranularity)
+	}
+	if m.bucket_start != nil {
+		fields = append(fields, observationattemptrollup.FieldBucketStart)
+	}
+	if m.upstream_id != nil {
+		fields = append(fields, observationattemptrollup.FieldUpstreamID)
+	}
+	if m.credential_id != nil {
+		fields = append(fields, observationattemptrollup.FieldCredentialID)
+	}
+	if m.wire_model != nil {
+		fields = append(fields, observationattemptrollup.FieldWireModel)
+	}
+	if m.caller_id != nil {
+		fields = append(fields, observationattemptrollup.FieldCallerID)
+	}
+	if m.reasoning_effort != nil {
+		fields = append(fields, observationattemptrollup.FieldReasoningEffort)
+	}
+	if m.semantics != nil {
+		fields = append(fields, observationattemptrollup.FieldSemantics)
+	}
+	if m.attempt_count != nil {
+		fields = append(fields, observationattemptrollup.FieldAttemptCount)
+	}
+	if m.success_2xx != nil {
+		fields = append(fields, observationattemptrollup.FieldSuccess2xx)
+	}
+	if m.rate_limited_429 != nil {
+		fields = append(fields, observationattemptrollup.FieldRateLimited429)
+	}
+	if m.client_4xx != nil {
+		fields = append(fields, observationattemptrollup.FieldClient4xx)
+	}
+	if m.server_or_transport != nil {
+		fields = append(fields, observationattemptrollup.FieldServerOrTransport)
+	}
+	if m.canceled != nil {
+		fields = append(fields, observationattemptrollup.FieldCanceled)
+	}
+	if m.unclassified_count != nil {
+		fields = append(fields, observationattemptrollup.FieldUnclassifiedCount)
+	}
+	if m.stream_output_tokens != nil {
+		fields = append(fields, observationattemptrollup.FieldStreamOutputTokens)
+	}
+	if m.stream_gen_ms != nil {
+		fields = append(fields, observationattemptrollup.FieldStreamGenMs)
+	}
+	if m.usage_json != nil {
+		fields = append(fields, observationattemptrollup.FieldUsageJSON)
+	}
+	if m.ttfb_hist != nil {
+		fields = append(fields, observationattemptrollup.FieldTtfbHist)
+	}
+	if m.ttft_hist != nil {
+		fields = append(fields, observationattemptrollup.FieldTtftHist)
+	}
+	if m.duration_hist != nil {
+		fields = append(fields, observationattemptrollup.FieldDurationHist)
+	}
+	return fields
+}
+
+// Field returns the value of a field with the given name. The second boolean
+// return value indicates that this field was not set, or was not defined in the
+// schema.
+func (m *ObservationAttemptRollupMutation) Field(name string) (ent.Value, bool) {
+	switch name {
+	case observationattemptrollup.FieldGranularity:
+		return m.Granularity()
+	case observationattemptrollup.FieldBucketStart:
+		return m.BucketStart()
+	case observationattemptrollup.FieldUpstreamID:
+		return m.UpstreamID()
+	case observationattemptrollup.FieldCredentialID:
+		return m.CredentialID()
+	case observationattemptrollup.FieldWireModel:
+		return m.WireModel()
+	case observationattemptrollup.FieldCallerID:
+		return m.CallerID()
+	case observationattemptrollup.FieldReasoningEffort:
+		return m.ReasoningEffort()
+	case observationattemptrollup.FieldSemantics:
+		return m.Semantics()
+	case observationattemptrollup.FieldAttemptCount:
+		return m.AttemptCount()
+	case observationattemptrollup.FieldSuccess2xx:
+		return m.Success2xx()
+	case observationattemptrollup.FieldRateLimited429:
+		return m.RateLimited429()
+	case observationattemptrollup.FieldClient4xx:
+		return m.Client4xx()
+	case observationattemptrollup.FieldServerOrTransport:
+		return m.ServerOrTransport()
+	case observationattemptrollup.FieldCanceled:
+		return m.Canceled()
+	case observationattemptrollup.FieldUnclassifiedCount:
+		return m.UnclassifiedCount()
+	case observationattemptrollup.FieldStreamOutputTokens:
+		return m.StreamOutputTokens()
+	case observationattemptrollup.FieldStreamGenMs:
+		return m.StreamGenMs()
+	case observationattemptrollup.FieldUsageJSON:
+		return m.UsageJSON()
+	case observationattemptrollup.FieldTtfbHist:
+		return m.TtfbHist()
+	case observationattemptrollup.FieldTtftHist:
+		return m.TtftHist()
+	case observationattemptrollup.FieldDurationHist:
+		return m.DurationHist()
+	}
+	return nil, false
+}
+
+// OldField returns the old value of the field from the database. An error is
+// returned if the mutation operation is not UpdateOne, or the query to the
+// database failed.
+func (m *ObservationAttemptRollupMutation) OldField(ctx context.Context, name string) (ent.Value, error) {
+	switch name {
+	case observationattemptrollup.FieldGranularity:
+		return m.OldGranularity(ctx)
+	case observationattemptrollup.FieldBucketStart:
+		return m.OldBucketStart(ctx)
+	case observationattemptrollup.FieldUpstreamID:
+		return m.OldUpstreamID(ctx)
+	case observationattemptrollup.FieldCredentialID:
+		return m.OldCredentialID(ctx)
+	case observationattemptrollup.FieldWireModel:
+		return m.OldWireModel(ctx)
+	case observationattemptrollup.FieldCallerID:
+		return m.OldCallerID(ctx)
+	case observationattemptrollup.FieldReasoningEffort:
+		return m.OldReasoningEffort(ctx)
+	case observationattemptrollup.FieldSemantics:
+		return m.OldSemantics(ctx)
+	case observationattemptrollup.FieldAttemptCount:
+		return m.OldAttemptCount(ctx)
+	case observationattemptrollup.FieldSuccess2xx:
+		return m.OldSuccess2xx(ctx)
+	case observationattemptrollup.FieldRateLimited429:
+		return m.OldRateLimited429(ctx)
+	case observationattemptrollup.FieldClient4xx:
+		return m.OldClient4xx(ctx)
+	case observationattemptrollup.FieldServerOrTransport:
+		return m.OldServerOrTransport(ctx)
+	case observationattemptrollup.FieldCanceled:
+		return m.OldCanceled(ctx)
+	case observationattemptrollup.FieldUnclassifiedCount:
+		return m.OldUnclassifiedCount(ctx)
+	case observationattemptrollup.FieldStreamOutputTokens:
+		return m.OldStreamOutputTokens(ctx)
+	case observationattemptrollup.FieldStreamGenMs:
+		return m.OldStreamGenMs(ctx)
+	case observationattemptrollup.FieldUsageJSON:
+		return m.OldUsageJSON(ctx)
+	case observationattemptrollup.FieldTtfbHist:
+		return m.OldTtfbHist(ctx)
+	case observationattemptrollup.FieldTtftHist:
+		return m.OldTtftHist(ctx)
+	case observationattemptrollup.FieldDurationHist:
+		return m.OldDurationHist(ctx)
+	}
+	return nil, fmt.Errorf("unknown ObservationAttemptRollup field %s", name)
+}
+
+// SetField sets the value of a field with the given name. It returns an error if
+// the field is not defined in the schema, or if the type mismatched the field
+// type.
+func (m *ObservationAttemptRollupMutation) SetField(name string, value ent.Value) error {
+	switch name {
+	case observationattemptrollup.FieldGranularity:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetGranularity(v)
+		return nil
+	case observationattemptrollup.FieldBucketStart:
+		v, ok := value.(time.Time)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetBucketStart(v)
+		return nil
+	case observationattemptrollup.FieldUpstreamID:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetUpstreamID(v)
+		return nil
+	case observationattemptrollup.FieldCredentialID:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetCredentialID(v)
+		return nil
+	case observationattemptrollup.FieldWireModel:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetWireModel(v)
+		return nil
+	case observationattemptrollup.FieldCallerID:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetCallerID(v)
+		return nil
+	case observationattemptrollup.FieldReasoningEffort:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetReasoningEffort(v)
+		return nil
+	case observationattemptrollup.FieldSemantics:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetSemantics(v)
+		return nil
+	case observationattemptrollup.FieldAttemptCount:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetAttemptCount(v)
+		return nil
+	case observationattemptrollup.FieldSuccess2xx:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetSuccess2xx(v)
+		return nil
+	case observationattemptrollup.FieldRateLimited429:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetRateLimited429(v)
+		return nil
+	case observationattemptrollup.FieldClient4xx:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetClient4xx(v)
+		return nil
+	case observationattemptrollup.FieldServerOrTransport:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetServerOrTransport(v)
+		return nil
+	case observationattemptrollup.FieldCanceled:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetCanceled(v)
+		return nil
+	case observationattemptrollup.FieldUnclassifiedCount:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetUnclassifiedCount(v)
+		return nil
+	case observationattemptrollup.FieldStreamOutputTokens:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetStreamOutputTokens(v)
+		return nil
+	case observationattemptrollup.FieldStreamGenMs:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetStreamGenMs(v)
+		return nil
+	case observationattemptrollup.FieldUsageJSON:
+		v, ok := value.(json.RawMessage)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetUsageJSON(v)
+		return nil
+	case observationattemptrollup.FieldTtfbHist:
+		v, ok := value.(json.RawMessage)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetTtfbHist(v)
+		return nil
+	case observationattemptrollup.FieldTtftHist:
+		v, ok := value.(json.RawMessage)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetTtftHist(v)
+		return nil
+	case observationattemptrollup.FieldDurationHist:
+		v, ok := value.(json.RawMessage)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetDurationHist(v)
+		return nil
+	}
+	return fmt.Errorf("unknown ObservationAttemptRollup field %s", name)
+}
+
+// AddedFields returns all numeric fields that were incremented/decremented during
+// this mutation.
+func (m *ObservationAttemptRollupMutation) AddedFields() []string {
+	var fields []string
+	if m.addupstream_id != nil {
+		fields = append(fields, observationattemptrollup.FieldUpstreamID)
+	}
+	if m.addcredential_id != nil {
+		fields = append(fields, observationattemptrollup.FieldCredentialID)
+	}
+	if m.addcaller_id != nil {
+		fields = append(fields, observationattemptrollup.FieldCallerID)
+	}
+	if m.addattempt_count != nil {
+		fields = append(fields, observationattemptrollup.FieldAttemptCount)
+	}
+	if m.addsuccess_2xx != nil {
+		fields = append(fields, observationattemptrollup.FieldSuccess2xx)
+	}
+	if m.addrate_limited_429 != nil {
+		fields = append(fields, observationattemptrollup.FieldRateLimited429)
+	}
+	if m.addclient_4xx != nil {
+		fields = append(fields, observationattemptrollup.FieldClient4xx)
+	}
+	if m.addserver_or_transport != nil {
+		fields = append(fields, observationattemptrollup.FieldServerOrTransport)
+	}
+	if m.addcanceled != nil {
+		fields = append(fields, observationattemptrollup.FieldCanceled)
+	}
+	if m.addunclassified_count != nil {
+		fields = append(fields, observationattemptrollup.FieldUnclassifiedCount)
+	}
+	if m.addstream_output_tokens != nil {
+		fields = append(fields, observationattemptrollup.FieldStreamOutputTokens)
+	}
+	if m.addstream_gen_ms != nil {
+		fields = append(fields, observationattemptrollup.FieldStreamGenMs)
+	}
+	return fields
+}
+
+// AddedField returns the numeric value that was incremented/decremented on a field
+// with the given name. The second boolean return value indicates that this field
+// was not set, or was not defined in the schema.
+func (m *ObservationAttemptRollupMutation) AddedField(name string) (ent.Value, bool) {
+	switch name {
+	case observationattemptrollup.FieldUpstreamID:
+		return m.AddedUpstreamID()
+	case observationattemptrollup.FieldCredentialID:
+		return m.AddedCredentialID()
+	case observationattemptrollup.FieldCallerID:
+		return m.AddedCallerID()
+	case observationattemptrollup.FieldAttemptCount:
+		return m.AddedAttemptCount()
+	case observationattemptrollup.FieldSuccess2xx:
+		return m.AddedSuccess2xx()
+	case observationattemptrollup.FieldRateLimited429:
+		return m.AddedRateLimited429()
+	case observationattemptrollup.FieldClient4xx:
+		return m.AddedClient4xx()
+	case observationattemptrollup.FieldServerOrTransport:
+		return m.AddedServerOrTransport()
+	case observationattemptrollup.FieldCanceled:
+		return m.AddedCanceled()
+	case observationattemptrollup.FieldUnclassifiedCount:
+		return m.AddedUnclassifiedCount()
+	case observationattemptrollup.FieldStreamOutputTokens:
+		return m.AddedStreamOutputTokens()
+	case observationattemptrollup.FieldStreamGenMs:
+		return m.AddedStreamGenMs()
+	}
+	return nil, false
+}
+
+// AddField adds the value to the field with the given name. It returns an error if
+// the field is not defined in the schema, or if the type mismatched the field
+// type.
+func (m *ObservationAttemptRollupMutation) AddField(name string, value ent.Value) error {
+	switch name {
+	case observationattemptrollup.FieldUpstreamID:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddUpstreamID(v)
+		return nil
+	case observationattemptrollup.FieldCredentialID:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddCredentialID(v)
+		return nil
+	case observationattemptrollup.FieldCallerID:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddCallerID(v)
+		return nil
+	case observationattemptrollup.FieldAttemptCount:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddAttemptCount(v)
+		return nil
+	case observationattemptrollup.FieldSuccess2xx:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddSuccess2xx(v)
+		return nil
+	case observationattemptrollup.FieldRateLimited429:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddRateLimited429(v)
+		return nil
+	case observationattemptrollup.FieldClient4xx:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddClient4xx(v)
+		return nil
+	case observationattemptrollup.FieldServerOrTransport:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddServerOrTransport(v)
+		return nil
+	case observationattemptrollup.FieldCanceled:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddCanceled(v)
+		return nil
+	case observationattemptrollup.FieldUnclassifiedCount:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddUnclassifiedCount(v)
+		return nil
+	case observationattemptrollup.FieldStreamOutputTokens:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddStreamOutputTokens(v)
+		return nil
+	case observationattemptrollup.FieldStreamGenMs:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddStreamGenMs(v)
+		return nil
+	}
+	return fmt.Errorf("unknown ObservationAttemptRollup numeric field %s", name)
+}
+
+// ClearedFields returns all nullable fields that were cleared during this
+// mutation.
+func (m *ObservationAttemptRollupMutation) ClearedFields() []string {
+	var fields []string
+	if m.FieldCleared(observationattemptrollup.FieldUsageJSON) {
+		fields = append(fields, observationattemptrollup.FieldUsageJSON)
+	}
+	if m.FieldCleared(observationattemptrollup.FieldTtfbHist) {
+		fields = append(fields, observationattemptrollup.FieldTtfbHist)
+	}
+	if m.FieldCleared(observationattemptrollup.FieldTtftHist) {
+		fields = append(fields, observationattemptrollup.FieldTtftHist)
+	}
+	if m.FieldCleared(observationattemptrollup.FieldDurationHist) {
+		fields = append(fields, observationattemptrollup.FieldDurationHist)
+	}
+	return fields
+}
+
+// FieldCleared returns a boolean indicating if a field with the given name was
+// cleared in this mutation.
+func (m *ObservationAttemptRollupMutation) FieldCleared(name string) bool {
+	_, ok := m.clearedFields[name]
+	return ok
+}
+
+// ClearField clears the value of the field with the given name. It returns an
+// error if the field is not defined in the schema.
+func (m *ObservationAttemptRollupMutation) ClearField(name string) error {
+	switch name {
+	case observationattemptrollup.FieldUsageJSON:
+		m.ClearUsageJSON()
+		return nil
+	case observationattemptrollup.FieldTtfbHist:
+		m.ClearTtfbHist()
+		return nil
+	case observationattemptrollup.FieldTtftHist:
+		m.ClearTtftHist()
+		return nil
+	case observationattemptrollup.FieldDurationHist:
+		m.ClearDurationHist()
+		return nil
+	}
+	return fmt.Errorf("unknown ObservationAttemptRollup nullable field %s", name)
+}
+
+// ResetField resets all changes in the mutation for the field with the given name.
+// It returns an error if the field is not defined in the schema.
+func (m *ObservationAttemptRollupMutation) ResetField(name string) error {
+	switch name {
+	case observationattemptrollup.FieldGranularity:
+		m.ResetGranularity()
+		return nil
+	case observationattemptrollup.FieldBucketStart:
+		m.ResetBucketStart()
+		return nil
+	case observationattemptrollup.FieldUpstreamID:
+		m.ResetUpstreamID()
+		return nil
+	case observationattemptrollup.FieldCredentialID:
+		m.ResetCredentialID()
+		return nil
+	case observationattemptrollup.FieldWireModel:
+		m.ResetWireModel()
+		return nil
+	case observationattemptrollup.FieldCallerID:
+		m.ResetCallerID()
+		return nil
+	case observationattemptrollup.FieldReasoningEffort:
+		m.ResetReasoningEffort()
+		return nil
+	case observationattemptrollup.FieldSemantics:
+		m.ResetSemantics()
+		return nil
+	case observationattemptrollup.FieldAttemptCount:
+		m.ResetAttemptCount()
+		return nil
+	case observationattemptrollup.FieldSuccess2xx:
+		m.ResetSuccess2xx()
+		return nil
+	case observationattemptrollup.FieldRateLimited429:
+		m.ResetRateLimited429()
+		return nil
+	case observationattemptrollup.FieldClient4xx:
+		m.ResetClient4xx()
+		return nil
+	case observationattemptrollup.FieldServerOrTransport:
+		m.ResetServerOrTransport()
+		return nil
+	case observationattemptrollup.FieldCanceled:
+		m.ResetCanceled()
+		return nil
+	case observationattemptrollup.FieldUnclassifiedCount:
+		m.ResetUnclassifiedCount()
+		return nil
+	case observationattemptrollup.FieldStreamOutputTokens:
+		m.ResetStreamOutputTokens()
+		return nil
+	case observationattemptrollup.FieldStreamGenMs:
+		m.ResetStreamGenMs()
+		return nil
+	case observationattemptrollup.FieldUsageJSON:
+		m.ResetUsageJSON()
+		return nil
+	case observationattemptrollup.FieldTtfbHist:
+		m.ResetTtfbHist()
+		return nil
+	case observationattemptrollup.FieldTtftHist:
+		m.ResetTtftHist()
+		return nil
+	case observationattemptrollup.FieldDurationHist:
+		m.ResetDurationHist()
+		return nil
+	}
+	return fmt.Errorf("unknown ObservationAttemptRollup field %s", name)
+}
+
+// AddedEdges returns all edge names that were set/added in this mutation.
+func (m *ObservationAttemptRollupMutation) AddedEdges() []string {
+	edges := make([]string, 0, 0)
+	return edges
+}
+
+// AddedIDs returns all IDs (to other nodes) that were added for the given edge
+// name in this mutation.
+func (m *ObservationAttemptRollupMutation) AddedIDs(name string) []ent.Value {
+	return nil
+}
+
+// RemovedEdges returns all edge names that were removed in this mutation.
+func (m *ObservationAttemptRollupMutation) RemovedEdges() []string {
+	edges := make([]string, 0, 0)
+	return edges
+}
+
+// RemovedIDs returns all IDs (to other nodes) that were removed for the edge with
+// the given name in this mutation.
+func (m *ObservationAttemptRollupMutation) RemovedIDs(name string) []ent.Value {
+	return nil
+}
+
+// ClearedEdges returns all edge names that were cleared in this mutation.
+func (m *ObservationAttemptRollupMutation) ClearedEdges() []string {
+	edges := make([]string, 0, 0)
+	return edges
+}
+
+// EdgeCleared returns a boolean which indicates if the edge with the given name
+// was cleared in this mutation.
+func (m *ObservationAttemptRollupMutation) EdgeCleared(name string) bool {
+	return false
+}
+
+// ClearEdge clears the value of the edge with the given name. It returns an error
+// if that edge is not defined in the schema.
+func (m *ObservationAttemptRollupMutation) ClearEdge(name string) error {
+	return fmt.Errorf("unknown ObservationAttemptRollup unique edge %s", name)
+}
+
+// ResetEdge resets all changes to the edge with the given name in this mutation.
+// It returns an error if the edge is not defined in the schema.
+func (m *ObservationAttemptRollupMutation) ResetEdge(name string) error {
+	return fmt.Errorf("unknown ObservationAttemptRollup edge %s", name)
+}
+
+// ObservationErrorRollupMutation represents an operation that mutates the ObservationErrorRollup nodes in the graph.
+type ObservationErrorRollupMutation struct {
+	config
+	op             Op
+	typ            string
+	id             *int64
+	granularity    *string
+	bucket_start   *time.Time
+	kind           *string
+	code           *string
+	upstream_id    *int64
+	addupstream_id *int64
+	model          *string
+	count          *int64
+	addcount       *int64
+	clearedFields  map[string]struct{}
+	done           bool
+	oldValue       func(context.Context) (*ObservationErrorRollup, error)
+	predicates     []predicate.ObservationErrorRollup
+}
+
+var _ ent.Mutation = (*ObservationErrorRollupMutation)(nil)
+
+// observationerrorrollupOption allows management of the mutation configuration using functional options.
+type observationerrorrollupOption func(*ObservationErrorRollupMutation)
+
+// newObservationErrorRollupMutation creates new mutation for the ObservationErrorRollup entity.
+func newObservationErrorRollupMutation(c config, op Op, opts ...observationerrorrollupOption) *ObservationErrorRollupMutation {
+	m := &ObservationErrorRollupMutation{
+		config:        c,
+		op:            op,
+		typ:           TypeObservationErrorRollup,
+		clearedFields: make(map[string]struct{}),
+	}
+	for _, opt := range opts {
+		opt(m)
+	}
+	return m
+}
+
+// withObservationErrorRollupID sets the ID field of the mutation.
+func withObservationErrorRollupID(id int64) observationerrorrollupOption {
+	return func(m *ObservationErrorRollupMutation) {
+		var (
+			err   error
+			once  sync.Once
+			value *ObservationErrorRollup
+		)
+		m.oldValue = func(ctx context.Context) (*ObservationErrorRollup, error) {
+			once.Do(func() {
+				if m.done {
+					err = errors.New("querying old values post mutation is not allowed")
+				} else {
+					value, err = m.Client().ObservationErrorRollup.Get(ctx, id)
+				}
+			})
+			return value, err
+		}
+		m.id = &id
+	}
+}
+
+// withObservationErrorRollup sets the old ObservationErrorRollup of the mutation.
+func withObservationErrorRollup(node *ObservationErrorRollup) observationerrorrollupOption {
+	return func(m *ObservationErrorRollupMutation) {
+		m.oldValue = func(context.Context) (*ObservationErrorRollup, error) {
+			return node, nil
+		}
+		m.id = &node.ID
+	}
+}
+
+// Client returns a new `ent.Client` from the mutation. If the mutation was
+// executed in a transaction (ent.Tx), a transactional client is returned.
+func (m ObservationErrorRollupMutation) Client() *Client {
+	client := &Client{config: m.config}
+	client.init()
+	return client
+}
+
+// Tx returns an `ent.Tx` for mutations that were executed in transactions;
+// it returns an error otherwise.
+func (m ObservationErrorRollupMutation) Tx() (*Tx, error) {
+	if _, ok := m.driver.(*txDriver); !ok {
+		return nil, errors.New("ent: mutation is not running in a transaction")
+	}
+	tx := &Tx{config: m.config}
+	tx.init()
+	return tx, nil
+}
+
+// SetID sets the value of the id field. Note that this
+// operation is only accepted on creation of ObservationErrorRollup entities.
+func (m *ObservationErrorRollupMutation) SetID(id int64) {
+	m.id = &id
+}
+
+// ID returns the ID value in the mutation. Note that the ID is only available
+// if it was provided to the builder or after it was returned from the database.
+func (m *ObservationErrorRollupMutation) ID() (id int64, exists bool) {
+	if m.id == nil {
+		return
+	}
+	return *m.id, true
+}
+
+// IDs queries the database and returns the entity ids that match the mutation's predicate.
+// That means, if the mutation is applied within a transaction with an isolation level such
+// as sql.LevelSerializable, the returned ids match the ids of the rows that will be updated
+// or updated by the mutation.
+func (m *ObservationErrorRollupMutation) IDs(ctx context.Context) ([]int64, error) {
+	switch {
+	case m.op.Is(OpUpdateOne | OpDeleteOne):
+		id, exists := m.ID()
+		if exists {
+			return []int64{id}, nil
+		}
+		fallthrough
+	case m.op.Is(OpUpdate | OpDelete):
+		return m.Client().ObservationErrorRollup.Query().Where(m.predicates...).IDs(ctx)
+	default:
+		return nil, fmt.Errorf("IDs is not allowed on %s operations", m.op)
+	}
+}
+
+// SetGranularity sets the "granularity" field.
+func (m *ObservationErrorRollupMutation) SetGranularity(s string) {
+	m.granularity = &s
+}
+
+// Granularity returns the value of the "granularity" field in the mutation.
+func (m *ObservationErrorRollupMutation) Granularity() (r string, exists bool) {
+	v := m.granularity
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldGranularity returns the old "granularity" field's value of the ObservationErrorRollup entity.
+// If the ObservationErrorRollup object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *ObservationErrorRollupMutation) OldGranularity(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldGranularity is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldGranularity requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldGranularity: %w", err)
+	}
+	return oldValue.Granularity, nil
+}
+
+// ResetGranularity resets all changes to the "granularity" field.
+func (m *ObservationErrorRollupMutation) ResetGranularity() {
+	m.granularity = nil
+}
+
+// SetBucketStart sets the "bucket_start" field.
+func (m *ObservationErrorRollupMutation) SetBucketStart(t time.Time) {
+	m.bucket_start = &t
+}
+
+// BucketStart returns the value of the "bucket_start" field in the mutation.
+func (m *ObservationErrorRollupMutation) BucketStart() (r time.Time, exists bool) {
+	v := m.bucket_start
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldBucketStart returns the old "bucket_start" field's value of the ObservationErrorRollup entity.
+// If the ObservationErrorRollup object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *ObservationErrorRollupMutation) OldBucketStart(ctx context.Context) (v time.Time, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldBucketStart is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldBucketStart requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldBucketStart: %w", err)
+	}
+	return oldValue.BucketStart, nil
+}
+
+// ResetBucketStart resets all changes to the "bucket_start" field.
+func (m *ObservationErrorRollupMutation) ResetBucketStart() {
+	m.bucket_start = nil
+}
+
+// SetKind sets the "kind" field.
+func (m *ObservationErrorRollupMutation) SetKind(s string) {
+	m.kind = &s
+}
+
+// Kind returns the value of the "kind" field in the mutation.
+func (m *ObservationErrorRollupMutation) Kind() (r string, exists bool) {
+	v := m.kind
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldKind returns the old "kind" field's value of the ObservationErrorRollup entity.
+// If the ObservationErrorRollup object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *ObservationErrorRollupMutation) OldKind(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldKind is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldKind requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldKind: %w", err)
+	}
+	return oldValue.Kind, nil
+}
+
+// ResetKind resets all changes to the "kind" field.
+func (m *ObservationErrorRollupMutation) ResetKind() {
+	m.kind = nil
+}
+
+// SetCode sets the "code" field.
+func (m *ObservationErrorRollupMutation) SetCode(s string) {
+	m.code = &s
+}
+
+// Code returns the value of the "code" field in the mutation.
+func (m *ObservationErrorRollupMutation) Code() (r string, exists bool) {
+	v := m.code
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldCode returns the old "code" field's value of the ObservationErrorRollup entity.
+// If the ObservationErrorRollup object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *ObservationErrorRollupMutation) OldCode(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldCode is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldCode requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldCode: %w", err)
+	}
+	return oldValue.Code, nil
+}
+
+// ResetCode resets all changes to the "code" field.
+func (m *ObservationErrorRollupMutation) ResetCode() {
+	m.code = nil
+}
+
+// SetUpstreamID sets the "upstream_id" field.
+func (m *ObservationErrorRollupMutation) SetUpstreamID(i int64) {
+	m.upstream_id = &i
+	m.addupstream_id = nil
+}
+
+// UpstreamID returns the value of the "upstream_id" field in the mutation.
+func (m *ObservationErrorRollupMutation) UpstreamID() (r int64, exists bool) {
+	v := m.upstream_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldUpstreamID returns the old "upstream_id" field's value of the ObservationErrorRollup entity.
+// If the ObservationErrorRollup object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *ObservationErrorRollupMutation) OldUpstreamID(ctx context.Context) (v int64, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldUpstreamID is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldUpstreamID requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldUpstreamID: %w", err)
+	}
+	return oldValue.UpstreamID, nil
+}
+
+// AddUpstreamID adds i to the "upstream_id" field.
+func (m *ObservationErrorRollupMutation) AddUpstreamID(i int64) {
+	if m.addupstream_id != nil {
+		*m.addupstream_id += i
+	} else {
+		m.addupstream_id = &i
+	}
+}
+
+// AddedUpstreamID returns the value that was added to the "upstream_id" field in this mutation.
+func (m *ObservationErrorRollupMutation) AddedUpstreamID() (r int64, exists bool) {
+	v := m.addupstream_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetUpstreamID resets all changes to the "upstream_id" field.
+func (m *ObservationErrorRollupMutation) ResetUpstreamID() {
+	m.upstream_id = nil
+	m.addupstream_id = nil
+}
+
+// SetModel sets the "model" field.
+func (m *ObservationErrorRollupMutation) SetModel(s string) {
+	m.model = &s
+}
+
+// Model returns the value of the "model" field in the mutation.
+func (m *ObservationErrorRollupMutation) Model() (r string, exists bool) {
+	v := m.model
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldModel returns the old "model" field's value of the ObservationErrorRollup entity.
+// If the ObservationErrorRollup object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *ObservationErrorRollupMutation) OldModel(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldModel is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldModel requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldModel: %w", err)
+	}
+	return oldValue.Model, nil
+}
+
+// ResetModel resets all changes to the "model" field.
+func (m *ObservationErrorRollupMutation) ResetModel() {
+	m.model = nil
+}
+
+// SetCount sets the "count" field.
+func (m *ObservationErrorRollupMutation) SetCount(i int64) {
+	m.count = &i
+	m.addcount = nil
+}
+
+// Count returns the value of the "count" field in the mutation.
+func (m *ObservationErrorRollupMutation) Count() (r int64, exists bool) {
+	v := m.count
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldCount returns the old "count" field's value of the ObservationErrorRollup entity.
+// If the ObservationErrorRollup object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *ObservationErrorRollupMutation) OldCount(ctx context.Context) (v int64, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldCount is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldCount requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldCount: %w", err)
+	}
+	return oldValue.Count, nil
+}
+
+// AddCount adds i to the "count" field.
+func (m *ObservationErrorRollupMutation) AddCount(i int64) {
+	if m.addcount != nil {
+		*m.addcount += i
+	} else {
+		m.addcount = &i
+	}
+}
+
+// AddedCount returns the value that was added to the "count" field in this mutation.
+func (m *ObservationErrorRollupMutation) AddedCount() (r int64, exists bool) {
+	v := m.addcount
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetCount resets all changes to the "count" field.
+func (m *ObservationErrorRollupMutation) ResetCount() {
+	m.count = nil
+	m.addcount = nil
+}
+
+// Where appends a list predicates to the ObservationErrorRollupMutation builder.
+func (m *ObservationErrorRollupMutation) Where(ps ...predicate.ObservationErrorRollup) {
+	m.predicates = append(m.predicates, ps...)
+}
+
+// WhereP appends storage-level predicates to the ObservationErrorRollupMutation builder. Using this method,
+// users can use type-assertion to append predicates that do not depend on any generated package.
+func (m *ObservationErrorRollupMutation) WhereP(ps ...func(*sql.Selector)) {
+	p := make([]predicate.ObservationErrorRollup, len(ps))
+	for i := range ps {
+		p[i] = ps[i]
+	}
+	m.Where(p...)
+}
+
+// Op returns the operation name.
+func (m *ObservationErrorRollupMutation) Op() Op {
+	return m.op
+}
+
+// SetOp allows setting the mutation operation.
+func (m *ObservationErrorRollupMutation) SetOp(op Op) {
+	m.op = op
+}
+
+// Type returns the node type of this mutation (ObservationErrorRollup).
+func (m *ObservationErrorRollupMutation) Type() string {
+	return m.typ
+}
+
+// Fields returns all fields that were changed during this mutation. Note that in
+// order to get all numeric fields that were incremented/decremented, call
+// AddedFields().
+func (m *ObservationErrorRollupMutation) Fields() []string {
+	fields := make([]string, 0, 7)
+	if m.granularity != nil {
+		fields = append(fields, observationerrorrollup.FieldGranularity)
+	}
+	if m.bucket_start != nil {
+		fields = append(fields, observationerrorrollup.FieldBucketStart)
+	}
+	if m.kind != nil {
+		fields = append(fields, observationerrorrollup.FieldKind)
+	}
+	if m.code != nil {
+		fields = append(fields, observationerrorrollup.FieldCode)
+	}
+	if m.upstream_id != nil {
+		fields = append(fields, observationerrorrollup.FieldUpstreamID)
+	}
+	if m.model != nil {
+		fields = append(fields, observationerrorrollup.FieldModel)
+	}
+	if m.count != nil {
+		fields = append(fields, observationerrorrollup.FieldCount)
+	}
+	return fields
+}
+
+// Field returns the value of a field with the given name. The second boolean
+// return value indicates that this field was not set, or was not defined in the
+// schema.
+func (m *ObservationErrorRollupMutation) Field(name string) (ent.Value, bool) {
+	switch name {
+	case observationerrorrollup.FieldGranularity:
+		return m.Granularity()
+	case observationerrorrollup.FieldBucketStart:
+		return m.BucketStart()
+	case observationerrorrollup.FieldKind:
+		return m.Kind()
+	case observationerrorrollup.FieldCode:
+		return m.Code()
+	case observationerrorrollup.FieldUpstreamID:
+		return m.UpstreamID()
+	case observationerrorrollup.FieldModel:
+		return m.Model()
+	case observationerrorrollup.FieldCount:
+		return m.Count()
+	}
+	return nil, false
+}
+
+// OldField returns the old value of the field from the database. An error is
+// returned if the mutation operation is not UpdateOne, or the query to the
+// database failed.
+func (m *ObservationErrorRollupMutation) OldField(ctx context.Context, name string) (ent.Value, error) {
+	switch name {
+	case observationerrorrollup.FieldGranularity:
+		return m.OldGranularity(ctx)
+	case observationerrorrollup.FieldBucketStart:
+		return m.OldBucketStart(ctx)
+	case observationerrorrollup.FieldKind:
+		return m.OldKind(ctx)
+	case observationerrorrollup.FieldCode:
+		return m.OldCode(ctx)
+	case observationerrorrollup.FieldUpstreamID:
+		return m.OldUpstreamID(ctx)
+	case observationerrorrollup.FieldModel:
+		return m.OldModel(ctx)
+	case observationerrorrollup.FieldCount:
+		return m.OldCount(ctx)
+	}
+	return nil, fmt.Errorf("unknown ObservationErrorRollup field %s", name)
+}
+
+// SetField sets the value of a field with the given name. It returns an error if
+// the field is not defined in the schema, or if the type mismatched the field
+// type.
+func (m *ObservationErrorRollupMutation) SetField(name string, value ent.Value) error {
+	switch name {
+	case observationerrorrollup.FieldGranularity:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetGranularity(v)
+		return nil
+	case observationerrorrollup.FieldBucketStart:
+		v, ok := value.(time.Time)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetBucketStart(v)
+		return nil
+	case observationerrorrollup.FieldKind:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetKind(v)
+		return nil
+	case observationerrorrollup.FieldCode:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetCode(v)
+		return nil
+	case observationerrorrollup.FieldUpstreamID:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetUpstreamID(v)
+		return nil
+	case observationerrorrollup.FieldModel:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetModel(v)
+		return nil
+	case observationerrorrollup.FieldCount:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetCount(v)
+		return nil
+	}
+	return fmt.Errorf("unknown ObservationErrorRollup field %s", name)
+}
+
+// AddedFields returns all numeric fields that were incremented/decremented during
+// this mutation.
+func (m *ObservationErrorRollupMutation) AddedFields() []string {
+	var fields []string
+	if m.addupstream_id != nil {
+		fields = append(fields, observationerrorrollup.FieldUpstreamID)
+	}
+	if m.addcount != nil {
+		fields = append(fields, observationerrorrollup.FieldCount)
+	}
+	return fields
+}
+
+// AddedField returns the numeric value that was incremented/decremented on a field
+// with the given name. The second boolean return value indicates that this field
+// was not set, or was not defined in the schema.
+func (m *ObservationErrorRollupMutation) AddedField(name string) (ent.Value, bool) {
+	switch name {
+	case observationerrorrollup.FieldUpstreamID:
+		return m.AddedUpstreamID()
+	case observationerrorrollup.FieldCount:
+		return m.AddedCount()
+	}
+	return nil, false
+}
+
+// AddField adds the value to the field with the given name. It returns an error if
+// the field is not defined in the schema, or if the type mismatched the field
+// type.
+func (m *ObservationErrorRollupMutation) AddField(name string, value ent.Value) error {
+	switch name {
+	case observationerrorrollup.FieldUpstreamID:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddUpstreamID(v)
+		return nil
+	case observationerrorrollup.FieldCount:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddCount(v)
+		return nil
+	}
+	return fmt.Errorf("unknown ObservationErrorRollup numeric field %s", name)
+}
+
+// ClearedFields returns all nullable fields that were cleared during this
+// mutation.
+func (m *ObservationErrorRollupMutation) ClearedFields() []string {
+	return nil
+}
+
+// FieldCleared returns a boolean indicating if a field with the given name was
+// cleared in this mutation.
+func (m *ObservationErrorRollupMutation) FieldCleared(name string) bool {
+	_, ok := m.clearedFields[name]
+	return ok
+}
+
+// ClearField clears the value of the field with the given name. It returns an
+// error if the field is not defined in the schema.
+func (m *ObservationErrorRollupMutation) ClearField(name string) error {
+	return fmt.Errorf("unknown ObservationErrorRollup nullable field %s", name)
+}
+
+// ResetField resets all changes in the mutation for the field with the given name.
+// It returns an error if the field is not defined in the schema.
+func (m *ObservationErrorRollupMutation) ResetField(name string) error {
+	switch name {
+	case observationerrorrollup.FieldGranularity:
+		m.ResetGranularity()
+		return nil
+	case observationerrorrollup.FieldBucketStart:
+		m.ResetBucketStart()
+		return nil
+	case observationerrorrollup.FieldKind:
+		m.ResetKind()
+		return nil
+	case observationerrorrollup.FieldCode:
+		m.ResetCode()
+		return nil
+	case observationerrorrollup.FieldUpstreamID:
+		m.ResetUpstreamID()
+		return nil
+	case observationerrorrollup.FieldModel:
+		m.ResetModel()
+		return nil
+	case observationerrorrollup.FieldCount:
+		m.ResetCount()
+		return nil
+	}
+	return fmt.Errorf("unknown ObservationErrorRollup field %s", name)
+}
+
+// AddedEdges returns all edge names that were set/added in this mutation.
+func (m *ObservationErrorRollupMutation) AddedEdges() []string {
+	edges := make([]string, 0, 0)
+	return edges
+}
+
+// AddedIDs returns all IDs (to other nodes) that were added for the given edge
+// name in this mutation.
+func (m *ObservationErrorRollupMutation) AddedIDs(name string) []ent.Value {
+	return nil
+}
+
+// RemovedEdges returns all edge names that were removed in this mutation.
+func (m *ObservationErrorRollupMutation) RemovedEdges() []string {
+	edges := make([]string, 0, 0)
+	return edges
+}
+
+// RemovedIDs returns all IDs (to other nodes) that were removed for the edge with
+// the given name in this mutation.
+func (m *ObservationErrorRollupMutation) RemovedIDs(name string) []ent.Value {
+	return nil
+}
+
+// ClearedEdges returns all edge names that were cleared in this mutation.
+func (m *ObservationErrorRollupMutation) ClearedEdges() []string {
+	edges := make([]string, 0, 0)
+	return edges
+}
+
+// EdgeCleared returns a boolean which indicates if the edge with the given name
+// was cleared in this mutation.
+func (m *ObservationErrorRollupMutation) EdgeCleared(name string) bool {
+	return false
+}
+
+// ClearEdge clears the value of the edge with the given name. It returns an error
+// if that edge is not defined in the schema.
+func (m *ObservationErrorRollupMutation) ClearEdge(name string) error {
+	return fmt.Errorf("unknown ObservationErrorRollup unique edge %s", name)
+}
+
+// ResetEdge resets all changes to the edge with the given name in this mutation.
+// It returns an error if the edge is not defined in the schema.
+func (m *ObservationErrorRollupMutation) ResetEdge(name string) error {
+	return fmt.Errorf("unknown ObservationErrorRollup edge %s", name)
+}
+
+// ObservationRequestRollupMutation represents an operation that mutates the ObservationRequestRollup nodes in the graph.
+type ObservationRequestRollupMutation struct {
+	config
+	op                       Op
+	typ                      string
+	id                       *int64
+	granularity              *string
+	bucket_start             *time.Time
+	caller_id                *int64
+	addcaller_id             *int64
+	request_profile_id       *int64
+	addrequest_profile_id    *int64
+	model                    *string
+	operation                *string
+	reasoning_effort         *string
+	semantics                *string
+	request_count            *int64
+	addrequest_count         *int64
+	ok_count                 *int64
+	addok_count              *int64
+	failed_count             *int64
+	addfailed_count          *int64
+	canceled_count           *int64
+	addcanceled_count        *int64
+	first_try_ok_count       *int64
+	addfirst_try_ok_count    *int64
+	retried_request_count    *int64
+	addretried_request_count *int64
+	retry_recovered_count    *int64
+	addretry_recovered_count *int64
+	total_attempts           *int64
+	addtotal_attempts        *int64
+	unclassified_count       *int64
+	addunclassified_count    *int64
+	usage_json               *json.RawMessage
+	appendusage_json         json.RawMessage
+	duration_hist            *json.RawMessage
+	appendduration_hist      json.RawMessage
+	clearedFields            map[string]struct{}
+	done                     bool
+	oldValue                 func(context.Context) (*ObservationRequestRollup, error)
+	predicates               []predicate.ObservationRequestRollup
+}
+
+var _ ent.Mutation = (*ObservationRequestRollupMutation)(nil)
+
+// observationrequestrollupOption allows management of the mutation configuration using functional options.
+type observationrequestrollupOption func(*ObservationRequestRollupMutation)
+
+// newObservationRequestRollupMutation creates new mutation for the ObservationRequestRollup entity.
+func newObservationRequestRollupMutation(c config, op Op, opts ...observationrequestrollupOption) *ObservationRequestRollupMutation {
+	m := &ObservationRequestRollupMutation{
+		config:        c,
+		op:            op,
+		typ:           TypeObservationRequestRollup,
+		clearedFields: make(map[string]struct{}),
+	}
+	for _, opt := range opts {
+		opt(m)
+	}
+	return m
+}
+
+// withObservationRequestRollupID sets the ID field of the mutation.
+func withObservationRequestRollupID(id int64) observationrequestrollupOption {
+	return func(m *ObservationRequestRollupMutation) {
+		var (
+			err   error
+			once  sync.Once
+			value *ObservationRequestRollup
+		)
+		m.oldValue = func(ctx context.Context) (*ObservationRequestRollup, error) {
+			once.Do(func() {
+				if m.done {
+					err = errors.New("querying old values post mutation is not allowed")
+				} else {
+					value, err = m.Client().ObservationRequestRollup.Get(ctx, id)
+				}
+			})
+			return value, err
+		}
+		m.id = &id
+	}
+}
+
+// withObservationRequestRollup sets the old ObservationRequestRollup of the mutation.
+func withObservationRequestRollup(node *ObservationRequestRollup) observationrequestrollupOption {
+	return func(m *ObservationRequestRollupMutation) {
+		m.oldValue = func(context.Context) (*ObservationRequestRollup, error) {
+			return node, nil
+		}
+		m.id = &node.ID
+	}
+}
+
+// Client returns a new `ent.Client` from the mutation. If the mutation was
+// executed in a transaction (ent.Tx), a transactional client is returned.
+func (m ObservationRequestRollupMutation) Client() *Client {
+	client := &Client{config: m.config}
+	client.init()
+	return client
+}
+
+// Tx returns an `ent.Tx` for mutations that were executed in transactions;
+// it returns an error otherwise.
+func (m ObservationRequestRollupMutation) Tx() (*Tx, error) {
+	if _, ok := m.driver.(*txDriver); !ok {
+		return nil, errors.New("ent: mutation is not running in a transaction")
+	}
+	tx := &Tx{config: m.config}
+	tx.init()
+	return tx, nil
+}
+
+// SetID sets the value of the id field. Note that this
+// operation is only accepted on creation of ObservationRequestRollup entities.
+func (m *ObservationRequestRollupMutation) SetID(id int64) {
+	m.id = &id
+}
+
+// ID returns the ID value in the mutation. Note that the ID is only available
+// if it was provided to the builder or after it was returned from the database.
+func (m *ObservationRequestRollupMutation) ID() (id int64, exists bool) {
+	if m.id == nil {
+		return
+	}
+	return *m.id, true
+}
+
+// IDs queries the database and returns the entity ids that match the mutation's predicate.
+// That means, if the mutation is applied within a transaction with an isolation level such
+// as sql.LevelSerializable, the returned ids match the ids of the rows that will be updated
+// or updated by the mutation.
+func (m *ObservationRequestRollupMutation) IDs(ctx context.Context) ([]int64, error) {
+	switch {
+	case m.op.Is(OpUpdateOne | OpDeleteOne):
+		id, exists := m.ID()
+		if exists {
+			return []int64{id}, nil
+		}
+		fallthrough
+	case m.op.Is(OpUpdate | OpDelete):
+		return m.Client().ObservationRequestRollup.Query().Where(m.predicates...).IDs(ctx)
+	default:
+		return nil, fmt.Errorf("IDs is not allowed on %s operations", m.op)
+	}
+}
+
+// SetGranularity sets the "granularity" field.
+func (m *ObservationRequestRollupMutation) SetGranularity(s string) {
+	m.granularity = &s
+}
+
+// Granularity returns the value of the "granularity" field in the mutation.
+func (m *ObservationRequestRollupMutation) Granularity() (r string, exists bool) {
+	v := m.granularity
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldGranularity returns the old "granularity" field's value of the ObservationRequestRollup entity.
+// If the ObservationRequestRollup object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *ObservationRequestRollupMutation) OldGranularity(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldGranularity is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldGranularity requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldGranularity: %w", err)
+	}
+	return oldValue.Granularity, nil
+}
+
+// ResetGranularity resets all changes to the "granularity" field.
+func (m *ObservationRequestRollupMutation) ResetGranularity() {
+	m.granularity = nil
+}
+
+// SetBucketStart sets the "bucket_start" field.
+func (m *ObservationRequestRollupMutation) SetBucketStart(t time.Time) {
+	m.bucket_start = &t
+}
+
+// BucketStart returns the value of the "bucket_start" field in the mutation.
+func (m *ObservationRequestRollupMutation) BucketStart() (r time.Time, exists bool) {
+	v := m.bucket_start
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldBucketStart returns the old "bucket_start" field's value of the ObservationRequestRollup entity.
+// If the ObservationRequestRollup object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *ObservationRequestRollupMutation) OldBucketStart(ctx context.Context) (v time.Time, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldBucketStart is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldBucketStart requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldBucketStart: %w", err)
+	}
+	return oldValue.BucketStart, nil
+}
+
+// ResetBucketStart resets all changes to the "bucket_start" field.
+func (m *ObservationRequestRollupMutation) ResetBucketStart() {
+	m.bucket_start = nil
+}
+
+// SetCallerID sets the "caller_id" field.
+func (m *ObservationRequestRollupMutation) SetCallerID(i int64) {
+	m.caller_id = &i
+	m.addcaller_id = nil
+}
+
+// CallerID returns the value of the "caller_id" field in the mutation.
+func (m *ObservationRequestRollupMutation) CallerID() (r int64, exists bool) {
+	v := m.caller_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldCallerID returns the old "caller_id" field's value of the ObservationRequestRollup entity.
+// If the ObservationRequestRollup object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *ObservationRequestRollupMutation) OldCallerID(ctx context.Context) (v int64, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldCallerID is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldCallerID requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldCallerID: %w", err)
+	}
+	return oldValue.CallerID, nil
+}
+
+// AddCallerID adds i to the "caller_id" field.
+func (m *ObservationRequestRollupMutation) AddCallerID(i int64) {
+	if m.addcaller_id != nil {
+		*m.addcaller_id += i
+	} else {
+		m.addcaller_id = &i
+	}
+}
+
+// AddedCallerID returns the value that was added to the "caller_id" field in this mutation.
+func (m *ObservationRequestRollupMutation) AddedCallerID() (r int64, exists bool) {
+	v := m.addcaller_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetCallerID resets all changes to the "caller_id" field.
+func (m *ObservationRequestRollupMutation) ResetCallerID() {
+	m.caller_id = nil
+	m.addcaller_id = nil
+}
+
+// SetRequestProfileID sets the "request_profile_id" field.
+func (m *ObservationRequestRollupMutation) SetRequestProfileID(i int64) {
+	m.request_profile_id = &i
+	m.addrequest_profile_id = nil
+}
+
+// RequestProfileID returns the value of the "request_profile_id" field in the mutation.
+func (m *ObservationRequestRollupMutation) RequestProfileID() (r int64, exists bool) {
+	v := m.request_profile_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldRequestProfileID returns the old "request_profile_id" field's value of the ObservationRequestRollup entity.
+// If the ObservationRequestRollup object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *ObservationRequestRollupMutation) OldRequestProfileID(ctx context.Context) (v int64, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldRequestProfileID is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldRequestProfileID requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldRequestProfileID: %w", err)
+	}
+	return oldValue.RequestProfileID, nil
+}
+
+// AddRequestProfileID adds i to the "request_profile_id" field.
+func (m *ObservationRequestRollupMutation) AddRequestProfileID(i int64) {
+	if m.addrequest_profile_id != nil {
+		*m.addrequest_profile_id += i
+	} else {
+		m.addrequest_profile_id = &i
+	}
+}
+
+// AddedRequestProfileID returns the value that was added to the "request_profile_id" field in this mutation.
+func (m *ObservationRequestRollupMutation) AddedRequestProfileID() (r int64, exists bool) {
+	v := m.addrequest_profile_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetRequestProfileID resets all changes to the "request_profile_id" field.
+func (m *ObservationRequestRollupMutation) ResetRequestProfileID() {
+	m.request_profile_id = nil
+	m.addrequest_profile_id = nil
+}
+
+// SetModel sets the "model" field.
+func (m *ObservationRequestRollupMutation) SetModel(s string) {
+	m.model = &s
+}
+
+// Model returns the value of the "model" field in the mutation.
+func (m *ObservationRequestRollupMutation) Model() (r string, exists bool) {
+	v := m.model
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldModel returns the old "model" field's value of the ObservationRequestRollup entity.
+// If the ObservationRequestRollup object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *ObservationRequestRollupMutation) OldModel(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldModel is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldModel requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldModel: %w", err)
+	}
+	return oldValue.Model, nil
+}
+
+// ResetModel resets all changes to the "model" field.
+func (m *ObservationRequestRollupMutation) ResetModel() {
+	m.model = nil
+}
+
+// SetOperation sets the "operation" field.
+func (m *ObservationRequestRollupMutation) SetOperation(s string) {
+	m.operation = &s
+}
+
+// Operation returns the value of the "operation" field in the mutation.
+func (m *ObservationRequestRollupMutation) Operation() (r string, exists bool) {
+	v := m.operation
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldOperation returns the old "operation" field's value of the ObservationRequestRollup entity.
+// If the ObservationRequestRollup object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *ObservationRequestRollupMutation) OldOperation(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldOperation is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldOperation requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldOperation: %w", err)
+	}
+	return oldValue.Operation, nil
+}
+
+// ResetOperation resets all changes to the "operation" field.
+func (m *ObservationRequestRollupMutation) ResetOperation() {
+	m.operation = nil
+}
+
+// SetReasoningEffort sets the "reasoning_effort" field.
+func (m *ObservationRequestRollupMutation) SetReasoningEffort(s string) {
+	m.reasoning_effort = &s
+}
+
+// ReasoningEffort returns the value of the "reasoning_effort" field in the mutation.
+func (m *ObservationRequestRollupMutation) ReasoningEffort() (r string, exists bool) {
+	v := m.reasoning_effort
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldReasoningEffort returns the old "reasoning_effort" field's value of the ObservationRequestRollup entity.
+// If the ObservationRequestRollup object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *ObservationRequestRollupMutation) OldReasoningEffort(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldReasoningEffort is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldReasoningEffort requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldReasoningEffort: %w", err)
+	}
+	return oldValue.ReasoningEffort, nil
+}
+
+// ResetReasoningEffort resets all changes to the "reasoning_effort" field.
+func (m *ObservationRequestRollupMutation) ResetReasoningEffort() {
+	m.reasoning_effort = nil
+}
+
+// SetSemantics sets the "semantics" field.
+func (m *ObservationRequestRollupMutation) SetSemantics(s string) {
+	m.semantics = &s
+}
+
+// Semantics returns the value of the "semantics" field in the mutation.
+func (m *ObservationRequestRollupMutation) Semantics() (r string, exists bool) {
+	v := m.semantics
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldSemantics returns the old "semantics" field's value of the ObservationRequestRollup entity.
+// If the ObservationRequestRollup object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *ObservationRequestRollupMutation) OldSemantics(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldSemantics is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldSemantics requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldSemantics: %w", err)
+	}
+	return oldValue.Semantics, nil
+}
+
+// ResetSemantics resets all changes to the "semantics" field.
+func (m *ObservationRequestRollupMutation) ResetSemantics() {
+	m.semantics = nil
+}
+
+// SetRequestCount sets the "request_count" field.
+func (m *ObservationRequestRollupMutation) SetRequestCount(i int64) {
+	m.request_count = &i
+	m.addrequest_count = nil
+}
+
+// RequestCount returns the value of the "request_count" field in the mutation.
+func (m *ObservationRequestRollupMutation) RequestCount() (r int64, exists bool) {
+	v := m.request_count
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldRequestCount returns the old "request_count" field's value of the ObservationRequestRollup entity.
+// If the ObservationRequestRollup object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *ObservationRequestRollupMutation) OldRequestCount(ctx context.Context) (v int64, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldRequestCount is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldRequestCount requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldRequestCount: %w", err)
+	}
+	return oldValue.RequestCount, nil
+}
+
+// AddRequestCount adds i to the "request_count" field.
+func (m *ObservationRequestRollupMutation) AddRequestCount(i int64) {
+	if m.addrequest_count != nil {
+		*m.addrequest_count += i
+	} else {
+		m.addrequest_count = &i
+	}
+}
+
+// AddedRequestCount returns the value that was added to the "request_count" field in this mutation.
+func (m *ObservationRequestRollupMutation) AddedRequestCount() (r int64, exists bool) {
+	v := m.addrequest_count
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetRequestCount resets all changes to the "request_count" field.
+func (m *ObservationRequestRollupMutation) ResetRequestCount() {
+	m.request_count = nil
+	m.addrequest_count = nil
+}
+
+// SetOkCount sets the "ok_count" field.
+func (m *ObservationRequestRollupMutation) SetOkCount(i int64) {
+	m.ok_count = &i
+	m.addok_count = nil
+}
+
+// OkCount returns the value of the "ok_count" field in the mutation.
+func (m *ObservationRequestRollupMutation) OkCount() (r int64, exists bool) {
+	v := m.ok_count
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldOkCount returns the old "ok_count" field's value of the ObservationRequestRollup entity.
+// If the ObservationRequestRollup object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *ObservationRequestRollupMutation) OldOkCount(ctx context.Context) (v int64, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldOkCount is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldOkCount requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldOkCount: %w", err)
+	}
+	return oldValue.OkCount, nil
+}
+
+// AddOkCount adds i to the "ok_count" field.
+func (m *ObservationRequestRollupMutation) AddOkCount(i int64) {
+	if m.addok_count != nil {
+		*m.addok_count += i
+	} else {
+		m.addok_count = &i
+	}
+}
+
+// AddedOkCount returns the value that was added to the "ok_count" field in this mutation.
+func (m *ObservationRequestRollupMutation) AddedOkCount() (r int64, exists bool) {
+	v := m.addok_count
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetOkCount resets all changes to the "ok_count" field.
+func (m *ObservationRequestRollupMutation) ResetOkCount() {
+	m.ok_count = nil
+	m.addok_count = nil
+}
+
+// SetFailedCount sets the "failed_count" field.
+func (m *ObservationRequestRollupMutation) SetFailedCount(i int64) {
+	m.failed_count = &i
+	m.addfailed_count = nil
+}
+
+// FailedCount returns the value of the "failed_count" field in the mutation.
+func (m *ObservationRequestRollupMutation) FailedCount() (r int64, exists bool) {
+	v := m.failed_count
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldFailedCount returns the old "failed_count" field's value of the ObservationRequestRollup entity.
+// If the ObservationRequestRollup object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *ObservationRequestRollupMutation) OldFailedCount(ctx context.Context) (v int64, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldFailedCount is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldFailedCount requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldFailedCount: %w", err)
+	}
+	return oldValue.FailedCount, nil
+}
+
+// AddFailedCount adds i to the "failed_count" field.
+func (m *ObservationRequestRollupMutation) AddFailedCount(i int64) {
+	if m.addfailed_count != nil {
+		*m.addfailed_count += i
+	} else {
+		m.addfailed_count = &i
+	}
+}
+
+// AddedFailedCount returns the value that was added to the "failed_count" field in this mutation.
+func (m *ObservationRequestRollupMutation) AddedFailedCount() (r int64, exists bool) {
+	v := m.addfailed_count
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetFailedCount resets all changes to the "failed_count" field.
+func (m *ObservationRequestRollupMutation) ResetFailedCount() {
+	m.failed_count = nil
+	m.addfailed_count = nil
+}
+
+// SetCanceledCount sets the "canceled_count" field.
+func (m *ObservationRequestRollupMutation) SetCanceledCount(i int64) {
+	m.canceled_count = &i
+	m.addcanceled_count = nil
+}
+
+// CanceledCount returns the value of the "canceled_count" field in the mutation.
+func (m *ObservationRequestRollupMutation) CanceledCount() (r int64, exists bool) {
+	v := m.canceled_count
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldCanceledCount returns the old "canceled_count" field's value of the ObservationRequestRollup entity.
+// If the ObservationRequestRollup object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *ObservationRequestRollupMutation) OldCanceledCount(ctx context.Context) (v int64, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldCanceledCount is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldCanceledCount requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldCanceledCount: %w", err)
+	}
+	return oldValue.CanceledCount, nil
+}
+
+// AddCanceledCount adds i to the "canceled_count" field.
+func (m *ObservationRequestRollupMutation) AddCanceledCount(i int64) {
+	if m.addcanceled_count != nil {
+		*m.addcanceled_count += i
+	} else {
+		m.addcanceled_count = &i
+	}
+}
+
+// AddedCanceledCount returns the value that was added to the "canceled_count" field in this mutation.
+func (m *ObservationRequestRollupMutation) AddedCanceledCount() (r int64, exists bool) {
+	v := m.addcanceled_count
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetCanceledCount resets all changes to the "canceled_count" field.
+func (m *ObservationRequestRollupMutation) ResetCanceledCount() {
+	m.canceled_count = nil
+	m.addcanceled_count = nil
+}
+
+// SetFirstTryOkCount sets the "first_try_ok_count" field.
+func (m *ObservationRequestRollupMutation) SetFirstTryOkCount(i int64) {
+	m.first_try_ok_count = &i
+	m.addfirst_try_ok_count = nil
+}
+
+// FirstTryOkCount returns the value of the "first_try_ok_count" field in the mutation.
+func (m *ObservationRequestRollupMutation) FirstTryOkCount() (r int64, exists bool) {
+	v := m.first_try_ok_count
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldFirstTryOkCount returns the old "first_try_ok_count" field's value of the ObservationRequestRollup entity.
+// If the ObservationRequestRollup object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *ObservationRequestRollupMutation) OldFirstTryOkCount(ctx context.Context) (v int64, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldFirstTryOkCount is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldFirstTryOkCount requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldFirstTryOkCount: %w", err)
+	}
+	return oldValue.FirstTryOkCount, nil
+}
+
+// AddFirstTryOkCount adds i to the "first_try_ok_count" field.
+func (m *ObservationRequestRollupMutation) AddFirstTryOkCount(i int64) {
+	if m.addfirst_try_ok_count != nil {
+		*m.addfirst_try_ok_count += i
+	} else {
+		m.addfirst_try_ok_count = &i
+	}
+}
+
+// AddedFirstTryOkCount returns the value that was added to the "first_try_ok_count" field in this mutation.
+func (m *ObservationRequestRollupMutation) AddedFirstTryOkCount() (r int64, exists bool) {
+	v := m.addfirst_try_ok_count
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetFirstTryOkCount resets all changes to the "first_try_ok_count" field.
+func (m *ObservationRequestRollupMutation) ResetFirstTryOkCount() {
+	m.first_try_ok_count = nil
+	m.addfirst_try_ok_count = nil
+}
+
+// SetRetriedRequestCount sets the "retried_request_count" field.
+func (m *ObservationRequestRollupMutation) SetRetriedRequestCount(i int64) {
+	m.retried_request_count = &i
+	m.addretried_request_count = nil
+}
+
+// RetriedRequestCount returns the value of the "retried_request_count" field in the mutation.
+func (m *ObservationRequestRollupMutation) RetriedRequestCount() (r int64, exists bool) {
+	v := m.retried_request_count
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldRetriedRequestCount returns the old "retried_request_count" field's value of the ObservationRequestRollup entity.
+// If the ObservationRequestRollup object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *ObservationRequestRollupMutation) OldRetriedRequestCount(ctx context.Context) (v int64, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldRetriedRequestCount is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldRetriedRequestCount requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldRetriedRequestCount: %w", err)
+	}
+	return oldValue.RetriedRequestCount, nil
+}
+
+// AddRetriedRequestCount adds i to the "retried_request_count" field.
+func (m *ObservationRequestRollupMutation) AddRetriedRequestCount(i int64) {
+	if m.addretried_request_count != nil {
+		*m.addretried_request_count += i
+	} else {
+		m.addretried_request_count = &i
+	}
+}
+
+// AddedRetriedRequestCount returns the value that was added to the "retried_request_count" field in this mutation.
+func (m *ObservationRequestRollupMutation) AddedRetriedRequestCount() (r int64, exists bool) {
+	v := m.addretried_request_count
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetRetriedRequestCount resets all changes to the "retried_request_count" field.
+func (m *ObservationRequestRollupMutation) ResetRetriedRequestCount() {
+	m.retried_request_count = nil
+	m.addretried_request_count = nil
+}
+
+// SetRetryRecoveredCount sets the "retry_recovered_count" field.
+func (m *ObservationRequestRollupMutation) SetRetryRecoveredCount(i int64) {
+	m.retry_recovered_count = &i
+	m.addretry_recovered_count = nil
+}
+
+// RetryRecoveredCount returns the value of the "retry_recovered_count" field in the mutation.
+func (m *ObservationRequestRollupMutation) RetryRecoveredCount() (r int64, exists bool) {
+	v := m.retry_recovered_count
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldRetryRecoveredCount returns the old "retry_recovered_count" field's value of the ObservationRequestRollup entity.
+// If the ObservationRequestRollup object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *ObservationRequestRollupMutation) OldRetryRecoveredCount(ctx context.Context) (v int64, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldRetryRecoveredCount is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldRetryRecoveredCount requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldRetryRecoveredCount: %w", err)
+	}
+	return oldValue.RetryRecoveredCount, nil
+}
+
+// AddRetryRecoveredCount adds i to the "retry_recovered_count" field.
+func (m *ObservationRequestRollupMutation) AddRetryRecoveredCount(i int64) {
+	if m.addretry_recovered_count != nil {
+		*m.addretry_recovered_count += i
+	} else {
+		m.addretry_recovered_count = &i
+	}
+}
+
+// AddedRetryRecoveredCount returns the value that was added to the "retry_recovered_count" field in this mutation.
+func (m *ObservationRequestRollupMutation) AddedRetryRecoveredCount() (r int64, exists bool) {
+	v := m.addretry_recovered_count
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetRetryRecoveredCount resets all changes to the "retry_recovered_count" field.
+func (m *ObservationRequestRollupMutation) ResetRetryRecoveredCount() {
+	m.retry_recovered_count = nil
+	m.addretry_recovered_count = nil
+}
+
+// SetTotalAttempts sets the "total_attempts" field.
+func (m *ObservationRequestRollupMutation) SetTotalAttempts(i int64) {
+	m.total_attempts = &i
+	m.addtotal_attempts = nil
+}
+
+// TotalAttempts returns the value of the "total_attempts" field in the mutation.
+func (m *ObservationRequestRollupMutation) TotalAttempts() (r int64, exists bool) {
+	v := m.total_attempts
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldTotalAttempts returns the old "total_attempts" field's value of the ObservationRequestRollup entity.
+// If the ObservationRequestRollup object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *ObservationRequestRollupMutation) OldTotalAttempts(ctx context.Context) (v int64, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldTotalAttempts is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldTotalAttempts requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldTotalAttempts: %w", err)
+	}
+	return oldValue.TotalAttempts, nil
+}
+
+// AddTotalAttempts adds i to the "total_attempts" field.
+func (m *ObservationRequestRollupMutation) AddTotalAttempts(i int64) {
+	if m.addtotal_attempts != nil {
+		*m.addtotal_attempts += i
+	} else {
+		m.addtotal_attempts = &i
+	}
+}
+
+// AddedTotalAttempts returns the value that was added to the "total_attempts" field in this mutation.
+func (m *ObservationRequestRollupMutation) AddedTotalAttempts() (r int64, exists bool) {
+	v := m.addtotal_attempts
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetTotalAttempts resets all changes to the "total_attempts" field.
+func (m *ObservationRequestRollupMutation) ResetTotalAttempts() {
+	m.total_attempts = nil
+	m.addtotal_attempts = nil
+}
+
+// SetUnclassifiedCount sets the "unclassified_count" field.
+func (m *ObservationRequestRollupMutation) SetUnclassifiedCount(i int64) {
+	m.unclassified_count = &i
+	m.addunclassified_count = nil
+}
+
+// UnclassifiedCount returns the value of the "unclassified_count" field in the mutation.
+func (m *ObservationRequestRollupMutation) UnclassifiedCount() (r int64, exists bool) {
+	v := m.unclassified_count
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldUnclassifiedCount returns the old "unclassified_count" field's value of the ObservationRequestRollup entity.
+// If the ObservationRequestRollup object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *ObservationRequestRollupMutation) OldUnclassifiedCount(ctx context.Context) (v int64, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldUnclassifiedCount is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldUnclassifiedCount requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldUnclassifiedCount: %w", err)
+	}
+	return oldValue.UnclassifiedCount, nil
+}
+
+// AddUnclassifiedCount adds i to the "unclassified_count" field.
+func (m *ObservationRequestRollupMutation) AddUnclassifiedCount(i int64) {
+	if m.addunclassified_count != nil {
+		*m.addunclassified_count += i
+	} else {
+		m.addunclassified_count = &i
+	}
+}
+
+// AddedUnclassifiedCount returns the value that was added to the "unclassified_count" field in this mutation.
+func (m *ObservationRequestRollupMutation) AddedUnclassifiedCount() (r int64, exists bool) {
+	v := m.addunclassified_count
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetUnclassifiedCount resets all changes to the "unclassified_count" field.
+func (m *ObservationRequestRollupMutation) ResetUnclassifiedCount() {
+	m.unclassified_count = nil
+	m.addunclassified_count = nil
+}
+
+// SetUsageJSON sets the "usage_json" field.
+func (m *ObservationRequestRollupMutation) SetUsageJSON(jm json.RawMessage) {
+	m.usage_json = &jm
+	m.appendusage_json = nil
+}
+
+// UsageJSON returns the value of the "usage_json" field in the mutation.
+func (m *ObservationRequestRollupMutation) UsageJSON() (r json.RawMessage, exists bool) {
+	v := m.usage_json
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldUsageJSON returns the old "usage_json" field's value of the ObservationRequestRollup entity.
+// If the ObservationRequestRollup object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *ObservationRequestRollupMutation) OldUsageJSON(ctx context.Context) (v json.RawMessage, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldUsageJSON is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldUsageJSON requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldUsageJSON: %w", err)
+	}
+	return oldValue.UsageJSON, nil
+}
+
+// AppendUsageJSON adds jm to the "usage_json" field.
+func (m *ObservationRequestRollupMutation) AppendUsageJSON(jm json.RawMessage) {
+	m.appendusage_json = append(m.appendusage_json, jm...)
+}
+
+// AppendedUsageJSON returns the list of values that were appended to the "usage_json" field in this mutation.
+func (m *ObservationRequestRollupMutation) AppendedUsageJSON() (json.RawMessage, bool) {
+	if len(m.appendusage_json) == 0 {
+		return nil, false
+	}
+	return m.appendusage_json, true
+}
+
+// ClearUsageJSON clears the value of the "usage_json" field.
+func (m *ObservationRequestRollupMutation) ClearUsageJSON() {
+	m.usage_json = nil
+	m.appendusage_json = nil
+	m.clearedFields[observationrequestrollup.FieldUsageJSON] = struct{}{}
+}
+
+// UsageJSONCleared returns if the "usage_json" field was cleared in this mutation.
+func (m *ObservationRequestRollupMutation) UsageJSONCleared() bool {
+	_, ok := m.clearedFields[observationrequestrollup.FieldUsageJSON]
+	return ok
+}
+
+// ResetUsageJSON resets all changes to the "usage_json" field.
+func (m *ObservationRequestRollupMutation) ResetUsageJSON() {
+	m.usage_json = nil
+	m.appendusage_json = nil
+	delete(m.clearedFields, observationrequestrollup.FieldUsageJSON)
+}
+
+// SetDurationHist sets the "duration_hist" field.
+func (m *ObservationRequestRollupMutation) SetDurationHist(jm json.RawMessage) {
+	m.duration_hist = &jm
+	m.appendduration_hist = nil
+}
+
+// DurationHist returns the value of the "duration_hist" field in the mutation.
+func (m *ObservationRequestRollupMutation) DurationHist() (r json.RawMessage, exists bool) {
+	v := m.duration_hist
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldDurationHist returns the old "duration_hist" field's value of the ObservationRequestRollup entity.
+// If the ObservationRequestRollup object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *ObservationRequestRollupMutation) OldDurationHist(ctx context.Context) (v json.RawMessage, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldDurationHist is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldDurationHist requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldDurationHist: %w", err)
+	}
+	return oldValue.DurationHist, nil
+}
+
+// AppendDurationHist adds jm to the "duration_hist" field.
+func (m *ObservationRequestRollupMutation) AppendDurationHist(jm json.RawMessage) {
+	m.appendduration_hist = append(m.appendduration_hist, jm...)
+}
+
+// AppendedDurationHist returns the list of values that were appended to the "duration_hist" field in this mutation.
+func (m *ObservationRequestRollupMutation) AppendedDurationHist() (json.RawMessage, bool) {
+	if len(m.appendduration_hist) == 0 {
+		return nil, false
+	}
+	return m.appendduration_hist, true
+}
+
+// ClearDurationHist clears the value of the "duration_hist" field.
+func (m *ObservationRequestRollupMutation) ClearDurationHist() {
+	m.duration_hist = nil
+	m.appendduration_hist = nil
+	m.clearedFields[observationrequestrollup.FieldDurationHist] = struct{}{}
+}
+
+// DurationHistCleared returns if the "duration_hist" field was cleared in this mutation.
+func (m *ObservationRequestRollupMutation) DurationHistCleared() bool {
+	_, ok := m.clearedFields[observationrequestrollup.FieldDurationHist]
+	return ok
+}
+
+// ResetDurationHist resets all changes to the "duration_hist" field.
+func (m *ObservationRequestRollupMutation) ResetDurationHist() {
+	m.duration_hist = nil
+	m.appendduration_hist = nil
+	delete(m.clearedFields, observationrequestrollup.FieldDurationHist)
+}
+
+// Where appends a list predicates to the ObservationRequestRollupMutation builder.
+func (m *ObservationRequestRollupMutation) Where(ps ...predicate.ObservationRequestRollup) {
+	m.predicates = append(m.predicates, ps...)
+}
+
+// WhereP appends storage-level predicates to the ObservationRequestRollupMutation builder. Using this method,
+// users can use type-assertion to append predicates that do not depend on any generated package.
+func (m *ObservationRequestRollupMutation) WhereP(ps ...func(*sql.Selector)) {
+	p := make([]predicate.ObservationRequestRollup, len(ps))
+	for i := range ps {
+		p[i] = ps[i]
+	}
+	m.Where(p...)
+}
+
+// Op returns the operation name.
+func (m *ObservationRequestRollupMutation) Op() Op {
+	return m.op
+}
+
+// SetOp allows setting the mutation operation.
+func (m *ObservationRequestRollupMutation) SetOp(op Op) {
+	m.op = op
+}
+
+// Type returns the node type of this mutation (ObservationRequestRollup).
+func (m *ObservationRequestRollupMutation) Type() string {
+	return m.typ
+}
+
+// Fields returns all fields that were changed during this mutation. Note that in
+// order to get all numeric fields that were incremented/decremented, call
+// AddedFields().
+func (m *ObservationRequestRollupMutation) Fields() []string {
+	fields := make([]string, 0, 19)
+	if m.granularity != nil {
+		fields = append(fields, observationrequestrollup.FieldGranularity)
+	}
+	if m.bucket_start != nil {
+		fields = append(fields, observationrequestrollup.FieldBucketStart)
+	}
+	if m.caller_id != nil {
+		fields = append(fields, observationrequestrollup.FieldCallerID)
+	}
+	if m.request_profile_id != nil {
+		fields = append(fields, observationrequestrollup.FieldRequestProfileID)
+	}
+	if m.model != nil {
+		fields = append(fields, observationrequestrollup.FieldModel)
+	}
+	if m.operation != nil {
+		fields = append(fields, observationrequestrollup.FieldOperation)
+	}
+	if m.reasoning_effort != nil {
+		fields = append(fields, observationrequestrollup.FieldReasoningEffort)
+	}
+	if m.semantics != nil {
+		fields = append(fields, observationrequestrollup.FieldSemantics)
+	}
+	if m.request_count != nil {
+		fields = append(fields, observationrequestrollup.FieldRequestCount)
+	}
+	if m.ok_count != nil {
+		fields = append(fields, observationrequestrollup.FieldOkCount)
+	}
+	if m.failed_count != nil {
+		fields = append(fields, observationrequestrollup.FieldFailedCount)
+	}
+	if m.canceled_count != nil {
+		fields = append(fields, observationrequestrollup.FieldCanceledCount)
+	}
+	if m.first_try_ok_count != nil {
+		fields = append(fields, observationrequestrollup.FieldFirstTryOkCount)
+	}
+	if m.retried_request_count != nil {
+		fields = append(fields, observationrequestrollup.FieldRetriedRequestCount)
+	}
+	if m.retry_recovered_count != nil {
+		fields = append(fields, observationrequestrollup.FieldRetryRecoveredCount)
+	}
+	if m.total_attempts != nil {
+		fields = append(fields, observationrequestrollup.FieldTotalAttempts)
+	}
+	if m.unclassified_count != nil {
+		fields = append(fields, observationrequestrollup.FieldUnclassifiedCount)
+	}
+	if m.usage_json != nil {
+		fields = append(fields, observationrequestrollup.FieldUsageJSON)
+	}
+	if m.duration_hist != nil {
+		fields = append(fields, observationrequestrollup.FieldDurationHist)
+	}
+	return fields
+}
+
+// Field returns the value of a field with the given name. The second boolean
+// return value indicates that this field was not set, or was not defined in the
+// schema.
+func (m *ObservationRequestRollupMutation) Field(name string) (ent.Value, bool) {
+	switch name {
+	case observationrequestrollup.FieldGranularity:
+		return m.Granularity()
+	case observationrequestrollup.FieldBucketStart:
+		return m.BucketStart()
+	case observationrequestrollup.FieldCallerID:
+		return m.CallerID()
+	case observationrequestrollup.FieldRequestProfileID:
+		return m.RequestProfileID()
+	case observationrequestrollup.FieldModel:
+		return m.Model()
+	case observationrequestrollup.FieldOperation:
+		return m.Operation()
+	case observationrequestrollup.FieldReasoningEffort:
+		return m.ReasoningEffort()
+	case observationrequestrollup.FieldSemantics:
+		return m.Semantics()
+	case observationrequestrollup.FieldRequestCount:
+		return m.RequestCount()
+	case observationrequestrollup.FieldOkCount:
+		return m.OkCount()
+	case observationrequestrollup.FieldFailedCount:
+		return m.FailedCount()
+	case observationrequestrollup.FieldCanceledCount:
+		return m.CanceledCount()
+	case observationrequestrollup.FieldFirstTryOkCount:
+		return m.FirstTryOkCount()
+	case observationrequestrollup.FieldRetriedRequestCount:
+		return m.RetriedRequestCount()
+	case observationrequestrollup.FieldRetryRecoveredCount:
+		return m.RetryRecoveredCount()
+	case observationrequestrollup.FieldTotalAttempts:
+		return m.TotalAttempts()
+	case observationrequestrollup.FieldUnclassifiedCount:
+		return m.UnclassifiedCount()
+	case observationrequestrollup.FieldUsageJSON:
+		return m.UsageJSON()
+	case observationrequestrollup.FieldDurationHist:
+		return m.DurationHist()
+	}
+	return nil, false
+}
+
+// OldField returns the old value of the field from the database. An error is
+// returned if the mutation operation is not UpdateOne, or the query to the
+// database failed.
+func (m *ObservationRequestRollupMutation) OldField(ctx context.Context, name string) (ent.Value, error) {
+	switch name {
+	case observationrequestrollup.FieldGranularity:
+		return m.OldGranularity(ctx)
+	case observationrequestrollup.FieldBucketStart:
+		return m.OldBucketStart(ctx)
+	case observationrequestrollup.FieldCallerID:
+		return m.OldCallerID(ctx)
+	case observationrequestrollup.FieldRequestProfileID:
+		return m.OldRequestProfileID(ctx)
+	case observationrequestrollup.FieldModel:
+		return m.OldModel(ctx)
+	case observationrequestrollup.FieldOperation:
+		return m.OldOperation(ctx)
+	case observationrequestrollup.FieldReasoningEffort:
+		return m.OldReasoningEffort(ctx)
+	case observationrequestrollup.FieldSemantics:
+		return m.OldSemantics(ctx)
+	case observationrequestrollup.FieldRequestCount:
+		return m.OldRequestCount(ctx)
+	case observationrequestrollup.FieldOkCount:
+		return m.OldOkCount(ctx)
+	case observationrequestrollup.FieldFailedCount:
+		return m.OldFailedCount(ctx)
+	case observationrequestrollup.FieldCanceledCount:
+		return m.OldCanceledCount(ctx)
+	case observationrequestrollup.FieldFirstTryOkCount:
+		return m.OldFirstTryOkCount(ctx)
+	case observationrequestrollup.FieldRetriedRequestCount:
+		return m.OldRetriedRequestCount(ctx)
+	case observationrequestrollup.FieldRetryRecoveredCount:
+		return m.OldRetryRecoveredCount(ctx)
+	case observationrequestrollup.FieldTotalAttempts:
+		return m.OldTotalAttempts(ctx)
+	case observationrequestrollup.FieldUnclassifiedCount:
+		return m.OldUnclassifiedCount(ctx)
+	case observationrequestrollup.FieldUsageJSON:
+		return m.OldUsageJSON(ctx)
+	case observationrequestrollup.FieldDurationHist:
+		return m.OldDurationHist(ctx)
+	}
+	return nil, fmt.Errorf("unknown ObservationRequestRollup field %s", name)
+}
+
+// SetField sets the value of a field with the given name. It returns an error if
+// the field is not defined in the schema, or if the type mismatched the field
+// type.
+func (m *ObservationRequestRollupMutation) SetField(name string, value ent.Value) error {
+	switch name {
+	case observationrequestrollup.FieldGranularity:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetGranularity(v)
+		return nil
+	case observationrequestrollup.FieldBucketStart:
+		v, ok := value.(time.Time)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetBucketStart(v)
+		return nil
+	case observationrequestrollup.FieldCallerID:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetCallerID(v)
+		return nil
+	case observationrequestrollup.FieldRequestProfileID:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetRequestProfileID(v)
+		return nil
+	case observationrequestrollup.FieldModel:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetModel(v)
+		return nil
+	case observationrequestrollup.FieldOperation:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetOperation(v)
+		return nil
+	case observationrequestrollup.FieldReasoningEffort:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetReasoningEffort(v)
+		return nil
+	case observationrequestrollup.FieldSemantics:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetSemantics(v)
+		return nil
+	case observationrequestrollup.FieldRequestCount:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetRequestCount(v)
+		return nil
+	case observationrequestrollup.FieldOkCount:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetOkCount(v)
+		return nil
+	case observationrequestrollup.FieldFailedCount:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetFailedCount(v)
+		return nil
+	case observationrequestrollup.FieldCanceledCount:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetCanceledCount(v)
+		return nil
+	case observationrequestrollup.FieldFirstTryOkCount:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetFirstTryOkCount(v)
+		return nil
+	case observationrequestrollup.FieldRetriedRequestCount:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetRetriedRequestCount(v)
+		return nil
+	case observationrequestrollup.FieldRetryRecoveredCount:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetRetryRecoveredCount(v)
+		return nil
+	case observationrequestrollup.FieldTotalAttempts:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetTotalAttempts(v)
+		return nil
+	case observationrequestrollup.FieldUnclassifiedCount:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetUnclassifiedCount(v)
+		return nil
+	case observationrequestrollup.FieldUsageJSON:
+		v, ok := value.(json.RawMessage)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetUsageJSON(v)
+		return nil
+	case observationrequestrollup.FieldDurationHist:
+		v, ok := value.(json.RawMessage)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetDurationHist(v)
+		return nil
+	}
+	return fmt.Errorf("unknown ObservationRequestRollup field %s", name)
+}
+
+// AddedFields returns all numeric fields that were incremented/decremented during
+// this mutation.
+func (m *ObservationRequestRollupMutation) AddedFields() []string {
+	var fields []string
+	if m.addcaller_id != nil {
+		fields = append(fields, observationrequestrollup.FieldCallerID)
+	}
+	if m.addrequest_profile_id != nil {
+		fields = append(fields, observationrequestrollup.FieldRequestProfileID)
+	}
+	if m.addrequest_count != nil {
+		fields = append(fields, observationrequestrollup.FieldRequestCount)
+	}
+	if m.addok_count != nil {
+		fields = append(fields, observationrequestrollup.FieldOkCount)
+	}
+	if m.addfailed_count != nil {
+		fields = append(fields, observationrequestrollup.FieldFailedCount)
+	}
+	if m.addcanceled_count != nil {
+		fields = append(fields, observationrequestrollup.FieldCanceledCount)
+	}
+	if m.addfirst_try_ok_count != nil {
+		fields = append(fields, observationrequestrollup.FieldFirstTryOkCount)
+	}
+	if m.addretried_request_count != nil {
+		fields = append(fields, observationrequestrollup.FieldRetriedRequestCount)
+	}
+	if m.addretry_recovered_count != nil {
+		fields = append(fields, observationrequestrollup.FieldRetryRecoveredCount)
+	}
+	if m.addtotal_attempts != nil {
+		fields = append(fields, observationrequestrollup.FieldTotalAttempts)
+	}
+	if m.addunclassified_count != nil {
+		fields = append(fields, observationrequestrollup.FieldUnclassifiedCount)
+	}
+	return fields
+}
+
+// AddedField returns the numeric value that was incremented/decremented on a field
+// with the given name. The second boolean return value indicates that this field
+// was not set, or was not defined in the schema.
+func (m *ObservationRequestRollupMutation) AddedField(name string) (ent.Value, bool) {
+	switch name {
+	case observationrequestrollup.FieldCallerID:
+		return m.AddedCallerID()
+	case observationrequestrollup.FieldRequestProfileID:
+		return m.AddedRequestProfileID()
+	case observationrequestrollup.FieldRequestCount:
+		return m.AddedRequestCount()
+	case observationrequestrollup.FieldOkCount:
+		return m.AddedOkCount()
+	case observationrequestrollup.FieldFailedCount:
+		return m.AddedFailedCount()
+	case observationrequestrollup.FieldCanceledCount:
+		return m.AddedCanceledCount()
+	case observationrequestrollup.FieldFirstTryOkCount:
+		return m.AddedFirstTryOkCount()
+	case observationrequestrollup.FieldRetriedRequestCount:
+		return m.AddedRetriedRequestCount()
+	case observationrequestrollup.FieldRetryRecoveredCount:
+		return m.AddedRetryRecoveredCount()
+	case observationrequestrollup.FieldTotalAttempts:
+		return m.AddedTotalAttempts()
+	case observationrequestrollup.FieldUnclassifiedCount:
+		return m.AddedUnclassifiedCount()
+	}
+	return nil, false
+}
+
+// AddField adds the value to the field with the given name. It returns an error if
+// the field is not defined in the schema, or if the type mismatched the field
+// type.
+func (m *ObservationRequestRollupMutation) AddField(name string, value ent.Value) error {
+	switch name {
+	case observationrequestrollup.FieldCallerID:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddCallerID(v)
+		return nil
+	case observationrequestrollup.FieldRequestProfileID:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddRequestProfileID(v)
+		return nil
+	case observationrequestrollup.FieldRequestCount:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddRequestCount(v)
+		return nil
+	case observationrequestrollup.FieldOkCount:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddOkCount(v)
+		return nil
+	case observationrequestrollup.FieldFailedCount:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddFailedCount(v)
+		return nil
+	case observationrequestrollup.FieldCanceledCount:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddCanceledCount(v)
+		return nil
+	case observationrequestrollup.FieldFirstTryOkCount:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddFirstTryOkCount(v)
+		return nil
+	case observationrequestrollup.FieldRetriedRequestCount:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddRetriedRequestCount(v)
+		return nil
+	case observationrequestrollup.FieldRetryRecoveredCount:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddRetryRecoveredCount(v)
+		return nil
+	case observationrequestrollup.FieldTotalAttempts:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddTotalAttempts(v)
+		return nil
+	case observationrequestrollup.FieldUnclassifiedCount:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddUnclassifiedCount(v)
+		return nil
+	}
+	return fmt.Errorf("unknown ObservationRequestRollup numeric field %s", name)
+}
+
+// ClearedFields returns all nullable fields that were cleared during this
+// mutation.
+func (m *ObservationRequestRollupMutation) ClearedFields() []string {
+	var fields []string
+	if m.FieldCleared(observationrequestrollup.FieldUsageJSON) {
+		fields = append(fields, observationrequestrollup.FieldUsageJSON)
+	}
+	if m.FieldCleared(observationrequestrollup.FieldDurationHist) {
+		fields = append(fields, observationrequestrollup.FieldDurationHist)
+	}
+	return fields
+}
+
+// FieldCleared returns a boolean indicating if a field with the given name was
+// cleared in this mutation.
+func (m *ObservationRequestRollupMutation) FieldCleared(name string) bool {
+	_, ok := m.clearedFields[name]
+	return ok
+}
+
+// ClearField clears the value of the field with the given name. It returns an
+// error if the field is not defined in the schema.
+func (m *ObservationRequestRollupMutation) ClearField(name string) error {
+	switch name {
+	case observationrequestrollup.FieldUsageJSON:
+		m.ClearUsageJSON()
+		return nil
+	case observationrequestrollup.FieldDurationHist:
+		m.ClearDurationHist()
+		return nil
+	}
+	return fmt.Errorf("unknown ObservationRequestRollup nullable field %s", name)
+}
+
+// ResetField resets all changes in the mutation for the field with the given name.
+// It returns an error if the field is not defined in the schema.
+func (m *ObservationRequestRollupMutation) ResetField(name string) error {
+	switch name {
+	case observationrequestrollup.FieldGranularity:
+		m.ResetGranularity()
+		return nil
+	case observationrequestrollup.FieldBucketStart:
+		m.ResetBucketStart()
+		return nil
+	case observationrequestrollup.FieldCallerID:
+		m.ResetCallerID()
+		return nil
+	case observationrequestrollup.FieldRequestProfileID:
+		m.ResetRequestProfileID()
+		return nil
+	case observationrequestrollup.FieldModel:
+		m.ResetModel()
+		return nil
+	case observationrequestrollup.FieldOperation:
+		m.ResetOperation()
+		return nil
+	case observationrequestrollup.FieldReasoningEffort:
+		m.ResetReasoningEffort()
+		return nil
+	case observationrequestrollup.FieldSemantics:
+		m.ResetSemantics()
+		return nil
+	case observationrequestrollup.FieldRequestCount:
+		m.ResetRequestCount()
+		return nil
+	case observationrequestrollup.FieldOkCount:
+		m.ResetOkCount()
+		return nil
+	case observationrequestrollup.FieldFailedCount:
+		m.ResetFailedCount()
+		return nil
+	case observationrequestrollup.FieldCanceledCount:
+		m.ResetCanceledCount()
+		return nil
+	case observationrequestrollup.FieldFirstTryOkCount:
+		m.ResetFirstTryOkCount()
+		return nil
+	case observationrequestrollup.FieldRetriedRequestCount:
+		m.ResetRetriedRequestCount()
+		return nil
+	case observationrequestrollup.FieldRetryRecoveredCount:
+		m.ResetRetryRecoveredCount()
+		return nil
+	case observationrequestrollup.FieldTotalAttempts:
+		m.ResetTotalAttempts()
+		return nil
+	case observationrequestrollup.FieldUnclassifiedCount:
+		m.ResetUnclassifiedCount()
+		return nil
+	case observationrequestrollup.FieldUsageJSON:
+		m.ResetUsageJSON()
+		return nil
+	case observationrequestrollup.FieldDurationHist:
+		m.ResetDurationHist()
+		return nil
+	}
+	return fmt.Errorf("unknown ObservationRequestRollup field %s", name)
+}
+
+// AddedEdges returns all edge names that were set/added in this mutation.
+func (m *ObservationRequestRollupMutation) AddedEdges() []string {
+	edges := make([]string, 0, 0)
+	return edges
+}
+
+// AddedIDs returns all IDs (to other nodes) that were added for the given edge
+// name in this mutation.
+func (m *ObservationRequestRollupMutation) AddedIDs(name string) []ent.Value {
+	return nil
+}
+
+// RemovedEdges returns all edge names that were removed in this mutation.
+func (m *ObservationRequestRollupMutation) RemovedEdges() []string {
+	edges := make([]string, 0, 0)
+	return edges
+}
+
+// RemovedIDs returns all IDs (to other nodes) that were removed for the edge with
+// the given name in this mutation.
+func (m *ObservationRequestRollupMutation) RemovedIDs(name string) []ent.Value {
+	return nil
+}
+
+// ClearedEdges returns all edge names that were cleared in this mutation.
+func (m *ObservationRequestRollupMutation) ClearedEdges() []string {
+	edges := make([]string, 0, 0)
+	return edges
+}
+
+// EdgeCleared returns a boolean which indicates if the edge with the given name
+// was cleared in this mutation.
+func (m *ObservationRequestRollupMutation) EdgeCleared(name string) bool {
+	return false
+}
+
+// ClearEdge clears the value of the edge with the given name. It returns an error
+// if that edge is not defined in the schema.
+func (m *ObservationRequestRollupMutation) ClearEdge(name string) error {
+	return fmt.Errorf("unknown ObservationRequestRollup unique edge %s", name)
+}
+
+// ResetEdge resets all changes to the edge with the given name in this mutation.
+// It returns an error if the edge is not defined in the schema.
+func (m *ObservationRequestRollupMutation) ResetEdge(name string) error {
+	return fmt.Errorf("unknown ObservationRequestRollup edge %s", name)
+}
+
 // ObservationRetentionMutation represents an operation that mutates the ObservationRetention nodes in the graph.
 type ObservationRetentionMutation struct {
 	config
-	op                Op
-	typ               string
-	id                *int
-	main_until        *time.Time
-	text_until        *time.Time
-	text_formed_until *time.Time
-	main_seconds      *int
-	addmain_seconds   *int
-	text_seconds      *int
-	addtext_seconds   *int
-	max_groups        *int
-	addmax_groups     *int
-	clearedFields     map[string]struct{}
-	done              bool
-	oldValue          func(context.Context) (*ObservationRetention, error)
-	predicates        []predicate.ObservationRetention
+	op                   Op
+	typ                  string
+	id                   *int
+	main_until           *time.Time
+	text_until           *time.Time
+	text_formed_until    *time.Time
+	main_seconds         *int
+	addmain_seconds      *int
+	text_seconds         *int
+	addtext_seconds      *int
+	max_groups           *int
+	addmax_groups        *int
+	rollup_5m_until      *time.Time
+	rollup_1h_until      *time.Time
+	rollup_5m_seconds    *int
+	addrollup_5m_seconds *int
+	rollup_1h_seconds    *int
+	addrollup_1h_seconds *int
+	clearedFields        map[string]struct{}
+	done                 bool
+	oldValue             func(context.Context) (*ObservationRetention, error)
+	predicates           []predicate.ObservationRetention
 }
 
 var _ ent.Mutation = (*ObservationRetentionMutation)(nil)
@@ -4530,6 +10596,190 @@ func (m *ObservationRetentionMutation) ResetMaxGroups() {
 	m.addmax_groups = nil
 }
 
+// SetRollup5mUntil sets the "rollup_5m_until" field.
+func (m *ObservationRetentionMutation) SetRollup5mUntil(t time.Time) {
+	m.rollup_5m_until = &t
+}
+
+// Rollup5mUntil returns the value of the "rollup_5m_until" field in the mutation.
+func (m *ObservationRetentionMutation) Rollup5mUntil() (r time.Time, exists bool) {
+	v := m.rollup_5m_until
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldRollup5mUntil returns the old "rollup_5m_until" field's value of the ObservationRetention entity.
+// If the ObservationRetention object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *ObservationRetentionMutation) OldRollup5mUntil(ctx context.Context) (v time.Time, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldRollup5mUntil is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldRollup5mUntil requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldRollup5mUntil: %w", err)
+	}
+	return oldValue.Rollup5mUntil, nil
+}
+
+// ResetRollup5mUntil resets all changes to the "rollup_5m_until" field.
+func (m *ObservationRetentionMutation) ResetRollup5mUntil() {
+	m.rollup_5m_until = nil
+}
+
+// SetRollup1hUntil sets the "rollup_1h_until" field.
+func (m *ObservationRetentionMutation) SetRollup1hUntil(t time.Time) {
+	m.rollup_1h_until = &t
+}
+
+// Rollup1hUntil returns the value of the "rollup_1h_until" field in the mutation.
+func (m *ObservationRetentionMutation) Rollup1hUntil() (r time.Time, exists bool) {
+	v := m.rollup_1h_until
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldRollup1hUntil returns the old "rollup_1h_until" field's value of the ObservationRetention entity.
+// If the ObservationRetention object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *ObservationRetentionMutation) OldRollup1hUntil(ctx context.Context) (v time.Time, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldRollup1hUntil is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldRollup1hUntil requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldRollup1hUntil: %w", err)
+	}
+	return oldValue.Rollup1hUntil, nil
+}
+
+// ResetRollup1hUntil resets all changes to the "rollup_1h_until" field.
+func (m *ObservationRetentionMutation) ResetRollup1hUntil() {
+	m.rollup_1h_until = nil
+}
+
+// SetRollup5mSeconds sets the "rollup_5m_seconds" field.
+func (m *ObservationRetentionMutation) SetRollup5mSeconds(i int) {
+	m.rollup_5m_seconds = &i
+	m.addrollup_5m_seconds = nil
+}
+
+// Rollup5mSeconds returns the value of the "rollup_5m_seconds" field in the mutation.
+func (m *ObservationRetentionMutation) Rollup5mSeconds() (r int, exists bool) {
+	v := m.rollup_5m_seconds
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldRollup5mSeconds returns the old "rollup_5m_seconds" field's value of the ObservationRetention entity.
+// If the ObservationRetention object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *ObservationRetentionMutation) OldRollup5mSeconds(ctx context.Context) (v int, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldRollup5mSeconds is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldRollup5mSeconds requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldRollup5mSeconds: %w", err)
+	}
+	return oldValue.Rollup5mSeconds, nil
+}
+
+// AddRollup5mSeconds adds i to the "rollup_5m_seconds" field.
+func (m *ObservationRetentionMutation) AddRollup5mSeconds(i int) {
+	if m.addrollup_5m_seconds != nil {
+		*m.addrollup_5m_seconds += i
+	} else {
+		m.addrollup_5m_seconds = &i
+	}
+}
+
+// AddedRollup5mSeconds returns the value that was added to the "rollup_5m_seconds" field in this mutation.
+func (m *ObservationRetentionMutation) AddedRollup5mSeconds() (r int, exists bool) {
+	v := m.addrollup_5m_seconds
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetRollup5mSeconds resets all changes to the "rollup_5m_seconds" field.
+func (m *ObservationRetentionMutation) ResetRollup5mSeconds() {
+	m.rollup_5m_seconds = nil
+	m.addrollup_5m_seconds = nil
+}
+
+// SetRollup1hSeconds sets the "rollup_1h_seconds" field.
+func (m *ObservationRetentionMutation) SetRollup1hSeconds(i int) {
+	m.rollup_1h_seconds = &i
+	m.addrollup_1h_seconds = nil
+}
+
+// Rollup1hSeconds returns the value of the "rollup_1h_seconds" field in the mutation.
+func (m *ObservationRetentionMutation) Rollup1hSeconds() (r int, exists bool) {
+	v := m.rollup_1h_seconds
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldRollup1hSeconds returns the old "rollup_1h_seconds" field's value of the ObservationRetention entity.
+// If the ObservationRetention object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *ObservationRetentionMutation) OldRollup1hSeconds(ctx context.Context) (v int, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldRollup1hSeconds is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldRollup1hSeconds requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldRollup1hSeconds: %w", err)
+	}
+	return oldValue.Rollup1hSeconds, nil
+}
+
+// AddRollup1hSeconds adds i to the "rollup_1h_seconds" field.
+func (m *ObservationRetentionMutation) AddRollup1hSeconds(i int) {
+	if m.addrollup_1h_seconds != nil {
+		*m.addrollup_1h_seconds += i
+	} else {
+		m.addrollup_1h_seconds = &i
+	}
+}
+
+// AddedRollup1hSeconds returns the value that was added to the "rollup_1h_seconds" field in this mutation.
+func (m *ObservationRetentionMutation) AddedRollup1hSeconds() (r int, exists bool) {
+	v := m.addrollup_1h_seconds
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetRollup1hSeconds resets all changes to the "rollup_1h_seconds" field.
+func (m *ObservationRetentionMutation) ResetRollup1hSeconds() {
+	m.rollup_1h_seconds = nil
+	m.addrollup_1h_seconds = nil
+}
+
 // Where appends a list predicates to the ObservationRetentionMutation builder.
 func (m *ObservationRetentionMutation) Where(ps ...predicate.ObservationRetention) {
 	m.predicates = append(m.predicates, ps...)
@@ -4564,7 +10814,7 @@ func (m *ObservationRetentionMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *ObservationRetentionMutation) Fields() []string {
-	fields := make([]string, 0, 6)
+	fields := make([]string, 0, 10)
 	if m.main_until != nil {
 		fields = append(fields, observationretention.FieldMainUntil)
 	}
@@ -4582,6 +10832,18 @@ func (m *ObservationRetentionMutation) Fields() []string {
 	}
 	if m.max_groups != nil {
 		fields = append(fields, observationretention.FieldMaxGroups)
+	}
+	if m.rollup_5m_until != nil {
+		fields = append(fields, observationretention.FieldRollup5mUntil)
+	}
+	if m.rollup_1h_until != nil {
+		fields = append(fields, observationretention.FieldRollup1hUntil)
+	}
+	if m.rollup_5m_seconds != nil {
+		fields = append(fields, observationretention.FieldRollup5mSeconds)
+	}
+	if m.rollup_1h_seconds != nil {
+		fields = append(fields, observationretention.FieldRollup1hSeconds)
 	}
 	return fields
 }
@@ -4603,6 +10865,14 @@ func (m *ObservationRetentionMutation) Field(name string) (ent.Value, bool) {
 		return m.TextSeconds()
 	case observationretention.FieldMaxGroups:
 		return m.MaxGroups()
+	case observationretention.FieldRollup5mUntil:
+		return m.Rollup5mUntil()
+	case observationretention.FieldRollup1hUntil:
+		return m.Rollup1hUntil()
+	case observationretention.FieldRollup5mSeconds:
+		return m.Rollup5mSeconds()
+	case observationretention.FieldRollup1hSeconds:
+		return m.Rollup1hSeconds()
 	}
 	return nil, false
 }
@@ -4624,6 +10894,14 @@ func (m *ObservationRetentionMutation) OldField(ctx context.Context, name string
 		return m.OldTextSeconds(ctx)
 	case observationretention.FieldMaxGroups:
 		return m.OldMaxGroups(ctx)
+	case observationretention.FieldRollup5mUntil:
+		return m.OldRollup5mUntil(ctx)
+	case observationretention.FieldRollup1hUntil:
+		return m.OldRollup1hUntil(ctx)
+	case observationretention.FieldRollup5mSeconds:
+		return m.OldRollup5mSeconds(ctx)
+	case observationretention.FieldRollup1hSeconds:
+		return m.OldRollup1hSeconds(ctx)
 	}
 	return nil, fmt.Errorf("unknown ObservationRetention field %s", name)
 }
@@ -4675,6 +10953,34 @@ func (m *ObservationRetentionMutation) SetField(name string, value ent.Value) er
 		}
 		m.SetMaxGroups(v)
 		return nil
+	case observationretention.FieldRollup5mUntil:
+		v, ok := value.(time.Time)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetRollup5mUntil(v)
+		return nil
+	case observationretention.FieldRollup1hUntil:
+		v, ok := value.(time.Time)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetRollup1hUntil(v)
+		return nil
+	case observationretention.FieldRollup5mSeconds:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetRollup5mSeconds(v)
+		return nil
+	case observationretention.FieldRollup1hSeconds:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetRollup1hSeconds(v)
+		return nil
 	}
 	return fmt.Errorf("unknown ObservationRetention field %s", name)
 }
@@ -4692,6 +10998,12 @@ func (m *ObservationRetentionMutation) AddedFields() []string {
 	if m.addmax_groups != nil {
 		fields = append(fields, observationretention.FieldMaxGroups)
 	}
+	if m.addrollup_5m_seconds != nil {
+		fields = append(fields, observationretention.FieldRollup5mSeconds)
+	}
+	if m.addrollup_1h_seconds != nil {
+		fields = append(fields, observationretention.FieldRollup1hSeconds)
+	}
 	return fields
 }
 
@@ -4706,6 +11018,10 @@ func (m *ObservationRetentionMutation) AddedField(name string) (ent.Value, bool)
 		return m.AddedTextSeconds()
 	case observationretention.FieldMaxGroups:
 		return m.AddedMaxGroups()
+	case observationretention.FieldRollup5mSeconds:
+		return m.AddedRollup5mSeconds()
+	case observationretention.FieldRollup1hSeconds:
+		return m.AddedRollup1hSeconds()
 	}
 	return nil, false
 }
@@ -4735,6 +11051,20 @@ func (m *ObservationRetentionMutation) AddField(name string, value ent.Value) er
 			return fmt.Errorf("unexpected type %T for field %s", value, name)
 		}
 		m.AddMaxGroups(v)
+		return nil
+	case observationretention.FieldRollup5mSeconds:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddRollup5mSeconds(v)
+		return nil
+	case observationretention.FieldRollup1hSeconds:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddRollup1hSeconds(v)
 		return nil
 	}
 	return fmt.Errorf("unknown ObservationRetention numeric field %s", name)
@@ -4780,6 +11110,18 @@ func (m *ObservationRetentionMutation) ResetField(name string) error {
 		return nil
 	case observationretention.FieldMaxGroups:
 		m.ResetMaxGroups()
+		return nil
+	case observationretention.FieldRollup5mUntil:
+		m.ResetRollup5mUntil()
+		return nil
+	case observationretention.FieldRollup1hUntil:
+		m.ResetRollup1hUntil()
+		return nil
+	case observationretention.FieldRollup5mSeconds:
+		m.ResetRollup5mSeconds()
+		return nil
+	case observationretention.FieldRollup1hSeconds:
+		m.ResetRollup1hSeconds()
 		return nil
 	}
 	return fmt.Errorf("unknown ObservationRetention field %s", name)
@@ -6516,20 +12858,31 @@ func (m *PublicModelMutation) ResetEdge(name string) error {
 // RequestObservationMutation represents an operation that mutates the RequestObservation nodes in the graph.
 type RequestObservationMutation struct {
 	config
-	op                    Op
-	typ                   string
-	id                    *string
-	started_at            *time.Time
-	caller_id             *int64
-	addcaller_id          *int64
-	facts                 *json.RawMessage
-	appendfacts           json.RawMessage
-	diagnostic_text       *json.RawMessage
-	appenddiagnostic_text json.RawMessage
-	clearedFields         map[string]struct{}
-	done                  bool
-	oldValue              func(context.Context) (*RequestObservation, error)
-	predicates            []predicate.RequestObservation
+	op                      Op
+	typ                     string
+	id                      *string
+	started_at              *time.Time
+	caller_id               *int64
+	addcaller_id            *int64
+	request_profile_id      *int64
+	addrequest_profile_id   *int64
+	operation               *string
+	model                   *string
+	reasoning_effort        *string
+	outcome                 *string
+	error_code              *string
+	attempt_count           *int
+	addattempt_count        *int
+	delivery_state          *string
+	last_attempt_started_at *time.Time
+	facts                   *json.RawMessage
+	appendfacts             json.RawMessage
+	diagnostic_text         *json.RawMessage
+	appenddiagnostic_text   json.RawMessage
+	clearedFields           map[string]struct{}
+	done                    bool
+	oldValue                func(context.Context) (*RequestObservation, error)
+	predicates              []predicate.RequestObservation
 }
 
 var _ ent.Mutation = (*RequestObservationMutation)(nil)
@@ -6742,6 +13095,397 @@ func (m *RequestObservationMutation) ResetCallerID() {
 	delete(m.clearedFields, requestobservation.FieldCallerID)
 }
 
+// SetRequestProfileID sets the "request_profile_id" field.
+func (m *RequestObservationMutation) SetRequestProfileID(i int64) {
+	m.request_profile_id = &i
+	m.addrequest_profile_id = nil
+}
+
+// RequestProfileID returns the value of the "request_profile_id" field in the mutation.
+func (m *RequestObservationMutation) RequestProfileID() (r int64, exists bool) {
+	v := m.request_profile_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldRequestProfileID returns the old "request_profile_id" field's value of the RequestObservation entity.
+// If the RequestObservation object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *RequestObservationMutation) OldRequestProfileID(ctx context.Context) (v *int64, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldRequestProfileID is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldRequestProfileID requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldRequestProfileID: %w", err)
+	}
+	return oldValue.RequestProfileID, nil
+}
+
+// AddRequestProfileID adds i to the "request_profile_id" field.
+func (m *RequestObservationMutation) AddRequestProfileID(i int64) {
+	if m.addrequest_profile_id != nil {
+		*m.addrequest_profile_id += i
+	} else {
+		m.addrequest_profile_id = &i
+	}
+}
+
+// AddedRequestProfileID returns the value that was added to the "request_profile_id" field in this mutation.
+func (m *RequestObservationMutation) AddedRequestProfileID() (r int64, exists bool) {
+	v := m.addrequest_profile_id
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ClearRequestProfileID clears the value of the "request_profile_id" field.
+func (m *RequestObservationMutation) ClearRequestProfileID() {
+	m.request_profile_id = nil
+	m.addrequest_profile_id = nil
+	m.clearedFields[requestobservation.FieldRequestProfileID] = struct{}{}
+}
+
+// RequestProfileIDCleared returns if the "request_profile_id" field was cleared in this mutation.
+func (m *RequestObservationMutation) RequestProfileIDCleared() bool {
+	_, ok := m.clearedFields[requestobservation.FieldRequestProfileID]
+	return ok
+}
+
+// ResetRequestProfileID resets all changes to the "request_profile_id" field.
+func (m *RequestObservationMutation) ResetRequestProfileID() {
+	m.request_profile_id = nil
+	m.addrequest_profile_id = nil
+	delete(m.clearedFields, requestobservation.FieldRequestProfileID)
+}
+
+// SetOperation sets the "operation" field.
+func (m *RequestObservationMutation) SetOperation(s string) {
+	m.operation = &s
+}
+
+// Operation returns the value of the "operation" field in the mutation.
+func (m *RequestObservationMutation) Operation() (r string, exists bool) {
+	v := m.operation
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldOperation returns the old "operation" field's value of the RequestObservation entity.
+// If the RequestObservation object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *RequestObservationMutation) OldOperation(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldOperation is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldOperation requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldOperation: %w", err)
+	}
+	return oldValue.Operation, nil
+}
+
+// ResetOperation resets all changes to the "operation" field.
+func (m *RequestObservationMutation) ResetOperation() {
+	m.operation = nil
+}
+
+// SetModel sets the "model" field.
+func (m *RequestObservationMutation) SetModel(s string) {
+	m.model = &s
+}
+
+// Model returns the value of the "model" field in the mutation.
+func (m *RequestObservationMutation) Model() (r string, exists bool) {
+	v := m.model
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldModel returns the old "model" field's value of the RequestObservation entity.
+// If the RequestObservation object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *RequestObservationMutation) OldModel(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldModel is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldModel requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldModel: %w", err)
+	}
+	return oldValue.Model, nil
+}
+
+// ResetModel resets all changes to the "model" field.
+func (m *RequestObservationMutation) ResetModel() {
+	m.model = nil
+}
+
+// SetReasoningEffort sets the "reasoning_effort" field.
+func (m *RequestObservationMutation) SetReasoningEffort(s string) {
+	m.reasoning_effort = &s
+}
+
+// ReasoningEffort returns the value of the "reasoning_effort" field in the mutation.
+func (m *RequestObservationMutation) ReasoningEffort() (r string, exists bool) {
+	v := m.reasoning_effort
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldReasoningEffort returns the old "reasoning_effort" field's value of the RequestObservation entity.
+// If the RequestObservation object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *RequestObservationMutation) OldReasoningEffort(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldReasoningEffort is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldReasoningEffort requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldReasoningEffort: %w", err)
+	}
+	return oldValue.ReasoningEffort, nil
+}
+
+// ResetReasoningEffort resets all changes to the "reasoning_effort" field.
+func (m *RequestObservationMutation) ResetReasoningEffort() {
+	m.reasoning_effort = nil
+}
+
+// SetOutcome sets the "outcome" field.
+func (m *RequestObservationMutation) SetOutcome(s string) {
+	m.outcome = &s
+}
+
+// Outcome returns the value of the "outcome" field in the mutation.
+func (m *RequestObservationMutation) Outcome() (r string, exists bool) {
+	v := m.outcome
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldOutcome returns the old "outcome" field's value of the RequestObservation entity.
+// If the RequestObservation object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *RequestObservationMutation) OldOutcome(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldOutcome is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldOutcome requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldOutcome: %w", err)
+	}
+	return oldValue.Outcome, nil
+}
+
+// ResetOutcome resets all changes to the "outcome" field.
+func (m *RequestObservationMutation) ResetOutcome() {
+	m.outcome = nil
+}
+
+// SetErrorCode sets the "error_code" field.
+func (m *RequestObservationMutation) SetErrorCode(s string) {
+	m.error_code = &s
+}
+
+// ErrorCode returns the value of the "error_code" field in the mutation.
+func (m *RequestObservationMutation) ErrorCode() (r string, exists bool) {
+	v := m.error_code
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldErrorCode returns the old "error_code" field's value of the RequestObservation entity.
+// If the RequestObservation object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *RequestObservationMutation) OldErrorCode(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldErrorCode is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldErrorCode requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldErrorCode: %w", err)
+	}
+	return oldValue.ErrorCode, nil
+}
+
+// ResetErrorCode resets all changes to the "error_code" field.
+func (m *RequestObservationMutation) ResetErrorCode() {
+	m.error_code = nil
+}
+
+// SetAttemptCount sets the "attempt_count" field.
+func (m *RequestObservationMutation) SetAttemptCount(i int) {
+	m.attempt_count = &i
+	m.addattempt_count = nil
+}
+
+// AttemptCount returns the value of the "attempt_count" field in the mutation.
+func (m *RequestObservationMutation) AttemptCount() (r int, exists bool) {
+	v := m.attempt_count
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldAttemptCount returns the old "attempt_count" field's value of the RequestObservation entity.
+// If the RequestObservation object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *RequestObservationMutation) OldAttemptCount(ctx context.Context) (v int, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldAttemptCount is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldAttemptCount requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldAttemptCount: %w", err)
+	}
+	return oldValue.AttemptCount, nil
+}
+
+// AddAttemptCount adds i to the "attempt_count" field.
+func (m *RequestObservationMutation) AddAttemptCount(i int) {
+	if m.addattempt_count != nil {
+		*m.addattempt_count += i
+	} else {
+		m.addattempt_count = &i
+	}
+}
+
+// AddedAttemptCount returns the value that was added to the "attempt_count" field in this mutation.
+func (m *RequestObservationMutation) AddedAttemptCount() (r int, exists bool) {
+	v := m.addattempt_count
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetAttemptCount resets all changes to the "attempt_count" field.
+func (m *RequestObservationMutation) ResetAttemptCount() {
+	m.attempt_count = nil
+	m.addattempt_count = nil
+}
+
+// SetDeliveryState sets the "delivery_state" field.
+func (m *RequestObservationMutation) SetDeliveryState(s string) {
+	m.delivery_state = &s
+}
+
+// DeliveryState returns the value of the "delivery_state" field in the mutation.
+func (m *RequestObservationMutation) DeliveryState() (r string, exists bool) {
+	v := m.delivery_state
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldDeliveryState returns the old "delivery_state" field's value of the RequestObservation entity.
+// If the RequestObservation object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *RequestObservationMutation) OldDeliveryState(ctx context.Context) (v string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldDeliveryState is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldDeliveryState requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldDeliveryState: %w", err)
+	}
+	return oldValue.DeliveryState, nil
+}
+
+// ResetDeliveryState resets all changes to the "delivery_state" field.
+func (m *RequestObservationMutation) ResetDeliveryState() {
+	m.delivery_state = nil
+}
+
+// SetLastAttemptStartedAt sets the "last_attempt_started_at" field.
+func (m *RequestObservationMutation) SetLastAttemptStartedAt(t time.Time) {
+	m.last_attempt_started_at = &t
+}
+
+// LastAttemptStartedAt returns the value of the "last_attempt_started_at" field in the mutation.
+func (m *RequestObservationMutation) LastAttemptStartedAt() (r time.Time, exists bool) {
+	v := m.last_attempt_started_at
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldLastAttemptStartedAt returns the old "last_attempt_started_at" field's value of the RequestObservation entity.
+// If the RequestObservation object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *RequestObservationMutation) OldLastAttemptStartedAt(ctx context.Context) (v *time.Time, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldLastAttemptStartedAt is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldLastAttemptStartedAt requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldLastAttemptStartedAt: %w", err)
+	}
+	return oldValue.LastAttemptStartedAt, nil
+}
+
+// ClearLastAttemptStartedAt clears the value of the "last_attempt_started_at" field.
+func (m *RequestObservationMutation) ClearLastAttemptStartedAt() {
+	m.last_attempt_started_at = nil
+	m.clearedFields[requestobservation.FieldLastAttemptStartedAt] = struct{}{}
+}
+
+// LastAttemptStartedAtCleared returns if the "last_attempt_started_at" field was cleared in this mutation.
+func (m *RequestObservationMutation) LastAttemptStartedAtCleared() bool {
+	_, ok := m.clearedFields[requestobservation.FieldLastAttemptStartedAt]
+	return ok
+}
+
+// ResetLastAttemptStartedAt resets all changes to the "last_attempt_started_at" field.
+func (m *RequestObservationMutation) ResetLastAttemptStartedAt() {
+	m.last_attempt_started_at = nil
+	delete(m.clearedFields, requestobservation.FieldLastAttemptStartedAt)
+}
+
 // SetFacts sets the "facts" field.
 func (m *RequestObservationMutation) SetFacts(jm json.RawMessage) {
 	m.facts = &jm
@@ -6892,12 +13636,39 @@ func (m *RequestObservationMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *RequestObservationMutation) Fields() []string {
-	fields := make([]string, 0, 4)
+	fields := make([]string, 0, 13)
 	if m.started_at != nil {
 		fields = append(fields, requestobservation.FieldStartedAt)
 	}
 	if m.caller_id != nil {
 		fields = append(fields, requestobservation.FieldCallerID)
+	}
+	if m.request_profile_id != nil {
+		fields = append(fields, requestobservation.FieldRequestProfileID)
+	}
+	if m.operation != nil {
+		fields = append(fields, requestobservation.FieldOperation)
+	}
+	if m.model != nil {
+		fields = append(fields, requestobservation.FieldModel)
+	}
+	if m.reasoning_effort != nil {
+		fields = append(fields, requestobservation.FieldReasoningEffort)
+	}
+	if m.outcome != nil {
+		fields = append(fields, requestobservation.FieldOutcome)
+	}
+	if m.error_code != nil {
+		fields = append(fields, requestobservation.FieldErrorCode)
+	}
+	if m.attempt_count != nil {
+		fields = append(fields, requestobservation.FieldAttemptCount)
+	}
+	if m.delivery_state != nil {
+		fields = append(fields, requestobservation.FieldDeliveryState)
+	}
+	if m.last_attempt_started_at != nil {
+		fields = append(fields, requestobservation.FieldLastAttemptStartedAt)
 	}
 	if m.facts != nil {
 		fields = append(fields, requestobservation.FieldFacts)
@@ -6917,6 +13688,24 @@ func (m *RequestObservationMutation) Field(name string) (ent.Value, bool) {
 		return m.StartedAt()
 	case requestobservation.FieldCallerID:
 		return m.CallerID()
+	case requestobservation.FieldRequestProfileID:
+		return m.RequestProfileID()
+	case requestobservation.FieldOperation:
+		return m.Operation()
+	case requestobservation.FieldModel:
+		return m.Model()
+	case requestobservation.FieldReasoningEffort:
+		return m.ReasoningEffort()
+	case requestobservation.FieldOutcome:
+		return m.Outcome()
+	case requestobservation.FieldErrorCode:
+		return m.ErrorCode()
+	case requestobservation.FieldAttemptCount:
+		return m.AttemptCount()
+	case requestobservation.FieldDeliveryState:
+		return m.DeliveryState()
+	case requestobservation.FieldLastAttemptStartedAt:
+		return m.LastAttemptStartedAt()
 	case requestobservation.FieldFacts:
 		return m.Facts()
 	case requestobservation.FieldDiagnosticText:
@@ -6934,6 +13723,24 @@ func (m *RequestObservationMutation) OldField(ctx context.Context, name string) 
 		return m.OldStartedAt(ctx)
 	case requestobservation.FieldCallerID:
 		return m.OldCallerID(ctx)
+	case requestobservation.FieldRequestProfileID:
+		return m.OldRequestProfileID(ctx)
+	case requestobservation.FieldOperation:
+		return m.OldOperation(ctx)
+	case requestobservation.FieldModel:
+		return m.OldModel(ctx)
+	case requestobservation.FieldReasoningEffort:
+		return m.OldReasoningEffort(ctx)
+	case requestobservation.FieldOutcome:
+		return m.OldOutcome(ctx)
+	case requestobservation.FieldErrorCode:
+		return m.OldErrorCode(ctx)
+	case requestobservation.FieldAttemptCount:
+		return m.OldAttemptCount(ctx)
+	case requestobservation.FieldDeliveryState:
+		return m.OldDeliveryState(ctx)
+	case requestobservation.FieldLastAttemptStartedAt:
+		return m.OldLastAttemptStartedAt(ctx)
 	case requestobservation.FieldFacts:
 		return m.OldFacts(ctx)
 	case requestobservation.FieldDiagnosticText:
@@ -6961,6 +13768,69 @@ func (m *RequestObservationMutation) SetField(name string, value ent.Value) erro
 		}
 		m.SetCallerID(v)
 		return nil
+	case requestobservation.FieldRequestProfileID:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetRequestProfileID(v)
+		return nil
+	case requestobservation.FieldOperation:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetOperation(v)
+		return nil
+	case requestobservation.FieldModel:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetModel(v)
+		return nil
+	case requestobservation.FieldReasoningEffort:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetReasoningEffort(v)
+		return nil
+	case requestobservation.FieldOutcome:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetOutcome(v)
+		return nil
+	case requestobservation.FieldErrorCode:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetErrorCode(v)
+		return nil
+	case requestobservation.FieldAttemptCount:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetAttemptCount(v)
+		return nil
+	case requestobservation.FieldDeliveryState:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetDeliveryState(v)
+		return nil
+	case requestobservation.FieldLastAttemptStartedAt:
+		v, ok := value.(time.Time)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetLastAttemptStartedAt(v)
+		return nil
 	case requestobservation.FieldFacts:
 		v, ok := value.(json.RawMessage)
 		if !ok {
@@ -6986,6 +13856,12 @@ func (m *RequestObservationMutation) AddedFields() []string {
 	if m.addcaller_id != nil {
 		fields = append(fields, requestobservation.FieldCallerID)
 	}
+	if m.addrequest_profile_id != nil {
+		fields = append(fields, requestobservation.FieldRequestProfileID)
+	}
+	if m.addattempt_count != nil {
+		fields = append(fields, requestobservation.FieldAttemptCount)
+	}
 	return fields
 }
 
@@ -6996,6 +13872,10 @@ func (m *RequestObservationMutation) AddedField(name string) (ent.Value, bool) {
 	switch name {
 	case requestobservation.FieldCallerID:
 		return m.AddedCallerID()
+	case requestobservation.FieldRequestProfileID:
+		return m.AddedRequestProfileID()
+	case requestobservation.FieldAttemptCount:
+		return m.AddedAttemptCount()
 	}
 	return nil, false
 }
@@ -7012,6 +13892,20 @@ func (m *RequestObservationMutation) AddField(name string, value ent.Value) erro
 		}
 		m.AddCallerID(v)
 		return nil
+	case requestobservation.FieldRequestProfileID:
+		v, ok := value.(int64)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddRequestProfileID(v)
+		return nil
+	case requestobservation.FieldAttemptCount:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddAttemptCount(v)
+		return nil
 	}
 	return fmt.Errorf("unknown RequestObservation numeric field %s", name)
 }
@@ -7022,6 +13916,12 @@ func (m *RequestObservationMutation) ClearedFields() []string {
 	var fields []string
 	if m.FieldCleared(requestobservation.FieldCallerID) {
 		fields = append(fields, requestobservation.FieldCallerID)
+	}
+	if m.FieldCleared(requestobservation.FieldRequestProfileID) {
+		fields = append(fields, requestobservation.FieldRequestProfileID)
+	}
+	if m.FieldCleared(requestobservation.FieldLastAttemptStartedAt) {
+		fields = append(fields, requestobservation.FieldLastAttemptStartedAt)
 	}
 	if m.FieldCleared(requestobservation.FieldDiagnosticText) {
 		fields = append(fields, requestobservation.FieldDiagnosticText)
@@ -7043,6 +13943,12 @@ func (m *RequestObservationMutation) ClearField(name string) error {
 	case requestobservation.FieldCallerID:
 		m.ClearCallerID()
 		return nil
+	case requestobservation.FieldRequestProfileID:
+		m.ClearRequestProfileID()
+		return nil
+	case requestobservation.FieldLastAttemptStartedAt:
+		m.ClearLastAttemptStartedAt()
+		return nil
 	case requestobservation.FieldDiagnosticText:
 		m.ClearDiagnosticText()
 		return nil
@@ -7059,6 +13965,33 @@ func (m *RequestObservationMutation) ResetField(name string) error {
 		return nil
 	case requestobservation.FieldCallerID:
 		m.ResetCallerID()
+		return nil
+	case requestobservation.FieldRequestProfileID:
+		m.ResetRequestProfileID()
+		return nil
+	case requestobservation.FieldOperation:
+		m.ResetOperation()
+		return nil
+	case requestobservation.FieldModel:
+		m.ResetModel()
+		return nil
+	case requestobservation.FieldReasoningEffort:
+		m.ResetReasoningEffort()
+		return nil
+	case requestobservation.FieldOutcome:
+		m.ResetOutcome()
+		return nil
+	case requestobservation.FieldErrorCode:
+		m.ResetErrorCode()
+		return nil
+	case requestobservation.FieldAttemptCount:
+		m.ResetAttemptCount()
+		return nil
+	case requestobservation.FieldDeliveryState:
+		m.ResetDeliveryState()
+		return nil
+	case requestobservation.FieldLastAttemptStartedAt:
+		m.ResetLastAttemptStartedAt()
 		return nil
 	case requestobservation.FieldFacts:
 		m.ResetFacts()

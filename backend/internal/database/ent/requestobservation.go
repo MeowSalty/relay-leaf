@@ -22,6 +22,24 @@ type RequestObservation struct {
 	StartedAt time.Time `json:"started_at,omitempty"`
 	// CallerID holds the value of the "caller_id" field.
 	CallerID *int64 `json:"caller_id,omitempty"`
+	// RequestProfileID holds the value of the "request_profile_id" field.
+	RequestProfileID *int64 `json:"request_profile_id,omitempty"`
+	// Operation holds the value of the "operation" field.
+	Operation string `json:"operation,omitempty"`
+	// Model holds the value of the "model" field.
+	Model string `json:"model,omitempty"`
+	// ReasoningEffort holds the value of the "reasoning_effort" field.
+	ReasoningEffort string `json:"reasoning_effort,omitempty"`
+	// Outcome holds the value of the "outcome" field.
+	Outcome string `json:"outcome,omitempty"`
+	// ErrorCode holds the value of the "error_code" field.
+	ErrorCode string `json:"error_code,omitempty"`
+	// AttemptCount holds the value of the "attempt_count" field.
+	AttemptCount int `json:"attempt_count,omitempty"`
+	// DeliveryState holds the value of the "delivery_state" field.
+	DeliveryState string `json:"delivery_state,omitempty"`
+	// LastAttemptStartedAt holds the value of the "last_attempt_started_at" field.
+	LastAttemptStartedAt *time.Time `json:"last_attempt_started_at,omitempty"`
 	// Facts holds the value of the "facts" field.
 	Facts json.RawMessage `json:"facts,omitempty"`
 	// DiagnosticText holds the value of the "diagnostic_text" field.
@@ -36,11 +54,11 @@ func (*RequestObservation) scanValues(columns []string) ([]any, error) {
 		switch columns[i] {
 		case requestobservation.FieldFacts, requestobservation.FieldDiagnosticText:
 			values[i] = new([]byte)
-		case requestobservation.FieldCallerID:
+		case requestobservation.FieldCallerID, requestobservation.FieldRequestProfileID, requestobservation.FieldAttemptCount:
 			values[i] = new(sql.NullInt64)
-		case requestobservation.FieldID:
+		case requestobservation.FieldID, requestobservation.FieldOperation, requestobservation.FieldModel, requestobservation.FieldReasoningEffort, requestobservation.FieldOutcome, requestobservation.FieldErrorCode, requestobservation.FieldDeliveryState:
 			values[i] = new(sql.NullString)
-		case requestobservation.FieldStartedAt:
+		case requestobservation.FieldStartedAt, requestobservation.FieldLastAttemptStartedAt:
 			values[i] = new(sql.NullTime)
 		default:
 			values[i] = new(sql.UnknownType)
@@ -75,6 +93,62 @@ func (_m *RequestObservation) assignValues(columns []string, values []any) error
 			} else if value.Valid {
 				_m.CallerID = new(int64)
 				*_m.CallerID = value.Int64
+			}
+		case requestobservation.FieldRequestProfileID:
+			if value, ok := values[i].(*sql.NullInt64); !ok {
+				return fmt.Errorf("unexpected type %T for field request_profile_id", values[i])
+			} else if value.Valid {
+				_m.RequestProfileID = new(int64)
+				*_m.RequestProfileID = value.Int64
+			}
+		case requestobservation.FieldOperation:
+			if value, ok := values[i].(*sql.NullString); !ok {
+				return fmt.Errorf("unexpected type %T for field operation", values[i])
+			} else if value.Valid {
+				_m.Operation = value.String
+			}
+		case requestobservation.FieldModel:
+			if value, ok := values[i].(*sql.NullString); !ok {
+				return fmt.Errorf("unexpected type %T for field model", values[i])
+			} else if value.Valid {
+				_m.Model = value.String
+			}
+		case requestobservation.FieldReasoningEffort:
+			if value, ok := values[i].(*sql.NullString); !ok {
+				return fmt.Errorf("unexpected type %T for field reasoning_effort", values[i])
+			} else if value.Valid {
+				_m.ReasoningEffort = value.String
+			}
+		case requestobservation.FieldOutcome:
+			if value, ok := values[i].(*sql.NullString); !ok {
+				return fmt.Errorf("unexpected type %T for field outcome", values[i])
+			} else if value.Valid {
+				_m.Outcome = value.String
+			}
+		case requestobservation.FieldErrorCode:
+			if value, ok := values[i].(*sql.NullString); !ok {
+				return fmt.Errorf("unexpected type %T for field error_code", values[i])
+			} else if value.Valid {
+				_m.ErrorCode = value.String
+			}
+		case requestobservation.FieldAttemptCount:
+			if value, ok := values[i].(*sql.NullInt64); !ok {
+				return fmt.Errorf("unexpected type %T for field attempt_count", values[i])
+			} else if value.Valid {
+				_m.AttemptCount = int(value.Int64)
+			}
+		case requestobservation.FieldDeliveryState:
+			if value, ok := values[i].(*sql.NullString); !ok {
+				return fmt.Errorf("unexpected type %T for field delivery_state", values[i])
+			} else if value.Valid {
+				_m.DeliveryState = value.String
+			}
+		case requestobservation.FieldLastAttemptStartedAt:
+			if value, ok := values[i].(*sql.NullTime); !ok {
+				return fmt.Errorf("unexpected type %T for field last_attempt_started_at", values[i])
+			} else if value.Valid {
+				_m.LastAttemptStartedAt = new(time.Time)
+				*_m.LastAttemptStartedAt = value.Time
 			}
 		case requestobservation.FieldFacts:
 			if value, ok := values[i].(*[]byte); !ok {
@@ -134,6 +208,37 @@ func (_m *RequestObservation) String() string {
 	if v := _m.CallerID; v != nil {
 		builder.WriteString("caller_id=")
 		builder.WriteString(fmt.Sprintf("%v", *v))
+	}
+	builder.WriteString(", ")
+	if v := _m.RequestProfileID; v != nil {
+		builder.WriteString("request_profile_id=")
+		builder.WriteString(fmt.Sprintf("%v", *v))
+	}
+	builder.WriteString(", ")
+	builder.WriteString("operation=")
+	builder.WriteString(_m.Operation)
+	builder.WriteString(", ")
+	builder.WriteString("model=")
+	builder.WriteString(_m.Model)
+	builder.WriteString(", ")
+	builder.WriteString("reasoning_effort=")
+	builder.WriteString(_m.ReasoningEffort)
+	builder.WriteString(", ")
+	builder.WriteString("outcome=")
+	builder.WriteString(_m.Outcome)
+	builder.WriteString(", ")
+	builder.WriteString("error_code=")
+	builder.WriteString(_m.ErrorCode)
+	builder.WriteString(", ")
+	builder.WriteString("attempt_count=")
+	builder.WriteString(fmt.Sprintf("%v", _m.AttemptCount))
+	builder.WriteString(", ")
+	builder.WriteString("delivery_state=")
+	builder.WriteString(_m.DeliveryState)
+	builder.WriteString(", ")
+	if v := _m.LastAttemptStartedAt; v != nil {
+		builder.WriteString("last_attempt_started_at=")
+		builder.WriteString(v.Format(time.ANSIC))
 	}
 	builder.WriteString(", ")
 	builder.WriteString("facts=")
