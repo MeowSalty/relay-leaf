@@ -553,3 +553,255 @@ func TestRuntimeCooldownsClearScopesAndAutoSuspend(t *testing.T) {
 	mode.Store(0)
 	callGateway("wire", http.StatusOK)
 }
+
+func TestRuntimeHealthQueryParamsWaitingAndEnhancedFields(t *testing.T) {
+	ctx := t.Context()
+	store, err := database.Open(ctx, database.Config{SQLitePath: filepath.Join(t.TempDir(), "relay.db")}, database.ReadWriteCreate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	if err := store.Initialize(ctx, "keeper", []byte("keeper-password")); err != nil {
+		t.Fatal(err)
+	}
+	runtime := gateway.NewRuntime(store)
+	if err := runtime.Refresh(ctx); err != nil {
+		t.Fatal(err)
+	}
+	admin := New(store, runtime)
+
+	var mode atomic.Int32
+	holdEntered := make(chan struct{})
+	holdRelease := make(chan struct{})
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		switch mode.Load() {
+		case 0:
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"model":"wire","usage":{"input_tokens":3,"output_tokens":2}}`)
+		case 1:
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusTooManyRequests)
+			_, _ = io.WriteString(w, `{"error":{"type":"rate_limit_error","message":"slow down"}}`)
+		case 2:
+			select {
+			case holdEntered <- struct{}{}:
+			default:
+			}
+			<-holdRelease
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"model":"wire","usage":{"input_tokens":2,"output_tokens":2}}`)
+		}
+	}))
+	t.Cleanup(upstream.Close)
+
+	gw := httptest.NewServer(runtime)
+	t.Cleanup(gw.Close)
+
+	login := adminCall(admin, http.MethodPost, "/session", `{"username":"keeper","password":"keeper-password"}`, nil)
+	if login.Code != http.StatusOK {
+		t.Fatalf("login failed: %d %s", login.Code, login.Body)
+	}
+	cookie := login.Result().Cookies()[0]
+
+	// Create upstream with concurrency_limit=1 and two credentials, plus a profile enabling capacity waiting.
+	created := adminCall(admin, http.MethodPost, "/minimal-access", `{
+"upstream":{"connections":{"anthropic":{"base_url":"`+upstream.URL+`/vendor","endpoints":{"v1/messages":"/messages"}}},"runtime_settings":{"concurrency_limit":1,"cooldown_ms":60000,"cooldown_statuses":[429]}},
+"credential":{"authentication":{"anthropic":{"mode":"bearer"}},"material":"secret-1","model_access":{"anthropic":{"mode":"discovery","models":["wire"]}}},
+"native_passthrough_mode":"any"}`, cookie)
+	if created.Code != http.StatusCreated {
+		t.Fatalf("minimal-access failed: %d %s", created.Code, created.Body)
+	}
+	var cfg struct {
+		UpstreamID       string `json:"upstream_id"`
+		CredentialID     string `json:"credential_id"`
+		RequestProfileID string `json:"request_profile_id"`
+		Material         string `json:"material"`
+	}
+	if err := json.Unmarshal(created.Body.Bytes(), &cfg); err != nil {
+		t.Fatal(err)
+	}
+
+	// Enable capacity_wait_mode on the request profile.
+	profDetail := adminCall(admin, http.MethodGet, "/request-profiles/"+cfg.RequestProfileID, "", cookie)
+	if profDetail.Code != http.StatusOK {
+		t.Fatalf("get request profile failed: %d %s", profDetail.Code, profDetail.Body)
+	}
+	var profResp struct {
+		Marks struct {
+			Routing string `json:"routing"`
+		} `json:"marks"`
+	}
+	if err := json.Unmarshal(profDetail.Body.Bytes(), &profResp); err != nil {
+		t.Fatal(err)
+	}
+	patchProf := adminCall(admin, http.MethodPatch, "/request-profiles/"+cfg.RequestProfileID, `{
+"routing":{"baseline":`+strconvQuote(profResp.Marks.Routing)+`,"value":{"capacity_wait_mode":"wait_when_exhausted","capacity_wait_timeout_ms":10000,"capacity_wait_max_queue":10}}}`, cookie)
+	if patchProf.Code != http.StatusOK {
+		t.Fatalf("patch request profile failed: %d %s", patchProf.Code, patchProf.Body)
+	}
+
+	// Invalid query parameters must return 400 invalid_input.
+	for _, path := range []string{
+		"/runtime/health?upstream_id=0",
+		"/runtime/health?credential_id=abc",
+		"/runtime/health?credential_id=0",
+		"/runtime/health?credential_id=-5",
+		"/runtime/health?include_buckets=yes",
+		"/runtime/health?include_buckets=2",
+		"/runtime/health?include_buckets=t",
+	} {
+		if bad := adminCall(admin, http.MethodGet, path, "", cookie); bad.Code != http.StatusBadRequest {
+			t.Fatalf("expected 400 for %s, got %d: %s", path, bad.Code, bad.Body)
+		}
+	}
+
+	// Send one success and one 429 failure.
+	callGateway := func(wantStatus int) {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(`{"model":"wire"}`))
+		req.Header.Set("x-api-key", cfg.Material)
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		runtime.ServeHTTP(rec, req)
+		if rec.Code != wantStatus {
+			t.Fatalf("gateway status = %d, want %d: %s", rec.Code, wantStatus, rec.Body)
+		}
+	}
+	mode.Store(0)
+	callGateway(http.StatusOK)
+	mode.Store(1)
+	callGateway(http.StatusTooManyRequests)
+
+	// Verify include_buckets=1 / TRUE vs 0 / False / empty.
+	for _, path := range []string{"/runtime/health?include_buckets=1", "/runtime/health?include_buckets=TRUE"} {
+		resp := adminCall(admin, http.MethodGet, path, "", cookie)
+		if resp.Code != http.StatusOK {
+			t.Fatalf("%s failed: %d %s", path, resp.Code, resp.Body)
+		}
+		var h gateway.RuntimeHealth
+		if err := json.Unmarshal(resp.Body.Bytes(), &h); err != nil {
+			t.Fatal(err)
+		}
+		if len(h.Upstreams) != 1 || len(h.Upstreams[0].Buckets) != 12 || len(h.Credentials) != 1 || len(h.Credentials[0].Buckets) != 12 {
+			t.Fatalf("%s expected 12 buckets on upstream and cred, got up=%+v cred=%+v", path, h.Upstreams, h.Credentials)
+		}
+		if len(h.Upstreams[0].ShortWindowTargets) != 0 || len(h.Credentials[0].ShortWindowTargets) != 0 {
+			t.Fatalf("%s should omit short_window_targets without id filter", path)
+		}
+	}
+	for _, path := range []string{"/runtime/health?include_buckets=0", "/runtime/health?include_buckets=False", "/runtime/health?include_buckets="} {
+		resp := adminCall(admin, http.MethodGet, path, "", cookie)
+		if resp.Code != http.StatusOK {
+			t.Fatalf("%s failed: %d %s", path, resp.Code, resp.Body)
+		}
+		var h gateway.RuntimeHealth
+		if err := json.Unmarshal(resp.Body.Bytes(), &h); err != nil {
+			t.Fatal(err)
+		}
+		if len(h.Upstreams) != 1 || len(h.Upstreams[0].Buckets) != 0 || len(h.Credentials) != 1 || len(h.Credentials[0].Buckets) != 0 {
+			t.Fatalf("%s expected no buckets, got up=%+v cred=%+v", path, h.Upstreams, h.Credentials)
+		}
+	}
+
+	// Verify credential_id filter returns buckets, short_window_targets, last_call_at, last_success_at, last_failure.
+	credResp := adminCall(admin, http.MethodGet, "/runtime/health?credential_id="+cfg.CredentialID, "", cookie)
+	if credResp.Code != http.StatusOK {
+		t.Fatalf("credential_id health failed: %d %s", credResp.Code, credResp.Body)
+	}
+	var credHealth gateway.RuntimeHealth
+	if err := json.Unmarshal(credResp.Body.Bytes(), &credHealth); err != nil {
+		t.Fatal(err)
+	}
+	if len(credHealth.Upstreams) != 1 || len(credHealth.Upstreams[0].Buckets) != 0 || len(credHealth.Credentials) != 1 {
+		t.Fatalf("unexpected credential_id response: %+v", credHealth)
+	}
+	ch := credHealth.Credentials[0]
+	if len(ch.Buckets) != 12 || len(ch.ShortWindowTargets) != 1 {
+		t.Fatalf("expected 12 buckets and 1 short_window_target on cred, got buckets=%d targets=%+v", len(ch.Buckets), ch.ShortWindowTargets)
+	}
+	if ch.LastCallAt == nil || ch.LastSuccessAt == nil || ch.LastFailure == nil {
+		t.Fatalf("expected last_call_at/last_success_at/last_failure populated, got %+v", ch)
+	}
+	if ch.LastFailure.Outcome != "rate_limited_429" || ch.LastFailure.Status != 429 || ch.LastFailure.NativeInterface != "anthropic" || ch.LastFailure.WireModel != "wire" {
+		t.Fatalf("unexpected cred last_failure: %+v", ch.LastFailure)
+	}
+	if len(credHealth.Cooldowns) != 1 || credHealth.Cooldowns[0].Trigger != "status_429" {
+		t.Fatalf("expected 1 cooldown for credential, got %+v", credHealth.Cooldowns)
+	}
+
+	// Clear cooldown, then verify live waiting_capacity_total & waiting_capacity during concurrency queueing.
+	clearResp := adminCall(admin, http.MethodPost, "/runtime/cooldowns/clear", `{"scope":"all"}`, cookie)
+	if clearResp.Code != http.StatusOK {
+		t.Fatalf("clear cooldowns failed: %d %s", clearResp.Code, clearResp.Body)
+	}
+
+	mode.Store(2)
+	doLive := func() chan error {
+		done := make(chan error, 1)
+		go func() {
+			req, err := http.NewRequestWithContext(ctx, http.MethodPost, gw.URL+"/v1/messages", strings.NewReader(`{"model":"wire"}`))
+			if err != nil {
+				done <- err
+				return
+			}
+			req.Header.Set("x-api-key", cfg.Material)
+			req.Header.Set("Content-Type", "application/json")
+			resp, err := http.DefaultClient.Do(req)
+			if err != nil {
+				done <- err
+				return
+			}
+			defer func() { _ = resp.Body.Close() }()
+			_, err = io.Copy(io.Discard, resp.Body)
+			done <- err
+		}()
+		return done
+	}
+
+	req1Done := doLive()
+	<-holdEntered
+	req2Done := doLive()
+
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		resp := adminCall(admin, http.MethodGet, "/runtime/health", "", cookie)
+		if resp.Code != http.StatusOK {
+			t.Fatalf("health during wait failed: %d %s", resp.Code, resp.Body)
+		}
+		var h gateway.RuntimeHealth
+		if err := json.Unmarshal(resp.Body.Bytes(), &h); err != nil {
+			t.Fatal(err)
+		}
+		if h.WaitingCapacityTotal == 1 && len(h.Upstreams) == 1 && h.Upstreams[0].WaitingCapacity == 1 &&
+			len(h.Credentials) == 1 && h.Credentials[0].WaitingCapacity == 1 {
+			break
+		}
+		if time.Now().After(deadline) {
+			close(holdRelease)
+			t.Fatalf("timed out waiting for waiting_capacity=1, last=%+v", h)
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+
+	close(holdRelease)
+	if err := <-req1Done; err != nil {
+		t.Fatalf("req1 failed: %v", err)
+	}
+	if err := <-req2Done; err != nil {
+		t.Fatalf("req2 failed: %v", err)
+	}
+
+	after := adminCall(admin, http.MethodGet, "/runtime/health", "", cookie)
+	var afterHealth gateway.RuntimeHealth
+	if err := json.Unmarshal(after.Body.Bytes(), &afterHealth); err != nil {
+		t.Fatal(err)
+	}
+	if afterHealth.WaitingCapacityTotal != 0 || afterHealth.Upstreams[0].WaitingCapacity != 0 || afterHealth.Credentials[0].WaitingCapacity != 0 {
+		t.Fatalf("expected waiting_capacity reset to 0 after completion, got %+v", afterHealth)
+	}
+}
+
+func strconvQuote(s string) string {
+	b, _ := json.Marshal(s)
+	return string(b)
+}
