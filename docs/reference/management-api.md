@@ -68,7 +68,7 @@ RelayLeaf 的所有控制面能力均通过同源 REST JSON 接口 **`/api/admin
 | **Starlark 策略** | `GET /policies` · `POST /policies`<br>`GET /policies/{id}` · `PATCH /policies/{id}` · `DELETE /policies/{id}` | 维护策略源码并即时编译校验；查询引用对象与活跃状态（仍被挂接引用时拒绝删除） |
 | **发布与实时运行态** | `GET /publication`<br>`GET /runtime/health`<br>`GET /runtime/in-flight` · `GET /runtime/in-flight/{id}/diagnostics`<br>`POST /runtime/cooldowns/clear`<br>`POST /runtime/log-level` | 查看各请求配置活动发布态；查询 1h 滚动健康、短窗口指标、活跃冷却/隔离与在途请求；按上游/凭据/目标或 `{"scope":"all"}` 全局解除冷却与隔离；内存热切运行期日志级别（仅密码会话，可选 `60–86400` 秒自动回退，重启恢复默认） |
 | **系统设置与数据维护** | `GET /system/settings` · `PATCH /system/settings`<br>`GET /system/overview`<br>`POST /system/maintenance/cleanup` | 读取与分段乐观编辑 5 组系统设置（观测留存、自动清理、目录刷新、动态健康与隔离、会话与缓存时限；`PATCH` 仅密码会话，拒绝修改环境变量锁定字段）；查询运行概览、表记录规模、缓存与数据库占用（不暴露本地路径、DSN 或密钥）；按动作触发观测回收、过期绑定清理、失效令牌清理、孤立缓存清扫或 SQLite `VACUUM` 空间整理（仅密码会话） |
-| **历史观测与统计** | `GET /observations` · `GET /observations/stats`<br>`GET /observations/attempts` · `GET /observations/attempts/stats`<br>`GET /observations/{id}/diagnostics`<br>`POST /observations/clear` | 游标分页查询请求与尝试历史（含 `coverage` 记录完整度与写入缺失）；请求级与多维分组统计；查看结构化与可选脱敏诊断文本；按时间点清理主记录或诊断文本（清理仅密码会话） |
+| **历史观测与统计** | `GET /observations` · `GET /observations/stats`<br>`GET /observations/attempts` · `GET /observations/attempts/stats`<br>`GET /observations/analytics`<br>`GET /observations/{id}/diagnostics`<br>`POST /observations/clear` | 游标分页查询请求与尝试历史（含 `coverage` 记录完整度与写入缺失）；请求级与多维分组统计；基于两级 UTC 预聚合的趋势、多维排行与错误诊断分析；查看结构化与可选脱敏诊断文本；按时间点清理主记录、诊断文本或按桶边界清理预聚合（支持 `include_rollups` 与 `scope: "rollup"`，清理仅密码会话） |
 
 ::: tip 查看完整字段契约
 如需每个请求体与响应体的逐字段类型说明，请直接查阅代码仓库中的 `api/management.md`。
