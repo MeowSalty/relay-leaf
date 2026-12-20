@@ -1,17 +1,15 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { ArrowUpRight, ChevronDown, ChevronRight, ChevronUp, Plus, RotateCcw, Save, Search, Trash2 } from "lucide-react";
-import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { Activity, ArrowUpRight, ChevronRight, Plus, RotateCcw, Save, Search, Trash2 } from "lucide-react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import {
-  APIError, api, blockScopeLabel, clearBodyForCooldown, clearCooldowns, cooldownTriggerLabel, detailQuery,
-  formatDurationMs, formatSecondsLabel, formatSuccessRate, formatTokensPerSec, healthTierLabel, listQuery, runtimeHealthQuery,
-  type ActiveCooldown, type Detail, type HealthTier, type Marks, type MutationResult, type OutcomeCounts,
-  type OutboundProxySummary, type PolicyReference, type Problem, type RuntimeBucket,
+  APIError, api, detailQuery, listQuery, runtimeHealthQuery,
+  type Detail, type Marks, type MutationResult, type OutboundProxySummary, type PolicyReference, type Problem,
 } from "./api";
 import {
   CredentialCoverageMatrix, CredentialFields, GatewayKeyFields, ProfileFields, UpstreamFields, concreteAuthFullLabel,
   credentialBindingSummary, credentialPayload, effectiveAuthentication, hasNonEmptyModelConfig, keyPayload, nameOf, newCredential, newKey,
-  newProfile, newUpstream, operationNames, patchCredential, patchKey, patchProfile, patchUpstream, profilePayload,
+  newProfile, newUpstream, patchCredential, patchKey, patchProfile, patchUpstream, profilePayload,
   protocols, upstreamPayload,
   type Credential, type Item, type Protocol, type Upstream,
 } from "./configuration";
@@ -19,6 +17,10 @@ import {
   FloatingSaveBar, ProblemModal, classifyBlockingProblem, notifyError, notifyMutation, toast,
   useProblemModal,
 } from "./feedback";
+import {
+  CredentialRuntimePanel, RuntimeSummaryCell, UpstreamRuntimePanel, matchesRuntimeHealthFilter,
+  type RuntimeHealthFilter,
+} from "./runtime-visuals";
 import {
   Badge, Button, Confirm, CreationActions, CredentialLayout, Empty, ErrorNotice, IdPill, Loading, MutationNotice,
   PageHeader, Panel, RefreshButton, ResourceReference, UnsavedChangesGuard, applicationLabels, revealInvalid,
@@ -149,686 +151,6 @@ function Enabled({ enabled }: { enabled?: boolean }) {
   return <Badge tone={enabled ? "good" : "neutral"}>{enabled ? "启用" : "停用"}</Badge>;
 }
 
-function healthTierTone(tier?: HealthTier): "good" | "warn" | "danger" {
-  if (tier === "suspended") return "danger";
-  if (tier === "degraded") return "warn";
-  return "good";
-}
-
-function formatErrorRatePct(rate: number): string {
-  const pct = rate * 100;
-  return `${pct >= 99.95 ? "100" : pct.toFixed(1).replace(/\.0$/, "")}%`;
-}
-
-function RuntimeSummaryCell({ kind, id }: { kind: "upstream" | "credential"; id: string }) {
-  const query = useQuery(runtimeHealthQuery());
-  if (query.isLoading) return <span className="text-xs text-muted-foreground">—</span>;
-  if (query.error || !query.data) return <span className="text-xs text-muted-foreground">—</span>;
-  const entry = kind === "upstream"
-    ? query.data.upstreams.find((u) => u.upstream_id === id)
-    : query.data.credentials.find((c) => c.credential_id === id);
-  if (!entry) return <span className="text-xs text-muted-foreground">无近期调用</span>;
-
-  const rate = formatSuccessRate(entry.window);
-  const windowLabel = formatSecondsLabel(query.data.window_seconds);
-  const concurrencyText = entry.concurrency_limit > 0
-    ? `${entry.in_flight}/${entry.concurrency_limit}`
-    : `${entry.in_flight}`;
-  const hasCalls = entry.window.total > 0;
-  const rateTone = rate == null ? "neutral"
-    : entry.window.server_or_transport > 0 || entry.window.rate_limited_429 > 0 ? "warn"
-    : "good";
-  const suspensions = entry.active_suspensions ?? 0;
-  const isSuspended = entry.health_tier === "suspended" || suspensions > 0;
-  const isDegraded = !isSuspended && entry.health_tier === "degraded";
-
-  return <div className="flex flex-wrap items-center gap-1.5 text-xs">
-    {isSuspended && (
-      <Badge tone="danger" className="mono-num">
-        {suspensions > 1 ? `已隔离 (${suspensions})` : "已隔离"}
-      </Badge>
-    )}
-    {isDegraded && (
-      <Badge tone="warn">降级</Badge>
-    )}
-    <span className="mono-num text-muted-foreground" title="当前在途并发">并发 {concurrencyText}</span>
-    {entry.active_cooldowns > 0 && (
-      <Badge tone="warn" className="mono-num">{entry.active_cooldowns} 冷却</Badge>
-    )}
-    {hasCalls ? (
-      rate != null ? (
-        <span title={`近 ${windowLabel}：共 ${entry.window.total} 次，2xx ${entry.window.success_2xx} 次，取消 ${entry.window.canceled} 次`}>
-          <Badge tone={rateTone} dot={false} className="mono-num">
-            {rate} ({entry.window.total})
-          </Badge>
-        </span>
-      ) : (
-        <span className="mono-num text-muted-foreground">仅取消 ({entry.window.canceled})</span>
-      )
-    ) : (
-      <span className="text-muted-foreground">无近期调用</span>
-    )}
-  </div>;
-}
-
-function OutcomePills({ outcomes }: { outcomes: OutcomeCounts }) {
-  return <div className="flex flex-wrap items-center gap-1.5 text-xs">
-    <Badge tone={outcomes.success_2xx > 0 ? "good" : "neutral"} dot={false} className="mono-num">
-      2xx 正常 {outcomes.success_2xx}
-    </Badge>
-    <Badge tone={outcomes.rate_limited_429 > 0 ? "warn" : "neutral"} dot={false} className="mono-num">
-      429 限流 {outcomes.rate_limited_429}
-    </Badge>
-    <Badge tone={outcomes.client_4xx > 0 ? "warn" : "neutral"} dot={false} className="mono-num">
-      其他 4xx {outcomes.client_4xx}
-    </Badge>
-    <Badge tone={outcomes.server_or_transport > 0 ? "danger" : "neutral"} dot={false} className="mono-num">
-      5xx/传输 {outcomes.server_or_transport}
-    </Badge>
-    <Badge tone="neutral" dot={false} className="mono-num">
-      客户端取消 {outcomes.canceled}
-    </Badge>
-  </div>;
-}
-
-function formatBucketClock(iso: string): string {
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return iso;
-  return `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
-}
-
-function bucketDominantColor(bucket: RuntimeBucket): string {
-  if (bucket.total === 0) return "var(--muted)";
-  if (bucket.server_or_transport > 0 && bucket.server_or_transport >= bucket.success_2xx) return "var(--danger-fg)";
-  if (bucket.rate_limited_429 > 0 && bucket.rate_limited_429 >= bucket.success_2xx) return "var(--warn-fg)";
-  if (bucket.client_4xx > 0 && bucket.client_4xx >= bucket.success_2xx) return "var(--warn-fg)";
-  if (bucket.success_2xx > 0) return "var(--good-fg)";
-  return "var(--muted-foreground)";
-}
-
-function UpstreamRuntimePanel({ id }: { id: string }) {
-  const queryClient = useQueryClient();
-  const [expanded, setExpanded] = useState(true);
-  const query = useQuery(runtimeHealthQuery(id));
-  const clearOp = useOperation<{ cleared: number }>();
-
-  const upstream = query.data?.upstreams.find((u) => u.upstream_id === id);
-  const cooldowns = query.data?.cooldowns ?? [];
-  const activeCooldownCount = cooldowns.filter((item) => item.kind !== "suspend").length;
-  const activeSuspensionCount = cooldowns.filter((item) => item.kind === "suspend").length;
-  const win = upstream?.window;
-  const shortWin = upstream?.short_window;
-  const shortTps = formatTokensPerSec(shortWin?.tokens_per_sec);
-  const healthTier: HealthTier = upstream?.health_tier ?? (activeSuspensionCount > 0 ? "suspended" : "normal");
-  const rate = formatSuccessRate(win);
-  const buckets = upstream?.buckets ?? [];
-  const maxBucketTotal = Math.max(1, ...buckets.map((b) => b.total));
-  const windowLabel = query.data ? formatSecondsLabel(query.data.window_seconds) : "";
-  const bucketLabel = query.data ? formatSecondsLabel(query.data.bucket_seconds) : "";
-
-  function handleClearOne(item: ActiveCooldown) {
-    const isSuspend = item.kind === "suspend";
-    const actionName = isSuspend ? "隔离" : "冷却";
-    void clearOp.run(
-      () => clearCooldowns(clearBodyForCooldown(item)),
-      async (res) => {
-        const opLabel = item.operation ? (operationNames[item.operation] ?? item.operation) : "";
-        const targetLabel = item.scope === "upstream"
-          ? `上游 #${item.upstream_id}`
-          : item.scope === "credential"
-            ? `凭据 #${item.credential_id}`
-            : (item.wire_model || opLabel || "该目标");
-        toast.success(
-          res.cleared > 0
-            ? `已解除 ${targetLabel} 的运行态${actionName}`
-            : `该目标已不在${actionName}中`,
-          { dedupeKey: "cooldown-clear" },
-        );
-        await Promise.all([
-          queryClient.invalidateQueries({ queryKey: ["runtime-health"] }),
-          queryClient.invalidateQueries({ queryKey: ["system-overview"] }),
-        ]);
-      },
-      (err) => {
-        notifyError(err, { title: `解除${actionName}失败`, dedupeKey: "cooldown-clear-err" });
-      },
-    );
-  }
-
-  function handleClearAll() {
-    void clearOp.run(
-      () => clearCooldowns({ upstream_id: id }),
-      async (res) => {
-        toast.success(
-          res.cleared > 0
-            ? `已解除上游 #${id} 下全部 ${res.cleared} 项冷却/隔离`
-            : "当前没有需要解除的冷却或隔离项",
-          { dedupeKey: "cooldown-clear" },
-        );
-        await Promise.all([
-          queryClient.invalidateQueries({ queryKey: ["runtime-health"] }),
-          queryClient.invalidateQueries({ queryKey: ["system-overview"] }),
-        ]);
-      },
-      (err) => {
-        notifyError(err, { title: "解除冷却/隔离失败", dedupeKey: "cooldown-clear-err" });
-      },
-    );
-  }
-
-  return <Panel
-    title="运行态"
-    description={windowLabel
-      ? `当前进程统计（近 ${windowLabel}，重启后重置）；仅反映真实请求。`
-      : "当前进程统计（重启后重置）；仅反映真实请求。"}
-    actions={<>
-      {upstream && (
-        <Badge tone={healthTierTone(healthTier)}>
-          健康：{healthTierLabel(healthTier)}
-        </Badge>
-      )}
-      {upstream && (
-        <Badge tone={upstream.in_flight > 0 ? "good" : "neutral"} dot={false} className="mono-num">
-          并发 {upstream.in_flight}{upstream.concurrency_limit > 0 ? `/${upstream.concurrency_limit}` : ""}
-        </Badge>
-      )}
-      {activeCooldownCount > 0 && (
-        <Badge tone="warn" className="mono-num">{activeCooldownCount} 项冷却</Badge>
-      )}
-      {activeSuspensionCount > 0 && (
-        <Badge tone="danger" className="mono-num">{activeSuspensionCount} 项隔离</Badge>
-      )}
-      <RefreshButton busy={query.isFetching} onClick={() => void query.refetch()} label="刷新" />
-      <Button
-        variant="quiet"
-        className="!min-h-7.5 !px-2 !py-1 !text-xs"
-        aria-expanded={expanded}
-        onClick={() => setExpanded((prev) => !prev)}
-      >
-        {expanded ? <>收起 <ChevronUp size={13} /></> : <>展开 <ChevronDown size={13} /></>}
-      </Button>
-    </>}
-  >
-    {expanded && (
-      <div className="grid gap-3.5 p-4">
-        {query.isLoading && <Loading />}
-        {query.error && <ErrorNotice error={query.error} reload={() => void query.refetch()} />}
-        {query.data && (
-          <>
-            <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-6">
-              <div className="rounded-[8px] border border-border bg-muted/25 px-3 py-2">
-                <div className="text-[11.5px] text-muted-foreground">实时健康档位</div>
-                <div className="mt-1 flex flex-wrap items-center gap-1.5">
-                  <Badge tone={healthTierTone(healthTier)}>{healthTierLabel(healthTier)}</Badge>
-                </div>
-                {shortWin && (shortWin.sample_count > 0 || shortWin.smoothed_ttfb_ms != null || shortTps != null) && (
-                  <div className="mono-num mt-1 text-[11px] text-muted-foreground">
-                    {[
-                      shortWin.sample_count > 0 ? `短窗错误率 ${formatErrorRatePct(shortWin.error_rate)}` : "",
-                      shortWin.smoothed_ttfb_ms != null ? `TTFB ${formatDurationMs(shortWin.smoothed_ttfb_ms)}` : "",
-                      shortTps ?? "",
-                    ].filter(Boolean).join(" · ")}
-                  </div>
-                )}
-              </div>
-              <div className="rounded-[8px] border border-border bg-muted/25 px-3 py-2">
-                <div className="text-[11.5px] text-muted-foreground">实时并发</div>
-                <div className="mono-num mt-0.5 text-base font-semibold text-foreground">
-                  {upstream ? `${upstream.in_flight}${upstream.concurrency_limit > 0 ? ` / ${upstream.concurrency_limit}` : ""}` : "0"}
-                </div>
-              </div>
-              <div className="rounded-[8px] border border-border bg-muted/25 px-3 py-2">
-                <div className="text-[11.5px] text-muted-foreground">{windowLabel ? `近 ${windowLabel}成功率（排除取消）` : "窗口成功率（排除取消）"}</div>
-                <div className="mt-0.5 flex items-baseline gap-1.5">
-                  <span className="mono-num text-base font-semibold text-foreground">{rate ?? "—"}</span>
-                  <span className="mono-num text-[11.5px] text-muted-foreground">
-                    {win && win.total > 0 ? `共 ${win.total} 次` : "无近期调用"}
-                  </span>
-                </div>
-              </div>
-              <div className="rounded-[8px] border border-border bg-muted/25 px-3 py-2">
-                <div className="text-[11.5px] text-muted-foreground">首响应头 TTFB (P50 / P95)</div>
-                <div className="mono-num mt-0.5 text-sm font-semibold text-foreground">
-                  {formatDurationMs(win?.ttfb_p50_ms)} / {formatDurationMs(win?.ttfb_p95_ms)}
-                </div>
-              </div>
-              <div className="rounded-[8px] border border-border bg-muted/25 px-3 py-2">
-                <div className="text-[11.5px] text-muted-foreground">首事件 TTFT (P50 / P95)</div>
-                <div className="mono-num mt-0.5 text-sm font-semibold text-foreground">
-                  {formatDurationMs(win?.ttft_p50_ms)} / {formatDurationMs(win?.ttft_p95_ms)}
-                </div>
-              </div>
-              <div className="rounded-[8px] border border-border bg-muted/25 px-3 py-2">
-                <div className="text-[11.5px] text-muted-foreground">总耗时 (P50 / P95)</div>
-                <div className="mono-num mt-0.5 text-sm font-semibold text-foreground">
-                  {formatDurationMs(win?.duration_p50_ms)} / {formatDurationMs(win?.duration_p95_ms)}
-                </div>
-              </div>
-            </div>
-
-            {win && <OutcomePills outcomes={win} />}
-
-            {buckets.length > 0 && (
-              <div className="grid gap-1.5">
-                <div className="flex items-center justify-between text-[11.5px] text-muted-foreground">
-                  <span>{windowLabel ? `近 ${windowLabel}时段分布` : "时段分布"}（{buckets.length} × {bucketLabel || "时段"}，由旧到新）</span>
-                  <span className="mono-num">
-                    {formatBucketClock(buckets[0].start)} — {formatBucketClock(buckets[buckets.length - 1].end)}
-                  </span>
-                </div>
-                <div className="flex h-10 items-end gap-1 rounded-[7px] border border-border bg-muted/20 px-2 py-1.5" aria-label={windowLabel ? `近 ${windowLabel} ${bucketLabel}分桶趋势` : "时段分桶趋势"}>
-                  {buckets.map((bucket) => {
-                    const heightPct = bucket.total === 0 ? 14 : Math.max(22, Math.round((bucket.total / maxBucketTotal) * 100));
-                    const tooltip = [
-                      `${formatBucketClock(bucket.start)}–${formatBucketClock(bucket.end)}`,
-                      `共 ${bucket.total} 次`,
-                      bucket.total > 0 ? `2xx:${bucket.success_2xx} 429:${bucket.rate_limited_429} 4xx:${bucket.client_4xx} 5xx/传输:${bucket.server_or_transport} 取消:${bucket.canceled}` : "",
-                      bucket.duration_p50_ms != null ? `总耗时 P50 ${formatDurationMs(bucket.duration_p50_ms)}` : "",
-                    ].filter(Boolean).join(" · ");
-                    return (
-                      <div
-                        key={bucket.start}
-                        title={tooltip}
-                        className="flex-1 rounded-[3px] transition-opacity hover:opacity-80"
-                        style={{
-                          height: `${heightPct}%`,
-                          background: bucketDominantColor(bucket),
-                          opacity: bucket.total === 0 ? 0.45 : 0.9,
-                        }}
-                      />
-                    );
-                  })}
-                </div>
-              </div>
-            )}
-
-            {cooldowns.length > 0 && (
-              <div className="grid gap-2 border-t border-border pt-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h3 className="text-xs font-semibold text-foreground">当前冷却与隔离目标 ({cooldowns.length})</h3>
-                  <Confirm
-                    dangerous={false}
-                    label="解除该上游全部冷却/隔离"
-                    title="解除该上游全部冷却与隔离"
-                    description={`将立即解除上游 #${id} 下全部 ${cooldowns.length} 条冷却与隔离记录，不修改持久配置，也不中断在途请求。`}
-                    disabled={clearOp.busy}
-                    onConfirm={handleClearAll}
-                  />
-                </div>
-                <div className="table-scroll rounded-[7px] border border-border">
-                  <table className="data-table">
-                    <thead>
-                      <tr>
-                        <th scope="col">类型 / 粒度</th>
-                        <th scope="col">凭据</th>
-                        <th scope="col">接口 / 模型</th>
-                        <th scope="col">触发原因</th>
-                        <th scope="col">剩余时长</th>
-                        <th scope="col" className="text-right">操作</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {cooldowns.map((item) => {
-                        const isSuspend = item.kind === "suspend";
-                        const scope = item.scope ?? "target";
-                        const rowKey = `${item.kind ?? "cooldown"}|${scope}|${item.upstream_id}|${item.credential_id ?? ""}|${item.native_interface ?? ""}|${item.version ?? ""}|${item.operation ?? ""}|${item.wire_model ?? ""}`;
-                        const ifaceLabel = item.native_interface
-                          ? (protocols[item.native_interface] ?? item.native_interface)
-                          : "";
-                        const opLabel = item.operation ? (operationNames[item.operation] ?? item.operation) : "";
-                        const triggerTone = isSuspend
-                          ? "danger"
-                          : item.trigger === "status_429" || item.trigger === "status_4xx" ? "warn" : "danger";
-                        const targetDesc = scope === "upstream"
-                          ? `上游 #${item.upstream_id}`
-                          : scope === "credential"
-                            ? `凭据 #${item.credential_id}`
-                            : `${item.wire_model || opLabel || "该目标"}（凭据 #${item.credential_id}）`;
-                        return (
-                          <tr key={rowKey}>
-                            <td>
-                              <div className="flex flex-wrap items-center gap-1.5">
-                                <Badge tone={isSuspend ? "danger" : "warn"}>
-                                  {isSuspend ? "隔离" : "冷却"}
-                                </Badge>
-                                <Badge tone="neutral" dot={false}>
-                                  {blockScopeLabel(scope)}
-                                </Badge>
-                                {!isSuspend && typeof item.level === "number" && Number.isInteger(item.level) && item.level > 0 && (
-                                  <Badge tone="neutral" dot={false} className="mono-num" title={`连续失败冷却第 ${item.level} 级`}>
-                                    第 {item.level} 级
-                                  </Badge>
-                                )}
-                              </div>
-                            </td>
-                            <td>
-                              {item.credential_id
-                                ? <ResourceReference category="credentials" id={item.credential_id} />
-                                : <span className="text-xs text-muted-foreground">整上游</span>}
-                            </td>
-                            <td>
-                              {item.native_interface ? (
-                                <>
-                                  <span className="text-xs text-muted-foreground" title={`${item.native_interface}/${item.version ?? ""}/${item.operation ?? ""}`}>
-                                    {ifaceLabel}{opLabel ? ` · ${opLabel}` : ""}{item.version ? ` (${item.version})` : ""}
-                                  </span>{" "}
-                                  <code className="text-xs font-medium">{item.wire_model || "—"}</code>
-                                </>
-                              ) : (
-                                <span className="text-xs text-muted-foreground">—</span>
-                              )}
-                            </td>
-                            <td>
-                              <div className="grid gap-0.5">
-                                <div>
-                                  <Badge tone={triggerTone}>{cooldownTriggerLabel(item.trigger, item.trigger_status)}</Badge>
-                                </div>
-                                {item.reason && (
-                                  <span className="text-xs text-muted-foreground">{item.reason}</span>
-                                )}
-                              </div>
-                            </td>
-                            <td className="mono-num text-xs">
-                              {isSuspend && !item.until ? "手动解除" : formatDurationMs(item.remaining_ms)}
-                            </td>
-                            <td className="text-right">
-                              <Confirm
-                                dangerous={false}
-                                label={isSuspend ? "解除隔离" : "解除冷却"}
-                                title={isSuspend ? "解除运行态隔离" : "解除被动冷却"}
-                                description={`将立即解除 ${targetDesc} 的运行态${isSuspend ? "隔离" : "冷却"}。`}
-                                disabled={clearOp.busy}
-                                onConfirm={() => handleClearOne(item)}
-                              />
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
-            )}
-          </>
-        )}
-      </div>
-    )}
-  </Panel>;
-}
-
-function CredentialRuntimePanel({ id }: { id: string }) {
-  const queryClient = useQueryClient();
-  const [expanded, setExpanded] = useState(true);
-  const query = useQuery(runtimeHealthQuery());
-  const clearOp = useOperation<{ cleared: number }>();
-
-  const credential = query.data?.credentials.find((c) => c.credential_id === id);
-  const cooldowns = (query.data?.cooldowns ?? []).filter((item) => item.credential_id === id);
-  const activeCooldownCount = cooldowns.filter((item) => item.kind !== "suspend").length;
-  const activeSuspensionCount = cooldowns.filter((item) => item.kind === "suspend").length;
-  const win = credential?.window;
-  const shortWin = credential?.short_window;
-  const shortTps = formatTokensPerSec(shortWin?.tokens_per_sec);
-  const healthTier: HealthTier = credential?.health_tier ?? (activeSuspensionCount > 0 ? "suspended" : "normal");
-  const rate = formatSuccessRate(win);
-  const windowLabel = query.data ? formatSecondsLabel(query.data.window_seconds) : "";
-
-  function handleClearOne(item: ActiveCooldown) {
-    const isSuspend = item.kind === "suspend";
-    const actionName = isSuspend ? "隔离" : "冷却";
-    void clearOp.run(
-      () => clearCooldowns(clearBodyForCooldown(item)),
-      async (res) => {
-        const opLabel = item.operation ? (operationNames[item.operation] ?? item.operation) : "";
-        const targetLabel = item.scope === "credential"
-          ? `凭据 #${item.credential_id}`
-          : (item.wire_model || opLabel || "该目标");
-        toast.success(
-          res.cleared > 0
-            ? `已解除 ${targetLabel} 的运行态${actionName}`
-            : `该目标已不在${actionName}中`,
-          { dedupeKey: "cooldown-clear" },
-        );
-        await Promise.all([
-          queryClient.invalidateQueries({ queryKey: ["runtime-health"] }),
-          queryClient.invalidateQueries({ queryKey: ["system-overview"] }),
-        ]);
-      },
-      (err) => {
-        notifyError(err, { title: `解除${actionName}失败`, dedupeKey: "cooldown-clear-err" });
-      },
-    );
-  }
-
-  function handleClearCredential() {
-    void clearOp.run(
-      () => clearCooldowns({ credential_id: id }),
-      async (res) => {
-        toast.success(
-          res.cleared > 0
-            ? `已解除凭据 #${id} 下全部 ${res.cleared} 项冷却/隔离`
-            : "当前没有需要解除的冷却或隔离项",
-          { dedupeKey: "cooldown-clear" },
-        );
-        await Promise.all([
-          queryClient.invalidateQueries({ queryKey: ["runtime-health"] }),
-          queryClient.invalidateQueries({ queryKey: ["system-overview"] }),
-        ]);
-      },
-      (err) => {
-        notifyError(err, { title: "解除本凭据冷却/隔离失败", dedupeKey: "cooldown-clear-err" });
-      },
-    );
-  }
-
-  return <Panel
-    title="凭据运行态"
-    description={windowLabel
-      ? `当前进程统计（近 ${windowLabel}，重启后重置）；只读统计，不干扰下方草稿。`
-      : "当前进程统计（重启后重置）；只读统计，不干扰下方草稿。"}
-    actions={<>
-      {(credential || cooldowns.length > 0) && (
-        <Badge tone={healthTierTone(healthTier)}>
-          健康：{healthTierLabel(healthTier)}
-        </Badge>
-      )}
-      {credential && (
-        <Badge tone={credential.in_flight > 0 ? "good" : "neutral"} dot={false} className="mono-num">
-          并发 {credential.in_flight}{credential.concurrency_limit > 0 ? `/${credential.concurrency_limit}` : ""}
-        </Badge>
-      )}
-      {activeCooldownCount > 0 && (
-        <Badge tone="warn" className="mono-num">{activeCooldownCount} 项冷却</Badge>
-      )}
-      {activeSuspensionCount > 0 && (
-        <Badge tone="danger" className="mono-num">{activeSuspensionCount} 项隔离</Badge>
-      )}
-      {!expanded && cooldowns.length > 0 && (
-        <Confirm
-          dangerous={false}
-          label="解除本凭据冷却/隔离"
-          title="解除本凭据全部冷却与隔离"
-          description={`将立即解除凭据 #${id} 下全部 ${cooldowns.length} 条冷却与隔离记录，不修改持久配置，也不中断在途请求。`}
-          disabled={clearOp.busy}
-          onConfirm={handleClearCredential}
-        />
-      )}
-      <RefreshButton busy={query.isFetching} onClick={() => void query.refetch()} label="刷新" />
-      <Button
-        variant="quiet"
-        className="!min-h-7.5 !px-2 !py-1 !text-xs"
-        aria-expanded={expanded}
-        onClick={() => setExpanded((prev) => !prev)}
-      >
-        {expanded ? <>收起 <ChevronUp size={13} /></> : <>展开 <ChevronDown size={13} /></>}
-      </Button>
-    </>}
-  >
-    {expanded && (
-      <div className="grid gap-3 p-3.5">
-        {query.isLoading && <Loading />}
-        {query.error && <ErrorNotice error={query.error} reload={() => void query.refetch()} />}
-        {query.data && (
-          <>
-            <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
-              <div className="rounded-[8px] border border-border bg-muted/25 px-3 py-2">
-                <div className="text-[11.5px] text-muted-foreground">实时健康档位</div>
-                <div className="mt-1 flex flex-wrap items-center gap-1.5">
-                  <Badge tone={healthTierTone(healthTier)}>{healthTierLabel(healthTier)}</Badge>
-                </div>
-                {shortWin && (shortWin.sample_count > 0 || shortWin.smoothed_ttfb_ms != null || shortTps != null) && (
-                  <div className="mono-num mt-1 text-[11px] text-muted-foreground">
-                    {[
-                      shortWin.sample_count > 0 ? `短窗错误率 ${formatErrorRatePct(shortWin.error_rate)}` : "",
-                      shortWin.smoothed_ttfb_ms != null ? `TTFB ${formatDurationMs(shortWin.smoothed_ttfb_ms)}` : "",
-                      shortTps ?? "",
-                    ].filter(Boolean).join(" · ")}
-                  </div>
-                )}
-              </div>
-              <div className="rounded-[8px] border border-border bg-muted/25 px-3 py-2">
-                <div className="text-[11.5px] text-muted-foreground">实时并发</div>
-                <div className="mono-num mt-0.5 text-base font-semibold text-foreground">
-                  {credential ? `${credential.in_flight}${credential.concurrency_limit > 0 ? ` / ${credential.concurrency_limit}` : ""}` : "0"}
-                </div>
-              </div>
-              <div className="rounded-[8px] border border-border bg-muted/25 px-3 py-2">
-                <div className="text-[11.5px] text-muted-foreground">{windowLabel ? `近 ${windowLabel}成功率（排除取消）` : "窗口成功率（排除取消）"}</div>
-                <div className="mt-0.5 flex items-baseline gap-1.5">
-                  <span className="mono-num text-base font-semibold text-foreground">{rate ?? "—"}</span>
-                  <span className="mono-num text-[11.5px] text-muted-foreground">
-                    {win && win.total > 0 ? `共 ${win.total} 次` : "无近期调用"}
-                  </span>
-                </div>
-              </div>
-              <div className="rounded-[8px] border border-border bg-muted/25 px-3 py-2">
-                <div className="text-[11.5px] text-muted-foreground">首响应头 TTFB (P50 / P95)</div>
-                <div className="mono-num mt-0.5 text-sm font-semibold text-foreground">
-                  {formatDurationMs(win?.ttfb_p50_ms)} / {formatDurationMs(win?.ttfb_p95_ms)}
-                </div>
-              </div>
-              <div className="rounded-[8px] border border-border bg-muted/25 px-3 py-2">
-                <div className="text-[11.5px] text-muted-foreground">首事件 TTFT (P50 / P95)</div>
-                <div className="mono-num mt-0.5 text-sm font-semibold text-foreground">
-                  {formatDurationMs(win?.ttft_p50_ms)} / {formatDurationMs(win?.ttft_p95_ms)}
-                </div>
-              </div>
-              <div className="rounded-[8px] border border-border bg-muted/25 px-3 py-2">
-                <div className="text-[11.5px] text-muted-foreground">总耗时 (P50 / P95)</div>
-                <div className="mono-num mt-0.5 text-sm font-semibold text-foreground">
-                  {formatDurationMs(win?.duration_p50_ms)} / {formatDurationMs(win?.duration_p95_ms)}
-                </div>
-              </div>
-            </div>
-
-            {win && <OutcomePills outcomes={win} />}
-
-            {cooldowns.length > 0 && (
-              <div className="grid gap-2 border-t border-border pt-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h3 className="text-xs font-semibold text-foreground">当前冷却与隔离明细 ({cooldowns.length})</h3>
-                  <Confirm
-                    dangerous={false}
-                    label="解除本凭据冷却/隔离"
-                    title="解除本凭据全部冷却与隔离"
-                    description={`将立即解除凭据 #${id} 下全部 ${cooldowns.length} 条冷却与隔离记录，不修改持久配置，也不中断在途请求。`}
-                    disabled={clearOp.busy}
-                    onConfirm={handleClearCredential}
-                  />
-                </div>
-                <div className="table-scroll rounded-[7px] border border-border">
-                  <table className="data-table">
-                    <thead>
-                      <tr>
-                        <th scope="col">类型 / 粒度</th>
-                        <th scope="col">接口 / 模型</th>
-                        <th scope="col">触发原因</th>
-                        <th scope="col">剩余时长</th>
-                        <th scope="col" className="text-right">操作</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {cooldowns.map((item) => {
-                        const isSuspend = item.kind === "suspend";
-                        const scope = item.scope ?? "target";
-                        const rowKey = `${item.kind ?? "cooldown"}|${scope}|${item.upstream_id}|${item.credential_id ?? ""}|${item.native_interface ?? ""}|${item.version ?? ""}|${item.operation ?? ""}|${item.wire_model ?? ""}`;
-                        const ifaceLabel = item.native_interface
-                          ? (protocols[item.native_interface] ?? item.native_interface)
-                          : "";
-                        const opLabel = item.operation ? (operationNames[item.operation] ?? item.operation) : "";
-                        const triggerTone = isSuspend
-                          ? "danger"
-                          : item.trigger === "status_429" || item.trigger === "status_4xx" ? "warn" : "danger";
-                        const targetDesc = scope === "credential"
-                          ? `凭据 #${item.credential_id}`
-                          : `${item.wire_model || opLabel || "该目标"}（凭据 #${item.credential_id}）`;
-                        return (
-                          <tr key={rowKey}>
-                            <td>
-                              <div className="flex flex-wrap items-center gap-1.5">
-                                <Badge tone={isSuspend ? "danger" : "warn"}>
-                                  {isSuspend ? "隔离" : "冷却"}
-                                </Badge>
-                                <Badge tone="neutral" dot={false}>
-                                  {blockScopeLabel(scope)}
-                                </Badge>
-                                {!isSuspend && typeof item.level === "number" && Number.isInteger(item.level) && item.level > 0 && (
-                                  <Badge tone="neutral" dot={false} className="mono-num" title={`连续失败冷却第 ${item.level} 级`}>
-                                    第 {item.level} 级
-                                  </Badge>
-                                )}
-                              </div>
-                            </td>
-                            <td>
-                              {item.native_interface ? (
-                                <>
-                                  <span className="text-xs text-muted-foreground" title={`${item.native_interface}/${item.version ?? ""}/${item.operation ?? ""}`}>
-                                    {ifaceLabel}{opLabel ? ` · ${opLabel}` : ""}{item.version ? ` (${item.version})` : ""}
-                                  </span>{" "}
-                                  <code className="text-xs font-medium">{item.wire_model || "—"}</code>
-                                </>
-                              ) : (
-                                <span className="text-xs text-muted-foreground">整凭据</span>
-                              )}
-                            </td>
-                            <td>
-                              <div className="grid gap-0.5">
-                                <div>
-                                  <Badge tone={triggerTone}>{cooldownTriggerLabel(item.trigger, item.trigger_status)}</Badge>
-                                </div>
-                                {item.reason && (
-                                  <span className="text-xs text-muted-foreground">{item.reason}</span>
-                                )}
-                              </div>
-                            </td>
-                            <td className="mono-num text-xs">
-                              {isSuspend && !item.until ? "手动解除" : formatDurationMs(item.remaining_ms)}
-                            </td>
-                            <td className="text-right">
-                              <Confirm
-                                dangerous={false}
-                                label={isSuspend ? "解除隔离" : "解除冷却"}
-                                title={isSuspend ? "解除运行态隔离" : "解除被动冷却"}
-                                description={`将立即解除 ${targetDesc} 的运行态${isSuspend ? "隔离" : "冷却"}。`}
-                                disabled={clearOp.busy}
-                                onConfirm={() => handleClearOne(item)}
-                              />
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
-            )}
-          </>
-        )}
-      </div>
-    )}
-  </Panel>;
-}
-
 function UpstreamEgressCell({ proxyId }: { proxyId?: string | null }) {
   const query = useQuery({
     ...listQuery<OutboundProxySummary>("/proxies"),
@@ -848,6 +170,11 @@ function UpstreamEgressCell({ proxyId }: { proxyId?: string | null }) {
 const upstreams: Resource<typeof newUpstream> = {
   category: "upstreams", initial: newUpstream, Editor: UpstreamEditor, create: upstreamPayload, patch: patchUpstream,
   getEnabled: (item) => item.enabled,
+  searchText: (item) => [
+    ...(item.labels ?? []),
+    ...Object.keys(item.connections ?? {}).flatMap((key) =>
+      Object.hasOwn(protocols, key) ? [key, protocols[key as Protocol]] : [key]),
+  ],
   BeforeForm: ({ id }) => <UpstreamRuntimePanel id={id} />,
   Columns: [
     {
@@ -915,7 +242,7 @@ function CredentialInterfacesCell({ item }: { item: Credential }) {
 const credentials: Resource<typeof newCredential> = {
   category: "credentials", initial: newCredential, Editor: CredentialFields, create: credentialPayload, patch: patchCredential,
   getEnabled: (item) => item.enabled,
-  searchText: (item) => [item.material_hint ?? ""],
+  searchText: (item) => [item.material_hint ?? "", ...(item.labels ?? [])],
   BeforeForm: ({ id }) => <CredentialRuntimePanel id={id} />,
   Columns: [
     {
@@ -936,7 +263,7 @@ const credentials: Resource<typeof newCredential> = {
         ? <div className="flex flex-wrap gap-1">{item.labels.map((lbl) => <Badge key={lbl} dot={false} className="font-mono">{lbl}</Badge>)}</div>
         : <span className="text-muted-foreground">—</span>,
     },
-    { title: "运行概况", display: (item) => <RuntimeSummaryCell kind="credential" id={item.id} /> },
+    { title: "运行概况", display: (item) => <RuntimeSummaryCell kind="credential" id={item.id} upstreamId={item.upstream_id} /> },
     { title: "状态", display: (item) => <Enabled enabled={item.enabled} /> },
   ],
 };
@@ -1208,35 +535,174 @@ function UpstreamCredentialSwitcher({ active }: { active: "upstreams" | "credent
   </div>;
 }
 
+const runtimeFilterOptions: { key: RuntimeHealthFilter; label: string }[] = [
+  { key: "all", label: "全部" },
+  { key: "unhealthy", label: "异常" },
+  { key: "cooling", label: "冷却中" },
+  { key: "active", label: "近期活跃" },
+  { key: "idle", label: "空闲" },
+];
+
 function ResourceList<T extends Item, R = PolicyReference>({ resource }: { resource: Resource<T, R> }) {
   const category = resource.category;
   const names = resourceNames[category];
-  const query = useQuery(listQuery<T>("/" + category));
+  const isRuntimeCategory = category === "upstreams" || category === "credentials";
+  const [autoRefresh, setAutoRefresh] = useState(false);
+  const [healthFilter, setHealthFilter] = useState<RuntimeHealthFilter>("all");
   const [filter, setFilter] = useState("");
+
+  const query = useQuery(listQuery<T>("/" + category));
+  const runtimeQuery = useQuery({
+    ...runtimeHealthQuery({ includeBuckets: true }),
+    enabled: isRuntimeCategory,
+    refetchInterval: isRuntimeCategory && autoRefresh ? 15_000 : false,
+  });
+
+  const runtimeMap = useMemo(() => {
+    const map = new Map<string, (typeof runtimeQuery.data extends undefined ? never : NonNullable<typeof runtimeQuery.data>["upstreams"][number] | NonNullable<typeof runtimeQuery.data>["credentials"][number])>();
+    if (!isRuntimeCategory || !runtimeQuery.data) return map;
+    if (category === "upstreams") {
+      for (const u of runtimeQuery.data.upstreams) map.set(u.upstream_id, u);
+    } else {
+      for (const c of runtimeQuery.data.credentials) map.set(c.credential_id, c);
+    }
+    return map;
+  }, [isRuntimeCategory, category, runtimeQuery.data]);
+
   const needle = filter.trim().toLocaleLowerCase();
   const label = resource.label ?? nameOf;
-  const items = query.data?.filter((item) => [item.id, label(item), ...(resource.searchText?.(item) ?? [])]
-    .some((value) => value.toLocaleLowerCase().includes(needle)));
-  const showUpstreamCredentialSwitch = category === "upstreams" || category === "credentials";
+  const textMatchedItems = useMemo(
+    () =>
+      query.data?.filter((item) =>
+        [item.id, label(item), ...(resource.searchText?.(item) ?? [])].some((value) =>
+          value.toLocaleLowerCase().includes(needle),
+        ),
+      ),
+    [query.data, label, resource, needle],
+  );
+
+  const healthCounts = useMemo(() => {
+    const counts: Record<RuntimeHealthFilter, number> = {
+      all: textMatchedItems?.length ?? 0,
+      unhealthy: 0,
+      cooling: 0,
+      active: 0,
+      idle: 0,
+    };
+    if (!isRuntimeCategory || !textMatchedItems) return counts;
+    for (const item of textMatchedItems) {
+      const rt = runtimeMap.get(item.id);
+      if (matchesRuntimeHealthFilter(rt, "unhealthy")) counts.unhealthy++;
+      if (matchesRuntimeHealthFilter(rt, "cooling")) counts.cooling++;
+      if (matchesRuntimeHealthFilter(rt, "active")) counts.active++;
+      if (matchesRuntimeHealthFilter(rt, "idle")) counts.idle++;
+    }
+    return counts;
+  }, [isRuntimeCategory, textMatchedItems, runtimeMap]);
+
+  const items = useMemo(() => {
+    if (!textMatchedItems) return undefined;
+    if (!isRuntimeCategory || healthFilter === "all") return textMatchedItems;
+    return textMatchedItems.filter((item) => matchesRuntimeHealthFilter(runtimeMap.get(item.id), healthFilter));
+  }, [textMatchedItems, isRuntimeCategory, healthFilter, runtimeMap]);
+
+  const hasFilterActive = Boolean(needle || (isRuntimeCategory && healthFilter !== "all"));
+
+  function handleRefresh() {
+    void query.refetch();
+    if (isRuntimeCategory) {
+      void runtimeQuery.refetch();
+    }
+  }
 
   return <>
     <PageHeader title={names.title} description={names.description} actions={<>
-      {showUpstreamCredentialSwitch && <UpstreamCredentialSwitcher active={category} />}
-      <RefreshButton busy={query.isFetching} onClick={() => void query.refetch()} />
+      {isRuntimeCategory && <UpstreamCredentialSwitcher active={category} />}
+      {isRuntimeCategory && (
+        <Button
+          variant={autoRefresh ? "default" : "outline"}
+          aria-pressed={autoRefresh}
+          title={autoRefresh ? "每 15 秒自动刷新运行态，点击暂停" : "开启后每 15 秒自动刷新运行态"}
+          onClick={() => setAutoRefresh((prev) => !prev)}
+        >
+          <Activity size={14} className={autoRefresh ? "animate-pulse" : undefined} />
+          {autoRefresh ? "自动刷新 15s" : "自动刷新"}
+        </Button>
+      )}
+      <RefreshButton busy={query.isFetching || (isRuntimeCategory && runtimeQuery.isFetching)} onClick={handleRefresh} />
       <Link className="button button-default" to="/$category/$id" params={{ category, id: "new" }}><Plus size={15} />新建{names.noun}</Link>
     </>} />
     {resource.BeforeList && <resource.BeforeList />}
     <Panel>
       <div className="table-toolbar">
-        <label className="table-search">
-          <Search size={15} />
-          <input aria-label="按名称或编号筛选" placeholder="按名称或编号筛选…" value={filter} onChange={(event) => setFilter(event.target.value)} />
-        </label>
-        <span className="mono-num">{query.data ? "共 " + (items?.length ?? 0) + " 项" : ""}</span>
+        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2.5">
+          <label className="table-search">
+            <Search size={15} />
+            <input
+              aria-label={isRuntimeCategory ? "按名称、编号、标签或接口筛选" : "按名称或编号筛选"}
+              placeholder={category === "upstreams" ? "按名称、编号、标签或接口筛选…" : "按名称或编号筛选…"}
+              value={filter}
+              onChange={(event) => setFilter(event.target.value)}
+            />
+          </label>
+          {isRuntimeCategory && (
+            <div className="runtime-filter-group" role="group" aria-label="按运行健康状态筛选">
+              {runtimeFilterOptions.map((opt) => {
+                const count = healthCounts[opt.key];
+                const active = healthFilter === opt.key;
+                const dotColor = !active && count > 0
+                  ? opt.key === "unhealthy"
+                    ? "var(--danger-fg)"
+                    : opt.key === "cooling"
+                      ? "var(--warn-fg)"
+                      : opt.key === "active"
+                        ? "var(--good-fg)"
+                        : undefined
+                  : undefined;
+                return (
+                  <button
+                    key={opt.key}
+                    type="button"
+                    className="runtime-filter-pill"
+                    data-active={active}
+                    aria-pressed={active}
+                    onClick={() => setHealthFilter(opt.key)}
+                  >
+                    {dotColor && (
+                      <span
+                        aria-hidden
+                        className="size-1.5 rounded-full"
+                        style={{ background: dotColor }}
+                      />
+                    )}
+                    <span>{opt.label}</span>
+                    <span className="runtime-filter-count mono-num text-[11px]">
+                      {count}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+        <span className="mono-num shrink-0">{query.data ? "共 " + (items?.length ?? 0) + " 项" : ""}</span>
       </div>
       {query.isLoading && <Loading />}
       {query.error && <div className="p-4"><ErrorNotice error={query.error} reload={() => void query.refetch()} /></div>}
-      {items?.length === 0 && <Empty>{needle ? "没有匹配筛选条件的对象" : "暂无" + names.noun + "，点击右上角「新建" + names.noun + "」开始配置。"}</Empty>}
+      {items?.length === 0 && <Empty>
+        {hasFilterActive ? (
+          <div className="flex flex-wrap items-center justify-center gap-2">
+            <span>没有匹配筛选条件的对象</span>
+            <Button
+              variant="outline"
+              className="!min-h-7 !px-2.5 !py-0.5 !text-xs"
+              onClick={() => { setFilter(""); setHealthFilter("all"); }}
+            >
+              重置筛选
+            </Button>
+          </div>
+        ) : ("暂无" + names.noun + "，点击右上角「新建" + names.noun + "」开始配置。")}
+      </Empty>}
       {!!items?.length && <div className="table-scroll">
         <table className="data-table">
           <thead>

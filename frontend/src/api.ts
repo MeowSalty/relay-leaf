@@ -227,9 +227,21 @@ export interface RuntimeWindow extends OutcomeCounts {
 export interface RuntimeBucket extends OutcomeCounts {
   start: string;
   end: string;
+  ttfb_min_ms?: number;
   ttfb_p50_ms?: number;
+  ttfb_p95_ms?: number;
+  ttfb_max_ms?: number;
+  ttfb_samples?: number;
+  ttft_min_ms?: number;
   ttft_p50_ms?: number;
+  ttft_p95_ms?: number;
+  ttft_max_ms?: number;
+  ttft_samples?: number;
+  duration_min_ms?: number;
   duration_p50_ms?: number;
+  duration_p95_ms?: number;
+  duration_max_ms?: number;
+  duration_samples?: number;
 }
 
 export type HealthTier = "normal" | "degraded" | "suspended";
@@ -386,14 +398,43 @@ export interface ShortWindowSummary {
   tokens_per_sec?: number;
 }
 
+export interface RuntimeFailureSummary {
+  at: string;
+  outcome: string;
+  status?: number;
+  transport_error?: string;
+  transport_error_detail?: string;
+  upstream_error_code?: string;
+  native_interface?: string;
+  wire_model?: string;
+  credential_id?: string;
+}
+
+export interface ShortWindowTarget {
+  credential_id: string;
+  native_interface: string;
+  wire_model: string;
+  degraded: boolean;
+  sample_count: number;
+  error_rate: number;
+  smoothed_ttfb_ms?: number;
+  tokens_per_sec?: number;
+  last_updated_at?: string;
+}
+
 export interface RuntimeUpstream {
   upstream_id: string;
   in_flight: number;
   concurrency_limit: number;
+  waiting_capacity?: number;
   active_cooldowns: number;
   active_suspensions?: number;
   health_tier?: HealthTier;
   short_window?: ShortWindowSummary;
+  short_window_targets?: ShortWindowTarget[];
+  last_call_at?: string;
+  last_success_at?: string;
+  last_failure?: RuntimeFailureSummary;
   window: RuntimeWindow;
   buckets?: RuntimeBucket[];
 }
@@ -403,11 +444,17 @@ export interface RuntimeCredential {
   upstream_id: string;
   in_flight: number;
   concurrency_limit: number;
+  waiting_capacity?: number;
   active_cooldowns: number;
   active_suspensions?: number;
   health_tier?: HealthTier;
   short_window?: ShortWindowSummary;
+  short_window_targets?: ShortWindowTarget[];
+  last_call_at?: string;
+  last_success_at?: string;
+  last_failure?: RuntimeFailureSummary;
   window: RuntimeWindow;
+  buckets?: RuntimeBucket[];
 }
 
 export interface ActiveCooldown {
@@ -433,6 +480,7 @@ export interface RuntimeHealth {
   window_seconds: number;
   bucket_seconds: number;
   in_flight_total: number;
+  waiting_capacity_total?: number;
   upstreams: RuntimeUpstream[];
   credentials: RuntimeCredential[];
   cooldowns: ActiveCooldown[];
@@ -847,12 +895,34 @@ export function clearObservations(body: ClearObservationsBody): Promise<ClearObs
   });
 }
 
-export function runtimeHealthQuery(upstreamId?: string) {
-  const path = upstreamId
-    ? "/runtime/health?upstream_id=" + encodeURIComponent(upstreamId)
-    : "/runtime/health";
+export interface RuntimeHealthQueryOptions {
+  upstreamId?: string;
+  credentialId?: string;
+  includeBuckets?: boolean;
+}
+
+export function runtimeHealthQuery(opts?: string | RuntimeHealthQueryOptions) {
+  const options: RuntimeHealthQueryOptions = typeof opts === "string"
+    ? { upstreamId: opts }
+    : (opts ?? {});
+  const upstreamId = options.upstreamId?.trim() || "";
+  const credentialId = options.credentialId?.trim() || "";
+  const includeBuckets = Boolean(options.includeBuckets);
+
+  const query = new URLSearchParams();
+  if (upstreamId) query.set("upstream_id", upstreamId);
+  if (credentialId) query.set("credential_id", credentialId);
+  if (includeBuckets) query.set("include_buckets", "1");
+  const suffix = query.toString();
+  const path = suffix ? "/runtime/health?" + suffix : "/runtime/health";
+
   return queryOptions({
-    queryKey: ["runtime-health", upstreamId ?? "all"] as const,
+    queryKey: [
+      "runtime-health",
+      upstreamId || "all",
+      credentialId || "all",
+      includeBuckets ? "buckets" : "summary",
+    ] as const,
     queryFn: ({ signal }) => api<RuntimeHealth>(path, { signal }),
   });
 }

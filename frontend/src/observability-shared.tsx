@@ -1,8 +1,8 @@
 import { Link } from "@tanstack/react-router";
-import { AlertTriangle, ArrowUpRight, Search, Sparkles, X } from "lucide-react";
+import { AlertTriangle, ArrowUpRight, BarChart3, Search, Sparkles, X } from "lucide-react";
 import { useRef, useState, type ReactNode } from "react";
 import {
-  formatDurationMs, formatSuccessRate, formatTokensPerSec, healthTierLabel,
+  formatDurationMs, formatSuccessRate, formatTokensPerSec,
   type HealthTier, type RuntimeCredential, type RuntimeUpstream, type UsageCounter,
   type UsageGroup, type UsageSemantics,
 } from "./api";
@@ -10,6 +10,9 @@ import {
   endpointPaths, nameOf, operationNames, protocols,
   type Item, type Protocol, type Upstream,
 } from "./configuration";
+import {
+  HealthStateBadge, RuntimeStatusPills, resolveEffectiveHealthState,
+} from "./runtime-visuals";
 import { Badge, Button, Empty, ResourceReference } from "./ui";
 
 export const usageSemanticsLabels: Record<UsageSemantics, string> = {
@@ -441,6 +444,7 @@ export function RuntimeHealthComparisonTable({
           <tr>
             <th scope="col">{mode === "upstream" ? "上游接入" : "上游凭据"}</th>
             <th scope="col">健康状态</th>
+            <th scope="col">近 1h 趋势</th>
             <th scope="col" className="text-right">并发 / 上限</th>
             <th scope="col">短窗错误率 / TTFB / tok/s</th>
             <th scope="col">近 1h 成功率 & P50/P95</th>
@@ -453,6 +457,8 @@ export function RuntimeHealthComparisonTable({
                 const sw = u.short_window;
                 const rate = formatSuccessRate(u.window);
                 const errPct = sw && sw.sample_count > 0 ? `${(sw.error_rate * 100).toFixed(1).replace(/\.0$/, "")}%` : "—";
+                const effectiveState = resolveEffectiveHealthState(u);
+                const waiting = u.waiting_capacity ?? 0;
                 return (
                   <tr key={u.upstream_id}>
                     <td className="whitespace-nowrap">
@@ -460,9 +466,7 @@ export function RuntimeHealthComparisonTable({
                     </td>
                     <td className="whitespace-nowrap">
                       <div className="flex flex-wrap items-center gap-1">
-                        <Badge tone={healthTone(u.health_tier)}>
-                          {healthTierLabel(u.health_tier)}
-                        </Badge>
+                        <HealthStateBadge state={effectiveState} />
                         {u.active_cooldowns > 0 && (
                           <Badge tone="warn" dot={false} className="mono-num !text-[11px]">
                             冷却 {u.active_cooldowns}
@@ -475,9 +479,17 @@ export function RuntimeHealthComparisonTable({
                         )}
                       </div>
                     </td>
+                    <td className="whitespace-nowrap">
+                      <RuntimeStatusPills buckets={u.buckets} upstreamId={u.upstream_id} />
+                    </td>
                     <td className="mono-num whitespace-nowrap text-right text-xs">
                       <strong className="text-foreground">{u.in_flight}</strong>
                       <span className="text-muted-foreground"> / {u.concurrency_limit > 0 ? u.concurrency_limit : "∞"}</span>
+                      {waiting > 0 && (
+                        <div className="text-[11px]" style={{ color: "var(--warn-fg)" }} title="等待并发槽位的请求数（多候选同时监听时可重叠）">
+                          +{waiting} 排队
+                        </div>
+                      )}
                     </td>
                     <td className="mono-num whitespace-nowrap text-xs text-muted-foreground">
                       <div>
@@ -500,14 +512,24 @@ export function RuntimeHealthComparisonTable({
                       </div>
                     </td>
                     <td className="whitespace-nowrap text-right">
-                      <Link
-                        className="button button-quiet !min-h-7 !px-2 !py-0.5 !text-xs whitespace-nowrap"
-                        to="/$category"
-                        params={{ category: "observations" }}
-                        search={{ view: "attempt", upstream_id: u.upstream_id, outcome: "failed" } as never}
-                      >
-                        查近期失败 <ArrowUpRight size={12} />
-                      </Link>
+                      <div className="inline-flex items-center justify-end gap-1">
+                        <Link
+                          className="button button-quiet !min-h-7 !px-2 !py-0.5 !text-xs whitespace-nowrap"
+                          to="/$category"
+                          params={{ category: "analytics" }}
+                          search={{ upstream_id: u.upstream_id, range: "24h" } as never}
+                        >
+                          <BarChart3 size={12} />统计分析
+                        </Link>
+                        <Link
+                          className="button button-quiet !min-h-7 !px-2 !py-0.5 !text-xs whitespace-nowrap"
+                          to="/$category"
+                          params={{ category: "observations" }}
+                          search={{ view: "attempt", upstream_id: u.upstream_id, outcome: "failed" } as never}
+                        >
+                          查近期失败 <ArrowUpRight size={12} />
+                        </Link>
+                      </div>
                     </td>
                   </tr>
                 );
@@ -517,6 +539,8 @@ export function RuntimeHealthComparisonTable({
                 const rate = formatSuccessRate(c.window);
                 const errPct = sw && sw.sample_count > 0 ? `${(sw.error_rate * 100).toFixed(1).replace(/\.0$/, "")}%` : "—";
                 const parentUpstream = upstreamMap.get(c.upstream_id);
+                const effectiveState = resolveEffectiveHealthState(c);
+                const waiting = c.waiting_capacity ?? 0;
                 return (
                   <tr key={c.credential_id}>
                     <td className="whitespace-nowrap">
@@ -529,9 +553,7 @@ export function RuntimeHealthComparisonTable({
                     </td>
                     <td className="whitespace-nowrap">
                       <div className="flex flex-wrap items-center gap-1">
-                        <Badge tone={healthTone(c.health_tier)}>
-                          {healthTierLabel(c.health_tier)}
-                        </Badge>
+                        <HealthStateBadge state={effectiveState} />
                         {c.active_cooldowns > 0 && (
                           <Badge tone="warn" dot={false} className="mono-num !text-[11px]">
                             冷却 {c.active_cooldowns}
@@ -544,9 +566,21 @@ export function RuntimeHealthComparisonTable({
                         )}
                       </div>
                     </td>
+                    <td className="whitespace-nowrap">
+                      <RuntimeStatusPills
+                        buckets={c.buckets}
+                        upstreamId={c.upstream_id}
+                        credentialId={c.credential_id}
+                      />
+                    </td>
                     <td className="mono-num whitespace-nowrap text-right text-xs">
                       <strong className="text-foreground">{c.in_flight}</strong>
                       <span className="text-muted-foreground"> / {c.concurrency_limit > 0 ? c.concurrency_limit : "∞"}</span>
+                      {waiting > 0 && (
+                        <div className="text-[11px]" style={{ color: "var(--warn-fg)" }} title="等待并发槽位的请求数（多候选同时监听时可重叠）">
+                          +{waiting} 排队
+                        </div>
+                      )}
                     </td>
                     <td className="mono-num whitespace-nowrap text-xs text-muted-foreground">
                       <div>
@@ -569,19 +603,33 @@ export function RuntimeHealthComparisonTable({
                       </div>
                     </td>
                     <td className="whitespace-nowrap text-right">
-                      <Link
-                        className="button button-quiet !min-h-7 !px-2 !py-0.5 !text-xs whitespace-nowrap"
-                        to="/$category"
-                        params={{ category: "observations" }}
-                        search={{
-                          view: "attempt",
-                          upstream_id: c.upstream_id,
-                          credential_id: c.credential_id,
-                          outcome: "failed",
-                        } as never}
-                      >
-                        查近期失败 <ArrowUpRight size={12} />
-                      </Link>
+                      <div className="inline-flex items-center justify-end gap-1">
+                        <Link
+                          className="button button-quiet !min-h-7 !px-2 !py-0.5 !text-xs whitespace-nowrap"
+                          to="/$category"
+                          params={{ category: "analytics" }}
+                          search={{
+                            upstream_id: c.upstream_id,
+                            credential_id: c.credential_id,
+                            range: "24h",
+                          } as never}
+                        >
+                          <BarChart3 size={12} />统计分析
+                        </Link>
+                        <Link
+                          className="button button-quiet !min-h-7 !px-2 !py-0.5 !text-xs whitespace-nowrap"
+                          to="/$category"
+                          params={{ category: "observations" }}
+                          search={{
+                            view: "attempt",
+                            upstream_id: c.upstream_id,
+                            credential_id: c.credential_id,
+                            outcome: "failed",
+                          } as never}
+                        >
+                          查近期失败 <ArrowUpRight size={12} />
+                        </Link>
+                      </div>
                     </td>
                   </tr>
                 );

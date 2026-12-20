@@ -59,7 +59,7 @@ export function PublicationPage() {
     },
   });
   const runtimeHealth = useQuery({
-    ...runtimeHealthQuery(),
+    ...runtimeHealthQuery({ includeBuckets: true }),
     refetchInterval: autoRefresh ? 15_000 : false,
   });
   const hourlyAnalyticsParams = useMemo(() => ({
