@@ -43,13 +43,15 @@ type ObservationRecord struct {
 }
 
 type ObservationQuery struct {
-	Since, Until    time.Time
-	CallerID        int64
-	Model           string
-	ReasoningEffort string
-	Outcome         string
-	Limit           int
-	Cursor          string
+	Since, Until     time.Time
+	CallerID         int64
+	RequestProfileID int64
+	Operation        string
+	Model            string
+	ReasoningEffort  string
+	Outcome          string
+	Limit            int
+	Cursor           string
 }
 
 type observationCursor struct {
@@ -794,6 +796,12 @@ func (s *Store) ObservationsPage(ctx context.Context, input ObservationQuery) ([
 		}
 		if input.CallerID > 0 {
 			query.Where(requestobservation.CallerIDEQ(input.CallerID))
+		}
+		if input.RequestProfileID > 0 {
+			query.Where(requestobservation.RequestProfileIDEQ(input.RequestProfileID))
+		}
+		if input.Operation != "" {
+			query.Where(requestobservation.OperationEQ(input.Operation))
 		}
 		if input.Model != "" {
 			query.Where(requestobservation.ModelEQ(input.Model))

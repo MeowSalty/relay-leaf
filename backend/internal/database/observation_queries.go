@@ -768,6 +768,12 @@ func walkObservationRows(ctx context.Context, tx transaction, filter Observation
 		if filter.CallerID > 0 {
 			query.Where(requestobservation.CallerIDEQ(filter.CallerID))
 		}
+		if filter.RequestProfileID > 0 {
+			query.Where(requestobservation.RequestProfileIDEQ(filter.RequestProfileID))
+		}
+		if filter.Operation != "" {
+			query.Where(requestobservation.OperationEQ(filter.Operation))
+		}
 		if filter.Model != "" {
 			query.Where(requestobservation.ModelEQ(filter.Model))
 		}

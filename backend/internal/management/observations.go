@@ -43,6 +43,13 @@ func (s *Server) serveObservations(w http.ResponseWriter, req *http.Request, pat
 		}
 		ctx := req.Context()
 		if len(path) == 1 {
+			if value := query.Get("request_profile_id"); value != "" {
+				filter.RequestProfileID, err = parseID(value)
+				if err != nil {
+					return response{err: err}
+				}
+			}
+			filter.Operation = query.Get("operation")
 			filter.Model = query.Get("model")
 			filter.ReasoningEffort = query.Get("reasoning_effort")
 			filter.Outcome = query.Get("outcome")
@@ -128,6 +135,13 @@ func (s *Server) serveObservations(w http.ResponseWriter, req *http.Request, pat
 			if view != "delivery" && view != "all" {
 				return response{err: errInvalidInput}
 			}
+			if value := query.Get("request_profile_id"); value != "" {
+				filter.RequestProfileID, err = parseID(value)
+				if err != nil {
+					return response{err: err}
+				}
+			}
+			filter.Operation = query.Get("operation")
 			filter.Model = query.Get("model")
 			filter.ReasoningEffort = query.Get("reasoning_effort")
 			filter.Outcome = query.Get("outcome")
