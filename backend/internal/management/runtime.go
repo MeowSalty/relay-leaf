@@ -13,15 +13,33 @@ import (
 )
 
 func (s *Server) runtimeHealth(req *http.Request) response {
-	var upstreamID int64
-	if value := req.URL.Query().Get("upstream_id"); value != "" {
+	query := req.URL.Query()
+	var q gateway.HealthQuery
+	if value := query.Get("upstream_id"); value != "" {
 		id, err := parseID(value)
 		if err != nil {
 			return response{err: errInvalidInput}
 		}
-		upstreamID = id
+		q.UpstreamID = id
 	}
-	return readResult(s.runtime.Health(time.Now().UTC(), upstreamID), nil)
+	if value := query.Get("credential_id"); value != "" {
+		id, err := parseID(value)
+		if err != nil {
+			return response{err: errInvalidInput}
+		}
+		q.CredentialID = id
+	}
+	if value := query.Get("include_buckets"); value != "" {
+		switch strings.ToLower(value) {
+		case "1", "true":
+			q.IncludeBuckets = true
+		case "0", "false":
+			q.IncludeBuckets = false
+		default:
+			return response{err: errInvalidInput}
+		}
+	}
+	return readResult(s.runtime.HealthWithQuery(time.Now().UTC(), q), nil)
 }
 
 func (s *Server) runtimeInFlight(req *http.Request) response {

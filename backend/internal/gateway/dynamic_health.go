@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"cmp"
 	"math"
 	"slices"
 	"strconv"
@@ -24,6 +25,7 @@ const (
 	dynamicRelativeRatio      = 0.30
 	dynamicMinTTFBDiffMs      = 200.0
 	dynamicMinTPSDiff         = 5.0
+	shortWindowTargetsMax     = 24
 )
 
 const (
@@ -39,6 +41,18 @@ type ShortWindowSummary struct {
 	ErrorRate      float64  `json:"error_rate"`
 	SmoothedTTFBMs *int64   `json:"smoothed_ttfb_ms,omitempty"`
 	TokensPerSec   *float64 `json:"tokens_per_sec,omitempty"`
+}
+
+type ShortWindowTarget struct {
+	CredentialID    int64      `json:"credential_id,string"`
+	NativeInterface string     `json:"native_interface"`
+	WireModel       string     `json:"wire_model"`
+	Degraded        bool       `json:"degraded"`
+	SampleCount     int        `json:"sample_count"`
+	ErrorRate       float64    `json:"error_rate"`
+	SmoothedTTFBMs  *int64     `json:"smoothed_ttfb_ms,omitempty"`
+	TokensPerSec    *float64   `json:"tokens_per_sec,omitempty"`
+	LastUpdatedAt   *time.Time `json:"last_updated_at,omitempty"`
 }
 
 type dynamicHealthKey struct {
@@ -155,6 +169,8 @@ func (d *dynamicHealthTracker) record(attempt observation.Attempt) {
 	}
 	if ts.IsZero() {
 		ts = time.Now().UTC()
+	} else {
+		ts = ts.UTC()
 	}
 	key := dynamicHealthKey{
 		credentialID: attempt.CredentialID,
@@ -258,6 +274,106 @@ func (s *dynamicTargetSeries) snapshot(now time.Time, window time.Duration) Shor
 		summary.TokensPerSec = &v
 	}
 	return summary
+}
+
+func (s *dynamicTargetSeries) lastUpdatedAt(now time.Time, window time.Duration) *time.Time {
+	if s == nil {
+		return nil
+	}
+	var latest time.Time
+	consider := func(at time.Time) {
+		if at.IsZero() || now.Sub(at) > window {
+			return
+		}
+		u := at.UTC()
+		if latest.IsZero() || u.After(latest) {
+			latest = u
+		}
+	}
+	for _, sample := range s.samples {
+		consider(sample.at)
+	}
+	if s.hasTTFB {
+		consider(s.ttfbUpdatedAt)
+	}
+	if s.hasTPS {
+		consider(s.tpsUpdatedAt)
+	}
+	if latest.IsZero() {
+		return nil
+	}
+	return &latest
+}
+
+func (d *dynamicHealthTracker) listTargets(now time.Time, match func(key dynamicHealthKey, series *dynamicTargetSeries) bool) []ShortWindowTarget {
+	if d == nil {
+		return nil
+	}
+	d.mu.Lock()
+	cfg := d.cfg
+	var items []ShortWindowTarget
+	for key, series := range d.targets {
+		if series == nil || !match(key, series) {
+			continue
+		}
+		snap := series.snapshot(now, cfg.ShortWindow)
+		if snap.SampleCount == 0 && snap.SmoothedTTFBMs == nil && snap.TokensPerSec == nil {
+			continue
+		}
+		items = append(items, ShortWindowTarget{
+			CredentialID:    key.credentialID,
+			NativeInterface: string(key.native),
+			WireModel:       key.wireModel,
+			Degraded:        isSummaryDegraded(snap, cfg),
+			SampleCount:     snap.SampleCount,
+			ErrorRate:       snap.ErrorRate,
+			SmoothedTTFBMs:  snap.SmoothedTTFBMs,
+			TokensPerSec:    snap.TokensPerSec,
+			LastUpdatedAt:   series.lastUpdatedAt(now, cfg.ShortWindow),
+		})
+	}
+	d.mu.Unlock()
+
+	if len(items) == 0 {
+		return nil
+	}
+	slices.SortFunc(items, func(a, b ShortWindowTarget) int {
+		if a.Degraded != b.Degraded {
+			if a.Degraded {
+				return -1
+			}
+			return 1
+		}
+		return cmp.Or(
+			cmp.Compare(b.ErrorRate, a.ErrorRate),
+			cmp.Compare(b.SampleCount, a.SampleCount),
+			cmp.Compare(a.CredentialID, b.CredentialID),
+			cmp.Compare(a.NativeInterface, b.NativeInterface),
+			cmp.Compare(a.WireModel, b.WireModel),
+		)
+	})
+	if len(items) > shortWindowTargetsMax {
+		items = items[:shortWindowTargetsMax]
+	}
+	return items
+}
+
+func (d *dynamicHealthTracker) targetsForUpstream(upstreamID int64, now time.Time) []ShortWindowTarget {
+	if upstreamID <= 0 {
+		return nil
+	}
+	return d.listTargets(now, func(_ dynamicHealthKey, series *dynamicTargetSeries) bool {
+		return series.upstreamID == upstreamID
+	})
+}
+
+func (d *dynamicHealthTracker) targetsForCredential(credentialID int64, now time.Time) []ShortWindowTarget {
+	if credentialID <= 0 {
+		return nil
+	}
+	return d.listTargets(now, func(key dynamicHealthKey, _ *dynamicTargetSeries) bool {
+		return key.credentialID == credentialID
+	})
 }
 
 func isSummaryDegraded(s ShortWindowSummary, cfg DynamicHealthConfig) bool {
