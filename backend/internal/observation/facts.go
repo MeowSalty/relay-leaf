@@ -101,8 +101,12 @@ func ClassifyAttemptOutcome(a Attempt) string {
 }
 
 func (o *OutcomeCounts) Add(a Attempt) {
+	o.AddOutcome(ClassifyAttemptOutcome(a))
+}
+
+func (o *OutcomeCounts) AddOutcome(outcome string) {
 	o.Total++
-	switch ClassifyAttemptOutcome(a) {
+	switch outcome {
 	case "canceled":
 		o.Canceled++
 	case "success_2xx":
