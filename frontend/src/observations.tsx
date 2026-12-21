@@ -23,8 +23,9 @@ import { toast } from "./feedback";
 import {
   ALL_OPERATION_OPTIONS, DEFAULT_NUMERIC_ID_SEARCH_KEYS, FilterCombobox, FilterSelect, MetricCard,
   REASONING_EFFORT_OPTIONS, ResourceIdFilter, buildRouterSearchParams, buildSearchParams,
-  formatCompactNumber, formatCount, formatOperationShort, parseSemanticGroup, readQueryParam,
-  toLocalDateTimeInput, usageSemanticsLabels, type FilterSelectOption, type SemanticTokenMetrics,
+  formatCompactNumber, formatCount, formatOperationShort, isCategoryPathname, parseSemanticGroup,
+  readQueryParam, toLocalDateTimeInput, usageSemanticsLabels, type FilterSelectOption,
+  type SemanticTokenMetrics,
 } from "./observability-shared";
 import { RequestDetailDrawer, type DrawerHelpers } from "./request-detail-drawer";
 import {
@@ -1080,13 +1081,16 @@ function parseInitialStateFromSearch(searchStr: string): {
 
 export function ObservationsPage() {
   const navigate = useNavigate();
+  const pathname = useRouterState({ select: (state) => state.location.pathname });
   const searchStr = useRouterState({ select: (state) => state.location.searchStr });
+  const isCurrentPage = isCategoryPathname(pathname, "observations");
   const initialStateRef = useRef<ReturnType<typeof parseInitialStateFromSearch> | null>(null);
   if (!initialStateRef.current) {
     initialStateRef.current = parseInitialStateFromSearch(searchStr);
   }
   const lastSearchRef = useRef(searchStr);
   const internalSyncKeyRef = useRef<string | null>(null);
+  const skipStateToUrlOnceRef = useRef(false);
 
   const [draft, setDraft] = useState<Filters>(initialStateRef.current.filters);
   const [filters, setFilters] = useState<Filters>(initialStateRef.current.filters);
@@ -1113,6 +1117,7 @@ export function ObservationsPage() {
 
   // URL -> State sync (external navigation / browser back-forward)
   useEffect(() => {
+    if (!isCurrentPage) return;
     if (searchStr === lastSearchRef.current) return;
     lastSearchRef.current = searchStr;
     const parsed = parseInitialStateFromSearch(searchStr);
@@ -1137,6 +1142,7 @@ export function ObservationsPage() {
       return;
     }
     internalSyncKeyRef.current = null;
+    skipStateToUrlOnceRef.current = true;
     setDraft(parsed.filters);
     setFilters(parsed.filters);
     setTimeMode(parsed.timeMode);
@@ -1147,7 +1153,7 @@ export function ObservationsPage() {
     setSelection(undefined);
     setRequestCursors([undefined]);
     setAttemptCursors([undefined]);
-  }, [searchStr]);
+  }, [isCurrentPage, searchStr]);
 
   const drawerHeadingRef = useRef<HTMLHeadingElement>(null);
   const pendingFocusDrawer = useRef(false);
@@ -1232,6 +1238,11 @@ export function ObservationsPage() {
   );
 
   useEffect(() => {
+    if (!isCurrentPage) return;
+    if (skipStateToUrlOnceRef.current) {
+      skipStateToUrlOnceRef.current = false;
+      return;
+    }
     if (appliedTimeOrderError) return;
     if (appliedTimeMode === "custom" && !toISOOrEmpty(effectiveCustomSince) && !toISOOrEmpty(effectiveCustomUntil)) return;
     const nextKey = canonicalSearchKey(desiredSearch);
@@ -1264,8 +1275,10 @@ export function ObservationsPage() {
       params: { category: "observations" },
       search: buildRouterSearchParams(desiredSearch, OBSERVATION_NUMERIC_SEARCH_KEYS) as never,
       replace: true,
+      resetScroll: false,
     });
   }, [
+    isCurrentPage,
     desiredSearch,
     searchStr,
     appliedTimeOrderError,

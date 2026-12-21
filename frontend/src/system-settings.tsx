@@ -18,7 +18,7 @@ import {
   FloatingSaveBar, ProblemModal, classifyBlockingProblem, notifyError, notifyMutation,
   toast, useProblemModal,
 } from "./feedback";
-import { parseLocalToISO, readQueryParam, toLocalDateTimeInput } from "./observability-shared";
+import { isCategoryPathname, parseLocalToISO, readQueryParam, toLocalDateTimeInput } from "./observability-shared";
 import { useOperation } from "./resources";
 import {
   Badge, Button, Checkbox, Confirm, DateTime, Empty, ErrorNotice, Field, Loading, PageHeader,
@@ -779,7 +779,9 @@ export function SystemSettingsPage() {
   const queryClient = useQueryClient();
   const settingsQuery = useQuery(systemSettingsQuery);
   const overviewQuery = useQuery(systemOverviewQuery);
+  const pathname = useRouterState({ select: (state) => state.location.pathname });
   const searchStr = useRouterState({ select: (state) => state.location.searchStr });
+  const isCurrentPage = isCategoryPathname(pathname, "settings");
   const lastSearchRef = useRef(searchStr);
 
   const [tab, setTab] = useState<SettingsTab>(() => parseSettingsTab(searchStr) ?? "runtime");
@@ -806,11 +808,12 @@ export function SystemSettingsPage() {
   const formId = "system-settings-form";
 
   useEffect(() => {
+    if (!isCurrentPage) return;
     if (searchStr === lastSearchRef.current) return;
     lastSearchRef.current = searchStr;
     const nextTab = parseSettingsTab(searchStr);
     if (nextTab) setTab(nextTab);
-  }, [searchStr]);
+  }, [isCurrentPage, searchStr]);
 
   const envLocks = useMemo(() => baseline?.env_locks ?? {}, [baseline]);
   const retentionState = baseline?.retention_state ?? {};

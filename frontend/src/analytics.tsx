@@ -24,8 +24,8 @@ import {
 import {
   ALL_OPERATION_OPTIONS, FilterCombobox, FilterSelect, MetricCard, REASONING_EFFORT_OPTIONS,
   ResourceIdFilter, buildSearchParams, formatCompactNumber, formatCount, formatOperationShort,
-  formatPct, pad2, parseLocalToISO, parseSemanticGroup, readQueryParam, toLocalDateTimeInput,
-  usageSemanticsLabels, type FilterSelectOption, type SemanticTokenMetrics,
+  formatPct, isCategoryPathname, pad2, parseLocalToISO, parseSemanticGroup, readQueryParam,
+  toLocalDateTimeInput, usageSemanticsLabels, type FilterSelectOption, type SemanticTokenMetrics,
 } from "./observability-shared";
 import {
   FloatingPortalTooltip, computeStackedSegments, usePortalTooltip,
@@ -505,13 +505,16 @@ export function AnalyticsPage() {
   const navigate = useNavigate();
   const localTzOffsetMin = useMemo(() => -new Date().getTimezoneOffset(), []);
 
+  const pathname = useRouterState({ select: (state) => state.location.pathname });
   const searchStr = useRouterState({ select: (state) => state.location.searchStr });
+  const isCurrentPage = isCategoryPathname(pathname, "analytics");
   const initialStateRef = useRef<ParsedAnalyticsUrlState | null>(null);
   if (!initialStateRef.current) {
     initialStateRef.current = parseInitialAnalyticsState(searchStr);
   }
   const lastExternalSearchRef = useRef(searchStr);
   const internalSyncKeyRef = useRef<string | null>(null);
+  const skipStateToUrlOnceRef = useRef(false);
 
   const [timeMode, setTimeMode] = useState<TimeMode>(initialStateRef.current.timeMode);
   const [nowAnchor, setNowAnchor] = useState<number>(() => Date.now());
@@ -536,6 +539,7 @@ export function AnalyticsPage() {
 
   // URL -> State sync (external navigation / browser back-forward)
   useEffect(() => {
+    if (!isCurrentPage) return;
     if (searchStr === lastExternalSearchRef.current) return;
     lastExternalSearchRef.current = searchStr;
     const parsed = parseInitialAnalyticsState(searchStr);
@@ -545,6 +549,7 @@ export function AnalyticsPage() {
       return;
     }
     internalSyncKeyRef.current = null;
+    skipStateToUrlOnceRef.current = true;
     setTimeMode(parsed.timeMode);
     setNowAnchor(Date.now());
     setCustomSince(parsed.customSince);
@@ -556,7 +561,7 @@ export function AnalyticsPage() {
     setAppliedFilters(parsed.filters);
     setZoomUndoStack([]);
     setHoveredBucketIdx(null);
-  }, [searchStr]);
+  }, [isCurrentPage, searchStr]);
 
   // Catalog lookups for readable names
   const keysQuery = useQuery(listQuery<GatewayKey>("/gateway-keys"));
@@ -622,6 +627,11 @@ export function AnalyticsPage() {
   );
 
   useEffect(() => {
+    if (!isCurrentPage) return;
+    if (skipStateToUrlOnceRef.current) {
+      skipStateToUrlOnceRef.current = false;
+      return;
+    }
     if (timeOrderError) return;
     if (timeMode === "custom" && !parseLocalToISO(customSince) && !parseLocalToISO(customUntil)) return;
     const nextKey = canonicalSearchKey(desiredSearch);
@@ -638,8 +648,9 @@ export function AnalyticsPage() {
       params: { category: "analytics" },
       search: toRouterSearchParams(desiredSearch) as never,
       replace: true,
+      resetScroll: false,
     });
-  }, [desiredSearch, searchStr, timeOrderError, timeMode, customSince, customUntil, navigate]);
+  }, [isCurrentPage, desiredSearch, searchStr, timeOrderError, timeMode, customSince, customUntil, navigate]);
 
   const tzOffsetMin = tzMode === "local" ? localTzOffsetMin : 0;
 

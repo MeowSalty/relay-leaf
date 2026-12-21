@@ -199,6 +199,11 @@ export const DEFAULT_NUMERIC_ID_SEARCH_KEYS: ReadonlySet<string> = new Set([
 
 const POSITIVE_INT_ID_RE = /^[1-9]\d*$/;
 
+export function isCategoryPathname(pathname: string, category: string): boolean {
+  const segments = pathname.replace(/^\/admin(?=\/|$)/, "").split("/").filter(Boolean);
+  return segments.length === 1 && segments[0] === category;
+}
+
 export function buildSearchParams(params: Record<string, string | undefined>): Record<string, string> {
   const out: Record<string, string> = {};
   for (const [k, v] of Object.entries(params)) {
