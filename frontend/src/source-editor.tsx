@@ -264,7 +264,7 @@ export default function SourceEditor({ value, onChange, problem }: {
           className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2 text-xs"
         >
           <div className="mono-num min-w-0 flex-1 leading-5 font-medium break-words">
-            ✕ Starlark 语法校验未通过：第 {problem.line} 行，第 {problem.column ?? 1} 列 — {problem.message}
+            Starlark 策略校验未通过：第 {problem.line} 行，第 {problem.column ?? 1} 列 — {problem.message}
           </div>
           <button
             type="button"

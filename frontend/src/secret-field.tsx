@@ -223,7 +223,7 @@ export function InlineSecretField({
     }
     if (typeof navigator === "undefined" || !navigator.clipboard) {
       setCopyStatus("failed");
-      toast.warn("当前环境不支持一键复制，请手动选中上方明文复制", { duration: 4000, dedupeKey: "clipboard-copy" });
+      toast.warn("当前环境不支持一键复制，请手动选中复制", { duration: 4000, dedupeKey: "clipboard-copy" });
       copyTimerRef.current = window.setTimeout(() => setCopyStatus("idle"), 3000);
       return;
     }
@@ -270,8 +270,8 @@ export function InlineSecretField({
           tabIndex={-1}
         >
           <div className="inline-secret-body">
-            <Badge tone="warn" dot={false}>待保存清除</Badge>
-            <span className="truncate text-xs">{clearNoticeText ?? `保存后将清除已保存的${subjectLabel}。`}</span>
+            <Badge tone="warn" dot={false}>待清除</Badge>
+            <span className="truncate text-xs">{clearNoticeText ?? `点击保存后将清除当前${subjectLabel}`}</span>
           </div>
           <div className="inline-secret-actions">
             <button
@@ -345,16 +345,16 @@ export function InlineSecretField({
           {isLoading ? (
             <span role="status" className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
               <Loader2 size={13} className="shrink-0 animate-spin" aria-hidden />
-              <span>读取中…</span>
+              <span>正在读取…</span>
             </span>
           ) : isRevealed ? (
-            <div className="inline-secret-plain-wrap" aria-label={`${subjectLabel}原文`}>
+            <div className="inline-secret-plain-wrap" aria-label={`${subjectLabel}明文`}>
               <code className="inline-secret-plain">{revealedText}</code>
             </div>
           ) : trimmedHint ? (
             <>
               <Lock size={13} className="shrink-0 text-muted-foreground" aria-hidden />
-              <code className="inline-secret-mask" title="只读脱敏掩码（不含完整原文）">
+              <code className="inline-secret-mask" title="仅显示部分字符，点击「查看」读取完整内容">
                 {trimmedHint}
               </code>
             </>
@@ -390,7 +390,7 @@ export function InlineSecretField({
                 {copyStatus === "copied"
                   ? <Check size={12} style={{ color: "var(--good-fg)" }} aria-hidden />
                   : <Copy size={12} aria-hidden />}
-                <span>{copyStatus === "copied" ? "已复制" : copyStatus === "failed" ? "手动复制" : "复制"}</span>
+                <span>{copyStatus === "copied" ? "已复制" : copyStatus === "failed" ? "请手动复制" : "复制"}</span>
               </button>
               <button
                 type="button"

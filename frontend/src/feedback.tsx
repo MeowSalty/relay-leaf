@@ -44,27 +44,27 @@ export function notifyMutation(
 ) {
   const job = result.result;
   const app = job?.application;
-  const appLabel = app ? applicationLabels[app] : undefined;
+  const appLabel = app ? applicationLabels[app] || undefined : undefined;
 
   if (result.restriction) {
     const { enabled, installed, abort_issued, local_stop_confirmed } = result.restriction;
     const lines: string[] = [
       installed
-        ? enabled ? "当前已允许按配置发起新调用" : "当前已禁止开始新的调用"
-        : "当前使用限制待核实",
+        ? enabled ? "已允许接收新请求" : "已停止接收新请求"
+        : "启用状态待确认",
     ];
     if (abort_issued !== undefined) {
-      lines.push(abort_issued ? "已向在途请求发出中止指令" : "未发出强中止指令（不影响已在途请求）");
+      lines.push(abort_issued ? "已向进行中的请求发送中止指令" : "进行中的请求不受影响");
     }
     if (local_stop_confirmed !== undefined) {
-      lines.push(local_stop_confirmed ? "本进程停止已核实" : "本进程停止待核实");
+      lines.push(local_stop_confirmed ? "已确认停止" : "停止状态待确认");
     }
 
     const simpleEnable = enabled && installed && abort_issued === undefined && (app === "applied" || app === "not_applicable" || !app);
     const titleBase = options?.title ?? (enabled ? "已启用" : abort_issued ? "已停用并强中止" : "已停用");
     const title = appLabel ? `${titleBase} · ${appLabel}` : titleBase;
     if (simpleEnable) {
-      toast.success(title, { description: lines[0], dedupeKey: options?.dedupeKey });
+      toast.success(title, { dedupeKey: options?.dedupeKey });
       return;
     }
     const tone: ToastTone = app === "failed"
@@ -77,28 +77,34 @@ export function notifyMutation(
       title,
       duration: Number.POSITIVE_INFINITY,
       dedupeKey: options?.dedupeKey,
-      description: <ul className="mt-1 grid gap-0.5 text-xs">{lines.map((line) => <li key={line}>{line}</li>)}</ul>,
+      description: lines.join("；"),
     });
     return;
   }
 
   if (app === "pending" || app === "failed") {
-    const titleBase = options?.title ?? (job?.persistence === "saved" ? "已保存" : "操作已确认");
+    const titleBase = options?.title ?? (job?.persistence === "saved" ? "已保存" : "操作已完成");
     toast.show({
       tone: app === "failed" ? "danger" : "warn",
       title: `${titleBase} · ${appLabel}`,
       duration: Number.POSITIVE_INFINITY,
       dedupeKey: options?.dedupeKey,
       description: app === "pending"
-        ? "配置已保存，正在等待运行资源准备；可在「运行概览」查看进度。"
-        : "配置已保存，但本进程未能使其生效；请前往「运行概览」核实原因。",
+        ? "配置已保存，正在生效中，可在「运行概览」查看进度。"
+        : "配置已保存，但生效失败，请前往「运行概览」查看原因。",
+      action: {
+        label: "前往运行概览",
+        onClick: () => {
+          window.location.assign("/admin/publication");
+        },
+      },
     });
     return;
   }
 
   const defaultTitle = job?.persistence === "saved"
     ? (appLabel ? `已保存 · ${appLabel}` : "已保存")
-    : (appLabel ? `操作已确认 · ${appLabel}` : "操作已确认");
+    : (appLabel ? `操作已完成 · ${appLabel}` : "操作已完成");
   const title = options?.title ? (appLabel ? `${options.title} · ${appLabel}` : options.title) : defaultTitle;
   toast.success(title, { dedupeKey: options?.dedupeKey });
 }
@@ -152,17 +158,20 @@ export function ProblemModal({
 
   const parsed = parseConflictDetails(error.problem.details);
 
+  const hasDraftChoice = Boolean(onReloadKeepDraft || onReloadDiscardDraft);
   let title = titleOverride ?? "";
   let description = descriptionOverride ?? "";
   if (kind === "commit_unknown") {
-    title ||= "提交结果未知";
-    description ||= "未收到可核实的保存结果。请先核实当前状态，切勿盲目重复提交。";
+    title ||= "无法确认是否保存成功";
+    description ||= "与服务端连接中断，未收到保存结果。请先刷新核实当前状态，切勿直接重复提交。";
   } else if (kind === "edit_baseline") {
-    title ||= "编辑基线已失效";
-    description ||= "该对象已被其他操作修改或服务曾重启，本次未保存。请选择如何处理当前草稿：";
+    title ||= "内容已被更新，本次未保存";
+    description ||= hasDraftChoice
+      ? "该配置已被其他操作修改或服务曾重启。请选择如何处理当前修改："
+      : "该配置已被其他操作修改或服务曾重启，请刷新获取最新内容后再操作。";
   } else {
-    title ||= "无法删除：当前对象仍被其他配置引用";
-    description ||= "请先前往下方关联对象解除绑定或改绑，再回来删除：";
+    title ||= "无法删除：仍有其他配置正在引用";
+    description ||= "请先前往下方关联项解除绑定或替换，再回来删除：";
   }
 
   return (
@@ -196,7 +205,7 @@ export function ProblemModal({
           <div className="dialog-actions flex-wrap">
             {kind === "commit_unknown" && (
               <>
-                <Button variant="outline" onClick={onDismiss}>暂留本页查看草稿</Button>
+                <Button variant="outline" onClick={onDismiss}>留在本页</Button>
                 {extraAction}
                 {verifyHref && (
                   <Link
@@ -210,7 +219,7 @@ export function ProblemModal({
                 )}
                 {onReload && (
                   <Button variant="default" onClick={() => { onDismiss(); onReload(); }}>
-                    <RefreshCw size={14} />{verifyLabel ?? "核实当前状态"}
+                    <RefreshCw size={14} />{verifyLabel ?? "刷新核实"}
                   </Button>
                 )}
               </>
@@ -221,16 +230,16 @@ export function ProblemModal({
                 <Button variant="quiet" onClick={onDismiss}>留在本页</Button>
                 {onReloadKeepDraft && (
                   <Button variant="outline" onClick={() => { onDismiss(); onReloadKeepDraft(); }}>
-                    <RefreshCw size={14} />读取最新并保留草稿
+                    <RefreshCw size={14} />刷新并保留草稿
                   </Button>
                 )}
                 {onReloadDiscardDraft ? (
                   <Button variant="danger" onClick={() => { onDismiss(); onReloadDiscardDraft(); }}>
-                    放弃草稿并加载最新
+                    放弃修改并刷新
                   </Button>
                 ) : onReload ? (
                   <Button variant="default" onClick={() => { onDismiss(); onReload(); }}>
-                    <RefreshCw size={14} />重新读取最新状态
+                    <RefreshCw size={14} />刷新最新内容
                   </Button>
                 ) : null}
               </>
@@ -288,8 +297,9 @@ export function FloatingSaveBar({
         {onReset && (
           <Confirm
             label="还原"
-            title="还原未保存修改"
-            description="将放弃当前表单中的未保存改动，恢复到上次读取的已保存内容。"
+            title="还原未保存的修改"
+            description="将放弃当前表单中的未保存修改，恢复到上次已保存的内容。"
+            confirmLabel="确认还原"
             dangerous={false}
             disabled={busy || resetDisabled}
             onConfirm={onReset}

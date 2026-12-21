@@ -134,7 +134,7 @@ export async function api<T>(path: string, init: {
   const data = await response.json().catch(() => undefined);
   if (!response.ok || data === undefined) {
     throw new APIError(response.status, data?.error ?? (response.status === 401
-      ? { code: "authentication_required", message: "请登录管理账号。" }
+      ? { code: "authentication_required", message: "登录状态已过期，请重新登录。" }
       : noResponse));
   }
   return data;
@@ -1349,22 +1349,22 @@ export function blockScopeLabel(scope?: CooldownScope): string {
 export function cooldownTriggerLabel(trigger: CooldownTrigger, status?: number): string {
   switch (trigger) {
     case "status_429":
-      return status ? `429 限流 (HTTP ${status})` : "429 限流";
+      return "429 限流";
     case "status_5xx":
-      return status ? `5xx 错误 (HTTP ${status})` : "5xx 错误";
+      return status ? `5xx 错误（HTTP ${status}）` : "5xx 错误";
     case "status_4xx":
-      return status ? `4xx 错误 (HTTP ${status})` : "4xx 错误";
+      return status ? `4xx 错误（HTTP ${status}）` : "4xx 错误";
     case "transport_failure":
       return "传输失败";
     case "auth_failure":
-      return status ? `认证失效 (HTTP ${status})` : "认证失效";
+      return status ? `认证失效（HTTP ${status}）` : "认证失效";
     case "insufficient_balance":
-      return status ? `余额不足 (HTTP ${status})` : "余额不足";
+      return status ? `余额不足（HTTP ${status}）` : "余额不足";
     case "model_not_found":
-      return status ? `模型不存在 (HTTP ${status})` : "模型不存在";
+      return status ? `模型不存在（HTTP ${status}）` : "模型不存在";
     case "policy_isolate":
       return "策略隔离";
     default:
-      return trigger;
+      return "运行态触发";
   }
 }
