@@ -122,6 +122,7 @@ func (s *Server) serveObservations(w http.ResponseWriter, req *http.Request, pat
 				"series_step":      result.SeriesStep,
 				"tz_offset_min":    result.TZOffsetMin,
 				"latency_mode":     result.LatencyMode,
+				"latency_cap_ms":   result.LatencyCapMs,
 				"retention":        result.Retention,
 				"summary":          result.Summary,
 				"series":           result.Series,

@@ -147,6 +147,7 @@ func TestObservationAnalyticsClearAndRollupSettingsAPI(t *testing.T) {
 		SeriesStep      string                            `json:"series_step"`
 		TZOffsetMin     int                               `json:"tz_offset_min"`
 		LatencyMode     string                            `json:"latency_mode"`
+		LatencyCapMs    int64                             `json:"latency_cap_ms"`
 		Retention       database.AnalyticsRetention       `json:"retention"`
 		Summary         database.AnalyticsSummary         `json:"summary"`
 		Series          []database.AnalyticsSeriesPoint   `json:"series"`
@@ -158,10 +159,10 @@ func TestObservationAnalyticsClearAndRollupSettingsAPI(t *testing.T) {
 	if err := json.Unmarshal(sessRes.Body.Bytes(), &payload); err != nil {
 		t.Fatalf("decode analytics response: %v (body=%s)", err, sessRes.Body)
 	}
-	if !strings.Contains(sessRes.Body.String(), `"breakdown_series"`) {
-		t.Fatalf("expected raw JSON response to contain breakdown_series: %s", sessRes.Body)
+	if !strings.Contains(sessRes.Body.String(), `"breakdown_series"`) || !strings.Contains(sessRes.Body.String(), `"latency_cap_ms":3600000`) {
+		t.Fatalf("expected raw JSON response to contain breakdown_series and latency_cap_ms: %s", sessRes.Body)
 	}
-	if payload.Resolution != "5m" || payload.SeriesStep != "5m" || payload.LatencyMode != "histogram_estimated" {
+	if payload.Resolution != "5m" || payload.SeriesStep != "5m" || payload.LatencyMode != "histogram_estimated" || payload.LatencyCapMs != 3600000 {
 		t.Fatalf("unexpected analytics metadata: %+v", payload)
 	}
 	if payload.Summary.Requests.Total != 2 || payload.Summary.Requests.FirstTryOk != 1 || payload.Summary.Attempts.Total != 2 {

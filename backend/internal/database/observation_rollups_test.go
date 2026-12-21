@@ -207,7 +207,7 @@ func TestObservationRollupsAccumulationAnalyticsAndSemantics(t *testing.T) {
 		if err != nil {
 			t.Fatalf("QueryObservationAnalytics(5m) failed: %v", err)
 		}
-		if res5m.Resolution != "5m" || res5m.SeriesStep != "5m" || res5m.LatencyMode != "histogram_estimated" {
+		if res5m.Resolution != "5m" || res5m.SeriesStep != "5m" || res5m.LatencyMode != "histogram_estimated" || res5m.LatencyCapMs != 3600000 {
 			t.Fatalf("unexpected resolution metadata: %+v", res5m)
 		}
 
@@ -286,7 +286,7 @@ func TestObservationRollupsAccumulationAnalyticsAndSemantics(t *testing.T) {
 		if err != nil {
 			t.Fatalf("QueryObservationAnalytics(day +480) failed: %v", err)
 		}
-		if resDay.Resolution != "1h" || resDay.SeriesStep != "day" || resDay.TZOffsetMin != 480 {
+		if resDay.Resolution != "1h" || resDay.SeriesStep != "day" || resDay.TZOffsetMin != 480 || resDay.LatencyCapMs != 3600000 {
 			t.Fatalf("unexpected day metadata: %+v", resDay)
 		}
 		if len(resDay.Series) != 2 {

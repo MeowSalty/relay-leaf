@@ -282,8 +282,8 @@
     - `tz_offset_min`：可选整数（默认 `0`，范围 `-720–840`，调用方本地时区相对 UTC 的分钟偏移，仅影响本地自然日归组），非法值返回 `400 invalid_input`；
     - 维度筛选：可选 `caller_id`、`request_profile_id`、`model`、`operation`、`reasoning_effort`、`upstream_id`、`credential_id`、`wire_model`；
     - 排行与诊断参数：可选 `breakdown_by`（单维排行维度，默认 `model`：`caller`、`model`、`upstream`、`credential`、`wire_model`、`request_profile`、`operation` 或 `reasoning_effort`，非法值返回 `400 invalid_input`）与 `top_n`（单维排行及错误诊断 Top N 上限，默认 `15`，范围 `1–50`）。
-  - 响应形态：`{resolution:"5m"|"1h",series_step:"5m"|"1h"|"day",tz_offset_min,latency_mode:"histogram_estimated",retention,summary,series,breakdown,breakdown_series,errors,coverage}`：
-    - `latency_mode` 明确标示预聚合延迟 P50/P95 为固定对数区间直方图合并估算值，区别于明细精确分位；各延迟对象同时提供精确平均值（`ttfb_avg_ms?`/`ttft_avg_ms?`/`duration_avg_ms?`）与样本数。
+  - 响应形态：`{resolution:"5m"|"1h",series_step:"5m"|"1h"|"day",tz_offset_min,latency_mode:"histogram_estimated",latency_cap_ms,retention,summary,series,breakdown,breakdown_series,errors,coverage}`：
+    - `latency_mode` 明确标示预聚合延迟 P50/P95 为固定对数区间直方图合并估算值，区别于明细精确分位；`latency_cap_ms` 返回当前直方图封顶上界（`3600000` 毫秒，即 60 分钟，超出上界的样本落入溢出桶并在分位估算触顶时返回该值）；各延迟对象同时提供不受封顶影响的精确平均值（`ttfb_avg_ms?`/`ttft_avg_ms?`/`duration_avg_ms?`）与样本数。
     - `retention` 为 `{detail_retained_after,rollup_5m_retained_after,rollup_1h_retained_after}`，返回当前查询时刻主明细与两级预聚合的有效逻辑保留起始边界（RFC3339 时间戳）。
     - `summary` 汇总查询范围内的请求总量、一次成功率、重试次数与重试兜底成功数、尝试总量与 5 类结果分布（`outcomes`）、估算延迟分位与精确均值、流式有效输出速率（由 `stream_output_tokens` 与 `stream_gen_ms` 累加量派生）以及按 12 个计量语义分组的相容 Token 汇总（`groups`，严格不跨组混加、不补零）。
     - `series` 返回按 `series_step` 由旧到新排列的时序点数组（含时间边界、请求/重试/结果计数、延迟估算分位与均值、流式输出速率及相容 Token 分组）。

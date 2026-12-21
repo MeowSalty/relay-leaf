@@ -191,6 +191,7 @@ type ObservationAnalyticsResult struct {
 	SeriesStep      string                   `json:"series_step"`
 	TZOffsetMin     int                      `json:"tz_offset_min"`
 	LatencyMode     string                   `json:"latency_mode"`
+	LatencyCapMs    int64                    `json:"latency_cap_ms"`
 	Retention       AnalyticsRetention       `json:"retention"`
 	Summary         AnalyticsSummary         `json:"summary"`
 	Series          []AnalyticsSeriesPoint   `json:"series"`
@@ -1012,11 +1013,12 @@ func (s *Store) queryObservationAnalyticsAt(ctx context.Context, input Observati
 	}
 
 	return ObservationAnalyticsResult{
-		Resolution:  resolution,
-		SeriesStep:  seriesStep,
-		TZOffsetMin: input.TZOffsetMin,
-		LatencyMode: "histogram_estimated",
-		Retention:   retentionView,
+		Resolution:   resolution,
+		SeriesStep:   seriesStep,
+		TZOffsetMin:  input.TZOffsetMin,
+		LatencyMode:  "histogram_estimated",
+		LatencyCapMs: observation.LatencyHistogramOverflowMs,
+		Retention:    retentionView,
 		Summary: AnalyticsSummary{
 			Requests: reqSummary.toSummary(),
 			Attempts: attSummary.toSummary(),
