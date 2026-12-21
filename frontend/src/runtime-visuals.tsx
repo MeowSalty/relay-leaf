@@ -343,7 +343,7 @@ function formatAxisCount(val: number): string {
   return String(Math.round(val));
 }
 
-function computeStackedSegments(
+export function computeStackedSegments(
   segments: { key: string; count: number; color: string }[],
   totalHeightPx: number,
   maxHeightPx: number,
@@ -408,12 +408,12 @@ function normalizeBuckets12(buckets?: RuntimeBucket[]): (RuntimeBucket | null)[]
 // Portal Floating Tooltip (immune to overflow-x-auto clipping)
 // ---------------------------------------------------------------------------
 
-interface TooltipAnchor {
+export interface TooltipAnchor {
   rect: DOMRect;
   content: ReactNode;
 }
 
-function FloatingPortalTooltip({ anchor }: { anchor: TooltipAnchor | null }) {
+export function FloatingPortalTooltip({ anchor }: { anchor: TooltipAnchor | null }) {
   const ref = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState<{ left: number; top: number; ready: boolean }>({
     left: -9999,
@@ -459,7 +459,7 @@ function FloatingPortalTooltip({ anchor }: { anchor: TooltipAnchor | null }) {
   );
 }
 
-function usePortalTooltip() {
+export function usePortalTooltip() {
   const [anchor, setAnchor] = useState<TooltipAnchor | null>(null);
 
   const show = useCallback((el: Element, content: ReactNode) => {

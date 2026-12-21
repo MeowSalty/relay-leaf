@@ -1,6 +1,7 @@
 import { Link } from "@tanstack/react-router";
-import { AlertTriangle, ArrowUpRight, BarChart3, Search, Sparkles, X } from "lucide-react";
-import { useRef, useState, type ReactNode } from "react";
+import { AlertTriangle, ArrowUpRight, BarChart3, Check, ChevronDown, Search, Sparkles, X } from "lucide-react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from "react";
+import { createPortal } from "react-dom";
 import {
   formatDurationMs, formatSuccessRate, formatTokensPerSec,
   type HealthTier, type RuntimeCredential, type RuntimeUpstream, type UsageCounter,
@@ -189,6 +190,15 @@ export function readQueryParam(params: URLSearchParams, key: string): string {
   return trimmed;
 }
 
+export const DEFAULT_NUMERIC_ID_SEARCH_KEYS: ReadonlySet<string> = new Set([
+  "caller_id",
+  "request_profile_id",
+  "upstream_id",
+  "credential_id",
+]);
+
+const POSITIVE_INT_ID_RE = /^[1-9]\d*$/;
+
 export function buildSearchParams(params: Record<string, string | undefined>): Record<string, string> {
   const out: Record<string, string> = {};
   for (const [k, v] of Object.entries(params)) {
@@ -198,10 +208,529 @@ export function buildSearchParams(params: Record<string, string | undefined>): R
   return out;
 }
 
+export function buildRouterSearchParams(
+  params: Record<string, string | undefined>,
+  numericIdKeys: ReadonlySet<string> = DEFAULT_NUMERIC_ID_SEARCH_KEYS,
+): Record<string, string | number> {
+  const out: Record<string, string | number> = {};
+  for (const [k, v] of Object.entries(params)) {
+    const trimmed = v?.trim();
+    if (!trimmed) continue;
+    if (numericIdKeys.has(k) && POSITIVE_INT_ID_RE.test(trimmed)) {
+      const parsed = Number(trimmed);
+      out[k] = Number.isSafeInteger(parsed) ? parsed : trimmed;
+    } else {
+      out[k] = trimmed;
+    }
+  }
+  return out;
+}
+
 export function healthTone(tier?: HealthTier): "good" | "warn" | "danger" {
   if (tier === "suspended") return "danger";
   if (tier === "degraded") return "warn";
   return "good";
+}
+
+type PopoverRect = {
+  left: number;
+  width: number;
+  top?: number;
+  bottom?: number;
+  maxHeight: number;
+};
+
+function useAnchoredPopover(
+  open: boolean,
+  anchorRef: RefObject<HTMLElement | null>,
+  minWidth = 0,
+): PopoverRect | undefined {
+  const [rect, setRect] = useState<PopoverRect>();
+
+  useLayoutEffect(() => {
+    if (!open) {
+      setRect(undefined);
+      return;
+    }
+    function updatePosition() {
+      const box = anchorRef.current?.getBoundingClientRect();
+      if (!box) return;
+      const gap = 4;
+      const margin = 12;
+      const width = Math.max(box.width, minWidth);
+      const maxLeft = Math.max(margin, window.innerWidth - width - margin);
+      const left = Math.min(Math.max(margin, box.left), maxLeft);
+      const spaceBelow = window.innerHeight - box.bottom - gap - margin;
+      const spaceAbove = box.top - gap - margin;
+      const flipUp = spaceBelow < 180 && spaceAbove > spaceBelow;
+      const maxHeight = Math.max(120, Math.min(260, flipUp ? spaceAbove : spaceBelow));
+      setRect(
+        flipUp
+          ? { left, width, bottom: window.innerHeight - box.top + gap, maxHeight }
+          : { left, width, top: box.bottom + gap, maxHeight },
+      );
+    }
+    updatePosition();
+    window.addEventListener("scroll", updatePosition, true);
+    window.addEventListener("resize", updatePosition);
+    return () => {
+      window.removeEventListener("scroll", updatePosition, true);
+      window.removeEventListener("resize", updatePosition);
+    };
+  }, [open, anchorRef, minWidth]);
+
+  return rect;
+}
+
+export interface FilterSelectOption {
+  value: string;
+  label: string;
+  keywords?: string;
+  dividerBefore?: boolean;
+}
+
+export interface FilterSelectProps {
+  ariaLabel: string;
+  value: string;
+  options: readonly FilterSelectOption[];
+  placeholder?: string;
+  searchable?: boolean;
+  searchPlaceholder?: string;
+  emptyText?: string;
+  disabled?: boolean;
+  compact?: boolean;
+  minPopoverWidth?: number;
+  className?: string;
+  onChange: (next: string) => void;
+}
+
+export function FilterSelect({
+  ariaLabel,
+  value,
+  options,
+  placeholder = "请选择…",
+  searchable,
+  searchPlaceholder = "搜索选项…",
+  emptyText = "无匹配选项",
+  disabled = false,
+  compact = false,
+  minPopoverWidth = 0,
+  className = "",
+  onChange,
+}: FilterSelectProps) {
+  const listId = useId();
+  const [open, setOpen] = useState(false);
+  const [keyword, setKeyword] = useState("");
+  const [activeIndex, setActiveIndex] = useState(-1);
+  const anchorRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const popoverRef = useRef<HTMLDivElement>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const popoverStyle = useAnchoredPopover(open && !disabled, anchorRef, minPopoverWidth);
+
+  const showSearch = searchable ?? options.length > 6;
+  const selectedOption = options.find((opt) => opt.value === value);
+
+  const filteredOptions = useMemo(() => {
+    const q = keyword.trim().toLowerCase();
+    if (!q) return options;
+    return options.filter((opt) =>
+      opt.label.toLowerCase().includes(q) ||
+      opt.value.toLowerCase().includes(q) ||
+      (opt.keywords && opt.keywords.toLowerCase().includes(q)),
+    );
+  }, [options, keyword]);
+
+  useEffect(() => {
+    if (!open) {
+      setKeyword("");
+      setActiveIndex(-1);
+      return;
+    }
+    const idx = filteredOptions.findIndex((opt) => opt.value === value);
+    setActiveIndex(idx >= 0 ? idx : (filteredOptions.length > 0 ? 0 : -1));
+  }, [open, filteredOptions, value]);
+
+  useEffect(() => {
+    if (!open || !showSearch) return;
+    const frame = requestAnimationFrame(() => searchInputRef.current?.focus());
+    return () => cancelAnimationFrame(frame);
+  }, [open, showSearch]);
+
+  useEffect(() => {
+    if (!open) return;
+    function handlePointerDown(event: PointerEvent) {
+      const target = event.target as Node | null;
+      if (!target) return;
+      if (anchorRef.current?.contains(target) || popoverRef.current?.contains(target)) return;
+      setOpen(false);
+    }
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") {
+        setOpen(false);
+        triggerRef.current?.focus();
+      }
+    }
+    document.addEventListener("pointerdown", handlePointerDown);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", handlePointerDown);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [open]);
+
+  function selectValue(next: string) {
+    onChange(next);
+    setOpen(false);
+    triggerRef.current?.focus();
+  }
+
+  function handleListNavigation(event: ReactKeyboardEvent) {
+    if (event.nativeEvent.isComposing) return;
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      if (!open) {
+        setOpen(true);
+        return;
+      }
+      if (filteredOptions.length > 0) {
+        setActiveIndex((idx) => (idx + 1) % filteredOptions.length);
+      }
+    } else if (event.key === "ArrowUp") {
+      event.preventDefault();
+      if (!open) {
+        setOpen(true);
+        return;
+      }
+      if (filteredOptions.length > 0) {
+        setActiveIndex((idx) => (idx <= 0 ? filteredOptions.length - 1 : idx - 1));
+      }
+    } else if (event.key === "Enter" && open) {
+      event.preventDefault();
+      if (activeIndex >= 0 && filteredOptions[activeIndex]) {
+        selectValue(filteredOptions[activeIndex].value);
+      }
+    }
+  }
+
+  return (
+    <div ref={anchorRef} className={"filter-control" + (className ? " " + className : "")}>
+      <button
+        ref={triggerRef}
+        type="button"
+        role="combobox"
+        aria-label={ariaLabel}
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        aria-controls={open ? listId : undefined}
+        data-open={open || undefined}
+        disabled={disabled}
+        className={
+          "filter-select-trigger" +
+          (compact ? " filter-select-trigger-compact" : "")
+        }
+        onClick={() => setOpen((prev) => !prev)}
+        onKeyDown={handleListNavigation}
+      >
+        <span className={"min-w-0 truncate" + (!selectedOption ? " text-muted-foreground" : "")}>
+          {selectedOption ? selectedOption.label : placeholder}
+        </span>
+        <ChevronDown size={compact ? 12 : 14} data-open={open || undefined} className="filter-chevron" />
+      </button>
+
+      {open && !disabled && popoverStyle && createPortal(
+        <div
+          ref={popoverRef}
+          className="filter-popover"
+          style={{
+            left: popoverStyle.left,
+            width: popoverStyle.width,
+            top: popoverStyle.top,
+            bottom: popoverStyle.bottom,
+          }}
+        >
+          {showSearch && (
+            <div className="filter-popover-search">
+              <Search size={13} className="shrink-0 text-muted-foreground" />
+              <input
+                ref={searchInputRef}
+                type="text"
+                aria-label={searchPlaceholder}
+                placeholder={searchPlaceholder}
+                value={keyword}
+                onChange={(event) => setKeyword(event.target.value)}
+                onKeyDown={handleListNavigation}
+              />
+              {keyword && (
+                <button
+                  type="button"
+                  className="filter-combobox-icon-btn"
+                  aria-label="清空搜索"
+                  onClick={() => {
+                    setKeyword("");
+                    searchInputRef.current?.focus();
+                  }}
+                >
+                  <X size={12} />
+                </button>
+              )}
+            </div>
+          )}
+
+          <div
+            id={listId}
+            role="listbox"
+            aria-label={ariaLabel}
+            className="filter-popover-list"
+            style={{ maxHeight: Math.max(100, popoverStyle.maxHeight - (showSearch ? 40 : 0)) }}
+          >
+            {filteredOptions.length === 0 ? (
+              <div className="filter-popover-empty">{emptyText}</div>
+            ) : (
+              filteredOptions.map((opt, index) => {
+                const selected = opt.value === value;
+                const active = index === activeIndex;
+                return (
+                  <div key={opt.value || "__empty__"}>
+                    {opt.dividerBefore && index > 0 && <div className="filter-popover-divider" />}
+                    <button
+                      type="button"
+                      role="option"
+                      aria-selected={selected}
+                      data-active={active || undefined}
+                      data-selected={selected || undefined}
+                      className="filter-popover-option"
+                      onMouseEnter={() => setActiveIndex(index)}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        selectValue(opt.value);
+                      }}
+                    >
+                      <span className="min-w-0 truncate">{opt.label}</span>
+                      {selected && (
+                        <Check size={14} className="shrink-0" style={{ color: "var(--good-fg)" }} />
+                      )}
+                    </button>
+                  </div>
+                );
+              })
+            )}
+          </div>
+        </div>,
+        document.body,
+      )}
+    </div>
+  );
+}
+
+export interface FilterComboboxProps {
+  ariaLabel?: string;
+  value: string;
+  suggestions: readonly string[];
+  placeholder?: string;
+  emptyText?: string;
+  noSuggestionsText?: string;
+  mono?: boolean;
+  disabled?: boolean;
+  onChange: (next: string) => void;
+}
+
+export function FilterCombobox({
+  ariaLabel,
+  value,
+  suggestions,
+  placeholder,
+  emptyText = "无匹配候选，可直接按输入精确匹配",
+  noSuggestionsText = "暂无历史候选，可直接输入精确值",
+  mono = false,
+  disabled = false,
+  onChange,
+}: FilterComboboxProps) {
+  const listId = useId();
+  const [open, setOpen] = useState(false);
+  const [hasTypedSinceOpen, setHasTypedSinceOpen] = useState(false);
+  const [activeIndex, setActiveIndex] = useState(-1);
+  const anchorRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const popoverRef = useRef<HTMLDivElement>(null);
+  const popoverStyle = useAnchoredPopover(open && !disabled, anchorRef);
+
+  const trimmed = value.trim();
+  const filteredSuggestions = useMemo(() => {
+    if (!hasTypedSinceOpen || !trimmed) return suggestions;
+    const q = trimmed.toLowerCase();
+    return suggestions.filter((item) => item.toLowerCase().includes(q));
+  }, [suggestions, hasTypedSinceOpen, trimmed]);
+
+  useEffect(() => {
+    setActiveIndex(-1);
+  }, [filteredSuggestions, open]);
+
+  useEffect(() => {
+    if (!open) {
+      setHasTypedSinceOpen(false);
+      return;
+    }
+    function handlePointerDown(event: PointerEvent) {
+      const target = event.target as Node | null;
+      if (!target) return;
+      if (anchorRef.current?.contains(target) || popoverRef.current?.contains(target)) return;
+      setOpen(false);
+    }
+    document.addEventListener("pointerdown", handlePointerDown);
+    return () => document.removeEventListener("pointerdown", handlePointerDown);
+  }, [open]);
+
+  function pickSuggestion(item: string) {
+    onChange(item);
+    setOpen(false);
+    setActiveIndex(-1);
+  }
+
+  return (
+    <div ref={anchorRef} className="filter-control">
+      <div className="filter-combobox-wrap">
+        <input
+          ref={inputRef}
+          type="text"
+          role="combobox"
+          aria-label={ariaLabel}
+          aria-expanded={open}
+          aria-controls={open ? listId : undefined}
+          aria-autocomplete="list"
+          autoComplete="off"
+          disabled={disabled}
+          className={
+            "filter-combobox-input" +
+            (value ? " filter-combobox-input-clearable" : "") +
+            (mono ? " font-mono" : "")
+          }
+          placeholder={placeholder}
+          value={value}
+          onFocus={() => setOpen(true)}
+          onChange={(event) => {
+            onChange(event.target.value);
+            setHasTypedSinceOpen(true);
+            if (!open) setOpen(true);
+          }}
+          onKeyDown={(event) => {
+            if (event.nativeEvent.isComposing) return;
+            if (event.key === "ArrowDown") {
+              event.preventDefault();
+              if (!open) {
+                setOpen(true);
+                return;
+              }
+              if (filteredSuggestions.length > 0) {
+                setActiveIndex((idx) => (idx + 1) % filteredSuggestions.length);
+              }
+            } else if (event.key === "ArrowUp") {
+              event.preventDefault();
+              if (filteredSuggestions.length > 0) {
+                setActiveIndex((idx) => (idx <= 0 ? filteredSuggestions.length - 1 : idx - 1));
+              }
+            } else if (event.key === "Enter" && open && activeIndex >= 0 && filteredSuggestions[activeIndex]) {
+              event.preventDefault();
+              pickSuggestion(filteredSuggestions[activeIndex]);
+            } else if (event.key === "Escape" && open) {
+              event.preventDefault();
+              setOpen(false);
+            }
+          }}
+        />
+        <div className="filter-combobox-actions">
+          {value && !disabled && (
+            <button
+              type="button"
+              className="filter-combobox-icon-btn"
+              aria-label="清空输入"
+              title="清空"
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={(event) => {
+                event.stopPropagation();
+                onChange("");
+                setHasTypedSinceOpen(false);
+                inputRef.current?.focus();
+              }}
+            >
+              <X size={13} />
+            </button>
+          )}
+          <button
+            type="button"
+            tabIndex={-1}
+            className="filter-combobox-icon-btn"
+            aria-label={open ? "收起候选列表" : "展开候选列表"}
+            disabled={disabled}
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={(event) => {
+              event.stopPropagation();
+              if (open) {
+                setOpen(false);
+              } else {
+                setHasTypedSinceOpen(false);
+                setOpen(true);
+                inputRef.current?.focus();
+              }
+            }}
+          >
+            <ChevronDown size={14} data-open={open || undefined} className="filter-chevron" />
+          </button>
+        </div>
+      </div>
+
+      {open && !disabled && popoverStyle && createPortal(
+        <div
+          ref={popoverRef}
+          id={listId}
+          role="listbox"
+          aria-label={ariaLabel}
+          className="filter-popover"
+          style={{
+            left: popoverStyle.left,
+            width: popoverStyle.width,
+            top: popoverStyle.top,
+            bottom: popoverStyle.bottom,
+          }}
+        >
+          <div className="filter-popover-list" style={{ maxHeight: popoverStyle.maxHeight }}>
+            {suggestions.length === 0 ? (
+              <div className="filter-popover-empty">{noSuggestionsText}</div>
+            ) : filteredSuggestions.length === 0 ? (
+              <div className="filter-popover-empty">{emptyText}</div>
+            ) : (
+              filteredSuggestions.map((item, index) => {
+                const selected = trimmed === item;
+                const active = index === activeIndex;
+                return (
+                  <button
+                    key={item}
+                    type="button"
+                    role="option"
+                    aria-selected={selected}
+                    data-active={active || undefined}
+                    data-selected={selected || undefined}
+                    className={"filter-popover-option" + (mono ? " font-mono text-[12.5px]" : "")}
+                    onMouseDown={(event) => {
+                      event.preventDefault();
+                      pickSuggestion(item);
+                    }}
+                    onMouseEnter={() => setActiveIndex(index)}
+                  >
+                    <span className="min-w-0 truncate">{item}</span>
+                    {selected && (
+                      <Check size={14} className="shrink-0" style={{ color: "var(--good-fg)" }} />
+                    )}
+                  </button>
+                );
+              })
+            )}
+          </div>
+        </div>,
+        document.body,
+      )}
+    </div>
+  );
 }
 
 export interface ResourceIdFilterProps<T extends Item> {
@@ -228,60 +757,37 @@ export function ResourceIdFilter<T extends Item>({
   onChange,
 }: ResourceIdFilterProps<T>) {
   const [manualChosen, setManualChosen] = useState(false);
-  const [searchOpen, setSearchOpen] = useState(false);
-  const [keyword, setKeyword] = useState("");
   const manualInputRef = useRef<HTMLInputElement>(null);
 
   const list = items ?? [];
   const existsInList = !!value && list.some((entry) => entry.id === value);
   const isManual = manualChosen || (!!value && !isPending && !existsInList);
 
-  const normalizedQuery = keyword.trim().toLowerCase();
-  const filteredItems = normalizedQuery
-    ? list.filter((entry) =>
-      entry.id === value ||
-      entry.id.toLowerCase().includes(normalizedQuery) ||
-      nameOf(entry).toLowerCase().includes(normalizedQuery) ||
-      formatOption(entry).toLowerCase().includes(normalizedQuery))
-    : list;
-
-  const showSearchInput = !isManual && (searchOpen || list.length > 6);
+  const selectOptions = useMemo<FilterSelectOption[]>(() => {
+    const opts: FilterSelectOption[] = [
+      { value: "", label: isPending && !list.length ? `正在读取${label}…` : allLabel },
+      ...list.map((entry) => ({
+        value: entry.id,
+        label: formatOption(entry),
+        keywords: `${entry.id} #${entry.id} ${nameOf(entry)}`,
+      })),
+      { value: "__manual__", label: manualOptionLabel, dividerBefore: true },
+    ];
+    return opts;
+  }, [isPending, list, label, allLabel, formatOption, manualOptionLabel]);
 
   return (
     <div className="field">
-      <div className="flex items-center justify-between gap-2">
-        <span>{label}</span>
-        {!isManual && list.length > 0 && list.length <= 6 && (
-          <button
-            type="button"
-            className="inline-flex items-center gap-1 text-xs font-normal text-muted-foreground hover:text-foreground"
-            onClick={() => {
-              setSearchOpen((prev) => {
-                if (prev) setKeyword("");
-                return !prev;
-              });
-            }}
-          >
-            <Search size={12} />{searchOpen ? "收起搜索" : "搜索"}
-          </button>
-        )}
-      </div>
+      <span>{label}</span>
 
-      {showSearchInput && (
-        <input
-          type="search"
-          aria-label={`搜索${label}`}
-          placeholder={`搜索${label}名称或 #编号…`}
-          value={keyword}
-          onChange={(event) => setKeyword(event.target.value)}
-        />
-      )}
-
-      <select
-        aria-label={label}
+      <FilterSelect
+        ariaLabel={label}
         value={isManual ? "__manual__" : value}
-        onChange={(event) => {
-          const next = event.target.value;
+        options={selectOptions}
+        searchable={list.length > 5}
+        searchPlaceholder={`搜索${label}名称或 #编号…`}
+        emptyText={`无匹配的${label}`}
+        onChange={(next) => {
           if (next === "__manual__") {
             setManualChosen(true);
             if (existsInList) onChange("");
@@ -291,15 +797,7 @@ export function ResourceIdFilter<T extends Item>({
             onChange(next);
           }
         }}
-      >
-        <option value="">{isPending && !list.length ? `正在读取${label}…` : allLabel}</option>
-        {filteredItems.map((entry) => (
-          <option key={entry.id} value={entry.id}>
-            {formatOption(entry)}
-          </option>
-        ))}
-        <option value="__manual__">{manualOptionLabel}</option>
-      </select>
+      />
 
       {isManual && (
         <div className="flex items-center gap-1.5">
@@ -517,7 +1015,7 @@ export function RuntimeHealthComparisonTable({
                           className="button button-quiet !min-h-7 !px-2 !py-0.5 !text-xs whitespace-nowrap"
                           to="/$category"
                           params={{ category: "analytics" }}
-                          search={{ upstream_id: u.upstream_id, range: "24h" } as never}
+                          search={buildRouterSearchParams({ upstream_id: u.upstream_id, range: "24h" }) as never}
                         >
                           <BarChart3 size={12} />统计分析
                         </Link>
@@ -525,7 +1023,7 @@ export function RuntimeHealthComparisonTable({
                           className="button button-quiet !min-h-7 !px-2 !py-0.5 !text-xs whitespace-nowrap"
                           to="/$category"
                           params={{ category: "observations" }}
-                          search={{ view: "attempt", upstream_id: u.upstream_id, outcome: "failed" } as never}
+                          search={buildRouterSearchParams({ view: "attempt", upstream_id: u.upstream_id, outcome: "failed" }) as never}
                         >
                           查近期失败 <ArrowUpRight size={12} />
                         </Link>
@@ -608,11 +1106,11 @@ export function RuntimeHealthComparisonTable({
                           className="button button-quiet !min-h-7 !px-2 !py-0.5 !text-xs whitespace-nowrap"
                           to="/$category"
                           params={{ category: "analytics" }}
-                          search={{
+                          search={buildRouterSearchParams({
                             upstream_id: c.upstream_id,
                             credential_id: c.credential_id,
                             range: "24h",
-                          } as never}
+                          }) as never}
                         >
                           <BarChart3 size={12} />统计分析
                         </Link>
@@ -620,12 +1118,12 @@ export function RuntimeHealthComparisonTable({
                           className="button button-quiet !min-h-7 !px-2 !py-0.5 !text-xs whitespace-nowrap"
                           to="/$category"
                           params={{ category: "observations" }}
-                          search={{
+                          search={buildRouterSearchParams({
                             view: "attempt",
                             upstream_id: c.upstream_id,
                             credential_id: c.credential_id,
                             outcome: "failed",
-                          } as never}
+                          }) as never}
                         >
                           查近期失败 <ArrowUpRight size={12} />
                         </Link>
