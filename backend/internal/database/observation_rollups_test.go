@@ -2,7 +2,10 @@ package database
 
 import (
 	"encoding/json"
+	"fmt"
 	"math"
+	"slices"
+	"strconv"
 	"testing"
 	"time"
 
@@ -476,5 +479,505 @@ func TestObservationRollupClearTrimAndMonotonicCutoffs(t *testing.T) {
 		if err != nil || analyticsReopened.Summary.Requests.Total != 0 {
 			t.Fatalf("lengthening Rollup5m resurrected trimmed buckets: got %d", analyticsReopened.Summary.Requests.Total)
 		}
+	})
+}
+
+func TestObservationRollupBreakdownSeriesAndDualScope(t *testing.T) {
+	testMaintenanceDatabases(t, func(t *testing.T, config Config) {
+		ctx, store := maintenanceStore(t, config)
+		now := time.Now().UTC().Truncate(time.Hour)
+
+		saveReqs := func(reqs ...observation.Request) {
+			t.Helper()
+			records := make([]ObservationRecord, 0, len(reqs))
+			for _, r := range reqs {
+				raw, err := json.Marshal(r)
+				if err != nil {
+					t.Fatal(err)
+				}
+				records = append(records, ObservationRecord{
+					ID:        r.ID,
+					StartedAt: r.StartedAt,
+					CallerID:  r.CallerID,
+					Detail:    raw,
+				})
+			}
+			if err := store.SaveObservations(ctx, records); err != nil {
+				t.Fatalf("SaveObservations failed: %v", err)
+			}
+		}
+
+		// =========================================================================
+		// Window 1: reasoning_effort dual-scope merge & attempt-only filter scoping
+		// =========================================================================
+		tA := now.Add(-2*time.Hour - 40*time.Minute)
+		tB := now.Add(-2*time.Hour - 30*time.Minute)
+
+		// re-1: Caller 11, reasoning_effort="high", retried (429 on upstream 202 -> 200 SSE on upstream 201).
+		re1 := observation.Request{
+			ID:               "ds-re1",
+			StartedAt:        tA,
+			FinishedAt:       tA.Add(1600 * time.Millisecond),
+			CallerID:         11,
+			RequestProfileID: 101,
+			Operation:        "openai/responses",
+			Model:            "gpt-5",
+			ReasoningEffort:  "high",
+			Stage:            "delivery",
+			Delivery:         &observation.Delivery{Attempt: 2, State: "committed"},
+			Attempts: []observation.Attempt{
+				{
+					StartedAt:         tA,
+					FinishedAt:        tA.Add(300 * time.Millisecond),
+					UpstreamID:        202,
+					CredentialID:      302,
+					Native:            "openai",
+					Operation:         "responses",
+					WireModel:         "gpt-5-w",
+					ReasoningEffort:   "high",
+					Status:            429,
+					State:             "failed",
+					ResponseMode:      "non_stream",
+					TTFBMs:            int64Ptr(120),
+					UpstreamErrorCode: "rate_limit_error",
+				},
+				{
+					StartedAt:       tA.Add(500 * time.Millisecond),
+					FinishedAt:      tA.Add(1600 * time.Millisecond), // dur=1100ms, ttft=100ms -> genMs=1000ms
+					UpstreamID:      201,
+					CredentialID:    301,
+					Native:          "openai",
+					Operation:       "responses",
+					WireModel:       "gpt-5-w",
+					ReasoningEffort: "high",
+					Status:          200,
+					State:           "completed",
+					ResponseMode:    "sse",
+					TTFBMs:          int64Ptr(80),
+					TTFTMs:          int64Ptr(100),
+					Usage: &observation.Usage{
+						Source:       "usage",
+						Role:         "generation",
+						Completeness: "complete",
+						Counters: map[string]observation.Counter{
+							"input":  {Value: "100", Source: "usage"},
+							"output": {Value: "60", Source: "usage"},
+						},
+					},
+				},
+			},
+		}
+
+		// re-2: Caller 11, reasoning_effort="high", first-try ok SSE on upstream 201.
+		re2 := observation.Request{
+			ID:               "ds-re2",
+			StartedAt:        tB,
+			FinishedAt:       tB.Add(2100 * time.Millisecond),
+			CallerID:         11,
+			RequestProfileID: 101,
+			Operation:        "openai/responses",
+			Model:            "gpt-5",
+			ReasoningEffort:  "high",
+			Stage:            "delivery",
+			Delivery:         &observation.Delivery{Attempt: 1, State: "committed"},
+			Attempts: []observation.Attempt{{
+				StartedAt:       tB,
+				FinishedAt:      tB.Add(2100 * time.Millisecond), // dur=2100ms, ttft=100ms -> genMs=2000ms
+				UpstreamID:      201,
+				CredentialID:    301,
+				Native:          "openai",
+				Operation:       "responses",
+				WireModel:       "gpt-5-w",
+				ReasoningEffort: "high",
+				Status:          200,
+				State:           "completed",
+				ResponseMode:    "sse",
+				TTFBMs:          int64Ptr(60),
+				TTFTMs:          int64Ptr(100),
+				Usage: &observation.Usage{
+					Source:       "usage",
+					Role:         "generation",
+					Completeness: "complete",
+					Counters: map[string]observation.Counter{
+						"input":  {Value: "200", Source: "usage"},
+						"output": {Value: "120", Source: "usage"}, // total high stream: 180 / 3.0s = 60 tok/s
+					},
+				},
+			}},
+		}
+
+		// re-3: Caller 12, reasoning_effort="low", failed on upstream 202 (no Delivery, attempt reported usage -> tests rs.Groups fallback to as.Groups).
+		re3 := observation.Request{
+			ID:               "ds-re3",
+			StartedAt:        tB.Add(10 * time.Second),
+			FinishedAt:       tB.Add(10*time.Second + 500*time.Millisecond),
+			CallerID:         12,
+			RequestProfileID: 102,
+			Operation:        "anthropic/messages",
+			Model:            "claude-sonnet",
+			ReasoningEffort:  "low",
+			Stage:            "delivery",
+			ErrorCode:        "upstream_error",
+			ErrorStatus:      500,
+			Attempts: []observation.Attempt{{
+				StartedAt:       tB.Add(10 * time.Second),
+				FinishedAt:      tB.Add(10*time.Second + 500*time.Millisecond),
+				UpstreamID:      202,
+				CredentialID:    302,
+				Native:          "anthropic",
+				Operation:       "messages",
+				WireModel:       "claude-w",
+				ReasoningEffort: "low",
+				Status:          500,
+				State:           "failed",
+				ResponseMode:    "non_stream",
+				TTFBMs:          int64Ptr(150),
+				Usage: &observation.Usage{
+					Source:       "usage",
+					Role:         "generation",
+					Completeness: "complete",
+					Counters: map[string]observation.Counter{
+						"input":  {Value: "40", Source: "usage"},
+						"output": {Value: "10", Source: "usage"},
+					},
+				},
+			}},
+		}
+
+		saveReqs(re1, re2, re3)
+
+		// 1a. reasoning_effort ranking merges request-side AND attempt-side metrics.
+		reRes, err := store.queryObservationAnalyticsAt(ctx, ObservationAnalyticsQuery{
+			Since:       tA.Add(-5 * time.Minute),
+			Until:       tB.Add(5 * time.Minute),
+			SeriesStep:  "5m",
+			BreakdownBy: "reasoning_effort",
+		}, now)
+		if err != nil {
+			t.Fatalf("QueryObservationAnalytics(reasoning_effort) failed: %v", err)
+		}
+		if reRes.Breakdown.Dimension != "reasoning_effort" || reRes.Breakdown.Scope != "request" || len(reRes.Breakdown.Items) != 2 {
+			t.Fatalf("unexpected reasoning_effort breakdown: %+v", reRes.Breakdown)
+		}
+		if reRes.BreakdownSeries.Dimension != "reasoning_effort" || reRes.BreakdownSeries.Scope != "request" {
+			t.Fatalf("unexpected reasoning_effort breakdown_series header: %+v", reRes.BreakdownSeries)
+		}
+		highItem := reRes.Breakdown.Items[0]
+		if highItem.Key != "high" || highItem.Count != 2 || highItem.Ok != 2 || highItem.FirstTryOk != 1 ||
+			highItem.RetriedRequests != 1 || highItem.RetryRecovered != 1 || highItem.TotalAttempts != 3 ||
+			highItem.Duration == nil || highItem.Duration.Samples != 2 ||
+			highItem.AttemptCount != 3 ||
+			highItem.Outcomes == nil || highItem.Outcomes.Total != 3 || highItem.Outcomes.Success2xx != 2 || highItem.Outcomes.RateLimited429 != 1 ||
+			highItem.Latency == nil || highItem.Latency.TTFBSamples != 3 || highItem.Latency.TTFTSamples != 2 || highItem.Latency.DurationSamples != 3 ||
+			highItem.StreamOutputTokens != 180 || highItem.StreamGenMs != 3000 ||
+			highItem.TokensPerSec == nil || math.Abs(*highItem.TokensPerSec-60.0) > 0.01 {
+			t.Fatalf("unexpected merged reasoning_effort=high breakdown item: %+v", highItem)
+		}
+		if len(highItem.Groups) != 1 || highItem.Groups[0].Semantics != "openai_generation" || highItem.Groups[0].Counters["input"].Value != "300" {
+			t.Fatalf("unexpected high item groups: %+v", highItem.Groups)
+		}
+		lowItem := reRes.Breakdown.Items[1]
+		if lowItem.Key != "low" || lowItem.Count != 1 || lowItem.Failed != 1 || lowItem.AttemptCount != 1 ||
+			lowItem.Outcomes == nil || lowItem.Outcomes.ServerOrTransport != 1 ||
+			lowItem.Latency == nil || lowItem.Latency.TTFBSamples != 1 {
+			t.Fatalf("unexpected merged reasoning_effort=low breakdown item: %+v", lowItem)
+		}
+		// Fallback to attempt-side groups when request-side groups are empty.
+		if len(lowItem.Groups) != 1 || lowItem.Groups[0].Semantics != "anthropic_generation" || lowItem.Groups[0].Counters["input"].Value != "40" {
+			t.Fatalf("expected low item to fall back to attempt groups, got: %+v", lowItem.Groups)
+		}
+
+		// 1b. Attempt-only filter (UpstreamID=201) switches caller & reasoning_effort to scope="attempt" and excludes upstream-202-only entries.
+		for _, tc := range []struct {
+			dim     string
+			wantKey string
+		}{
+			{dim: "caller", wantKey: "11"},
+			{dim: "reasoning_effort", wantKey: "high"},
+		} {
+			attOnly, err := store.queryObservationAnalyticsAt(ctx, ObservationAnalyticsQuery{
+				Since:       tA.Add(-5 * time.Minute),
+				Until:       tB.Add(5 * time.Minute),
+				SeriesStep:  "5m",
+				UpstreamID:  201,
+				BreakdownBy: tc.dim,
+			}, now)
+			if err != nil {
+				t.Fatalf("QueryObservationAnalytics(upstream=201, dim=%s) failed: %v", tc.dim, err)
+			}
+			if attOnly.Breakdown.Scope != "attempt" || attOnly.BreakdownSeries.Scope != "attempt" {
+				t.Fatalf("dim=%s: expected attempt scope, got breakdown=%q series=%q",
+					tc.dim, attOnly.Breakdown.Scope, attOnly.BreakdownSeries.Scope)
+			}
+			if len(attOnly.Breakdown.Items) != 1 || attOnly.Breakdown.Items[0].Key != tc.wantKey ||
+				attOnly.Breakdown.Items[0].Count != 2 || attOnly.Breakdown.Items[0].AttemptCount != 2 {
+				t.Fatalf("dim=%s: expected only upstream-201 key %q with count=2, got %+v", tc.dim, tc.wantKey, attOnly.Breakdown.Items)
+			}
+			if !slices.Equal(attOnly.BreakdownSeries.TopKeys, []string{tc.wantKey}) || attOnly.BreakdownSeries.HasOther {
+				t.Fatalf("dim=%s: unexpected breakdown_series top_keys/has_other: %+v", tc.dim, attOnly.BreakdownSeries)
+			}
+			if len(attOnly.BreakdownSeries.Points) != len(attOnly.Series) {
+				t.Fatalf("dim=%s: points length %d != series length %d", tc.dim, len(attOnly.BreakdownSeries.Points), len(attOnly.Series))
+			}
+			var seriesSum int64
+			for i, pt := range attOnly.BreakdownSeries.Points {
+				sp := attOnly.Series[i]
+				if !pt.Start.Equal(sp.Start) || !pt.End.Equal(sp.End) {
+					t.Fatalf("dim=%s slot %d boundary mismatch", tc.dim, i)
+				}
+				var ptCount int64
+				for _, b := range pt.Items {
+					ptCount += b.Count
+				}
+				if pt.Other != nil {
+					ptCount += pt.Other.Count
+				}
+				if ptCount != sp.Attempts.Total {
+					t.Fatalf("dim=%s slot %d count=%d != attempts.total=%d", tc.dim, i, ptCount, sp.Attempts.Total)
+				}
+				seriesSum += ptCount
+			}
+			if seriesSum != 2 {
+				t.Fatalf("dim=%s: expected total 2 attempts across points, got %d", tc.dim, seriesSum)
+			}
+		}
+
+		// When BOTH attempt-only and request-only filters are present, dual-scope dim keeps request scope.
+		bothFilterRes, err := store.queryObservationAnalyticsAt(ctx, ObservationAnalyticsQuery{
+			Since:       tA.Add(-5 * time.Minute),
+			Until:       tB.Add(5 * time.Minute),
+			SeriesStep:  "5m",
+			UpstreamID:  201,
+			Model:       "gpt-5",
+			BreakdownBy: "caller",
+		}, now)
+		if err != nil {
+			t.Fatalf("QueryObservationAnalytics(both filters) failed: %v", err)
+		}
+		if bothFilterRes.Breakdown.Scope != "request" || bothFilterRes.BreakdownSeries.Scope != "request" {
+			t.Fatalf("expected request scope when both req and att filters set, got breakdown=%q series=%q",
+				bothFilterRes.Breakdown.Scope, bothFilterRes.BreakdownSeries.Scope)
+		}
+
+		// =========================================================================
+		// Window 2: >5 models across multiple time buckets (Top 5 + __other__)
+		// =========================================================================
+		b0 := now.Add(-45 * time.Minute)
+		b1 := b0.Add(10 * time.Minute) // b0+5m intentionally empty to test dense empty slot
+		b2 := b0.Add(15 * time.Minute)
+
+		type modelSpec struct {
+			name   string
+			op     string
+			native string
+			inTok  int64
+			outTok int64
+			slots  []time.Time
+		}
+		specs := []modelSpec{
+			{name: "m1", op: "openai/responses", native: "openai", inTok: 10, outTok: 5, slots: []time.Time{b0, b0, b0, b1, b1, b2, b2}}, // 7
+			{name: "m2", op: "anthropic/messages", native: "anthropic", inTok: 20, outTok: 10, slots: []time.Time{b0, b0, b1, b1, b2, b2}}, // 6
+			{name: "m3", op: "openai/responses", native: "openai", inTok: 30, outTok: 15, slots: []time.Time{b0, b0, b0, b0, b0}},         // 5
+			{name: "m4", op: "anthropic/messages", native: "anthropic", inTok: 40, outTok: 20, slots: []time.Time{b1, b1, b1, b1}},       // 4
+			{name: "m5", op: "openai/responses", native: "openai", inTok: 50, outTok: 25, slots: []time.Time{b2, b2, b2}},                // 3
+			{name: "m6", op: "openai/responses", native: "openai", inTok: 60, outTok: 30, slots: []time.Time{b1, b2}},                    // 2 -> other
+			{name: "m7", op: "anthropic/messages", native: "anthropic", inTok: 70, outTok: 35, slots: []time.Time{b2}},                   // 1 -> other
+		}
+
+		var modelReqs []observation.Request
+		seq := 0
+		for _, spec := range specs {
+			for _, slot := range spec.slots {
+				seq++
+				ts := slot.Add(time.Duration(seq) * time.Second)
+				attOp := "responses"
+				if spec.native == "anthropic" {
+					attOp = "messages"
+				}
+				modelReqs = append(modelReqs, observation.Request{
+					ID:               fmt.Sprintf("bs-m-%d", seq),
+					StartedAt:        ts,
+					FinishedAt:       ts.Add(200 * time.Millisecond),
+					CallerID:         21,
+					RequestProfileID: 201,
+					Operation:        spec.op,
+					Model:            spec.name,
+					Stage:            "delivery",
+					Delivery:         &observation.Delivery{Attempt: 1, State: "committed"},
+					Attempts: []observation.Attempt{{
+						StartedAt:    ts,
+						FinishedAt:   ts.Add(200 * time.Millisecond),
+						UpstreamID:   211,
+						CredentialID: 311,
+						Native:       spec.native,
+						Operation:    attOp,
+						WireModel:    spec.name,
+						Status:       200,
+						State:        "completed",
+						ResponseMode: "non_stream",
+						Usage: &observation.Usage{
+							Source:       "usage",
+							Role:         "generation",
+							Completeness: "complete",
+							Counters: map[string]observation.Counter{
+								"input":  {Value: strconv.FormatInt(spec.inTok, 10), Source: "usage"},
+								"output": {Value: strconv.FormatInt(spec.outTok, 10), Source: "usage"},
+							},
+						},
+					}},
+				})
+			}
+		}
+		saveReqs(modelReqs...)
+
+		sumGroups := func(groups []observation.UsageGroup) map[string]map[string]int64 {
+			out := make(map[string]map[string]int64)
+			for _, g := range groups {
+				if out[g.Semantics] == nil {
+					out[g.Semantics] = make(map[string]int64)
+				}
+				for name, sub := range g.Counters {
+					if sub.Value == "" {
+						continue
+					}
+					v, err := strconv.ParseInt(sub.Value, 10, 64)
+					if err != nil {
+						t.Fatalf("parse counter %s.%s=%q: %v", g.Semantics, name, sub.Value, err)
+					}
+					out[g.Semantics][name] += v
+				}
+			}
+			return out
+		}
+		addGroupMap := func(dst, src map[string]map[string]int64) {
+			for sem, counters := range src {
+				if dst[sem] == nil {
+					dst[sem] = make(map[string]int64)
+				}
+				for name, v := range counters {
+					dst[sem][name] += v
+				}
+			}
+		}
+
+		verifyBreakdownSeries := func(res ObservationAnalyticsResult, wantTopKeys []string, wantHasOther bool) {
+			t.Helper()
+			bs := res.BreakdownSeries
+			if bs.Dimension != "model" || bs.Scope != "request" {
+				t.Fatalf("unexpected breakdown_series header: %+v", bs)
+			}
+			if !slices.Equal(bs.TopKeys, wantTopKeys) {
+				t.Fatalf("top_keys=%v, want %v", bs.TopKeys, wantTopKeys)
+			}
+			if bs.HasOther != wantHasOther {
+				t.Fatalf("has_other=%v, want %v", bs.HasOther, wantHasOther)
+			}
+			if len(bs.Points) != len(res.Series) {
+				t.Fatalf("points len=%d != series len=%d", len(bs.Points), len(res.Series))
+			}
+			topIdx := make(map[string]int, len(bs.TopKeys))
+			for i, k := range bs.TopKeys {
+				topIdx[k] = i
+			}
+			for i, pt := range bs.Points {
+				sp := res.Series[i]
+				if !pt.Start.Equal(sp.Start) || !pt.End.Equal(sp.End) {
+					t.Fatalf("slot %d mismatch: pt=[%v,%v) sp=[%v,%v)", i, pt.Start, pt.End, sp.Start, sp.End)
+				}
+				if pt.Items == nil {
+					t.Fatalf("slot %d: items slice must be non-nil", i)
+				}
+				var bucketCount int64
+				bucketTokens := make(map[string]map[string]int64)
+				prevOrder := -1
+				for _, b := range pt.Items {
+					if b.Count <= 0 {
+						t.Fatalf("slot %d: item %q has non-positive count %d", i, b.Key, b.Count)
+					}
+					idx, ok := topIdx[b.Key]
+					if !ok || idx <= prevOrder {
+						t.Fatalf("slot %d: item %q out of top_keys order (prev=%d idx=%d ok=%v)", i, b.Key, prevOrder, idx, ok)
+					}
+					prevOrder = idx
+					bucketCount += b.Count
+					addGroupMap(bucketTokens, sumGroups(b.Groups))
+				}
+				if pt.Other != nil {
+					if pt.Other.Key != "__other__" || pt.Other.Count <= 0 {
+						t.Fatalf("slot %d: invalid other bucket %+v", i, pt.Other)
+					}
+					bucketCount += pt.Other.Count
+					addGroupMap(bucketTokens, sumGroups(pt.Other.Groups))
+				}
+				if bucketCount != sp.Requests.Total {
+					t.Fatalf("slot %d: breakdown_series count %d != series requests.total %d", i, bucketCount, sp.Requests.Total)
+				}
+				wantTokens := sumGroups(sp.Requests.Groups)
+				if len(bucketTokens) != len(wantTokens) {
+					t.Fatalf("slot %d: semantics groups mismatch got=%v want=%v", i, bucketTokens, wantTokens)
+				}
+				for sem, wantCounters := range wantTokens {
+					gotCounters := bucketTokens[sem]
+					if len(gotCounters) != len(wantCounters) {
+						t.Fatalf("slot %d sem=%s counters mismatch got=%v want=%v", i, sem, gotCounters, wantCounters)
+					}
+					for cname, wv := range wantCounters {
+						if gotCounters[cname] != wv {
+							t.Fatalf("slot %d sem=%s counter=%s got=%d want=%d", i, sem, cname, gotCounters[cname], wv)
+						}
+					}
+				}
+			}
+		}
+
+		res7, err := store.queryObservationAnalyticsAt(ctx, ObservationAnalyticsQuery{
+			Since:       b0,
+			Until:       b2,
+			SeriesStep:  "5m",
+			BreakdownBy: "model",
+			TopN:        15,
+		}, now)
+		if err != nil {
+			t.Fatalf("QueryObservationAnalytics(7 models) failed: %v", err)
+		}
+		if len(res7.Breakdown.Items) != 7 {
+			t.Fatalf("expected 7 models in breakdown, got %d", len(res7.Breakdown.Items))
+		}
+		verifyBreakdownSeries(res7, []string{"m1", "m2", "m3", "m4", "m5"}, true)
+
+		// Verify specific per-slot behaviors on b0, b0+5m (empty), b1, b2:
+		if len(res7.BreakdownSeries.Points) != 4 {
+			t.Fatalf("expected 4 dense 5m slots (b0, empty, b1, b2), got %d", len(res7.BreakdownSeries.Points))
+		}
+		// Slot 0 (b0): only top-5 models -> Other must be nil.
+		if res7.BreakdownSeries.Points[0].Other != nil {
+			t.Fatalf("slot 0 (b0) should have no Other bucket, got %+v", res7.BreakdownSeries.Points[0].Other)
+		}
+		// Slot 1 (b0+5m): empty slot -> empty non-nil Items and nil Other.
+		if len(res7.BreakdownSeries.Points[1].Items) != 0 || res7.BreakdownSeries.Points[1].Other != nil {
+			t.Fatalf("slot 1 (empty) expected empty items and nil other, got %+v", res7.BreakdownSeries.Points[1])
+		}
+		// Slot 3 (b2): Other merges m6 (openai_generation: 60/30) and m7 (anthropic_generation: 70/35) with strict semantic isolation!
+		otherB2 := res7.BreakdownSeries.Points[3].Other
+		if otherB2 == nil || otherB2.Count != 2 || len(otherB2.Groups) != 2 ||
+			otherB2.Groups[0].Semantics != "anthropic_generation" ||
+			otherB2.Groups[0].Counters["input"].Value != "70" || otherB2.Groups[0].Counters["output"].Value != "35" ||
+			otherB2.Groups[1].Semantics != "openai_generation" ||
+			otherB2.Groups[1].Counters["input"].Value != "60" || otherB2.Groups[1].Counters["output"].Value != "30" {
+			t.Fatalf("slot 3 (b2) expected isolated anthropic & openai groups in Other, got %+v", otherB2)
+		}
+
+		// Also verify TopN < 5 aligns top_keys with breakdown.items and folds remaining keys into Other.
+		resTop3, err := store.queryObservationAnalyticsAt(ctx, ObservationAnalyticsQuery{
+			Since:       b0,
+			Until:       b2,
+			SeriesStep:  "5m",
+			BreakdownBy: "model",
+			TopN:        3,
+		}, now)
+		if err != nil {
+			t.Fatalf("QueryObservationAnalytics(7 models, top_n=3) failed: %v", err)
+		}
+		verifyBreakdownSeries(resTop3, []string{"m1", "m2", "m3"}, true)
 	})
 }

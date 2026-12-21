@@ -143,19 +143,23 @@ func TestObservationAnalyticsClearAndRollupSettingsAPI(t *testing.T) {
 		t.Fatalf("session GET /observations/analytics: %d %s", sessRes.Code, sessRes.Body)
 	}
 	var payload struct {
-		Resolution  string                      `json:"resolution"`
-		SeriesStep  string                      `json:"series_step"`
-		TZOffsetMin int                         `json:"tz_offset_min"`
-		LatencyMode string                      `json:"latency_mode"`
-		Retention   database.AnalyticsRetention `json:"retention"`
-		Summary     database.AnalyticsSummary   `json:"summary"`
-		Series      []database.AnalyticsSeriesPoint `json:"series"`
-		Breakdown   database.AnalyticsBreakdown `json:"breakdown"`
-		Errors      database.AnalyticsErrors    `json:"errors"`
-		Coverage    any                         `json:"coverage"`
+		Resolution      string                            `json:"resolution"`
+		SeriesStep      string                            `json:"series_step"`
+		TZOffsetMin     int                               `json:"tz_offset_min"`
+		LatencyMode     string                            `json:"latency_mode"`
+		Retention       database.AnalyticsRetention       `json:"retention"`
+		Summary         database.AnalyticsSummary         `json:"summary"`
+		Series          []database.AnalyticsSeriesPoint   `json:"series"`
+		Breakdown       database.AnalyticsBreakdown       `json:"breakdown"`
+		BreakdownSeries database.AnalyticsBreakdownSeries `json:"breakdown_series"`
+		Errors          database.AnalyticsErrors          `json:"errors"`
+		Coverage        any                               `json:"coverage"`
 	}
 	if err := json.Unmarshal(sessRes.Body.Bytes(), &payload); err != nil {
 		t.Fatalf("decode analytics response: %v (body=%s)", err, sessRes.Body)
+	}
+	if !strings.Contains(sessRes.Body.String(), `"breakdown_series"`) {
+		t.Fatalf("expected raw JSON response to contain breakdown_series: %s", sessRes.Body)
 	}
 	if payload.Resolution != "5m" || payload.SeriesStep != "5m" || payload.LatencyMode != "histogram_estimated" {
 		t.Fatalf("unexpected analytics metadata: %+v", payload)
@@ -166,6 +170,47 @@ func TestObservationAnalyticsClearAndRollupSettingsAPI(t *testing.T) {
 	if payload.Breakdown.Dimension != "caller" || payload.Breakdown.Scope != "request" || len(payload.Breakdown.Items) != 1 ||
 		payload.Breakdown.Items[0].Key != "5" || payload.Breakdown.Items[0].AttemptCount != 2 || payload.Breakdown.Items[0].TokensPerSec == nil {
 		t.Fatalf("unexpected caller breakdown: %+v", payload.Breakdown)
+	}
+	if payload.BreakdownSeries.Dimension != "caller" || payload.BreakdownSeries.Scope != "request" ||
+		len(payload.BreakdownSeries.TopKeys) != 1 || payload.BreakdownSeries.TopKeys[0] != "5" ||
+		payload.BreakdownSeries.HasOther || len(payload.BreakdownSeries.Points) != len(payload.Series) {
+		t.Fatalf("unexpected breakdown_series: %+v", payload.BreakdownSeries)
+	}
+	var bsCount int64
+	for i, pt := range payload.BreakdownSeries.Points {
+		if !pt.Start.Equal(payload.Series[i].Start) || !pt.End.Equal(payload.Series[i].End) {
+			t.Fatalf("breakdown_series point %d boundary mismatch with series", i)
+		}
+		if pt.Items == nil {
+			t.Fatalf("breakdown_series point %d items must be non-nil array", i)
+		}
+		var slotCount int64
+		for _, item := range pt.Items {
+			slotCount += item.Count
+		}
+		if slotCount != payload.Series[i].Requests.Total {
+			t.Fatalf("breakdown_series point %d count=%d != series requests.total=%d", i, slotCount, payload.Series[i].Requests.Total)
+		}
+		bsCount += slotCount
+	}
+	if bsCount != 2 {
+		t.Fatalf("expected total breakdown_series count=2, got %d", bsCount)
+	}
+	// Attempt-only filter on caller switches both breakdown and breakdown_series to attempt scope.
+	attScopeRes := adminCall(admin, http.MethodGet, analyticsPath+"&upstream_id=2", "", session)
+	if attScopeRes.Code != http.StatusOK {
+		t.Fatalf("GET analytics with upstream_id=2: %d %s", attScopeRes.Code, attScopeRes.Body)
+	}
+	var attScopePayload struct {
+		Breakdown       database.AnalyticsBreakdown       `json:"breakdown"`
+		BreakdownSeries database.AnalyticsBreakdownSeries `json:"breakdown_series"`
+	}
+	if err := json.Unmarshal(attScopeRes.Body.Bytes(), &attScopePayload); err != nil {
+		t.Fatalf("decode attempt-scope analytics response: %v", err)
+	}
+	if attScopePayload.Breakdown.Scope != "attempt" || attScopePayload.BreakdownSeries.Scope != "attempt" ||
+		len(attScopePayload.BreakdownSeries.TopKeys) != 1 || attScopePayload.BreakdownSeries.TopKeys[0] != "5" {
+		t.Fatalf("unexpected attempt-scope response: %+v", attScopePayload)
 	}
 	if payload.Errors.Total != 2 || payload.Errors.ByKind.Gateway != 1 || payload.Errors.ByKind.Transport != 1 {
 		t.Fatalf("unexpected errors: %+v", payload.Errors)
@@ -297,5 +342,9 @@ func TestObservationAnalyticsClearAndRollupSettingsAPI(t *testing.T) {
 	}
 	if payload.Summary.Requests.Total != 0 {
 		t.Fatalf("expected 0 requests in analytics after main+rollups clear, got %d", payload.Summary.Requests.Total)
+	}
+	if payload.BreakdownSeries.TopKeys == nil || len(payload.BreakdownSeries.TopKeys) != 0 || payload.BreakdownSeries.HasOther ||
+		len(payload.BreakdownSeries.Points) != len(payload.Series) {
+		t.Fatalf("unexpected empty breakdown_series after clear: %+v", payload.BreakdownSeries)
 	}
 }
