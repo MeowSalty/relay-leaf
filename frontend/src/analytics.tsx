@@ -28,7 +28,7 @@ import {
   toLocalDateTimeInput, usageSemanticsLabels, type FilterSelectOption, type SemanticTokenMetrics,
 } from "./observability-shared";
 import {
-  FloatingPortalTooltip, computeStackedSegments, usePortalTooltip,
+  FloatingPortalTooltip, StackedBarGroup, computeStackedSegments, usePortalTooltip,
 } from "./runtime-visuals";
 import {
   Badge, Button, DateTime, Empty, ErrorNotice, Field, HelpTip, IdPill, Loading,
@@ -3366,22 +3366,15 @@ function TrendChart({
                 const totalH = (bucket.total / yMax) * plotH;
                 const segs = computeStackedSegments(bucket.segs, totalH, plotH, Math.min(2.5, plotH / 8));
                 return (
-                  <g
+                  <StackedBarGroup
                     key={`bar-${idx}`}
-                    style={{ opacity, transition: "opacity 110ms ease" }}
-                  >
-                    {segs.map((seg, segIdx) => (
-                      <rect
-                        key={seg.key}
-                        x={cx - barW / 2}
-                        y={yZero - seg.topOffset}
-                        width={barW}
-                        height={seg.height}
-                        rx={segIdx === segs.length - 1 ? 2 : 0}
-                        fill={seg.color}
-                      />
-                    ))}
-                  </g>
+                    x={cx - barW / 2}
+                    width={barW}
+                    yZero={yZero}
+                    segments={segs}
+                    opacity={opacity}
+                    transition="opacity 110ms ease"
+                  />
                 );
               })
             )

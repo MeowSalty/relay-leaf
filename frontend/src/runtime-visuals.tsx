@@ -5,7 +5,7 @@ import {
   Clock3, Gauge, ListTree, RefreshCw,
 } from "lucide-react";
 import {
-  useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState,
+  useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState,
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
@@ -343,12 +343,19 @@ function formatAxisCount(val: number): string {
   return String(Math.round(val));
 }
 
+export interface StackedSegmentLayout {
+  key: string;
+  color: string;
+  topOffset: number;
+  height: number;
+}
+
 export function computeStackedSegments(
   segments: { key: string; count: number; color: string }[],
   totalHeightPx: number,
   maxHeightPx: number,
   minSegPx = 2.5,
-): { key: string; color: string; topOffset: number; height: number }[] {
+): StackedSegmentLayout[] {
   if (segments.length === 0) return [];
   const segSum = segments.reduce((acc, s) => acc + s.count, 0);
   if (segSum <= 0) return [];
@@ -392,6 +399,85 @@ export function computeStackedSegments(
     cursor += h;
     return { key: seg.key, color: seg.color, topOffset: cursor, height: h };
   });
+}
+
+function buildTopRoundedBarPath(
+  x: number,
+  topY: number,
+  width: number,
+  height: number,
+  radius: number,
+): string {
+  const bottomY = topY + height;
+  const r = Math.max(0, Math.min(radius, width / 2, height));
+  if (r <= 0) {
+    return `M ${x} ${bottomY} L ${x} ${topY} L ${x + width} ${topY} L ${x + width} ${bottomY} Z`;
+  }
+  return [
+    `M ${x} ${bottomY}`,
+    `L ${x} ${topY + r}`,
+    `A ${r} ${r} 0 0 1 ${x + r} ${topY}`,
+    `L ${x + width - r} ${topY}`,
+    `A ${r} ${r} 0 0 1 ${x + width} ${topY + r}`,
+    `L ${x + width} ${bottomY}`,
+    "Z",
+  ].join(" ");
+}
+
+export function StackedBarGroup({
+  x,
+  width,
+  yZero,
+  segments,
+  opacity,
+  transition = "opacity 120ms ease",
+  topRadius = 2,
+}: {
+  x: number;
+  width: number;
+  yZero: number;
+  segments: StackedSegmentLayout[];
+  opacity: number;
+  transition?: string;
+  topRadius?: number;
+}) {
+  const rawId = useId();
+  if (segments.length === 0 || width <= 0) return null;
+
+  const totalHeight = segments[segments.length - 1].topOffset;
+  if (totalHeight <= 0) return null;
+
+  const topY = yZero - totalHeight;
+  const effectiveRadius = Math.max(0, Math.min(topRadius, width / 2, totalHeight));
+  const clipId = `stacked-bar-clip-${rawId.replace(/[^a-zA-Z0-9_-]/g, "")}`;
+
+  return (
+    <g style={{ opacity, transition }}>
+      {effectiveRadius > 0 && (
+        <defs>
+          <clipPath id={clipId}>
+            <path d={buildTopRoundedBarPath(x, topY, width, totalHeight, effectiveRadius)} />
+          </clipPath>
+        </defs>
+      )}
+      <g clipPath={effectiveRadius > 0 ? `url(#${clipId})` : undefined}>
+        {segments.map((seg, segIdx) => {
+          const nextSeg = segments[segIdx + 1];
+          const overlap = nextSeg ? Math.min(0.6, nextSeg.height * 0.5) : 0;
+          return (
+            <rect
+              key={seg.key}
+              x={x}
+              y={yZero - seg.topOffset - overlap}
+              width={width}
+              height={seg.height + overlap}
+              fill={seg.color}
+            />
+          );
+        })}
+      </g>
+    </g>
+  );
 }
 
 function normalizeBuckets12(buckets?: RuntimeBucket[]): (RuntimeBucket | null)[] {
@@ -1339,22 +1425,15 @@ function RuntimeBucketChart({
                   const segs = computeStackedSegments(rawSegments, totalH, plotH, 2.5);
 
                   return (
-                    <g
+                    <StackedBarGroup
                       key={bucket.start}
-                      style={{ opacity: barOpacity, transition: "opacity 120ms ease" }}
-                    >
-                      {segs.map((seg, segIdx) => (
-                        <rect
-                          key={seg.key}
-                          x={cx - barW / 2}
-                          y={yZero - seg.topOffset}
-                          width={barW}
-                          height={seg.height}
-                          rx={segIdx === segs.length - 1 ? 2 : 0}
-                          fill={seg.color}
-                        />
-                      ))}
-                    </g>
+                      x={cx - barW / 2}
+                      width={barW}
+                      yZero={yZero}
+                      segments={segs}
+                      opacity={barOpacity}
+                      transition="opacity 120ms ease"
+                    />
                   );
                 })
               )}
