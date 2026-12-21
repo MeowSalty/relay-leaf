@@ -14,8 +14,8 @@ import {
 } from "./observability-shared";
 import { useOperation } from "./resources";
 import {
-  ApplicationBadge, Badge, Button, Confirm, Empty, ErrorNotice, IdPill, Loading, PageHeader, Panel, RefreshButton,
-  ResourceReference,
+  ApplicationBadge, Badge, Button, Confirm, Empty, ErrorNotice, HelpTip, IdPill, Loading, PageHeader, Panel,
+  RefreshButton, ResourceReference,
 } from "./ui";
 
 interface Publication {
@@ -26,7 +26,7 @@ interface Publication {
 }
 
 const publicationStates = {
-  ready: { title: "当前有配置正在服务", tone: "good", message: "服务配置已生效；上游可达性按真实请求判断。" },
+  ready: { title: "当前有配置正在服务", tone: "good", message: "服务配置已生效，可正常接收请求。" },
   pending: { title: "等待配置生效", tone: "warn", message: "配置已保存，正在等待运行资源准备；请核实下方明细。" },
   unavailable: { title: "当前无服务中配置", tone: "danger", message: "尚未形成可服务的配置，请核实下方生效明细。" },
   not_configured: { title: "尚未创建请求配置", tone: "neutral", message: "按下方 3 步完成接入后即可开始转发。" },
@@ -128,7 +128,7 @@ export function PublicationPage() {
       path: "gateway-keys",
       title: "网关 Key",
       count: keyList?.length,
-      sub: keyList ? enabledKeys + " 独立调用方启用" : "正在核实…",
+      sub: keyList ? enabledKeys + " 启用" : "正在核实…",
     },
   ];
 
@@ -155,7 +155,7 @@ export function PublicationPage() {
       () => clearCooldowns(clearBodyForCooldown(item)),
       async (res) => {
         toast.success(
-          res.cleared > 0 ? `已解除运行态${actionName}` : `当前目标${actionName}已结束`,
+          res.cleared > 0 ? `已解除${actionName}` : `当前目标${actionName}已结束`,
           { dedupeKey: "cooldown-clear" },
         );
         await Promise.all([
@@ -210,7 +210,7 @@ export function PublicationPage() {
   return <>
     <PageHeader
       title="运行概览"
-      description="查看服务生效状态、近 1 小时流量速览、实时通道健康与冷却/隔离处置；上游可达性按真实请求判断。"
+      description="查看服务状态、近 1 小时流量与上游运行态。"
       actions={<>
         <Button
           variant={autoRefresh ? "default" : "outline"}
@@ -219,14 +219,18 @@ export function PublicationPage() {
           onClick={() => setAutoRefresh((prev) => !prev)}
         >
           <Activity size={14} className={autoRefresh ? "animate-pulse" : undefined} />
-          {autoRefresh ? "自动刷新 15s" : "自动刷新"}
+          {autoRefresh ? "自动刷新 15 秒" : "自动刷新"}
         </Button>
         <RefreshButton
           busy={status.isFetching || publication.isFetching || runtimeHealth.isFetching || hourlyAnalytics.isFetching}
           onClick={refresh}
           label="刷新状态"
         />
-        <Link className="button button-default" to="/$category/$id" params={{ category: "upstreams", id: "new" }}>
+        <Link
+          className={"button " + (showOnboarding ? "button-default" : "button-outline")}
+          to="/$category/$id"
+          params={{ category: "upstreams", id: "new" }}
+        >
           <Plus size={15} />新建上游接入
         </Link>
       </>}
@@ -234,7 +238,7 @@ export function PublicationPage() {
     <div className="section-stack">
       {showOnboarding && <Panel
         title="首次接入 3 步向导"
-        description="依次完成以下三步即可打通数据面认证转发；全部完成后此引导卡片自动收起。"
+        description="依次完成以下三步即可开始转发请求；完成后此卡片自动收起。"
         actions={<Badge tone={completedSteps > 0 ? "good" : "neutral"} dot={false}>已完成 {completedSteps} / 3 步</Badge>}
       >
         <div className="onboarding-grid">
@@ -248,12 +252,12 @@ export function PublicationPage() {
                 {step1Done && <Badge tone="good" dot={false}>已创建 {upstreamList?.length}</Badge>}
               </div>
               <p className="text-xs leading-relaxed text-muted-foreground">
-                配置上游 Base URL、原生协议接口端点，并一并添加 API 密钥与可用模型目录。
+                填写上游地址（Base URL）和协议类型，并添加 API 密钥与可用模型。
               </p>
             </div>
             <div>
               <Link className={"button " + (!step1Done ? "button-default" : "button-outline")} to="/$category/$id" params={{ category: "upstreams", id: "new" }}>
-                {step1Done ? "继续添加上游" : "① 新建上游接入"} <ArrowUpRight size={14} />
+                {step1Done ? "继续添加上游" : "新建上游接入"} <ArrowUpRight size={14} />
               </Link>
             </div>
           </div>
@@ -268,12 +272,12 @@ export function PublicationPage() {
                 {step2Done && <Badge tone="good" dot={false}>已创建 {profileList?.length}</Badge>}
               </div>
               <p className="text-xs leading-relaxed text-muted-foreground">
-                设定允许命中的上游与凭据范围、未登记模型直通模式，以及调度分流与重试策略。
+                指定允许使用的上游与凭据、未配置模型的转发方式，以及分流和重试规则。
               </p>
             </div>
             <div>
               <Link className={"button " + (step1Done && !step2Done ? "button-default" : "button-outline")} to="/$category/$id" params={{ category: "request-profiles", id: "new" }}>
-                {step2Done ? "新建更多配置" : "② 创建请求配置"} <ArrowUpRight size={14} />
+                {step2Done ? "新建更多配置" : "创建请求配置"} <ArrowUpRight size={14} />
               </Link>
             </div>
           </div>
@@ -288,12 +292,12 @@ export function PublicationPage() {
                 {step3Done && <Badge tone="good" dot={false}>已创建 {keyList?.length}</Badge>}
               </div>
               <p className="text-xs leading-relaxed text-muted-foreground">
-                绑定请求配置并生成网关 Key，分发给客户端即可发起 API 请求。
+                绑定请求配置并生成网关 Key，提供给客户端即可发起 API 请求。
               </p>
             </div>
             <div>
               <Link className={"button " + (step1Done && step2Done && !step3Done ? "button-default" : "button-outline")} to="/$category/$id" params={{ category: "gateway-keys", id: "new" }}>
-                {step3Done ? "生成更多 Key" : "③ 生成网关 Key"} <ArrowUpRight size={14} />
+                {step3Done ? "生成更多 Key" : "生成网关 Key"} <ArrowUpRight size={14} />
               </Link>
             </div>
           </div>
@@ -335,8 +339,12 @@ export function PublicationPage() {
       </div>
 
       <Panel
-        title="近 1 小时流量速览"
-        description="来自 5 分钟预聚合统计桶（延迟分位为直方图估算）；点击进入「统计分析」查看多周期趋势与多维排行。"
+        title={
+          <span className="inline-flex items-center gap-1.5">
+            近 1 小时流量速览
+            <HelpTip text="基于 5 分钟汇总统计，延迟分位为直方图估算；上游可达性按真实请求判断。" />
+          </span>
+        }
         actions={
           <Link
             className="button button-quiet !min-h-7.5 !px-2 !py-1 !text-xs"
@@ -344,7 +352,7 @@ export function PublicationPage() {
             params={{ category: "analytics" }}
             search={{ range: "1h" } as never}
           >
-            进入统计分析 <ArrowUpRight size={13} />
+            查看统计 <ArrowUpRight size={13} />
           </Link>
         }
       >
@@ -356,14 +364,14 @@ export function PublicationPage() {
         )}
         {!hourlyAnalytics.error && reqSummary && reqSummary.total === 0 && (
           <div className="px-4 py-3 text-xs text-muted-foreground">
-            近 1 小时暂无已落盘请求记录 · 实时调用请查看下方通道运行态或前往「明细观测」。
+            近 1 小时暂无已完成请求记录；实时状态请查看下方上游运行态或前往「明细观测」。
           </div>
         )}
         {!hourlyAnalytics.error && reqSummary && reqSummary.total > 0 && (
           <div className="grid grid-cols-2 gap-2.5 p-4 lg:grid-cols-4">
             <MetricCard
               size="compact"
-              label="近 1h 请求"
+              label="近 1 小时请求"
               value={formatCount(reqSummary.total)}
               sub={`成功 ${formatCount(reqSummary.ok)} · 取消 ${formatCount(reqSummary.canceled)}`}
             />
@@ -379,21 +387,25 @@ export function PublicationPage() {
               label="失败与重试"
               tone={reqSummary.failed > 0 ? "danger" : "neutral"}
               value={formatCount(reqSummary.failed)}
-              sub={`重试 ${formatCount(reqSummary.retried_requests)} 次 · 兜底 ${formatCount(reqSummary.retry_recovered)}`}
+              sub={`重试 ${formatCount(reqSummary.retried_requests)} 次 · 重试成功 ${formatCount(reqSummary.retry_recovered)}`}
             />
             <MetricCard
               size="compact"
-              label="估算总耗时 P50 / P95"
+              label="总耗时 P50 / P95"
               value={`${formatDurationMs(reqSummary.duration?.p50_ms)} / ${formatDurationMs(reqSummary.duration?.p95_ms)}`}
-              sub={`平均 ${formatDurationMs(reqSummary.duration?.avg_ms)} · 尝试 ${formatCount(attSummary?.total ?? 0)} 次`}
+              sub={`均值 ${formatDurationMs(reqSummary.duration?.avg_ms)} · 尝试 ${formatCount(attSummary?.total ?? 0)} 次`}
             />
           </div>
         )}
       </Panel>
 
       <Panel
-        title="通道运行态"
-        description="当前进程内存滑窗与阻挡状态（重启后重置）；仅反映真实请求，不主动探测。"
+        title={
+          <span className="inline-flex items-center gap-1.5">
+            上游运行态
+            <HelpTip text="反映当前进程近 1 小时的真实请求表现与阻挡状态，重启后重置，不发送主动探测。" />
+          </span>
+        }
         actions={<>
           {runtimeHealth.data && (
             <Link
@@ -401,32 +413,33 @@ export function PublicationPage() {
               to="/$category"
               params={{ category: "observations" }}
               search={{ in_flight: "1" } as never}
-              title="点击前往「明细观测」仅查看当前在途请求"
+              title="点击前往「明细观测」仅查看当前进行中的请求"
             >
-              在途并发 {inFlightTotal} ↗
+              进行中 {inFlightTotal} ↗
             </Link>
           )}
           {activeCooldownCount > 0 && (
             <Badge tone="warn" className="mono-num">
-              {activeCooldownCount} 项冷却
+              冷却 {activeCooldownCount}
             </Badge>
           )}
           {activeSuspensionCount > 0 && (
             <Badge tone="danger" className="mono-num">
-              {activeSuspensionCount} 项隔离
+              隔离 {activeSuspensionCount}
             </Badge>
           )}
           {cooldowns.length > 0 && (
             <Confirm
               dangerous={false}
-              label="一键解除全部"
+              label="解除全部"
+              confirmLabel="解除全部"
               title="解除全部冷却与隔离"
-              description={`将立即解除当前全部 ${cooldowns.length} 条冷却与隔离记录，不修改持久配置，也不中断在途请求。`}
+              description={`将立即解除当前全部 ${cooldowns.length} 条冷却与隔离记录，不影响进行中的请求，也不会修改已保存配置。`}
               disabled={clearOp.busy}
               onConfirm={handleClearAllCooldowns}
             />
           )}
-          <div className="view-switcher" role="group" aria-label="通道运行态视角">
+          <div className="view-switcher" role="group" aria-label="上游运行态视角">
             <button
               type="button"
               data-active={healthView === "upstream"}
@@ -456,20 +469,7 @@ export function PublicationPage() {
           <>
             {cooldowns.length === 0 ? (
               <div className="px-4 py-3 text-xs text-muted-foreground">
-                当前无冷却或隔离目标 · 在途并发{" "}
-                {inFlightTotal > 0 ? (
-                  <Link
-                    className="mono-num font-semibold text-foreground underline underline-offset-2 hover:text-primary"
-                    to="/$category"
-                    params={{ category: "observations" }}
-                    search={{ in_flight: "1" } as never}
-                    title="点击前往「明细观测」仅查看当前在途请求"
-                  >
-                    {inFlightTotal} ↗
-                  </Link>
-                ) : (
-                  <strong className="mono-num text-foreground">{inFlightTotal}</strong>
-                )}
+                当前无冷却或隔离目标。
               </div>
             ) : (
               <div className="table-scroll">
@@ -533,7 +533,7 @@ export function PublicationPage() {
                             {item.native_interface ? (
                               <div className="grid gap-0.5">
                                 <span className="text-xs text-muted-foreground" title={`${item.native_interface}/${item.version ?? ""}/${item.operation ?? ""}`}>
-                                  {ifaceLabel}{opLabel ? ` · ${opLabel}` : ""}{item.version ? ` (${item.version})` : ""}
+                                  {ifaceLabel}{opLabel ? ` · ${opLabel}` : ""}{item.version ? `（${item.version}）` : ""}
                                 </span>
                                 <code className="text-xs font-medium text-foreground">{item.wire_model || "—"}</code>
                               </div>
@@ -569,13 +569,14 @@ export function PublicationPage() {
                                   outcome: "failed",
                                 } as never}
                               >
-                                查近期失败 <ArrowUpRight size={12} />
+                                查看失败 <ArrowUpRight size={12} />
                               </Link>
                               <Confirm
                                 dangerous={false}
                                 label={isSuspend ? "解除隔离" : "解除冷却"}
-                                title={isSuspend ? "解除运行态隔离" : "解除被动冷却"}
-                                description={`将立即解除 ${targetDesc} 的运行态${isSuspend ? "隔离" : "冷却"}，不修改持久配置，也不中断在途请求。`}
+                                confirmLabel="确认解除"
+                                title={isSuspend ? "解除隔离" : "解除冷却"}
+                                description={`将立即解除 ${targetDesc} 的${isSuspend ? "隔离" : "冷却"}，不影响进行中的请求，也不会修改已保存配置。`}
                                 disabled={clearOp.busy}
                                 onConfirm={() => handleClearCooldown(item)}
                               />
@@ -591,7 +592,7 @@ export function PublicationPage() {
 
             <div className="border-t border-border">
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-muted/20 px-4 py-2 text-xs font-medium text-muted-foreground">
-                <span>实时渠道表现（近 1h 滑窗 + 短窗健康）</span>
+                <span>{healthView === "upstream" ? "上游实时表现（近 1 小时）" : "凭据实时表现（近 1 小时）"}</span>
                 <span className="mono-num text-[11px]">
                   {healthView === "upstream"
                     ? `${runtimeHealth.data.upstreams.length} 个上游`
@@ -610,8 +611,12 @@ export function PublicationPage() {
       </Panel>
 
       <Panel
-        title="请求配置生效明细"
-        description="分别展示最近保存的生效状态与本进程当前是否服务中。"
+        title={
+          <span className="inline-flex items-center gap-1.5">
+            请求配置生效明细
+            <HelpTip text="「最近生效状态」为配置保存后的应用结果，「当前服务状态」表示本进程当前是否正在服务。" />
+          </span>
+        }
         actions={publicationList && <Badge tone="neutral" dot={false} className="mono-num">{publicationList.length} 份配置</Badge>}
       >
         {publication.isLoading && <Loading />}
@@ -646,7 +651,7 @@ export function PublicationPage() {
                 {keyList === undefined ? "—"
                   : boundKeys.length === 0 ? "未绑定 Key"
                   : <span className="mono-num">
-                      {boundKeys.length} 把 Key ({boundKeys.slice(0, 3).map((k) => (k.display_name?.trim() ? nameOf(k) + " " : "") + "#" + k.id).join(", ")}{boundKeys.length > 3 ? "…" : ""})
+                      {boundKeys.length} 把 Key（{boundKeys.slice(0, 3).map((k) => (k.display_name?.trim() ? nameOf(k) + " " : "") + "#" + k.id).join("、")}{boundKeys.length > 3 ? "…" : ""}）
                     </span>}
               </td>
               <td className="text-xs text-muted-foreground">{item.message || "—"}</td>

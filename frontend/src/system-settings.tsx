@@ -6,7 +6,7 @@ import {
 } from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import {
-  APIError, clearObservations, formatBytes, formatDurationMs, formatSecondsLabel,
+  APIError, clearObservations, formatBytes, formatSecondsLabel,
   patchSystemSettings, runMaintenanceCleanup, setRuntimeLogLevel,
   systemOverviewQuery, systemSettingsQuery,
   type ClearObservationsResult, type ClearObservationsScope,
@@ -21,7 +21,7 @@ import {
 import { isCategoryPathname, parseLocalToISO, readQueryParam, toLocalDateTimeInput } from "./observability-shared";
 import { useOperation } from "./resources";
 import {
-  Badge, Button, Checkbox, Confirm, DateTime, Empty, ErrorNotice, Field, Loading, PageHeader,
+  Badge, Button, Checkbox, Confirm, DateTime, Empty, ErrorNotice, Field, HelpTip, Loading, PageHeader,
   Panel, RefreshButton, UnsavedChangesGuard, parseConflictDetails, translateErrorMessage,
 } from "./ui";
 
@@ -103,6 +103,18 @@ function formatCompactDuration(seconds?: number): string {
   return parts.join(" ");
 }
 
+function formatMsLabel(ms?: number): string | undefined {
+  if (ms == null || !Number.isFinite(ms) || ms < 1000) return undefined;
+  if (ms % 1000 === 0) return `折合 ${formatSecondsLabel(ms / 1000)}`;
+  if (ms < 60_000) {
+    const sec = (ms / 1000).toFixed(2).replace(/\.?0+$/, "");
+    return `折合 ${sec} 秒`;
+  }
+  const mins = Math.floor(ms / 60_000);
+  const remSec = ((ms % 60_000) / 1000).toFixed(1).replace(/\.0$/, "");
+  return `折合 ${mins} 分钟 ${remSec} 秒`;
+}
+
 function bestUnitForSeconds(sec: number, allowed: DurationUnit[]): DurationUnit {
   if (sec > 0) {
     for (const unit of allowed) {
@@ -156,23 +168,23 @@ function validateSettingsDraft(
   const checks: { group: SystemSettingsGroupKey; field: string; value: number; min: number; max: number; label: string }[] = [
     { group: "observation", field: "observation.main_ttl_sec", value: draft.observation.main_ttl_sec, min: 1, max: 31_536_000, label: "主记录保留时长（1 秒 – 365 天）" },
     { group: "observation", field: "observation.diagnostic_ttl_sec", value: draft.observation.diagnostic_ttl_sec, min: 1, max: 31_536_000, label: "诊断文本保留时长（1 秒 – 365 天）" },
-    { group: "observation", field: "observation.rollup_5m_ttl_sec", value: draft.observation.rollup_5m_ttl_sec, min: 3_600, max: 2_592_000, label: "5 分钟预聚合保留期（1 小时 – 30 天）" },
-    { group: "observation", field: "observation.rollup_1h_ttl_sec", value: draft.observation.rollup_1h_ttl_sec, min: 86_400, max: 31_536_000, label: "1 小时预聚合保留期（1 天 – 365 天）" },
+    { group: "observation", field: "observation.rollup_5m_ttl_sec", value: draft.observation.rollup_5m_ttl_sec, min: 3_600, max: 2_592_000, label: "5 分钟趋势统计保留时长（1 小时 – 30 天）" },
+    { group: "observation", field: "observation.rollup_1h_ttl_sec", value: draft.observation.rollup_1h_ttl_sec, min: 86_400, max: 31_536_000, label: "1 小时趋势统计保留时长（1 天 – 365 天）" },
     { group: "observation", field: "observation.max_groups", value: draft.observation.max_groups, min: 1, max: 1_000_000, label: "最大主记录条数（1 – 1,000,000）" },
-    { group: "cleanup", field: "cleanup.observation_reclaim_interval_sec", value: draft.cleanup.observation_reclaim_interval_sec, min: 10, max: 86_400, label: "观测回收间隔（10 秒 – 24 小时）" },
-    { group: "cleanup", field: "cleanup.responses_cleanup_interval_sec", value: draft.cleanup.responses_cleanup_interval_sec, min: 60, max: 86_400, label: "Responses 清理间隔（1 分钟 – 24 小时）" },
+    { group: "cleanup", field: "cleanup.observation_reclaim_interval_sec", value: draft.cleanup.observation_reclaim_interval_sec, min: 10, max: 86_400, label: "过期观测清理间隔（10 秒 – 24 小时）" },
+    { group: "cleanup", field: "cleanup.responses_cleanup_interval_sec", value: draft.cleanup.responses_cleanup_interval_sec, min: 60, max: 86_400, label: "Responses 续接绑定清理间隔（1 分钟 – 24 小时）" },
     { group: "cleanup", field: "cleanup.expired_admin_token_retention_days", value: draft.cleanup.expired_admin_token_retention_days, min: 0, max: 3650, label: "已失效管理令牌保留天数（0 – 3650 天）" },
     { group: "catalog", field: "catalog.models_dev_refresh_interval_sec", value: draft.catalog.models_dev_refresh_interval_sec, min: 300, max: 604_800, label: "Models.dev 刷新间隔（5 分钟 – 7 天）" },
     { group: "catalog", field: "catalog.upstream_refresh_interval_sec", value: draft.catalog.upstream_refresh_interval_sec, min: 300, max: 604_800, label: "上游凭据目录刷新间隔（5 分钟 – 7 天）" },
     { group: "health", field: "health.short_window_sec", value: draft.health.short_window_sec, min: 10, max: 600, label: "短窗口时长（10 – 600 秒）" },
     { group: "health", field: "health.degraded_min_samples", value: draft.health.degraded_min_samples, min: 1, max: 100, label: "降级最小样本数（1 – 100）" },
     { group: "health", field: "health.degraded_error_rate", value: draft.health.degraded_error_rate, min: 0.05, max: 1, label: "异常错误率红线（5% – 100%）" },
-    { group: "health", field: "health.degraded_ttfb_ms", value: draft.health.degraded_ttfb_ms, min: 500, max: 300_000, label: "慢首包 TTFB 红线（500 – 300,000 ms）" },
+    { group: "health", field: "health.degraded_ttfb_ms", value: draft.health.degraded_ttfb_ms, min: 500, max: 300_000, label: "慢首包 TTFB 红线（500 – 300,000 毫秒）" },
     { group: "health", field: "health.cooldown_max_escalation_sec", value: draft.health.cooldown_max_escalation_sec, min: 10, max: 86_400, label: "冷却阶梯上限（10 秒 – 24 小时）" },
-    { group: "lifetimes", field: "lifetimes.admin_session_ttl_sec", value: draft.lifetimes.admin_session_ttl_sec, min: 300, max: 2_592_000, label: "管理员登录会话有效期（5 分钟 – 30 天）" },
+    { group: "lifetimes", field: "lifetimes.admin_session_ttl_sec", value: draft.lifetimes.admin_session_ttl_sec, min: 300, max: 2_592_000, label: "管理账号登录会话有效期（5 分钟 – 30 天）" },
     { group: "lifetimes", field: "lifetimes.soft_affinity_ttl_sec", value: draft.lifetimes.soft_affinity_ttl_sec, min: 60, max: 86_400, label: "客户会话软粘性时长（1 分钟 – 24 小时）" },
-    { group: "lifetimes", field: "lifetimes.response_binding_ttl_sec", value: draft.lifetimes.response_binding_ttl_sec, min: 60, max: 604_800, label: "Responses 续接保证窗口（1 分钟 – 7 天）" },
-    { group: "lifetimes", field: "lifetimes.response_binding_max_entries", value: draft.lifetimes.response_binding_max_entries, min: 1000, max: 1_000_000, label: "Responses 续接最大条数（1,000 – 1,000,000）" },
+    { group: "lifetimes", field: "lifetimes.response_binding_ttl_sec", value: draft.lifetimes.response_binding_ttl_sec, min: 60, max: 604_800, label: "Responses 续接绑定保留时长（1 分钟 – 7 天）" },
+    { group: "lifetimes", field: "lifetimes.response_binding_max_entries", value: draft.lifetimes.response_binding_max_entries, min: 1000, max: 1_000_000, label: "Responses 续接绑定最大条数（1,000 – 1,000,000）" },
     { group: "lifetimes", field: "lifetimes.recovery_memory_ttl_sec", value: draft.lifetimes.recovery_memory_ttl_sec, min: 60, max: 86_400, label: "策略恢复记忆时长（1 分钟 – 24 小时）" },
   ];
 
@@ -189,7 +201,7 @@ function validateSettingsDraft(
 function EnvLockBadge({ env }: { env?: string }) {
   if (!env) return null;
   return (
-    <Badge tone="warn" dot={false} className="font-mono text-[11px]" title={`由部署环境变量 ${env} 锁定，重启更改环境变量后生效`}>
+    <Badge tone="warn" dot={false} className="font-mono text-[11px]" title={`由环境变量 ${env} 锁定，修改环境变量并重启服务后生效`}>
       <Lock size={11} aria-hidden />环境变量锁定：{env}
     </Badge>
   );
@@ -197,6 +209,7 @@ function EnvLockBadge({ env }: { env?: string }) {
 
 function DurationSecField({
   label,
+  helpTip,
   fieldPath,
   value,
   minSec,
@@ -210,6 +223,7 @@ function DurationSecField({
   onChange,
 }: {
   label: string;
+  helpTip?: string;
   fieldPath: string;
   value: number;
   minSec: number;
@@ -243,11 +257,17 @@ function DurationSecField({
     ? `有效范围：${formatSecondsLabel(minSec)} – ${formatSecondsLabel(maxSec)}。`
     : undefined;
   const effectiveError = error ?? rangeError;
+  const formattedLabel = formatSecondsLabel(value);
+  const currentInputLabel = `${rawText.trim()} ${DURATION_UNITS[unit].label}`;
+  const showConversion = Number.isFinite(value) && formattedLabel !== currentInputLabel;
 
   return (
     <div className="field">
       <div className="flex flex-wrap items-center justify-between gap-1.5">
-        <label htmlFor={inputId}>{label}</label>
+        <span className="inline-flex items-center gap-1">
+          <label htmlFor={inputId}>{label}</label>
+          {helpTip && <HelpTip text={helpTip} />}
+        </span>
         <EnvLockBadge env={envLock} />
       </div>
       <div className="flex min-w-0 items-center gap-2">
@@ -293,40 +313,40 @@ function DurationSecField({
           ))}
         </select>
       </div>
-      <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-xs text-muted-foreground">
-        <span className="mono-num">
-          折合 {formatSecondsLabel(value)}（{value.toLocaleString("en-US")} 秒）
-        </span>
-        {presets && presets.length > 0 && (
-          <div className="flex flex-wrap items-center gap-1">
-            {presets.map((preset) => {
-              const active = value === preset.sec;
-              return (
-                <button
-                  key={preset.sec}
-                  type="button"
-                  disabled={isDisabled}
-                  className={
-                    "mono-num rounded-md border px-1.5 py-0.5 text-[11px] transition-colors " +
-                    (active
-                      ? "border-[var(--good-border)] bg-[var(--brand-soft)] font-semibold text-[var(--good-fg)]"
-                      : "border-border bg-card text-muted-foreground hover:bg-muted hover:text-foreground")
-                  }
-                  onClick={() => {
-                    const nextUnit = bestUnitForSeconds(preset.sec, units);
-                    setUnit(nextUnit);
-                    setRawText(formatAmountForUnit(preset.sec, nextUnit));
-                    lastCommittedRef.current = preset.sec;
-                    onChange(preset.sec);
-                  }}
-                >
-                  {preset.label}
-                </button>
-              );
-            })}
-          </div>
-        )}
-      </div>
+      {(showConversion || (presets && presets.length > 0)) && (
+        <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-xs text-muted-foreground">
+          {showConversion ? <span className="mono-num">折合 {formattedLabel}</span> : <span />}
+          {presets && presets.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1">
+              {presets.map((preset) => {
+                const active = value === preset.sec;
+                return (
+                  <button
+                    key={preset.sec}
+                    type="button"
+                    disabled={isDisabled}
+                    className={
+                      "mono-num rounded-md border px-1.5 py-0.5 text-[11px] transition-colors " +
+                      (active
+                        ? "border-[var(--good-border)] bg-[var(--brand-soft)] font-semibold text-[var(--good-fg)]"
+                        : "border-border bg-card text-muted-foreground hover:bg-muted hover:text-foreground")
+                    }
+                    onClick={() => {
+                      const nextUnit = bestUnitForSeconds(preset.sec, units);
+                      setUnit(nextUnit);
+                      setRawText(formatAmountForUnit(preset.sec, nextUnit));
+                      lastCommittedRef.current = preset.sec;
+                      onChange(preset.sec);
+                    }}
+                  >
+                    {preset.label}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
       {effectiveError ? (
         <span role="alert" className="field-error">{effectiveError}</span>
       ) : hint ? (
@@ -338,6 +358,7 @@ function DurationSecField({
 
 function IntegerSettingField({
   label,
+  helpTip,
   fieldPath,
   value,
   min,
@@ -353,6 +374,7 @@ function IntegerSettingField({
   onChange,
 }: {
   label: string;
+  helpTip?: string;
   fieldPath: string;
   value: number;
   min: number;
@@ -389,7 +411,10 @@ function IntegerSettingField({
   return (
     <div className="field">
       <div className="flex flex-wrap items-center justify-between gap-1.5">
-        <label htmlFor={inputId}>{label}</label>
+        <span className="inline-flex items-center gap-1">
+          <label htmlFor={inputId}>{label}</label>
+          {helpTip && <HelpTip text={helpTip} />}
+        </span>
         <EnvLockBadge env={envLock} />
       </div>
       <div className="flex min-w-0 items-center gap-2">
@@ -655,7 +680,7 @@ function RuntimeLoggingPanel({
             : `日志级别已切换为 ${res.logging.current_level.toUpperCase()}`,
           {
             description: res.logging.revert_at
-              ? `将在 ${formatSecondsLabel(targetDuration)}后自动恢复为 ${res.logging.startup_level.toUpperCase()}。`
+              ? `将在 ${formatSecondsLabel(targetDuration)} 后自动恢复为 ${res.logging.startup_level.toUpperCase()}。`
               : "仅当前进程生效，重启后恢复启动默认。",
             dedupeKey: "runtime-log-level",
           },
@@ -673,7 +698,7 @@ function RuntimeLoggingPanel({
   return (
     <Panel
       title="临时日志级别"
-      description="仅对当前进程生效，重启后恢复启动默认级别。"
+      description="仅当前进程生效，重启后恢复启动默认级别。"
       actions={
         <div className="flex flex-wrap items-center gap-1.5">
           <Badge tone={logging.current_level !== logging.startup_level ? "warn" : currentMeta.tone}>
@@ -699,9 +724,9 @@ function RuntimeLoggingPanel({
           <div role="status" className="notice notice-warn">
             <Terminal size={16} />
             <div>
-              <strong>临时级别生效中，剩余 {formatCompactDuration(remainingSec)} 后自动回退</strong>
+              <strong>临时级别生效中，剩余 {formatCompactDuration(remainingSec)} 后自动恢复</strong>
               <p className="text-xs">
-                将于 <DateTime value={logging.revert_at} /> 自动恢复为启动默认级别 <code>{logging.startup_level.toUpperCase()}</code>。
+                将于 <DateTime value={logging.revert_at} /> 恢复为启动默认级别 <code>{logging.startup_level.toUpperCase()}</code>。
               </p>
             </div>
           </div>
@@ -746,10 +771,10 @@ function RuntimeLoggingPanel({
             </div>
             <small>
               {selectingStartup
-                ? "与启动默认级别一致，应用后立即清除自动回退计时。"
+                ? "与启动默认级别一致，应用后立即清除自动恢复计时。"
                 : durationSec > 0
                   ? `到期后自动恢复为 ${logging.startup_level.toUpperCase()}，避免排障后遗留高频调试日志。`
-                  : "持续生效直至下次手动调整或进程重启。"}
+                  : "持续生效直至下次手动调整或服务重启。"}
             </small>
           </div>
         </div>
@@ -816,6 +841,7 @@ export function SystemSettingsPage() {
   }, [isCurrentPage, searchStr]);
 
   const envLocks = useMemo(() => baseline?.env_locks ?? {}, [baseline]);
+  const hasEnvLocks = useMemo(() => Object.values(envLocks).some(Boolean), [envLocks]);
   const retentionState = baseline?.retention_state ?? {};
 
   const dirtyGroups = useMemo<SystemSettingsGroupKey[]>(() => {
@@ -892,7 +918,7 @@ export function SystemSettingsPage() {
       if (parsed?.reason === "env_locked") {
         return parsed.env
           ? `该项已由环境变量 ${parsed.env} 锁定，不可在线修改。`
-          : "该项已由部署环境变量锁定，不可在线修改。";
+          : "该项已由环境变量锁定，不可在线修改。";
       }
       return translateErrorMessage(serverProblem.message) || "该项取值无效，请检查后重试。";
     }
@@ -1038,6 +1064,21 @@ export function SystemSettingsPage() {
   }
 
   const clearUntilISO = parseLocalToISO(clearUntil);
+  const clearUntilDisplay = useMemo(() => {
+    if (!clearUntilISO) return "";
+    const date = new Date(clearUntilISO);
+    return Number.isNaN(date.getTime())
+      ? clearUntil.replace("T", " ")
+      : date.toLocaleString("zh-CN", { hour12: false });
+  }, [clearUntilISO, clearUntil]);
+  const clearScopeSummary =
+    clearScope === "text"
+      ? "仅诊断文本（保留请求与用量主记录）"
+      : clearScope === "rollup"
+        ? "仅趋势汇总统计（保留请求与尝试明细）"
+        : includeRollups
+          ? "主记录、关联诊断数据及趋势汇总统计"
+          : "主记录及关联诊断数据（仅明细，保留趋势汇总统计）";
 
   function handleClearObservations() {
     if (!clearUntilISO || clearOp.busy || clearOp.blocked) return;
@@ -1093,22 +1134,22 @@ export function SystemSettingsPage() {
         switch (res.action) {
           case "observations_trim":
             toast.success(
-              res.completed ? "已完成观测过期回收" : "已触发观测回收",
+              res.completed ? "已完成过期观测清理" : "已触发过期观测清理",
               {
-                description: res.completed ? "超出留存策略的记录已完成修剪与释放。" : "部分回收将在后台继续执行。",
+                description: res.completed ? "超出保留策略的记录已完成清理并释放空间。" : "部分清理将在后台继续执行。",
                 dedupeKey: "maint-cleanup",
               },
             );
             break;
           case "response_bindings":
-            toast.success(`已清理 ${res.deleted} 条过期 Responses 绑定`, { dedupeKey: "maint-cleanup" });
+            toast.success(`已清理 ${res.deleted} 条过期 Responses 续接绑定`, { dedupeKey: "maint-cleanup" });
             break;
           case "admin_tokens":
             toast.success(`已清理 ${res.deleted} 个已失效管理令牌`, { dedupeKey: "maint-cleanup" });
             break;
           case "catalog_orphans":
             toast.success(
-              `已清扫 ${res.deleted_files} 个孤立缓存文件`,
+              `已清理 ${res.deleted_files} 个孤立缓存文件`,
               {
                 description: res.freed_bytes > 0 ? `释放空间 ${formatBytes(res.freed_bytes)}` : undefined,
                 dedupeKey: "maint-cleanup",
@@ -1262,6 +1303,7 @@ export function SystemSettingsPage() {
                   label="放弃草稿并载入最新设置"
                   title="放弃当前未保存草稿"
                   description="当前页面的未保存设置将被丢弃，并替换为服务端最新配置。"
+                  confirmLabel="放弃并载入"
                   dangerous={false}
                   onConfirm={() => installServerSettings(observed)}
                 />
@@ -1338,7 +1380,7 @@ export function SystemSettingsPage() {
                     sub={`引擎：${formatEngineLabel(runtime.db_engine)}`}
                   />
                   <MetricTile
-                    label="在途请求"
+                    label="进行中请求"
                     value={runtime.memory.in_flight_requests.toLocaleString("en-US")}
                     tone={runtime.memory.in_flight_requests > 0 ? "good" : undefined}
                     sub={`冷却 ${runtime.memory.active_cooldowns} · 隔离 ${runtime.memory.active_suspensions}`}
@@ -1354,12 +1396,12 @@ export function SystemSettingsPage() {
                   <MetricTile
                     label="活跃管理会话"
                     value={`${runtime.memory.active_sessions} / ${runtime.memory.max_sessions}`}
-                    sub={`Responses 缓存 ${runtime.memory.response_cache_entries.toLocaleString("en-US")} 条`}
+                    sub={`Responses 续接绑定 ${runtime.memory.response_cache_entries.toLocaleString("en-US")} 条`}
                   />
                   <MetricTile
                     label="客户会话软粘性"
                     value={`${runtime.memory.soft_affinity_entries.toLocaleString("en-US")} / ${runtime.memory.soft_affinity_capacity.toLocaleString("en-US")}`}
-                    sub="内存会话亲和条目"
+                    sub="内存中的会话路由偏好"
                   />
                   <MetricTile
                     label="策略恢复记忆"
@@ -1396,10 +1438,10 @@ export function SystemSettingsPage() {
 
           <Panel
             title="通道冷却与隔离状态"
-            description="被动冷却与运行态自动隔离的详情查看及手动解除已统一收口至「运行概览」。"
+            description="前往「运行概览」查看详情或手动解除。"
             actions={
               <Link className="button button-quiet !min-h-7.5 !px-2 !py-1 !text-xs" to="/$category" params={{ category: "publication" }}>
-                前往运行概览处置 <ArrowUpRight size={13} />
+                前往运行概览 <ArrowUpRight size={13} />
               </Link>
             }
           >
@@ -1408,7 +1450,7 @@ export function SystemSettingsPage() {
                 <Activity size={15} className="text-muted-foreground" aria-hidden />
                 {totalBlocked > 0 ? (
                   <>
-                    <span className="text-foreground">当前存在运行态限制：</span>
+                    <span className="text-foreground">当前存在受限通道：</span>
                     {(runtime?.memory.active_cooldowns ?? 0) > 0 && (
                       <Badge tone="warn" className="mono-num">{runtime?.memory.active_cooldowns} 项冷却</Badge>
                     )}
@@ -1417,7 +1459,7 @@ export function SystemSettingsPage() {
                     )}
                   </>
                 ) : (
-                  <span className="text-muted-foreground">当前无活跃冷却或隔离条目。</span>
+                  <span className="text-muted-foreground">当前无冷却或隔离中的通道。</span>
                 )}
               </div>
             </div>
@@ -1441,6 +1483,13 @@ export function SystemSettingsPage() {
             handleSave();
           }}
         >
+          {hasEnvLocks && (
+            <div className="flex items-center gap-2 rounded-[8px] border border-border bg-muted/25 px-3.5 py-2 text-xs text-muted-foreground">
+              <Lock size={13} className="shrink-0" aria-hidden />
+              <span>带有环境变量锁定的配置项由启动参数固定，需修改环境变量并重启服务后生效。</span>
+            </div>
+          )}
+
           {/* TAB 2: 留存与清理 */}
           <div
             role="tabpanel"
@@ -1453,7 +1502,7 @@ export function SystemSettingsPage() {
               <>
                 <Panel
                   title="观测记录留存"
-                  description="控制已落库观测记录与诊断文本的保留期限和容量上限。"
+                  description="控制已保存的观测记录与诊断文本的保留时长和条数上限。"
                   actions={dirtyGroupSet.has("observation") ? <Badge tone="warn" dot={false}>已修改</Badge> : undefined}
                 >
                   <div className="form">
@@ -1461,7 +1510,7 @@ export function SystemSettingsPage() {
                       <ShieldAlert size={16} />
                       <div>
                         <p className="!mt-0 text-xs">
-                          调短保留期或条数上限后，超出部分将立即在查询中隐藏且不可恢复；调长不会恢复已清理记录。
+                          调短保留时长或条数上限后，超出部分将立即在查询中隐藏且不可恢复；调长不会恢复已清理记录。
                         </p>
                       </div>
                     </div>
@@ -1506,7 +1555,8 @@ export function SystemSettingsPage() {
 
                     <div className="form-grid">
                       <DurationSecField
-                        label="5 分钟预聚合保留期"
+                        label="5 分钟趋势统计保留时长"
+                        helpTip="底层按 5 分钟时间桶预聚合，用于统计分析页短周期细粒度趋势曲线。"
                         fieldPath="observation.rollup_5m_ttl_sec"
                         value={draft.observation.rollup_5m_ttl_sec}
                         minSec={3_600}
@@ -1521,12 +1571,13 @@ export function SystemSettingsPage() {
                         envLock={envLocks["observation.rollup_5m_ttl_sec"]}
                         error={fieldError("observation.rollup_5m_ttl_sec")}
                         disabled={saveOp.busy}
-                        hint="用于统计分析短周期细粒度曲线（5 分钟时间桶）。"
+                        hint="用于统计分析短周期细粒度曲线。"
                         onChange={(rollup_5m_ttl_sec) => updateGroup("observation", { rollup_5m_ttl_sec })}
                       />
 
                       <DurationSecField
-                        label="1 小时预聚合保留期"
+                        label="1 小时趋势统计保留时长"
+                        helpTip="底层按 1 小时时间桶预聚合，用于统计分析页长周期趋势与按天汇总。"
                         fieldPath="observation.rollup_1h_ttl_sec"
                         value={draft.observation.rollup_1h_ttl_sec}
                         minSec={86_400}
@@ -1541,7 +1592,7 @@ export function SystemSettingsPage() {
                         envLock={envLocks["observation.rollup_1h_ttl_sec"]}
                         error={fieldError("observation.rollup_1h_ttl_sec")}
                         disabled={saveOp.busy}
-                        hint="用于统计分析长周期趋势与按天汇总（1 小时时间桶）。"
+                        hint="用于统计分析长周期趋势与按天汇总。"
                         onChange={(rollup_1h_ttl_sec) => updateGroup("observation", { rollup_1h_ttl_sec })}
                       />
                     </div>
@@ -1562,13 +1613,16 @@ export function SystemSettingsPage() {
                         envLock={envLocks["observation.max_groups"]}
                         error={fieldError("observation.max_groups")}
                         disabled={saveOp.busy}
-                        hint="超出条数上限时按时间优先裁剪最早记录。"
+                        hint="超出条数上限时按时间优先清理最早记录。"
                         onChange={(max_groups) => updateGroup("observation", { max_groups })}
                       />
                     </div>
 
                     <div className="rounded-[8px] border border-border bg-muted/25 px-3.5 py-2.5 text-xs text-muted-foreground">
-                      <div className="font-medium text-foreground">当前只读截断截止时间</div>
+                      <div className="inline-flex items-center gap-1 font-medium text-foreground">
+                        <span>历史清理生效截止时间</span>
+                        <HelpTip text="执行按时间点清理或调短保留时长后记录的只读截断水位线；早于对应时刻的数据已在查询中隐藏，由后台逐步释放存储空间。" />
+                      </div>
                       {hasRetentionState ? (
                         <div className="mt-1.5 flex flex-wrap gap-x-4 gap-y-1">
                           {retentionState.main_until && (
@@ -1585,25 +1639,27 @@ export function SystemSettingsPage() {
                           )}
                           {retentionState.text_formed_until && (
                             <span className="inline-flex items-center gap-1">
-                              <span>文本生成截止：</span>
+                              <span>诊断文本写入截止</span>
+                              <HelpTip text="表示历史诊断文本的截断水位线，早于该时刻已生成的诊断文本不再展示。" />
+                              <span>：</span>
                               <DateTime value={retentionState.text_formed_until} />
                             </span>
                           )}
                           {retentionState.rollup_5m_until && (
                             <span className="inline-flex items-center gap-1">
-                              <span>5 分钟预聚合截止：</span>
+                              <span>5 分钟趋势统计截止：</span>
                               <DateTime value={retentionState.rollup_5m_until} />
                             </span>
                           )}
                           {retentionState.rollup_1h_until && (
                             <span className="inline-flex items-center gap-1">
-                              <span>1 小时预聚合截止：</span>
+                              <span>1 小时趋势统计截止：</span>
                               <DateTime value={retentionState.rollup_1h_until} />
                             </span>
                           )}
                         </div>
                       ) : (
-                        <p className="mt-0.5">当前尚无历史清理截断时间点，查询按保留时长展示全部有效记录。</p>
+                        <p className="mt-0.5">当前尚无历史清理截止时间点，查询按保留时长展示全部有效记录。</p>
                       )}
                     </div>
                   </div>
@@ -1617,7 +1673,7 @@ export function SystemSettingsPage() {
                   <div className="form">
                     <div className="form-grid">
                       <DurationSecField
-                        label="观测过期回收间隔"
+                        label="过期观测清理间隔"
                         fieldPath="cleanup.observation_reclaim_interval_sec"
                         value={draft.cleanup.observation_reclaim_interval_sec}
                         minSec={10}
@@ -1636,14 +1692,14 @@ export function SystemSettingsPage() {
                       />
 
                       <IntegerSettingField
-                        label="已失效管理令牌自动清理保留天数"
+                        label="已失效管理令牌保留天数"
                         fieldPath="cleanup.expired_admin_token_retention_days"
                         value={draft.cleanup.expired_admin_token_retention_days}
                         min={0}
                         max={3650}
                         unitSuffix="天"
                         presets={[
-                          { label: "关闭 (0)", value: 0 },
+                          { label: "关闭（0）", value: 0 },
                           { label: "7 天", value: 7 },
                           { label: "30 天", value: 30 },
                           { label: "90 天", value: 90 },
@@ -1659,7 +1715,10 @@ export function SystemSettingsPage() {
                     <div className="grid gap-2.5">
                       <label className="profile-toggle-row cursor-pointer">
                         <div className="min-w-0">
-                          <strong className="text-[13px]">自动清理过期 Responses 绑定</strong>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <strong className="text-[13px]">自动清理过期 Responses 续接绑定</strong>
+                            <EnvLockBadge env={envLocks["cleanup.responses_auto_cleanup"]} />
+                          </div>
                           <p className="text-xs text-muted-foreground">按下方间隔定期清理已过期的 Responses 续接绑定记录。</p>
                         </div>
                         <input
@@ -1674,7 +1733,7 @@ export function SystemSettingsPage() {
                       {draft.cleanup.responses_auto_cleanup && (
                         <div className="max-w-md pl-1">
                           <DurationSecField
-                            label="Responses 绑定清理间隔"
+                            label="Responses 续接绑定清理间隔"
                             fieldPath="cleanup.responses_cleanup_interval_sec"
                             value={draft.cleanup.responses_cleanup_interval_sec}
                             minSec={60}
@@ -1695,7 +1754,10 @@ export function SystemSettingsPage() {
 
                       <label className="profile-toggle-row cursor-pointer">
                         <div className="min-w-0">
-                          <strong className="text-[13px]">自动清扫 Models.dev 孤立缓存</strong>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <strong className="text-[13px]">自动清理 Models.dev 孤立缓存</strong>
+                            <EnvLockBadge env={envLocks["cleanup.catalog_orphan_cleanup"]} />
+                          </div>
                           <p className="text-xs text-muted-foreground">自动删除目录缓存中不再使用的旧快照和孤立临时文件。</p>
                         </div>
                         <input
@@ -1719,7 +1781,7 @@ export function SystemSettingsPage() {
               actions={
                 <>
                   <Link className="button button-quiet !min-h-7.5 !px-2 !py-1 !text-xs" to="/$category" params={{ category: "observations" }}>
-                    前往明细观测 <ArrowUpRight size={13} />
+                    查看明细 <ArrowUpRight size={13} />
                   </Link>
                   <RefreshButton
                     busy={overviewQuery.isFetching}
@@ -1744,17 +1806,17 @@ export function SystemSettingsPage() {
                       sub={`含诊断文本 ${storage.tables.observations_with_text.toLocaleString("en-US")} 条`}
                     />
                     <MetricTile
-                      label="尝试索引行数"
-                      value={`${(storage.tables.attempt_observations_total ?? 0).toLocaleString("en-US")} 行`}
-                      sub="单次上游尝试明细索引"
+                      label="尝试明细条数"
+                      value={`${(storage.tables.attempt_observations_total ?? 0).toLocaleString("en-US")} 条`}
+                      sub="单次上游尝试记录"
                     />
                     <MetricTile
-                      label="预聚合统计行数"
-                      value={`${((storage.tables.rollup_request_rows ?? 0) + (storage.tables.rollup_attempt_rows ?? 0) + (storage.tables.rollup_error_rows ?? 0)).toLocaleString("en-US")} 行`}
+                      label="汇总统计条数"
+                      value={`${((storage.tables.rollup_request_rows ?? 0) + (storage.tables.rollup_attempt_rows ?? 0) + (storage.tables.rollup_error_rows ?? 0)).toLocaleString("en-US")} 条`}
                       sub={`请求 ${(storage.tables.rollup_request_rows ?? 0).toLocaleString("en-US")} · 尝试 ${(storage.tables.rollup_attempt_rows ?? 0).toLocaleString("en-US")} · 错误 ${(storage.tables.rollup_error_rows ?? 0).toLocaleString("en-US")}`}
                     />
                     <MetricTile
-                      label="Responses 绑定"
+                      label="Responses 续接绑定"
                       value={`${storage.tables.response_bindings_total.toLocaleString("en-US")} 条`}
                       tone={storage.tables.response_bindings_expired > 0 ? "warn" : undefined}
                       sub={`已过期 ${storage.tables.response_bindings_expired.toLocaleString("en-US")} 条`}
@@ -1778,7 +1840,7 @@ export function SystemSettingsPage() {
                         label="SQLite 数据库体积"
                         value={formatBytes(storage.sqlite.file_bytes)}
                         tone={storage.sqlite.reclaimable_bytes > 1024 * 1024 ? "warn" : undefined}
-                        sub={`可回收 ${formatBytes(storage.sqlite.reclaimable_bytes)} · ${storage.sqlite.journal_mode.toUpperCase()}`}
+                        sub={`可释放 ${formatBytes(storage.sqlite.reclaimable_bytes)} · ${storage.sqlite.journal_mode.toUpperCase()}`}
                       />
                     ) : storage.postgres ? (
                       <MetricTile
@@ -1813,13 +1875,13 @@ export function SystemSettingsPage() {
                     )}
                     {maintenance?.last_observation_trim_at && (
                       <span className="inline-flex items-center gap-1">
-                        <span>最近观测回收：</span>
+                        <span>最近观测清理：</span>
                         <DateTime value={maintenance.last_observation_trim_at} />
                       </span>
                     )}
                     {maintenance?.last_responses_cleanup_at && (
                       <span className="inline-flex items-center gap-1">
-                        <span>最近绑定清理：</span>
+                        <span>最近续接绑定清理：</span>
                         <DateTime value={maintenance.last_responses_cleanup_at} />
                         <span>（{maintenance.last_responses_cleanup_deleted} 条）</span>
                       </span>
@@ -1833,7 +1895,7 @@ export function SystemSettingsPage() {
                     )}
                     {maintenance?.last_catalog_orphan_cleanup_at && (
                       <span className="inline-flex items-center gap-1">
-                        <span>最近缓存清扫：</span>
+                        <span>最近缓存清理：</span>
                         <DateTime value={maintenance.last_catalog_orphan_cleanup_at} />
                         <span>（{maintenance.last_catalog_orphan_cleanup_deleted} 个）</span>
                       </span>
@@ -1850,8 +1912,10 @@ export function SystemSettingsPage() {
                     <div role="alert" className="notice notice-warn">
                       <CircleAlert size={16} />
                       <div>
-                        <strong>最近一次观测自动回收出现异常</strong>
-                        <p className="text-xs">{maintenance.last_observation_trim_error}</p>
+                        <strong>最近一次过期观测自动清理出现异常</strong>
+                        <p className="text-xs">
+                          {translateErrorMessage(maintenance.last_observation_trim_error) || maintenance.last_observation_trim_error}
+                        </p>
                       </div>
                     </div>
                   )}
@@ -1860,14 +1924,15 @@ export function SystemSettingsPage() {
                   <div className="divide-y divide-border overflow-hidden rounded-[8px] border border-border bg-card">
                     <div className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-3">
                       <div className="min-w-0 flex-1">
-                        <div className="text-[13px] font-medium text-foreground">观测过期回收</div>
-                        <p className="text-xs text-muted-foreground">按当前保留期与条数上限，立即修剪并释放过期观测记录空间。</p>
+                        <div className="text-[13px] font-medium text-foreground">清理过期观测</div>
+                        <p className="text-xs text-muted-foreground">按当前保留时长与条数上限，立即清理过期观测记录。</p>
                       </div>
                       <Confirm
-                        dangerous={false}
-                        label={runningCleanup === "observations_trim" ? "正在回收…" : "立即回收"}
-                        title="执行观测过期回收"
-                        description="将按当前留存策略立即清理已过期或超出条数上限的观测记录并回收空间，操作不可恢复。"
+                        dangerous
+                        label={runningCleanup === "observations_trim" ? "正在清理…" : "清理过期观测"}
+                        title="清理过期观测"
+                        description="将永久删除已过期或超出条数上限的观测记录，操作不可恢复。"
+                        confirmLabel="确认清理"
                         disabled={cleanupOp.busy}
                         onConfirm={() => handleRunCleanup("observations_trim")}
                       />
@@ -1876,20 +1941,21 @@ export function SystemSettingsPage() {
                     <div className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-3">
                       <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-2">
-                          <span className="text-[13px] font-medium text-foreground">清理过期 Responses 绑定</span>
+                          <span className="text-[13px] font-medium text-foreground">清理过期 Responses 续接绑定</span>
                           {storage.tables.response_bindings_expired > 0 && (
                             <Badge tone="warn" dot={false} className="mono-num">
                               可清理 {storage.tables.response_bindings_expired.toLocaleString("en-US")} 条
                             </Badge>
                           )}
                         </div>
-                        <p className="text-xs text-muted-foreground">永久删除全部已过期的 Responses 续接绑定记录。</p>
+                        <p className="text-xs text-muted-foreground">删除已过期的多轮会话续接绑定，不影响有效会话。</p>
                       </div>
                       <Confirm
                         dangerous={false}
                         label={runningCleanup === "response_bindings" ? "正在清理…" : "清理过期绑定"}
-                        title="清理过期 Responses 绑定"
-                        description="将从数据库永久删除所有已过期的 Responses 续接绑定记录，不影响仍在有效期内的绑定。"
+                        title="清理过期 Responses 续接绑定"
+                        description={`将永久删除所有已过期的续接绑定记录（当前可清理 ${storage.tables.response_bindings_expired.toLocaleString("en-US")} 条），有效绑定不受影响。`}
+                        confirmLabel="确认清理"
                         disabled={cleanupOp.busy}
                         onConfirm={() => handleRunCleanup("response_bindings")}
                       />
@@ -1905,13 +1971,14 @@ export function SystemSettingsPage() {
                             </Badge>
                           )}
                         </div>
-                        <p className="text-xs text-muted-foreground">永久删除已过期或已吊销的管理令牌历史记录，不影响有效令牌。</p>
+                        <p className="text-xs text-muted-foreground">删除已过期或已吊销的管理令牌历史记录，不影响有效令牌。</p>
                       </div>
                       <Confirm
-                        dangerous={false}
+                        dangerous
                         label={runningCleanup === "admin_tokens" ? "正在清理…" : <><Trash2 size={13} />清理失效令牌</>}
                         title="清理已失效管理令牌"
-                        description="将永久删除所有已过期或已吊销的管理令牌审计记录，操作不可撤销。"
+                        description={`将永久删除所有已过期或已吊销的管理令牌历史记录（当前可清理 ${storage.tables.admin_tokens_inactive.toLocaleString("en-US")} 个），操作不可撤销。`}
+                        confirmLabel="确认清理"
                         disabled={cleanupOp.busy}
                         onConfirm={() => handleRunCleanup("admin_tokens")}
                       />
@@ -1920,20 +1987,21 @@ export function SystemSettingsPage() {
                     <div className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-3">
                       <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-2">
-                          <span className="text-[13px] font-medium text-foreground">清扫孤立目录缓存</span>
+                          <span className="text-[13px] font-medium text-foreground">清理孤立目录缓存</span>
                           {storage.catalog_cache.orphan_file_count > 0 && (
                             <Badge tone="warn" dot={false} className="mono-num">
                               {storage.catalog_cache.orphan_file_count} 个 · {formatBytes(storage.catalog_cache.orphan_bytes)}
                             </Badge>
                           )}
                         </div>
-                        <p className="text-xs text-muted-foreground">删除本地目录缓存中的孤立临时文件与非当前版本的旧快照文件。</p>
+                        <p className="text-xs text-muted-foreground">删除本地不再使用的旧目录快照与临时文件。</p>
                       </div>
                       <Confirm
                         dangerous={false}
-                        label={runningCleanup === "catalog_orphans" ? "正在清扫…" : <><Sparkles size={13} />清扫孤立缓存</>}
-                        title="清扫孤立目录缓存"
-                        description="将删除不再被当前目录版本引用的旧快照及临时文件，不影响现有公开模型与凭据目录。"
+                        label={runningCleanup === "catalog_orphans" ? "正在清理…" : <><Sparkles size={13} />清理孤立缓存</>}
+                        title="清理孤立目录缓存"
+                        description={`将删除本地目录缓存中的孤立文件（当前 ${storage.catalog_cache.orphan_file_count} 个，约 ${formatBytes(storage.catalog_cache.orphan_bytes)}），不影响现有公开模型与凭据目录。`}
+                        confirmLabel="确认清理"
                         disabled={cleanupOp.busy}
                         onConfirm={() => handleRunCleanup("catalog_orphans")}
                       />
@@ -1946,17 +2014,18 @@ export function SystemSettingsPage() {
                             <span className="text-[13px] font-medium text-foreground">整理 SQLite 数据库空间</span>
                             {storage.sqlite && storage.sqlite.reclaimable_bytes > 0 && (
                               <Badge tone="neutral" dot={false} className="mono-num">
-                                预计可回收 {formatBytes(storage.sqlite.reclaimable_bytes)}
+                                预计可释放 {formatBytes(storage.sqlite.reclaimable_bytes)}
                               </Badge>
                             )}
                           </div>
-                          <p className="text-xs text-muted-foreground">执行 SQLite VACUUM 压缩数据库文件体积；执行期间会短暂锁定数据库。</p>
+                          <p className="text-xs text-muted-foreground">整理并压缩 SQLite 数据库以释放磁盘空间（期间会短暂暂停写入）。</p>
                         </div>
                         <Confirm
-                          dangerous
+                          dangerous={false}
                           label={runningCleanup === "sqlite_compact" ? "正在整理…" : <><HardDrive size={13} />整理空间</>}
                           title="整理 SQLite 数据库空间"
-                          description="将串行执行 SQLite VACUUM 重建并压缩数据库文件。执行期间会短暂锁定数据库写入，建议在低峰期操作。"
+                          description="执行期间会短暂暂停写入，不删除数据。建议在低峰期操作。"
+                          confirmLabel="开始整理"
                           disabled={cleanupOp.busy}
                           onConfirm={() => handleRunCleanup("sqlite_compact")}
                         />
@@ -1973,7 +2042,7 @@ export function SystemSettingsPage() {
             {/* Clear Observations by Cutoff Timestamp */}
             <Panel
               title="按时间点清理观测"
-              description="按截止时间立即在查询中隐藏所选范围的历史观测或预聚合统计，后台释放存储空间。"
+              description="按截止时间清理历史观测记录或趋势汇总统计，立即在查询中隐藏并由后台释放存储空间。"
             >
               <div className="form">
                 {!!clearOp.error &&
@@ -1983,7 +2052,14 @@ export function SystemSettingsPage() {
                     <ErrorNotice error={clearOp.error} reload={clearOp.blocked ? () => void refreshAll() : undefined} />
                   )}
                 <div className="form-grid">
-                  <Field label="清理范围">
+                  <Field
+                    label={
+                      <span className="inline-flex items-center gap-1">
+                        <span>清理范围</span>
+                        <HelpTip text="趋势汇总统计按 5 分钟与 1 小时时间桶预聚合，清理趋势汇总统计时会按对应时间桶边界对齐生效。" />
+                      </span>
+                    }
+                  >
                     <select
                       aria-label="清理范围"
                       disabled={clearOp.busy}
@@ -1995,9 +2071,9 @@ export function SystemSettingsPage() {
                         if (clearOp.error && !clearOp.blocked) clearOp.clearError();
                       }}
                     >
-                      <option value="text">仅诊断文本（策略与上游错误；保留请求与用量主记录）</option>
-                      <option value="main">主记录及其全部关联诊断数据</option>
-                      <option value="rollup">仅预聚合汇总统计（保留明细记录）</option>
+                      <option value="text">仅诊断文本（保留请求与用量主记录）</option>
+                      <option value="main">主记录及关联诊断数据</option>
+                      <option value="rollup">仅趋势汇总统计（保留请求与尝试明细）</option>
                     </select>
                   </Field>
                   <Field
@@ -2019,7 +2095,7 @@ export function SystemSettingsPage() {
                     }
                     hint={
                       clearScope === "rollup"
-                        ? "按 5 分钟 / 1 小时预聚合时间桶边界对齐清理早于或等于该时刻的汇总数据（不可晚于当前系统时间）。"
+                        ? "清理早于或等于该时刻的趋势汇总统计（不可晚于当前系统时间）。"
                         : "按请求开始时间清理早于或等于该时刻的记录（不可晚于当前系统时间，精确到秒）。"
                     }
                   >
@@ -2041,7 +2117,12 @@ export function SystemSettingsPage() {
                 {clearScope === "main" && (
                   <div className="rounded-[8px] border border-border bg-muted/25 px-3 py-2">
                     <Checkbox
-                      label="同时清理预聚合汇总统计（按 5 分钟 / 1 小时时间桶边界对齐）"
+                      label={
+                        <span className="inline-flex items-center gap-1">
+                          <span>同时清理趋势汇总统计</span>
+                          <HelpTip text="趋势汇总统计按 5 分钟与 1 小时时间桶预聚合，勾选后将按对应时间桶边界对齐清理同时段的汇总数据。" />
+                        </span>
+                      }
                       checked={includeRollups}
                       onChange={(checked) => {
                         setIncludeRollups(checked);
@@ -2049,21 +2130,29 @@ export function SystemSettingsPage() {
                       }}
                     />
                     <p className="mt-1 pl-6 text-xs text-muted-foreground">
-                      默认仅清理请求与尝试明细，保留「统计分析」页所需的预聚合统计数据；勾选后将一并按时间桶边界对齐清理对应时段的预聚合统计。
+                      默认仅清理请求与尝试明细，保留「统计分析」页的历史趋势数据；勾选后将一并清理对应时段的趋势汇总统计。
                     </p>
                   </div>
                 )}
                 <div className="form-actions">
                   <Confirm
-                    label={clearOp.busy ? "正在清理…" : "执行清理"}
+                    dangerous
+                    label={clearOp.busy ? "正在清理…" : "按时间点清理"}
                     title="确认清理历史观测"
                     description={
-                      clearScope === "rollup"
-                        ? "将按 5 分钟 / 1 小时时间桶边界对齐永久清理早于或等于截止时间的预聚合汇总统计（影响「统计分析」页历史趋势与排行，但保留原始请求/尝试明细），且不可恢复。"
-                        : clearScope === "main" && includeRollups
-                          ? "将永久清理早于或等于截止时间的主记录与关联诊断数据，并按 5 分钟 / 1 小时时间桶边界对齐同步清理对应预聚合汇总统计，操作不可恢复。"
-                          : "所选范围内早于或等于截止时间的历史观测记录将被永久清理且不可恢复，请确认范围与截止时间。"
+                      <div className="grid gap-1.5">
+                        <p>以下数据将被永久清理且不可恢复，请核对后继续：</p>
+                        <ul className="list-disc space-y-1 pl-4 text-foreground">
+                          <li>
+                            截止时间：<span className="mono-num font-medium">{clearUntilDisplay || "未选择"}</span>（含该时刻及更早记录）
+                          </li>
+                          <li>
+                            清理范围：<span className="font-medium">{clearScopeSummary}</span>
+                          </li>
+                        </ul>
+                      </div>
                     }
+                    confirmLabel="确认清理"
                     disabled={!clearUntilISO || clearOp.busy || clearOp.blocked}
                     onConfirm={handleClearObservations}
                   />
@@ -2090,7 +2179,10 @@ export function SystemSettingsPage() {
                   <div className="form">
                     <label className="profile-toggle-row cursor-pointer">
                       <div className="min-w-0">
-                        <strong className="text-[13px]">Models.dev 自动更新</strong>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <strong className="text-[13px]">Models.dev 自动更新</strong>
+                          <EnvLockBadge env={envLocks["catalog.models_dev_auto_update"]} />
+                        </div>
                         <p className="text-xs text-muted-foreground">关闭后进入离线静默模式，后台不自动联网拉取目录（仍可在「公开模型」页手动更新）。</p>
                       </div>
                       <input
@@ -2122,7 +2214,7 @@ export function SystemSettingsPage() {
                       />
 
                       <DurationSecField
-                        label="上游凭据目录自动刷新间隔"
+                        label="上游凭据目录刷新间隔"
                         fieldPath="catalog.upstream_refresh_interval_sec"
                         value={draft.catalog.upstream_refresh_interval_sec}
                         minSec={300}
@@ -2166,6 +2258,7 @@ export function SystemSettingsPage() {
                         envLock={envLocks["health.short_window_sec"]}
                         error={fieldError("health.short_window_sec")}
                         disabled={saveOp.busy}
+                        hint="用于统计目标近期错误率与首包耗时的观察窗口。"
                         onChange={(short_window_sec) => updateGroup("health", { short_window_sec })}
                       />
 
@@ -2200,13 +2293,14 @@ export function SystemSettingsPage() {
 
                       <IntegerSettingField
                         label="慢首包 TTFB 红线"
+                        helpTip="TTFB（首字节耗时）反映上游返回首个响应字节的速度；平滑后的首包耗时超过该红线时将目标判为降级。"
                         fieldPath="health.degraded_ttfb_ms"
                         value={draft.health.degraded_ttfb_ms}
                         min={500}
                         max={300_000}
                         step={500}
-                        unitSuffix="ms"
-                        preview={`折合 ${formatDurationMs(draft.health.degraded_ttfb_ms)}`}
+                        unitSuffix="毫秒"
+                        preview={formatMsLabel(draft.health.degraded_ttfb_ms)}
                         presets={[
                           { label: "5 秒", value: 5_000 },
                           { label: "15 秒", value: 15_000 },
@@ -2215,7 +2309,7 @@ export function SystemSettingsPage() {
                         envLock={envLocks["health.degraded_ttfb_ms"]}
                         error={fieldError("health.degraded_ttfb_ms")}
                         disabled={saveOp.busy}
-                        hint="平滑 TTFB 超过该阈值时将目标判为降级。"
+                        hint="平滑首包耗时超过该阈值时将目标判为降级。"
                         onChange={(degraded_ttfb_ms) => updateGroup("health", { degraded_ttfb_ms })}
                       />
                     </div>
@@ -2223,6 +2317,7 @@ export function SystemSettingsPage() {
                     <div className="max-w-md">
                       <DurationSecField
                         label="冷却阶梯上限"
+                        helpTip="连续失败时冷却时长按指数退避逐步拉长，该值为单次冷却的封顶时长。"
                         fieldPath="health.cooldown_max_escalation_sec"
                         value={draft.health.cooldown_max_escalation_sec}
                         minSec={10}
@@ -2237,7 +2332,7 @@ export function SystemSettingsPage() {
                         envLock={envLocks["health.cooldown_max_escalation_sec"]}
                         error={fieldError("health.cooldown_max_escalation_sec")}
                         disabled={saveOp.busy}
-                        hint="连续失败指数退避冷却的最大单次封顶时长。"
+                        hint="连续失败时冷却时长逐步拉长，单次最长不超过该上限。"
                         onChange={(cooldown_max_escalation_sec) => updateGroup("health", { cooldown_max_escalation_sec })}
                       />
                     </div>
@@ -2247,7 +2342,10 @@ export function SystemSettingsPage() {
                       <div className="grid grid-cols-1 gap-2.5 lg:grid-cols-3">
                         <label className="profile-toggle-row cursor-pointer">
                           <div className="min-w-0">
-                            <strong className="text-[13px]">401/403 认证失败自动隔离</strong>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <strong className="text-[13px]">401 / 403 认证失败自动隔离</strong>
+                              <EnvLockBadge env={envLocks["health.auto_suspend_auth_failure"]} />
+                            </div>
                             <p className="text-xs text-muted-foreground">上游返回认证失效时自动隔离对应凭据。</p>
                           </div>
                           <input
@@ -2261,7 +2359,10 @@ export function SystemSettingsPage() {
 
                         <label className="profile-toggle-row cursor-pointer">
                           <div className="min-w-0">
-                            <strong className="text-[13px]">402 / 额度不足自动隔离</strong>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <strong className="text-[13px]">402 / 额度不足自动隔离</strong>
+                              <EnvLockBadge env={envLocks["health.auto_suspend_insufficient_balance"]} />
+                            </div>
                             <p className="text-xs text-muted-foreground">上游返回余额或额度耗尽时自动隔离对应凭据。</p>
                           </div>
                           <input
@@ -2275,7 +2376,10 @@ export function SystemSettingsPage() {
 
                         <label className="profile-toggle-row cursor-pointer">
                           <div className="min-w-0">
-                            <strong className="text-[13px]">404 模型不存在自动隔离</strong>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <strong className="text-[13px]">404 模型不存在自动隔离</strong>
+                              <EnvLockBadge env={envLocks["health.auto_suspend_model_not_found"]} />
+                            </div>
                             <p className="text-xs text-muted-foreground">上游报告模型不存在时自动隔离该具体目标。</p>
                           </div>
                           <input
@@ -2299,7 +2403,7 @@ export function SystemSettingsPage() {
                   <div className="form">
                     <div className="form-grid">
                       <DurationSecField
-                        label="管理员登录会话有效期"
+                        label="管理账号登录会话有效期"
                         fieldPath="lifetimes.admin_session_ttl_sec"
                         value={draft.lifetimes.admin_session_ttl_sec}
                         minSec={300}
@@ -2313,7 +2417,7 @@ export function SystemSettingsPage() {
                         envLock={envLocks["lifetimes.admin_session_ttl_sec"]}
                         error={fieldError("lifetimes.admin_session_ttl_sec")}
                         disabled={saveOp.busy}
-                        hint="新登录生效；进程重启后仍需重新登录。"
+                        hint="新登录生效；服务重启后仍需重新登录。"
                         onChange={(admin_session_ttl_sec) => updateGroup("lifetimes", { admin_session_ttl_sec })}
                       />
 
@@ -2333,14 +2437,14 @@ export function SystemSettingsPage() {
                         envLock={envLocks["lifetimes.soft_affinity_ttl_sec"]}
                         error={fieldError("lifetimes.soft_affinity_ttl_sec")}
                         disabled={saveOp.busy}
-                        hint="会话标识在空闲该时长内优先路由到同一目标。"
+                        hint="同一会话在空闲该时长内优先路由到相同目标。"
                         onChange={(soft_affinity_ttl_sec) => updateGroup("lifetimes", { soft_affinity_ttl_sec })}
                       />
                     </div>
 
                     <div className="form-grid">
                       <DurationSecField
-                        label="Responses 续接保证窗口"
+                        label="Responses 续接绑定保留时长"
                         fieldPath="lifetimes.response_binding_ttl_sec"
                         value={draft.lifetimes.response_binding_ttl_sec}
                         minSec={60}
@@ -2354,11 +2458,12 @@ export function SystemSettingsPage() {
                         envLock={envLocks["lifetimes.response_binding_ttl_sec"]}
                         error={fieldError("lifetimes.response_binding_ttl_sec")}
                         disabled={saveOp.busy}
+                        hint="用于 OpenAI Responses API 多轮会话延续；超出该时长后不再绑定到原上游。"
                         onChange={(response_binding_ttl_sec) => updateGroup("lifetimes", { response_binding_ttl_sec })}
                       />
 
                       <IntegerSettingField
-                        label="Responses 续接最大条数上限"
+                        label="Responses 续接绑定最大条数"
                         fieldPath="lifetimes.response_binding_max_entries"
                         value={draft.lifetimes.response_binding_max_entries}
                         min={1_000}
@@ -2372,6 +2477,7 @@ export function SystemSettingsPage() {
                         envLock={envLocks["lifetimes.response_binding_max_entries"]}
                         error={fieldError("lifetimes.response_binding_max_entries")}
                         disabled={saveOp.busy}
+                        hint="超出条数上限时按时间优先清理最早的续接绑定。"
                         onChange={(response_binding_max_entries) => updateGroup("lifetimes", { response_binding_max_entries })}
                       />
                     </div>
@@ -2392,6 +2498,7 @@ export function SystemSettingsPage() {
                         envLock={envLocks["lifetimes.recovery_memory_ttl_sec"]}
                         error={fieldError("lifetimes.recovery_memory_ttl_sec")}
                         disabled={saveOp.busy}
+                        hint="用于记住上游参数兼容情况，避免短时间内重复触发相同的参数兼容错误。"
                         onChange={(recovery_memory_ttl_sec) => updateGroup("lifetimes", { recovery_memory_ttl_sec })}
                       />
                     </div>

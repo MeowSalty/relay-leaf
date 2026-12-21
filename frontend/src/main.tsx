@@ -33,7 +33,7 @@ const groups = [
     { path: "request-profiles", title: "请求配置", icon: Settings2 },
     { path: "gateway-keys", title: "网关 Key", icon: ScanLine },
     { path: "models", title: "公开模型", icon: GitFork },
-    { path: "policies", title: "策略源码", icon: CodeXml },
+    { path: "policies", title: "策略脚本", icon: CodeXml },
     { path: "label-rename", title: "标签改名", icon: Shuffle },
   ] },
   { label: "系统管理", links: [
@@ -99,7 +99,7 @@ function Brand({ busy = false }: { busy?: boolean }) {
   };
   return <Link className="brand" to="/" onMouseEnter={triggerRelay} onClick={triggerRelay}>
     <BrandMark busy={busy} relayKey={relayKey} />
-    <span><span className="brand-name">RelayLeaf</span><span className="brand-label">AI 网关控制台</span></span>
+    <span><span className="brand-name">RelayLeaf</span><span className="brand-label">AI 网关管理台</span></span>
   </Link>;
 }
 
@@ -210,9 +210,6 @@ function Workspace({ session }: { session: Session }) {
       <aside className="rail">
         <div className="rail-brand"><Brand busy={brandBusy} /></div>
         <Navigation credentialPage={credentialPage} indexActive={indexActive} />
-        <div className="rail-footer">
-          <span className="inline-flex items-center gap-1.5"><span className="rail-status-dot" aria-hidden />单实例 · 数据库模式</span>
-        </div>
       </aside>
       <div className="workspace">
         <header className="topbar">
@@ -221,16 +218,16 @@ function Workspace({ session }: { session: Session }) {
               <summary className="button button-quiet" aria-label="管理导航"><Menu size={18} /></summary>
               <Navigation credentialPage={credentialPage} indexActive={indexActive} onNavigate={() => { if (menu.current) menu.current.open = false; }} />
             </details>
-            <span className="top-crumb-root">控制台</span>
+            <span className="top-crumb-root">管理台</span>
             <span className="top-crumb-sep" aria-hidden>/</span>
             <span className="truncate font-semibold">{title}</span>
           </div>
           <div className="top-actions">
-            <div className="top-user" title={"当前登录管理员：" + session.account.username}>
+            <div className="top-user" title={"当前登录账号：" + session.account.username}>
               <CircleUserRound size={14} aria-hidden /><span>{session.account.username}</span>
             </div>
             <ThemeButton showLabel />
-            <Button variant="outline" disabled={loggingOut} title="直接注销当前登录会话"
+            <Button variant="outline" disabled={loggingOut} title="退出当前登录"
               onClick={() => void handleLogout()}>
               <LogOut size={14} />退出
             </Button>
@@ -269,16 +266,15 @@ function Login() {
       <Panel>
         <form className="form" onSubmit={submit}>
           <div>
-            <h1>登录管理控制台</h1>
-            <p className="mt-1 text-xs text-muted-foreground">使用部署授权的管理账号建立会话。</p>
+            <h1>登录 RelayLeaf 管理台</h1>
           </div>
           {uninitialized && <div className="notice notice-warn"><GitFork size={16} /><div>
             <strong>尚未初始化管理账号</strong>
-            <p>请先在部署主机执行 <code>relay-leaf admin init --username admin</code> 建立首个管理员账号，完成后刷新本页登录。</p>
+            <p>请先在服务器命令行执行 <code>relay-leaf admin init --username admin</code> 创建首个管理账号，完成后刷新本页登录。</p>
           </div></div>}
           {status.error && <ErrorNotice error={status.error} reload={() => void status.refetch()} />}
           {operation.error && <ErrorNotice error={operation.error} reload={operation.blocked ? () => void client.invalidateQueries({ queryKey: ["session"] }) : undefined} />}
-          <Field label="管理用户名">
+          <Field label="用户名">
             <input required name="username" autoComplete="username" placeholder="请输入用户名"
               value={username} onChange={(event) => setUsername(event.target.value)} />
           </Field>
@@ -287,7 +283,7 @@ function Login() {
               value={password} onChange={(event) => setPassword(event.target.value)} />
           </Field>
           <Button type="submit" className="w-full" disabled={operation.busy || uninitialized}>
-            {operation.busy ? "正在验证身份…" : <>登录管理台 <ArrowUpRight size={14} /></>}
+            {operation.busy ? "正在登录…" : <>登录管理台 <ArrowUpRight size={14} /></>}
           </Button>
         </form>
       </Panel>
