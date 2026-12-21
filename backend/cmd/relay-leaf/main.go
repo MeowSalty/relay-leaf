@@ -18,7 +18,7 @@ import (
 	"relay-leaf/backend/internal/database"
 )
 
-const usage = "Usage: relay-leaf serve [--listen ADDRESS] [--log-level LEVEL] [--log-format FORMAT] | relay-leaf admin status | relay-leaf admin init --username NAME | relay-leaf admin recover --username NAME [--enable] | relay-leaf version"
+const usage = "Usage: relay-leaf serve [--listen ADDRESS] [--log-level LEVEL] [--log-format FORMAT] | relay-leaf admin status | relay-leaf admin init --username NAME | relay-leaf admin recover --username NAME [--enable] | relay-leaf policy check [--json] <FILE|-> | relay-leaf policy test <FILE|-> --window WINDOW [--input FILE|-] [--memory-enabled] | relay-leaf version"
 const databaseTimeout = 30 * time.Second
 
 var (
@@ -44,7 +44,7 @@ func main() {
 		return readTerminalPassword(fd, os.Stdin, os.Stderr)
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	code := run(ctx, os.Args[1:], config, readPassword, os.Stdout, os.Stderr)
+	code := runWithInput(ctx, os.Args[1:], config, readPassword, os.Stdin, os.Stdout, os.Stderr)
 	stop()
 	os.Exit(code)
 }
@@ -77,8 +77,15 @@ func readTerminalPassword(fd int, input io.Reader, output io.Writer) ([]byte, er
 }
 
 func run(ctx context.Context, args []string, config database.Config, readPassword func() ([]byte, error), stdout, stderr io.Writer) int {
+	return runWithInput(ctx, args, config, readPassword, bytes.NewReader(nil), stdout, stderr)
+}
+
+func runWithInput(ctx context.Context, args []string, config database.Config, readPassword func() ([]byte, error), stdin io.Reader, stdout, stderr io.Writer) int {
 	if len(args) != 0 && args[0] == "serve" {
 		return runServe(ctx, args[1:], config, stdout, stderr)
+	}
+	if len(args) != 0 && args[0] == "policy" {
+		return runPolicy(ctx, args[1:], stdin, stdout, stderr)
 	}
 	if len(args) != 0 && (args[0] == "version" || args[0] == "--version" || args[0] == "-v") {
 		if len(args) != 1 {

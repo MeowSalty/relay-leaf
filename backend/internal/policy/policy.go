@@ -268,6 +268,19 @@ func (p *Program) Has(window Window) bool {
 	return ok
 }
 
+func (p *Program) Hooks() []Window {
+	if p == nil || len(p.hooks) == 0 {
+		return nil
+	}
+	defined := make([]Window, 0, len(p.hooks))
+	for _, window := range windows {
+		if _, ok := p.hooks[window]; ok {
+			defined = append(defined, window)
+		}
+	}
+	return defined
+}
+
 func (p *Program) Run(ctx context.Context, window Window, input Input, limits Limits) (Result, error) {
 	if !p.Has(window) {
 		return Result{}, nil

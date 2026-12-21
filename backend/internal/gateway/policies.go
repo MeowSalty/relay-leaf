@@ -408,6 +408,8 @@ func policyBody(headers http.Header, body []byte) ([]byte, error) {
 	}
 }
 
+func ProtectedHeader(name string) bool { return protectedHeader(name) }
+
 func protectedHeader(name string) bool {
 	switch strings.ToLower(name) {
 	case "authorization", "x-api-key", "x-goog-api-key", "proxy-authorization", "proxy-authenticate", "cookie", "set-cookie",
@@ -416,6 +418,8 @@ func protectedHeader(name string) bool {
 	}
 	return false
 }
+
+func ProtectedQuery(name string) bool { return protectedQuery(name) }
 
 func protectedQuery(name string) bool { return name == "key" || name == "alt" }
 
