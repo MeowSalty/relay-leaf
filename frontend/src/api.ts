@@ -752,6 +752,27 @@ export interface AnalyticsSeriesPoint {
   attempts: AnalyticsAttemptStats;
 }
 
+export interface AnalyticsBreakdownSeriesBucket {
+  key: string;
+  count: number;
+  groups?: UsageGroup[];
+}
+
+export interface AnalyticsBreakdownSeriesPoint {
+  start: string;
+  end: string;
+  items: AnalyticsBreakdownSeriesBucket[];
+  other?: AnalyticsBreakdownSeriesBucket;
+}
+
+export interface AnalyticsBreakdownSeries {
+  dimension: AnalyticsBreakdownDimension | string;
+  scope: "request" | "attempt";
+  top_keys: string[];
+  has_other: boolean;
+  points: AnalyticsBreakdownSeriesPoint[];
+}
+
 export interface AnalyticsBreakdownItem {
   key: string;
   count: number;
@@ -806,6 +827,7 @@ export interface ObservationAnalyticsResponse {
     attempts: AnalyticsAttemptStats;
   };
   series: AnalyticsSeriesPoint[];
+  breakdown_series?: AnalyticsBreakdownSeries;
   breakdown: {
     dimension: AnalyticsBreakdownDimension | string;
     scope: "request" | "attempt";

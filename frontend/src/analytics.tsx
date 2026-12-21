@@ -2,25 +2,34 @@ import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useNavigate, useRouterState } from "@tanstack/react-router";
 import {
   Activity, ArrowUpRight, CalendarClock, ChevronDown, ChevronUp,
-  CircleAlert, Clock3, Filter, Gauge, Globe, Info, Layers, RotateCcw, TrendingUp,
+  CircleAlert, Clock3, Filter, Gauge, Globe, Info, Layers, RotateCcw,
+  TrendingUp, X, ZoomOut,
 } from "lucide-react";
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import {
+  useCallback, useEffect, useMemo, useRef, useState,
+  type PointerEvent as ReactPointerEvent, type ReactNode,
+} from "react";
 import {
   formatDurationMs, formatSuccessRate, formatTokensPerSec, listQuery,
   observationAnalyticsQuery,
-  type AnalyticsBreakdownDimension, type AnalyticsBreakdownItem, type AnalyticsErrorKind,
-  type AnalyticsSeriesPoint, type AnalyticsSeriesStep, type CoverageGap, type CoverageGapReason,
-  type ObservationAnalyticsParams, type ObservationCoverage, type UsageSemantics,
+  type AnalyticsBreakdownDimension, type AnalyticsBreakdownItem,
+  type AnalyticsBreakdownSeries, type AnalyticsBreakdownSeriesBucket,
+  type AnalyticsErrorKind, type AnalyticsSeriesPoint, type AnalyticsSeriesStep,
+  type CoverageGap, type CoverageGapReason, type ObservationAnalyticsParams,
+  type ObservationCoverage, type UsageGroup, type UsageSemantics,
 } from "./api";
 import {
   nameOf, type Credential, type GatewayKey, type Item, type Upstream,
 } from "./configuration";
 import {
-  ALL_OPERATION_OPTIONS, MetricCard, REASONING_EFFORT_OPTIONS, ResourceIdFilter,
-  buildSearchParams, formatCompactNumber, formatCount, formatOperationShort, formatPct,
-  pad2, parseLocalToISO, parseSemanticGroup, readQueryParam, toLocalDateTimeInput,
-  usageSemanticsLabels, type SemanticTokenMetrics,
+  ALL_OPERATION_OPTIONS, FilterCombobox, FilterSelect, MetricCard, REASONING_EFFORT_OPTIONS,
+  ResourceIdFilter, buildSearchParams, formatCompactNumber, formatCount, formatOperationShort,
+  formatPct, pad2, parseLocalToISO, parseSemanticGroup, readQueryParam, toLocalDateTimeInput,
+  usageSemanticsLabels, type FilterSelectOption, type SemanticTokenMetrics,
 } from "./observability-shared";
+import {
+  FloatingPortalTooltip, computeStackedSegments, usePortalTooltip,
+} from "./runtime-visuals";
 import {
   Badge, Button, DateTime, Empty, ErrorNotice, Field, IdPill, Loading,
   PageHeader, Panel, RefreshButton,
@@ -30,6 +39,9 @@ type TimePresetKey = "1h" | "6h" | "24h" | "7d" | "30d" | "90d";
 type TimeMode = TimePresetKey | "custom";
 type TzMode = "local" | "utc";
 type ChartMode = "requests" | "tokens" | "latency";
+type EffectiveScope = "both" | "request" | "attempt";
+type ChartBreakdownView = "standard" | "dimension";
+type LatencySubMetric = "req_duration" | "ttfb" | "ttft" | "duration" | "tps";
 
 interface AnalyticsFilters {
   caller_id: string;
@@ -40,6 +52,21 @@ interface AnalyticsFilters {
   wire_model: string;
   operation: string;
   reasoning_effort: string;
+}
+
+interface DimensionMaps {
+  keyMap: Map<string, GatewayKey>;
+  upstreamMap: Map<string, Upstream>;
+  credentialMap: Map<string, Credential>;
+  profileMap: Map<string, Item>;
+}
+
+interface ZoomSnapshot {
+  timeMode: TimeMode;
+  customSince: string;
+  customUntil: string;
+  seriesStep: AnalyticsSeriesStep;
+  nowAnchor: number;
 }
 
 const emptyFilters: AnalyticsFilters = {
@@ -80,7 +107,23 @@ const breakdownDimensions: { key: AnalyticsBreakdownDimension; label: string; sc
   { key: "reasoning_effort", label: "推理等级", scope: "request" },
 ];
 
+const dimensionLabelMap: Record<AnalyticsBreakdownDimension, string> = Object.fromEntries(
+  breakdownDimensions.map((d) => [d.key, d.label]),
+) as Record<AnalyticsBreakdownDimension, string>;
+
+const dimensionToFilterKey: Record<AnalyticsBreakdownDimension, keyof AnalyticsFilters> = {
+  model: "model",
+  caller: "caller_id",
+  upstream: "upstream_id",
+  credential: "credential_id",
+  wire_model: "wire_model",
+  request_profile: "request_profile_id",
+  operation: "operation",
+  reasoning_effort: "reasoning_effort",
+};
+
 const validTimePresets = new Set<TimePresetKey>(timePresets.map((p) => p.key));
+const validSeriesSteps = new Set<AnalyticsSeriesStep>(seriesStepOptions.map((s) => s.value));
 const validBreakdownDimensions = new Set<string>(breakdownDimensions.map((d) => d.key));
 
 const errorKindMeta: Record<AnalyticsErrorKind, { label: string; tone: "danger" | "warn" | "neutral" }> = {
@@ -96,6 +139,105 @@ const gapReasonLabels: Record<CoverageGapReason, string> = {
   encoding_failed: "记录编码失败",
 };
 
+const BREAKDOWN_TOP_COLORS = [
+  "var(--brand)",
+  "var(--runtime-ttft)",
+  "var(--runtime-duration)",
+  "var(--runtime-4xx)",
+  "var(--analytics-rose)",
+];
+const BREAKDOWN_OTHER_COLOR = "var(--muted-fg)";
+
+const LATENCY_METRIC_META: Record<
+  LatencySubMetric,
+  { key: LatencySubMetric; label: string; shortLabel: string; color: string; isAttemptMetric: boolean }
+> = {
+  req_duration: {
+    key: "req_duration",
+    label: "请求总耗时",
+    shortLabel: "请求总耗时",
+    color: "var(--runtime-duration)",
+    isAttemptMetric: false,
+  },
+  ttfb: {
+    key: "ttfb",
+    label: "TTFB",
+    shortLabel: "TTFB",
+    color: "var(--good-fg)",
+    isAttemptMetric: true,
+  },
+  ttft: {
+    key: "ttft",
+    label: "TTFT",
+    shortLabel: "TTFT",
+    color: "var(--runtime-ttft)",
+    isAttemptMetric: true,
+  },
+  duration: {
+    key: "duration",
+    label: "总耗时",
+    shortLabel: "总耗时",
+    color: "var(--runtime-duration)",
+    isAttemptMetric: true,
+  },
+  tps: {
+    key: "tps",
+    label: "流式速率 (tok/s)",
+    shortLabel: "流式速率",
+    color: "#0ea5e9",
+    isAttemptMetric: true,
+  },
+};
+
+function finiteNonNegative(v: number | undefined): number | undefined {
+  return v != null && Number.isFinite(v) && v >= 0 ? v : undefined;
+}
+
+function finitePositive(v: number | undefined): number | undefined {
+  return v != null && Number.isFinite(v) && v > 0 ? v : undefined;
+}
+
+function selectScopedGroups(
+  reqGroups: UsageGroup[] | undefined,
+  attGroups: UsageGroup[] | undefined,
+  scope: EffectiveScope,
+): UsageGroup[] {
+  const req = reqGroups ?? [];
+  const att = attGroups ?? [];
+  if (scope === "attempt") return att;
+  if (scope === "request") return req;
+  return req.length > 0 ? req : att;
+}
+
+function resolveDimensionPlainLabel(
+  dimension: AnalyticsBreakdownDimension | string,
+  key: string,
+  maps: DimensionMaps,
+): string {
+  if (key === "__other__") return "其他";
+  if (!key) return dimension === "reasoning_effort" ? "未指定" : "未归类";
+  if (dimension === "caller") {
+    const k = maps.keyMap.get(key);
+    return k ? `${nameOf(k)} (#${key})` : `Key #${key}`;
+  }
+  if (dimension === "upstream") {
+    const u = maps.upstreamMap.get(key);
+    return u ? `${nameOf(u)} (#${key})` : `上游 #${key}`;
+  }
+  if (dimension === "credential") {
+    const c = maps.credentialMap.get(key);
+    return c ? `${nameOf(c)} (#${key})` : `凭据 #${key}`;
+  }
+  if (dimension === "request_profile") {
+    const p = maps.profileMap.get(key);
+    return p ? `${nameOf(p)} (#${key})` : `请求配置 #${key}`;
+  }
+  if (dimension === "operation") {
+    return formatOperationShort(key);
+  }
+  return key;
+}
+
 function parseLocalDateInputFromQuery(raw: string): string {
   if (!raw) return "";
   const parsed = new Date(raw);
@@ -103,37 +245,83 @@ function parseLocalDateInputFromQuery(raw: string): string {
   return toLocalDateTimeInput(parsed);
 }
 
-function parseInitialAnalyticsState(searchStr: string): {
+interface ParsedAnalyticsUrlState {
   timeMode: TimeMode;
   customSince: string;
   customUntil: string;
+  seriesStep: AnalyticsSeriesStep;
+  tzMode: TzMode;
+  breakdownBy: AnalyticsBreakdownDimension;
   filters: AnalyticsFilters;
-  showFilters: boolean;
-} {
+}
+
+const POSITIVE_INT_RE = /^[1-9]\d*$/;
+const NUMERIC_ID_SEARCH_KEYS = new Set([
+  "caller_id",
+  "request_profile_id",
+  "upstream_id",
+  "credential_id",
+]);
+
+function readNormalizedIdParam(params: URLSearchParams, key: string): string {
+  let val = readQueryParam(params, key);
+  while (val.length >= 2 && val.startsWith("\"") && val.endsWith("\"")) {
+    val = val.slice(1, -1).trim();
+  }
+  return val;
+}
+
+function toRouterSearchParams(record: Record<string, string>): Record<string, string | number> {
+  const out: Record<string, string | number> = {};
+  for (const [k, v] of Object.entries(record)) {
+    if (NUMERIC_ID_SEARCH_KEYS.has(k) && POSITIVE_INT_RE.test(v)) {
+      out[k] = Number(v);
+    } else {
+      out[k] = v;
+    }
+  }
+  return out;
+}
+
+function parseInitialAnalyticsState(searchStr: string): ParsedAnalyticsUrlState {
   const params = new URLSearchParams(searchStr.startsWith("?") ? searchStr.slice(1) : searchStr);
   const rawRange = readQueryParam(params, "range").toLowerCase();
   const parsedSince = parseLocalDateInputFromQuery(readQueryParam(params, "since"));
   const parsedUntil = parseLocalDateInputFromQuery(readQueryParam(params, "until"));
 
+  const rawStep = (readQueryParam(params, "step") || readQueryParam(params, "series_step")).toLowerCase();
+  const seriesStep: AnalyticsSeriesStep = validSeriesSteps.has(rawStep as AnalyticsSeriesStep)
+    ? (rawStep as AnalyticsSeriesStep)
+    : "auto";
+
+  const rawTz = readQueryParam(params, "tz").toLowerCase();
+  const tzMode: TzMode = rawTz === "utc" ? "utc" : "local";
+
+  const rawBreakdown = readQueryParam(params, "breakdown_by").toLowerCase();
+  const breakdownBy: AnalyticsBreakdownDimension = validBreakdownDimensions.has(rawBreakdown)
+    ? (rawBreakdown as AnalyticsBreakdownDimension)
+    : "model";
+
   const filters: AnalyticsFilters = {
-    caller_id: readQueryParam(params, "caller_id"),
-    request_profile_id: readQueryParam(params, "request_profile_id"),
+    caller_id: readNormalizedIdParam(params, "caller_id"),
+    request_profile_id: readNormalizedIdParam(params, "request_profile_id"),
     model: readQueryParam(params, "model"),
     operation: readQueryParam(params, "operation"),
     reasoning_effort: readQueryParam(params, "reasoning_effort"),
-    upstream_id: readQueryParam(params, "upstream_id"),
-    credential_id: readQueryParam(params, "credential_id"),
+    upstream_id: readNormalizedIdParam(params, "upstream_id"),
+    credential_id: readNormalizedIdParam(params, "credential_id"),
     wire_model: readQueryParam(params, "wire_model"),
   };
-  const showFilters = Object.values(filters).some((v) => v !== "");
 
   if (parsedSince || parsedUntil) {
     return {
       timeMode: "custom",
       customSince: parsedSince,
       customUntil: parsedUntil,
+      seriesStep,
+      tzMode,
+      breakdownBy,
       filters,
-      showFilters,
     };
   }
 
@@ -146,9 +334,46 @@ function parseInitialAnalyticsState(searchStr: string): {
     timeMode,
     customSince: toLocalDateTimeInput(new Date(now - preset.durationMs)),
     customUntil: toLocalDateTimeInput(new Date(now)),
+    seriesStep,
+    tzMode,
+    breakdownBy,
     filters,
-    showFilters,
   };
+}
+
+function buildCanonicalAnalyticsSearch(state: {
+  timeMode: TimeMode;
+  customSince: string;
+  customUntil: string;
+  seriesStep: AnalyticsSeriesStep;
+  tzMode: TzMode;
+  breakdownBy: AnalyticsBreakdownDimension;
+  filters: AnalyticsFilters;
+}): Record<string, string> {
+  return buildSearchParams({
+    range: state.timeMode !== "custom" && state.timeMode !== "24h" ? state.timeMode : undefined,
+    since: state.timeMode === "custom" ? parseLocalToISO(state.customSince) || undefined : undefined,
+    until: state.timeMode === "custom" ? parseLocalToISO(state.customUntil) || undefined : undefined,
+    step: state.seriesStep !== "auto" ? state.seriesStep : undefined,
+    tz: state.tzMode === "utc" ? "utc" : undefined,
+    breakdown_by: state.breakdownBy !== "model" ? state.breakdownBy : undefined,
+    caller_id: state.filters.caller_id,
+    request_profile_id: state.filters.request_profile_id,
+    model: state.filters.model,
+    operation: state.filters.operation,
+    reasoning_effort: state.filters.reasoning_effort,
+    upstream_id: state.filters.upstream_id,
+    credential_id: state.filters.credential_id,
+    wire_model: state.filters.wire_model,
+  });
+}
+
+function canonicalSearchKey(record: Record<string, string>): string {
+  return JSON.stringify(
+    Object.keys(record)
+      .sort()
+      .map((k) => [k, record[k]]),
+  );
 }
 
 function formatOffsetLabel(offsetMin: number): string {
@@ -206,58 +431,131 @@ function formatBucketRange(startIso: string, endIso: string, tzMode: TzMode): st
   return `${fmt(s)} – ${fmt(e)}`;
 }
 
+function formatBucketRangeShort(startIso: string, endIso: string, tzMode: TzMode): string {
+  const s = new Date(startIso);
+  const e = new Date(endIso);
+  if (Number.isNaN(s.getTime()) || Number.isNaN(e.getTime())) return `${startIso} – ${endIso}`;
+  const mdhm = (d: Date) =>
+    tzMode === "utc"
+      ? `${pad2(d.getUTCMonth() + 1)}-${pad2(d.getUTCDate())} ${pad2(d.getUTCHours())}:${pad2(d.getUTCMinutes())}`
+      : `${pad2(d.getMonth() + 1)}-${pad2(d.getDate())} ${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+  const hm = (d: Date) =>
+    tzMode === "utc"
+      ? `${pad2(d.getUTCHours())}:${pad2(d.getUTCMinutes())}`
+      : `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+  const sameDay = tzMode === "utc"
+    ? s.getUTCFullYear() === e.getUTCFullYear() && s.getUTCMonth() === e.getUTCMonth() && s.getUTCDate() === e.getUTCDate()
+    : s.getFullYear() === e.getFullYear() && s.getMonth() === e.getMonth() && s.getDate() === e.getDate();
+  const suffix = tzMode === "utc" ? " UTC" : "";
+  return sameDay ? `${mdhm(s)} – ${hm(e)}${suffix}` : `${mdhm(s)} – ${mdhm(e)}${suffix}`;
+}
+
 function parseCoverageGaps(coverage?: ObservationCoverage): CoverageGap[] {
   if (!coverage || typeof coverage === "string") return [];
   return Array.isArray(coverage.known_gaps) ? coverage.known_gaps : [];
 }
 
-function niceAxisMax(maxVal: number): number {
-  if (maxVal <= 0) return 4;
+function niceAxisMax(maxVal: number, minFloor = 4): number {
+  if (!Number.isFinite(maxVal) || maxVal <= 0) return minFloor;
   const mag = Math.pow(10, Math.floor(Math.log10(maxVal)));
   const norm = maxVal / mag;
   const nice = norm <= 1 ? 1 : norm <= 2 ? 2 : norm <= 5 ? 5 : 10;
   return nice * mag;
 }
 
+function computeCountAxis(rawMax: number): { yMax: number; ticks: number[] } {
+  if (!Number.isFinite(rawMax) || rawMax <= 0) {
+    return { yMax: 4, ticks: [0, 1, 2, 3, 4] };
+  }
+  const targetMax = Math.ceil(rawMax);
+  if (targetMax <= 4) {
+    const yMax = Math.max(2, targetMax);
+    return { yMax, ticks: Array.from({ length: yMax + 1 }, (_, i) => i) };
+  }
+  const roughStep = targetMax / 4;
+  const mag = Math.pow(10, Math.floor(Math.log10(roughStep)));
+  const norm = roughStep / mag;
+  const niceMult =
+    norm <= 1 ? 1 :
+    norm <= 2 ? 2 :
+    norm <= 2.5 ? (mag >= 10 ? 2.5 : 2) :
+    norm <= 5 ? 5 : 10;
+  const step = niceMult * mag;
+  const count = Math.max(2, Math.ceil(targetMax / step));
+  const yMax = step * count;
+  const ticks = Array.from({ length: count + 1 }, (_, i) => i * step);
+  return { yMax, ticks };
+}
+
+function formatTpsAxisTick(val: number): string {
+  if (!Number.isFinite(val) || val <= 0) return "0";
+  if (val >= 1000) return `${formatCompactNumber(val)} tok/s`;
+  const num = Number.isInteger(val) ? String(val) : val.toFixed(1).replace(/\.0$/, "");
+  return `${num} tok/s`;
+}
+
+function formatSharePct(part: number, total: number): string {
+  if (total <= 0 || part <= 0) return "0%";
+  const pct = (part / total) * 100;
+  if (pct < 0.1) return "<0.1%";
+  return `${pct >= 99.95 ? "100" : pct.toFixed(1).replace(/\.0$/, "")}%`;
+}
+
 export function AnalyticsPage() {
   const navigate = useNavigate();
-  const baseId = useId();
   const localTzOffsetMin = useMemo(() => -new Date().getTimezoneOffset(), []);
 
   const searchStr = useRouterState({ select: (state) => state.location.searchStr });
-  const initialStateRef = useRef<ReturnType<typeof parseInitialAnalyticsState> | null>(null);
+  const initialStateRef = useRef<ParsedAnalyticsUrlState | null>(null);
   if (!initialStateRef.current) {
     initialStateRef.current = parseInitialAnalyticsState(searchStr);
   }
-  const lastSearchRef = useRef(searchStr);
+  const lastExternalSearchRef = useRef(searchStr);
+  const internalSyncKeyRef = useRef<string | null>(null);
 
   const [timeMode, setTimeMode] = useState<TimeMode>(initialStateRef.current.timeMode);
   const [nowAnchor, setNowAnchor] = useState<number>(() => Date.now());
   const [customSince, setCustomSince] = useState<string>(initialStateRef.current.customSince);
   const [customUntil, setCustomUntil] = useState<string>(initialStateRef.current.customUntil);
-  const [seriesStep, setSeriesStep] = useState<AnalyticsSeriesStep>("auto");
-  const [tzMode, setTzMode] = useState<TzMode>("local");
-  const [showFilters, setShowFilters] = useState<boolean>(initialStateRef.current.showFilters);
+  const [seriesStep, setSeriesStep] = useState<AnalyticsSeriesStep>(initialStateRef.current.seriesStep);
+  const [tzMode, setTzMode] = useState<TzMode>(initialStateRef.current.tzMode);
+  const [showFilters, setShowFilters] = useState<boolean>(false);
   const [draftFilters, setDraftFilters] = useState<AnalyticsFilters>(initialStateRef.current.filters);
   const [appliedFilters, setAppliedFilters] = useState<AnalyticsFilters>(initialStateRef.current.filters);
   const [autoRefresh, setAutoRefresh] = useState(false);
 
   const [selectedSemantics, setSelectedSemantics] = useState<UsageSemantics | "">("");
   const [chartMode, setChartMode] = useState<ChartMode>("requests");
-  const [breakdownBy, setBreakdownBy] = useState<AnalyticsBreakdownDimension>("model");
+  const [chartBreakdownView, setChartBreakdownView] = useState<ChartBreakdownView>("standard");
+  const [breakdownBy, setBreakdownBy] = useState<AnalyticsBreakdownDimension>(initialStateRef.current.breakdownBy);
+  const [hoveredBucketIdx, setHoveredBucketIdx] = useState<number | null>(null);
+  const [zoomUndoStack, setZoomUndoStack] = useState<ZoomSnapshot[]>([]);
 
+  const [seenModels, setSeenModels] = useState<string[]>([]);
+  const [seenWireModels, setSeenWireModels] = useState<string[]>([]);
+
+  // URL -> State sync (external navigation / browser back-forward)
   useEffect(() => {
-    if (searchStr === lastSearchRef.current) return;
-    lastSearchRef.current = searchStr;
-    if (!searchStr || searchStr === "?") return;
+    if (searchStr === lastExternalSearchRef.current) return;
+    lastExternalSearchRef.current = searchStr;
     const parsed = parseInitialAnalyticsState(searchStr);
+    const urlKey = canonicalSearchKey(buildCanonicalAnalyticsSearch(parsed));
+    if (internalSyncKeyRef.current === urlKey) {
+      internalSyncKeyRef.current = null;
+      return;
+    }
+    internalSyncKeyRef.current = null;
     setTimeMode(parsed.timeMode);
     setNowAnchor(Date.now());
     setCustomSince(parsed.customSince);
     setCustomUntil(parsed.customUntil);
+    setSeriesStep(parsed.seriesStep);
+    setTzMode(parsed.tzMode);
+    setBreakdownBy(parsed.breakdownBy);
     setDraftFilters(parsed.filters);
     setAppliedFilters(parsed.filters);
-    setShowFilters(parsed.showFilters);
+    setZoomUndoStack([]);
+    setHoveredBucketIdx(null);
   }, [searchStr]);
 
   // Catalog lookups for readable names
@@ -270,6 +568,19 @@ export function AnalyticsPage() {
   const upstreamMap = useMemo(() => new Map((upstreamsQuery.data ?? []).map((u) => [u.id, u])), [upstreamsQuery.data]);
   const credentialMap = useMemo(() => new Map((credentialsQuery.data ?? []).map((c) => [c.id, c])), [credentialsQuery.data]);
   const profileMap = useMemo(() => new Map((profilesQuery.data ?? []).map((p) => [p.id, p])), [profilesQuery.data]);
+
+  const dimensionMaps = useMemo<DimensionMaps>(
+    () => ({ keyMap, upstreamMap, credentialMap, profileMap }),
+    [keyMap, upstreamMap, credentialMap, profileMap],
+  );
+
+  // Upstream -> Credential cascading dropdown options
+  const filteredCredentials = useMemo(() => {
+    const all = credentialsQuery.data ?? [];
+    const uid = draftFilters.upstream_id.trim();
+    if (!uid) return all;
+    return all.filter((c) => c.upstream_id === uid);
+  }, [credentialsQuery.data, draftFilters.upstream_id]);
 
   // Auto-refresh anchor every 30s when enabled and in preset mode
   useEffect(() => {
@@ -295,7 +606,60 @@ export function AnalyticsPage() {
     return { sinceISO: sinceDate.toISOString(), untilISO: untilDate.toISOString(), timeOrderError: false };
   }, [timeMode, nowAnchor, customSince, customUntil]);
 
+  // State -> URL bidirectional sync (non-default params only, replace: true)
+  const desiredSearch = useMemo(
+    () =>
+      buildCanonicalAnalyticsSearch({
+        timeMode,
+        customSince,
+        customUntil,
+        seriesStep,
+        tzMode,
+        breakdownBy,
+        filters: appliedFilters,
+      }),
+    [timeMode, customSince, customUntil, seriesStep, tzMode, breakdownBy, appliedFilters],
+  );
+
+  useEffect(() => {
+    if (timeOrderError) return;
+    if (timeMode === "custom" && !parseLocalToISO(customSince) && !parseLocalToISO(customUntil)) return;
+    const nextKey = canonicalSearchKey(desiredSearch);
+    const currentKey = canonicalSearchKey(buildCanonicalAnalyticsSearch(parseInitialAnalyticsState(searchStr)));
+    const urlParams = new URLSearchParams(searchStr.startsWith("?") ? searchStr.slice(1) : searchStr);
+    const hasQuotedNumericId = Array.from(NUMERIC_ID_SEARCH_KEYS).some((k) => {
+      const raw = urlParams.get(k);
+      return Boolean(raw && raw.startsWith("\"") && raw.endsWith("\"") && POSITIVE_INT_RE.test(raw.slice(1, -1)));
+    });
+    if (nextKey === currentKey && !hasQuotedNumericId) return;
+    internalSyncKeyRef.current = nextKey;
+    void navigate({
+      to: "/$category",
+      params: { category: "analytics" },
+      search: toRouterSearchParams(desiredSearch) as never,
+      replace: true,
+    });
+  }, [desiredSearch, searchStr, timeOrderError, timeMode, customSince, customUntil, navigate]);
+
   const tzOffsetMin = tzMode === "local" ? localTzOffsetMin : 0;
+
+  // Single-sided filter scope computation
+  const hasReqOnlyFilter = Boolean(
+    appliedFilters.model.trim() ||
+    appliedFilters.request_profile_id.trim() ||
+    appliedFilters.operation.trim(),
+  );
+  const hasAttOnlyFilter = Boolean(
+    appliedFilters.upstream_id.trim() ||
+    appliedFilters.credential_id.trim() ||
+    appliedFilters.wire_model.trim(),
+  );
+  const effectiveScope: EffectiveScope =
+    hasReqOnlyFilter && !hasAttOnlyFilter
+      ? "request"
+      : hasAttOnlyFilter && !hasReqOnlyFilter
+        ? "attempt"
+        : "both";
 
   const analyticsParams: ObservationAnalyticsParams = useMemo(() => ({
     since: sinceISO || undefined,
@@ -331,12 +695,68 @@ export function AnalyticsPage() {
     ? (data.tz_offset_min === 0 ? (localTzOffsetMin === 0 ? tzMode : "utc") : "local")
     : tzMode;
 
-  // Available semantic usage groups (prefer request groups, fallback to attempt groups)
-  const availableGroups = useMemo(() => {
-    const reqGroups = data?.summary.requests.groups ?? [];
-    const attGroups = data?.summary.attempts.groups ?? [];
-    return reqGroups.length > 0 ? reqGroups : attGroups;
-  }, [data]);
+  // Reset hovered bucket whenever underlying series changes
+  useEffect(() => {
+    setHoveredBucketIdx(null);
+  }, [data?.series]);
+
+  // Harvest model & wire_model suggestions for filter datalists across the session
+  useEffect(() => {
+    if (!data) return;
+    const reqCandidates: string[] = [];
+    const wireCandidates: string[] = [];
+    if (activeBreakdownDimension === "model") {
+      for (const item of data.breakdown.items) {
+        if (item.key) reqCandidates.push(item.key);
+      }
+    } else if (activeBreakdownDimension === "wire_model") {
+      for (const item of data.breakdown.items) {
+        if (item.key) wireCandidates.push(item.key);
+      }
+    }
+    for (const err of data.errors.items) {
+      if (!err.model) continue;
+      if (err.upstream_id) {
+        wireCandidates.push(err.model);
+      }
+      reqCandidates.push(err.model);
+    }
+    if (appliedFilters.model.trim()) reqCandidates.push(appliedFilters.model.trim());
+    if (appliedFilters.wire_model.trim()) wireCandidates.push(appliedFilters.wire_model.trim());
+
+    if (reqCandidates.length > 0) {
+      setSeenModels((prev) => {
+        const next = new Set(prev);
+        let changed = false;
+        for (const m of reqCandidates) {
+          if (!next.has(m)) {
+            next.add(m);
+            changed = true;
+          }
+        }
+        return changed ? Array.from(next).sort() : prev;
+      });
+    }
+    if (wireCandidates.length > 0) {
+      setSeenWireModels((prev) => {
+        const next = new Set(prev);
+        let changed = false;
+        for (const m of wireCandidates) {
+          if (!next.has(m)) {
+            next.add(m);
+            changed = true;
+          }
+        }
+        return changed ? Array.from(next).sort() : prev;
+      });
+    }
+  }, [data, activeBreakdownDimension, appliedFilters.model, appliedFilters.wire_model]);
+
+  // Available semantic usage groups aligned with effectiveScope
+  const availableGroups = useMemo(
+    () => selectScopedGroups(data?.summary.requests.groups, data?.summary.attempts.groups, effectiveScope),
+    [data, effectiveScope],
+  );
 
   const activeSemantics: UsageSemantics | "" = useMemo(() => {
     if (!availableGroups.length) return "";
@@ -346,18 +766,99 @@ export function AnalyticsPage() {
     return availableGroups[0].semantics;
   }, [availableGroups, selectedSemantics]);
 
-  const activeGroupMetrics: SemanticTokenMetrics | undefined = useMemo(() => {
-    if (!activeSemantics) return undefined;
-    const match = availableGroups.find((g) => g.semantics === activeSemantics);
-    return parseSemanticGroup(match);
-  }, [availableGroups, activeSemantics]);
+  // Hover-to-scrub active bucket snapshot for top 4 KPI cards
+  const hoveredPoint =
+    hoveredBucketIdx != null && data?.series && hoveredBucketIdx >= 0 && hoveredBucketIdx < data.series.length
+      ? data.series[hoveredBucketIdx]
+      : null;
 
-  const activeFilterCount = useMemo(
-    () => Object.values(appliedFilters).filter((v) => v.trim() !== "").length,
-    [appliedFilters],
-  );
+  const activeReqSummary = hoveredPoint ? hoveredPoint.requests : data?.summary.requests;
+  const activeAttSummary = hoveredPoint ? hoveredPoint.attempts : data?.summary.attempts;
 
+  const activeCardTokenMetrics: SemanticTokenMetrics | undefined = useMemo(() => {
+    if (!activeReqSummary || !activeAttSummary) return undefined;
+    const groups = selectScopedGroups(activeReqSummary.groups, activeAttSummary.groups, effectiveScope);
+    if (!groups.length) return undefined;
+    const matched = activeSemantics
+      ? groups.find((g) => g.semantics === activeSemantics)
+      : groups[0];
+    return parseSemanticGroup(matched);
+  }, [activeReqSummary, activeAttSummary, effectiveScope, activeSemantics]);
+
+  const activeFilterChips = useMemo(() => {
+    const entries: { key: keyof AnalyticsFilters; label: string; valueText: string }[] = [];
+    if (appliedFilters.caller_id.trim()) {
+      entries.push({
+        key: "caller_id",
+        label: "调用方",
+        valueText: resolveDimensionPlainLabel("caller", appliedFilters.caller_id.trim(), dimensionMaps),
+      });
+    }
+    if (appliedFilters.request_profile_id.trim()) {
+      entries.push({
+        key: "request_profile_id",
+        label: "请求配置",
+        valueText: resolveDimensionPlainLabel("request_profile", appliedFilters.request_profile_id.trim(), dimensionMaps),
+      });
+    }
+    if (appliedFilters.upstream_id.trim()) {
+      entries.push({
+        key: "upstream_id",
+        label: "上游接入",
+        valueText: resolveDimensionPlainLabel("upstream", appliedFilters.upstream_id.trim(), dimensionMaps),
+      });
+    }
+    if (appliedFilters.credential_id.trim()) {
+      entries.push({
+        key: "credential_id",
+        label: "上游凭据",
+        valueText: resolveDimensionPlainLabel("credential", appliedFilters.credential_id.trim(), dimensionMaps),
+      });
+    }
+    if (appliedFilters.model.trim()) {
+      entries.push({ key: "model", label: "请求模型", valueText: appliedFilters.model.trim() });
+    }
+    if (appliedFilters.wire_model.trim()) {
+      entries.push({ key: "wire_model", label: "出站模型", valueText: appliedFilters.wire_model.trim() });
+    }
+    if (appliedFilters.operation.trim()) {
+      entries.push({
+        key: "operation",
+        label: "接口操作",
+        valueText: formatOperationShort(appliedFilters.operation.trim()),
+      });
+    }
+    if (appliedFilters.reasoning_effort.trim()) {
+      entries.push({ key: "reasoning_effort", label: "推理等级", valueText: appliedFilters.reasoning_effort.trim() });
+    }
+    return entries;
+  }, [appliedFilters, dimensionMaps]);
+
+  const activeFilterCount = activeFilterChips.length;
   const hasDraftFilterChanges = JSON.stringify(draftFilters) !== JSON.stringify(appliedFilters);
+
+  const operationSelectOptions = useMemo<FilterSelectOption[]>(() => {
+    const opts: FilterSelectOption[] = [{ value: "", label: "全部接口操作" }];
+    if (draftFilters.operation && !ALL_OPERATION_OPTIONS.some((op) => op.value === draftFilters.operation)) {
+      opts.push({ value: draftFilters.operation, label: draftFilters.operation });
+    }
+    for (const op of ALL_OPERATION_OPTIONS) {
+      opts.push({ value: op.value, label: op.label, keywords: op.value });
+    }
+    return opts;
+  }, [draftFilters.operation]);
+
+  const breakdownSeries = data?.breakdown_series;
+  const hasBreakdownSeries = Boolean(
+    breakdownSeries &&
+    data &&
+    breakdownSeries.points.length === data.series.length &&
+    (breakdownSeries.top_keys.length > 0 || breakdownSeries.has_other),
+  );
+  const effectiveBreakdownView: ChartBreakdownView =
+    chartBreakdownView === "dimension" && hasBreakdownSeries ? "dimension" : "standard";
+
+  const currentDimLabel = dimensionLabelMap[activeBreakdownDimension] ?? activeBreakdownDimension;
 
   function handleRefresh() {
     if (timeMode !== "custom") {
@@ -379,6 +880,59 @@ export function AnalyticsPage() {
   function resetFilters() {
     setDraftFilters(emptyFilters);
     setAppliedFilters(emptyFilters);
+  }
+
+  function removeFilterKey(key: keyof AnalyticsFilters) {
+    const update = (prev: AnalyticsFilters): AnalyticsFilters => ({ ...prev, [key]: "" });
+    setAppliedFilters(update);
+    setDraftFilters(update);
+  }
+
+  function toggleFocusDimensionItem(dim: AnalyticsBreakdownDimension, key: string) {
+    if (!key) return;
+    const field = dimensionToFilterKey[dim];
+    const nextValue = appliedFilters[field] === key ? "" : key;
+    const update = (prev: AnalyticsFilters): AnalyticsFilters => {
+      const next = { ...prev, [field]: nextValue };
+      if (field === "upstream_id" && nextValue && next.credential_id) {
+        const cred = credentialMap.get(next.credential_id);
+        if (cred && cred.upstream_id !== nextValue) {
+          next.credential_id = "";
+        }
+      }
+      return next;
+    };
+    setAppliedFilters(update);
+    setDraftFilters(update);
+  }
+
+  function handleZoomRange(startIso: string, endIso: string) {
+    const startDate = new Date(startIso);
+    const endDate = new Date(endIso);
+    if (Number.isNaN(startDate.getTime()) || Number.isNaN(endDate.getTime())) return;
+    setZoomUndoStack((prev) => [
+      ...prev,
+      { timeMode, customSince, customUntil, seriesStep, nowAnchor },
+    ]);
+    setTimeMode("custom");
+    setCustomSince(toLocalDateTimeInput(startDate));
+    setCustomUntil(toLocalDateTimeInput(endDate));
+    setSeriesStep("auto");
+    setHoveredBucketIdx(null);
+  }
+
+  function handleUndoZoom() {
+    setZoomUndoStack((prev) => {
+      if (!prev.length) return prev;
+      const last = prev[prev.length - 1];
+      setTimeMode(last.timeMode);
+      setCustomSince(last.customSince);
+      setCustomUntil(last.customUntil);
+      setSeriesStep(last.seriesStep);
+      setNowAnchor(last.nowAnchor);
+      setHoveredBucketIdx(null);
+      return prev.slice(0, -1);
+    });
   }
 
   function drillDownToObservations(overrides: {
@@ -422,7 +976,7 @@ export function AnalyticsPage() {
     void navigate({
       to: "/$category",
       params: { category: "observations" },
-      search: search as never,
+      search: toRouterSearchParams(search) as never,
     });
   }
 
@@ -435,7 +989,7 @@ export function AnalyticsPage() {
     if (Number.isFinite(reqSince) && Number.isFinite(ret1h) && reqSince < ret1h) {
       return {
         tone: "warn" as const,
-        text: `所选起始时间早于 1 小时预聚合保留水位（`,
+        text: "所选起始时间早于 1 小时预聚合保留水位（",
         watermark: data.retention.rollup_1h_retained_after,
         suffix: "），更早时段的统计数据已按留存策略清理。",
       };
@@ -452,8 +1006,32 @@ export function AnalyticsPage() {
   }, [data, sinceISO]);
 
   const gaps = parseCoverageGaps(data?.coverage);
-  const reqSummary = data?.summary.requests;
-  const attSummary = data?.summary.attempts;
+  const fullReqSummary = data?.summary.requests;
+  const fullAttSummary = data?.summary.attempts;
+  const scrubCardClass = hoveredPoint
+    ? "ring-1 ring-primary/35 border-primary/40 transition-shadow"
+    : "transition-shadow";
+
+  const avgAttemptsMeta = useMemo(() => {
+    if (!activeReqSummary || !activeAttSummary) return { value: "—", title: undefined as string | undefined };
+    if (effectiveScope === "attempt") {
+      return { value: "—", title: "仅筛选尝试侧时无请求分母" };
+    }
+    if (effectiveScope === "request") {
+      return {
+        value: activeReqSummary.total > 0
+          ? (activeReqSummary.total_attempts / activeReqSummary.total).toFixed(2)
+          : "—",
+        title: "按请求侧 total_attempts / total 计算（同表精确口径）",
+      };
+    }
+    return {
+      value: activeReqSummary.total > 0
+        ? (activeAttSummary.total / activeReqSummary.total).toFixed(2)
+        : "—",
+      title: undefined,
+    };
+  }, [activeReqSummary, activeAttSummary, effectiveScope]);
 
   return (
     <>
@@ -492,7 +1070,7 @@ export function AnalyticsPage() {
         <Panel>
           <div className="grid gap-3 p-4">
             <div className="flex flex-wrap items-center justify-between gap-2.5">
-              {/* 时间预设 */}
+              {/* 时间预设与撤销缩放 */}
               <div className="catalog-controls" role="group" aria-label="统计时间范围">
                 {timePresets.map((preset) => {
                   const active = timeMode === preset.key;
@@ -505,6 +1083,7 @@ export function AnalyticsPage() {
                       onClick={() => {
                         setTimeMode(preset.key);
                         setNowAnchor(Date.now());
+                        setZoomUndoStack([]);
                       }}
                     >
                       {preset.label}
@@ -519,6 +1098,16 @@ export function AnalyticsPage() {
                 >
                   <CalendarClock size={13} />自定义
                 </Button>
+                {zoomUndoStack.length > 0 && (
+                  <Button
+                    variant="outline"
+                    className="!min-h-7.5 !px-2.5 !py-1 !text-xs border-primary/45 text-primary"
+                    title="恢复至拖拽缩放前的时间范围与步长"
+                    onClick={handleUndoZoom}
+                  >
+                    <ZoomOut size={13} />撤销缩放
+                  </Button>
+                )}
               </div>
 
               {/* 粒度、时区与筛选展开 */}
@@ -640,63 +1229,80 @@ export function AnalyticsPage() {
                     isPending={upstreamsQuery.isPending}
                     formatOption={(u) => `${nameOf(u)} (#${u.id})`}
                     value={draftFilters.upstream_id}
-                    onChange={(upstream_id) => setDraftFilters((prev) => ({ ...prev, upstream_id }))}
+                    onChange={(upstream_id) => {
+                      setDraftFilters((prev) => {
+                        let nextCred = prev.credential_id;
+                        if (upstream_id && nextCred) {
+                          const cred = credentialMap.get(nextCred);
+                          if (cred && cred.upstream_id !== upstream_id) {
+                            nextCred = "";
+                          }
+                        }
+                        return { ...prev, upstream_id, credential_id: nextCred };
+                      });
+                    }}
                   />
 
                   <ResourceIdFilter
                     label="上游凭据"
-                    allLabel="全部上游凭据"
+                    allLabel={draftFilters.upstream_id ? "该上游全部凭据" : "全部上游凭据"}
                     manualOptionLabel="手动输入历史凭据编号…"
                     manualPlaceholder="输入历史凭据数字编号…"
-                    items={credentialsQuery.data}
+                    items={filteredCredentials}
                     isPending={credentialsQuery.isPending}
                     formatOption={(c) => `${nameOf(c)} (#${c.id})`}
                     value={draftFilters.credential_id}
                     onChange={(credential_id) => setDraftFilters((prev) => ({ ...prev, credential_id }))}
                   />
 
-                  <Field label="请求模型">
-                    <input
-                      placeholder="精确匹配请求模型…"
+                  <div className="field">
+                    <span>请求模型</span>
+                    <FilterCombobox
+                      ariaLabel="请求模型"
+                      mono
+                      placeholder="选择或精确输入请求模型…"
+                      suggestions={seenModels}
                       value={draftFilters.model}
-                      onChange={(e) => setDraftFilters((prev) => ({ ...prev, model: e.target.value }))}
+                      onChange={(model) => setDraftFilters((prev) => ({ ...prev, model }))}
                     />
-                  </Field>
+                  </div>
 
-                  <Field label="出站模型">
-                    <input
-                      placeholder="精确匹配上游出站模型…"
+                  <div className="field">
+                    <span>出站模型</span>
+                    <FilterCombobox
+                      ariaLabel="出站模型"
+                      mono
+                      placeholder="选择或精确输入上游出站模型…"
+                      suggestions={seenWireModels}
                       value={draftFilters.wire_model}
-                      onChange={(e) => setDraftFilters((prev) => ({ ...prev, wire_model: e.target.value }))}
+                      onChange={(wire_model) => setDraftFilters((prev) => ({ ...prev, wire_model }))}
                     />
-                  </Field>
+                  </div>
 
-                  <Field label="接口操作">
-                    <select
-                      aria-label="接口操作"
+                  <div className="field">
+                    <span>接口操作</span>
+                    <FilterSelect
+                      ariaLabel="接口操作"
                       value={draftFilters.operation}
-                      onChange={(e) => setDraftFilters((prev) => ({ ...prev, operation: e.target.value }))}
-                    >
-                      <option value="">全部接口操作</option>
-                      {ALL_OPERATION_OPTIONS.map((op) => (
-                        <option key={op.value} value={op.value}>{op.label}</option>
-                      ))}
-                    </select>
-                  </Field>
-
-                  <Field label="推理等级">
-                    <input
-                      list={`${baseId}-effort`}
-                      placeholder="如 low / medium / high…"
-                      value={draftFilters.reasoning_effort}
-                      onChange={(e) => setDraftFilters((prev) => ({ ...prev, reasoning_effort: e.target.value }))}
+                      options={operationSelectOptions}
+                      searchable
+                      searchPlaceholder="搜索协议或接口操作…"
+                      emptyText="无匹配的接口操作"
+                      onChange={(operation) => setDraftFilters((prev) => ({ ...prev, operation }))}
                     />
-                    <datalist id={`${baseId}-effort`}>
-                      {REASONING_EFFORT_OPTIONS.map((effort) => (
-                        <option key={effort} value={effort} />
-                      ))}
-                    </datalist>
-                  </Field>
+                  </div>
+
+                  <div className="field">
+                    <span>推理等级</span>
+                    <FilterCombobox
+                      ariaLabel="推理等级"
+                      mono
+                      placeholder="如 low / medium / high…"
+                      suggestions={REASONING_EFFORT_OPTIONS}
+                      value={draftFilters.reasoning_effort}
+                      onChange={(reasoning_effort) => setDraftFilters((prev) => ({ ...prev, reasoning_effort }))}
+                    />
+                  </div>
                 </div>
 
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -715,6 +1321,45 @@ export function AnalyticsPage() {
                   </div>
                 </div>
               </form>
+            )}
+
+            {/* 常驻活跃筛选 Chip 栏 */}
+            {activeFilterCount > 0 && (
+              <div
+                className="flex flex-wrap items-center gap-1.5 border-t border-border pt-2.5"
+                aria-label="已生效筛选条件"
+              >
+                <span className="mr-0.5 text-[11.5px] font-medium text-muted-foreground">已筛选：</span>
+                {activeFilterChips.map((chip) => (
+                  <span key={chip.key} className="analytics-filter-chip">
+                    <span className="text-muted-foreground">{chip.label}:</span>
+                    <span className="max-w-[15rem] truncate font-medium text-foreground" title={chip.valueText}>
+                      {chip.valueText}
+                    </span>
+                    <button
+                      type="button"
+                      className="analytics-filter-chip-remove"
+                      aria-label={`移除筛选 ${chip.label}: ${chip.valueText}`}
+                      title={`移除「${chip.label}」筛选`}
+                      onClick={() => removeFilterKey(chip.key)}
+                    >
+                      <X size={11} />
+                    </button>
+                  </span>
+                ))}
+                {effectiveScope !== "both" && (
+                  <Badge tone="neutral" dot={false} className="!px-2 !py-0 !text-[11px]">
+                    {effectiveScope === "request" ? "请求侧口径" : "尝试侧口径"}
+                  </Badge>
+                )}
+                <button
+                  type="button"
+                  className="ml-auto inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                  onClick={resetFilters}
+                >
+                  <RotateCcw size={11} />清空全部
+                </button>
+              </div>
             )}
 
             {/* 当前分辨率与口径元信息条 */}
@@ -790,209 +1435,356 @@ export function AnalyticsPage() {
           <ErrorNotice error={analyticsQuery.error} reload={() => void analyticsQuery.refetch()} />
         )}
 
-        {data && reqSummary && attSummary && (
+        {data && fullReqSummary && fullAttSummary && activeReqSummary && activeAttSummary && (
           <div
             className={"section-stack transition-opacity" + (isUpdating ? " opacity-70" : "")}
             aria-busy={isUpdating || undefined}
           >
-            {/* 板块 1：核心汇总卡片 */}
-            <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2 xl:grid-cols-4">
-              {/* 卡片 1：请求总量 */}
-              <MetricCard
-                label="请求总量"
-                action={
-                  <Badge tone={reqSummary.failed > 0 ? "warn" : "good"} dot={false} className="mono-num">
-                    一次成功 {formatPct(reqSummary.first_try_ok, reqSummary.total - reqSummary.canceled)}
-                  </Badge>
+            {/* 板块 1：核心汇总卡片（含固定单行悬停快照提示条，高度恒定 0 抖动） */}
+            <div className="grid gap-2">
+              <div
+                className={
+                  "flex h-7 items-center justify-between gap-2 rounded-[8px] border px-3 text-xs transition-colors " +
+                  (hoveredPoint
+                    ? "border-primary/40 bg-[var(--brand-soft)] text-foreground"
+                    : "border-transparent bg-transparent px-0.5 text-muted-foreground")
                 }
-                value={formatCount(reqSummary.total)}
-                sub={
-                  <div className="grid gap-2">
-                    <div className="mono-num flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs">
-                      <span style={{ color: "var(--good-fg)" }}>成功 {formatCount(reqSummary.ok)}</span>
-                      <span style={{ color: reqSummary.failed > 0 ? "var(--danger-fg)" : "var(--muted-fg)" }}>
-                        失败 {formatCount(reqSummary.failed)}
-                      </span>
-                      <span className="text-muted-foreground">取消 {formatCount(reqSummary.canceled)}</span>
-                    </div>
-                    <div className="mono-num flex flex-wrap items-center justify-between gap-1 border-t border-border pt-2 text-[11.5px] text-muted-foreground">
-                      <span>重试请求 {formatCount(reqSummary.retried_requests)}</span>
-                      <span>
-                        重试兜底 {reqSummary.retried_requests > 0
-                          ? `${formatCount(reqSummary.retry_recovered)} (${formatPct(reqSummary.retry_recovered, reqSummary.retried_requests)})`
-                          : "—"}
-                      </span>
-                    </div>
+                aria-live="polite"
+              >
+                {hoveredPoint ? (
+                  <div className="flex min-w-0 items-center gap-2 truncate">
+                    <span className="size-1.5 shrink-0 rounded-full" style={{ background: "var(--brand)" }} />
+                    <span className="mono-num truncate font-medium text-foreground">
+                      <strong className="font-semibold" style={{ color: "var(--good-fg)" }}>时段快照：</strong>
+                      {formatBucketRangeShort(hoveredPoint.start, hoveredPoint.end, activeDataTzMode)}
+                      <span className="ml-1.5 font-sans font-normal text-muted-foreground">· 移出图表恢复区间总计</span>
+                    </span>
                   </div>
-                }
-              />
-
-              {/* 卡片 2：尝试成功率与结果分布 */}
-              <MetricCard
-                label="上游尝试成功率"
-                action={
-                  <Badge
-                    tone={
-                      attSummary.outcomes.server_or_transport > 0
-                        ? "danger"
-                        : attSummary.outcomes.rate_limited_429 > 0
-                          ? "warn"
-                          : "good"
-                    }
-                    dot={false}
-                    className="mono-num"
-                  >
-                    总尝试 {formatCount(attSummary.total)}
-                  </Badge>
-                }
-                value={formatSuccessRate(attSummary.outcomes) ?? "—"}
-                sub={
-                  <div className="grid gap-2">
-                    <div className="mono-num flex flex-wrap items-center gap-1.5 text-[11.5px]">
-                      <span className="rounded px-1.5 py-0.5" style={{ background: "var(--good-bg)", color: "var(--good-fg)" }}>
-                        2xx {formatCount(attSummary.outcomes.success_2xx)}
-                      </span>
-                      {attSummary.outcomes.rate_limited_429 > 0 && (
-                        <span className="rounded px-1.5 py-0.5" style={{ background: "var(--warn-bg)", color: "var(--warn-fg)" }}>
-                          429 {formatCount(attSummary.outcomes.rate_limited_429)}
-                        </span>
-                      )}
-                      {attSummary.outcomes.client_4xx > 0 && (
-                        <span className="rounded px-1.5 py-0.5" style={{ background: "var(--warn-bg)", color: "var(--warn-fg)" }}>
-                          4xx {formatCount(attSummary.outcomes.client_4xx)}
-                        </span>
-                      )}
-                      {attSummary.outcomes.server_or_transport > 0 && (
-                        <span className="rounded px-1.5 py-0.5" style={{ background: "var(--danger-bg)", color: "var(--danger-fg)" }}>
-                          5xx/传输 {formatCount(attSummary.outcomes.server_or_transport)}
-                        </span>
-                      )}
-                      {attSummary.outcomes.canceled > 0 && (
-                        <span className="rounded bg-muted px-1.5 py-0.5 text-muted-foreground">
-                          取消 {formatCount(attSummary.outcomes.canceled)}
-                        </span>
-                      )}
-                    </div>
-                    <div className="mono-num flex items-center justify-between border-t border-border pt-2 text-[11.5px] text-muted-foreground">
-                      <span>平均尝试/请求</span>
-                      <span className="text-foreground">
-                        {reqSummary.total > 0 ? (attSummary.total / reqSummary.total).toFixed(2) : "—"}
-                      </span>
-                    </div>
+                ) : (
+                  <div className="flex min-w-0 items-center gap-1.5 truncate">
+                    <span className="truncate">统计概览 · 悬停下方趋势图可实时查看单时段快照</span>
                   </div>
-                }
-              />
+                )}
+              </div>
 
-              {/* 卡片 3：Token 用量摘要（按单语义分组，不跨组硬加） */}
-              <MetricCard
-                label="Token 用量（按语义组）"
-                title={activeGroupMetrics ? `总计 ${formatCount(activeGroupMetrics.total)} Tokens` : undefined}
-                action={
-                  availableGroups.length > 1 ? (
-                    <select
-                      aria-label="选择计量语义分组"
-                      className="!min-h-6 !w-auto max-w-[10.5rem] !rounded-md !px-2 !py-0.5 !text-[11px]"
-                      value={activeSemantics}
-                      onChange={(e) => setSelectedSemantics(e.target.value as UsageSemantics)}
+              <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2 xl:grid-cols-4">
+                {/* 卡片 1：请求总量 */}
+                <MetricCard
+                  className={scrubCardClass}
+                  label={
+                    <span className="inline-flex min-w-0 flex-col">
+                      <span className="whitespace-nowrap">请求总量</span>
+                      {effectiveScope === "attempt" && (
+                        <span
+                          className="truncate text-[10.5px] font-normal text-muted-foreground"
+                          title="当前仅筛选了上游/凭据/出站模型，请求总量仍反映全局（含共享维度）请求"
+                        >
+                          全局请求 · 未按尝试筛选
+                        </span>
+                      )}
+                    </span>
+                  }
+                  action={
+                    <Badge
+                      tone={activeReqSummary.total === 0 ? "neutral" : activeReqSummary.failed > 0 ? "warn" : "good"}
+                      dot={false}
+                      className="mono-num tabular-nums whitespace-nowrap"
                     >
-                      {availableGroups.map((g) => (
-                        <option key={g.semantics} value={g.semantics}>
-                          {usageSemanticsLabels[g.semantics] ?? g.semantics}
-                        </option>
-                      ))}
-                    </select>
-                  ) : activeSemantics ? (
-                    <Badge tone="neutral" dot={false} className="!text-[11px]">
-                      {usageSemanticsLabels[activeSemantics] ?? activeSemantics}
+                      一次成功 {formatPct(activeReqSummary.first_try_ok, activeReqSummary.total - activeReqSummary.canceled)}
                     </Badge>
-                  ) : undefined
-                }
-                value={activeGroupMetrics ? formatCompactNumber(activeGroupMetrics.total) : "—"}
-                sub={
-                  activeGroupMetrics ? (
+                  }
+                  value={<span className="tabular-nums whitespace-nowrap">{formatCount(activeReqSummary.total)}</span>}
+                  sub={
                     <div className="grid gap-2">
-                      <div className="mono-num flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-muted-foreground">
-                        <span>输入 <strong className="text-foreground">{formatCompactNumber(activeGroupMetrics.totalInput)}</strong></span>
-                        <span>输出 <strong className="text-foreground">{formatCompactNumber(activeGroupMetrics.output)}</strong></span>
-                        {activeGroupMetrics.reasoning > 0 && (
-                          <span className="text-violet-600 dark:text-violet-400">
-                            思考 {formatCompactNumber(activeGroupMetrics.reasoning)}
+                      <div className="mono-num tabular-nums flex h-[1.375rem] flex-nowrap items-center gap-x-2 overflow-hidden whitespace-nowrap text-[11.5px]">
+                        <span style={{ color: "var(--good-fg)" }}>成功 {formatCount(activeReqSummary.ok)}</span>
+                        <span style={{ color: activeReqSummary.failed > 0 ? "var(--danger-fg)" : "var(--muted-fg)" }}>
+                          失败 {formatCount(activeReqSummary.failed)}
+                        </span>
+                        <span className="text-muted-foreground">取消 {formatCount(activeReqSummary.canceled)}</span>
+                      </div>
+                      <div className="mono-num tabular-nums flex h-[1.25rem] flex-nowrap items-center justify-between gap-1 overflow-hidden border-t border-border pt-2 whitespace-nowrap text-[11px] text-muted-foreground">
+                        <span className="shrink-0">重试 {formatCount(activeReqSummary.retried_requests)}</span>
+                        <span className="truncate">
+                          兜底 {activeReqSummary.retried_requests > 0
+                            ? `${formatCount(activeReqSummary.retry_recovered)} (${formatPct(activeReqSummary.retry_recovered, activeReqSummary.retried_requests)})`
+                            : "—"}
+                        </span>
+                      </div>
+                    </div>
+                  }
+                />
+
+                {/* 卡片 2：上游尝试成功率 */}
+                <MetricCard
+                  className={scrubCardClass}
+                  label={
+                    <span className="inline-flex min-w-0 flex-col">
+                      <span className="whitespace-nowrap">上游尝试成功率</span>
+                      {effectiveScope === "request" && (
+                        <span
+                          className="truncate text-[10.5px] font-normal text-muted-foreground"
+                          title="当前仅筛选了请求模型/配置/操作，上游尝试统计仍反映全局（含共享维度）尝试"
+                        >
+                          全局尝试 · 未按请求筛选
+                        </span>
+                      )}
+                    </span>
+                  }
+                  action={
+                    <Badge
+                      tone={
+                        activeAttSummary.total === 0
+                          ? "neutral"
+                          : activeAttSummary.outcomes.server_or_transport > 0
+                            ? "danger"
+                            : activeAttSummary.outcomes.rate_limited_429 > 0
+                              ? "warn"
+                              : "good"
+                      }
+                      dot={false}
+                      className="mono-num tabular-nums whitespace-nowrap"
+                    >
+                      总尝试 {formatCount(activeAttSummary.total)}
+                    </Badge>
+                  }
+                  value={<span className="tabular-nums whitespace-nowrap">{formatSuccessRate(activeAttSummary.outcomes) ?? "—"}</span>}
+                  sub={
+                    <div className="grid gap-2">
+                      <div
+                        className="mono-num tabular-nums flex h-[1.375rem] flex-nowrap items-center gap-1 overflow-hidden whitespace-nowrap text-[10.5px]"
+                        title={`2xx: ${formatCount(activeAttSummary.outcomes.success_2xx)} · 429: ${formatCount(activeAttSummary.outcomes.rate_limited_429)} · 其他 4xx: ${formatCount(activeAttSummary.outcomes.client_4xx)} · 5xx/传输: ${formatCount(activeAttSummary.outcomes.server_or_transport)} · 取消: ${formatCount(activeAttSummary.outcomes.canceled)}`}
+                      >
+                        {activeAttSummary.total === 0 ? (
+                          <span className="rounded bg-muted/70 px-1.5 py-0.5 text-muted-foreground">
+                            暂无上游尝试
                           </span>
+                        ) : (
+                          <>
+                            <span className="shrink-0 rounded px-1.5 py-0.5" style={{ background: "var(--good-bg)", color: "var(--good-fg)" }}>
+                              2xx {formatCount(activeAttSummary.outcomes.success_2xx)}
+                            </span>
+                            {activeAttSummary.outcomes.rate_limited_429 > 0 && (
+                              <span className="shrink-0 rounded px-1 py-0.5" style={{ background: "var(--warn-bg)", color: "var(--warn-fg)" }}>
+                                429 {formatCount(activeAttSummary.outcomes.rate_limited_429)}
+                              </span>
+                            )}
+                            {activeAttSummary.outcomes.client_4xx > 0 && (
+                              <span className="shrink-0 rounded px-1 py-0.5" style={{ background: "var(--warn-bg)", color: "var(--warn-fg)" }}>
+                                4xx {formatCount(activeAttSummary.outcomes.client_4xx)}
+                              </span>
+                            )}
+                            {activeAttSummary.outcomes.server_or_transport > 0 && (
+                              <span
+                                className="shrink-0 rounded px-1 py-0.5"
+                                style={{ background: "var(--danger-bg)", color: "var(--danger-fg)" }}
+                              >
+                                5xx {formatCount(activeAttSummary.outcomes.server_or_transport)}
+                              </span>
+                            )}
+                            {activeAttSummary.outcomes.canceled > 0 && (
+                              <span className="shrink-0 rounded bg-muted px-1 py-0.5 text-muted-foreground">
+                                取 {formatCount(activeAttSummary.outcomes.canceled)}
+                              </span>
+                            )}
+                            {activeAttSummary.outcomes.rate_limited_429 === 0 &&
+                              activeAttSummary.outcomes.client_4xx === 0 &&
+                              activeAttSummary.outcomes.server_or_transport === 0 &&
+                              activeAttSummary.outcomes.canceled === 0 && (
+                                <span className="truncate text-[11px] text-muted-foreground/80">无异常状态</span>
+                              )}
+                          </>
                         )}
                       </div>
-                      <div className="mono-num flex flex-wrap items-center justify-between gap-1 border-t border-border pt-2 text-[11.5px] text-muted-foreground">
-                        <span>
-                          缓存命中{" "}
-                          <strong style={{ color: activeGroupMetrics.cacheRead > 0 ? "var(--good-fg)" : undefined }}>
-                            {activeGroupMetrics.cacheRead > 0
-                              ? `${formatCompactNumber(activeGroupMetrics.cacheRead)} (${activeGroupMetrics.cachePct.toFixed(1).replace(/\.0$/, "")}%)`
-                              : "0"}
+                      <div className="mono-num tabular-nums flex h-[1.25rem] flex-nowrap items-center justify-between gap-1 overflow-hidden border-t border-border pt-2 whitespace-nowrap text-[11px] text-muted-foreground">
+                        <span className="shrink-0">平均尝试/请求</span>
+                        <span className="shrink-0 text-foreground" title={avgAttemptsMeta.title}>
+                          {avgAttemptsMeta.value}
+                        </span>
+                      </div>
+                    </div>
+                  }
+                />
+
+                {/* 卡片 3：Token 用量摘要（按单语义分组，与 effectiveScope 对齐） */}
+                <MetricCard
+                  className={scrubCardClass}
+                  label={
+                    <span className="inline-flex flex-wrap items-center gap-1.5">
+                      <span className="whitespace-nowrap">Token 用量</span>
+                      {effectiveScope === "attempt" && (
+                        <span className="rounded border border-border bg-muted/70 px-1.5 py-px text-[10px] font-normal whitespace-nowrap text-muted-foreground">
+                          尝试口径
+                        </span>
+                      )}
+                    </span>
+                  }
+                  title={activeCardTokenMetrics ? `总计 ${formatCount(activeCardTokenMetrics.total)} Tokens` : undefined}
+                  action={
+                    availableGroups.length > 1 ? (
+                      <FilterSelect
+                        ariaLabel="选择计量语义分组"
+                        compact
+                        searchable={false}
+                        minPopoverWidth={160}
+                        className="w-[9.5rem]"
+                        value={activeSemantics}
+                        options={availableGroups.map((g) => ({
+                          value: g.semantics,
+                          label: usageSemanticsLabels[g.semantics] ?? g.semantics,
+                        }))}
+                        onChange={(next) => setSelectedSemantics(next as UsageSemantics)}
+                      />
+                    ) : activeSemantics ? (
+                      <Badge tone="neutral" dot={false} className="!text-[11px] whitespace-nowrap">
+                        {usageSemanticsLabels[activeSemantics] ?? activeSemantics}
+                      </Badge>
+                    ) : undefined
+                  }
+                  value={<span className="tabular-nums whitespace-nowrap">{activeCardTokenMetrics ? formatCompactNumber(activeCardTokenMetrics.total) : "—"}</span>}
+                  sub={
+                    <div className="grid gap-2">
+                      <div className="mono-num tabular-nums flex h-[1.375rem] flex-nowrap items-center gap-x-2 overflow-hidden whitespace-nowrap text-[11.5px] text-muted-foreground">
+                        {activeCardTokenMetrics ? (
+                          <>
+                            <span className="shrink-0">输入 <strong className="text-foreground">{formatCompactNumber(activeCardTokenMetrics.totalInput)}</strong></span>
+                            <span className="shrink-0">输出 <strong className="text-foreground">{formatCompactNumber(activeCardTokenMetrics.output)}</strong></span>
+                            {activeCardTokenMetrics.reasoning > 0 && (
+                              <span className="truncate" style={{ color: "var(--analytics-rose)" }}>
+                                思 {formatCompactNumber(activeCardTokenMetrics.reasoning)}
+                              </span>
+                            )}
+                          </>
+                        ) : (
+                          <span className="truncate">暂无已归类 Token 用量</span>
+                        )}
+                      </div>
+                      <div className="mono-num tabular-nums flex h-[1.25rem] flex-nowrap items-center justify-between gap-1 overflow-hidden border-t border-border pt-2 whitespace-nowrap text-[11px] text-muted-foreground">
+                        <span className="truncate">
+                          缓存{" "}
+                          <strong style={{ color: activeCardTokenMetrics && activeCardTokenMetrics.cacheRead > 0 ? "var(--good-fg)" : undefined }}>
+                            {activeCardTokenMetrics
+                              ? activeCardTokenMetrics.cacheRead > 0
+                                ? `${formatCompactNumber(activeCardTokenMetrics.cacheRead)} (${activeCardTokenMetrics.cachePct.toFixed(1).replace(/\.0$/, "")}%)`
+                                : "0"
+                              : "—"}
                           </strong>
                         </span>
-                        {activeGroupMetrics.hasSeparateCache && activeGroupMetrics.cacheCreate > 0 ? (
-                          <span title="Anthropic 缓存写入 Tokens">建缓存 {formatCompactNumber(activeGroupMetrics.cacheCreate)}</span>
+                        {activeCardTokenMetrics?.hasSeparateCache && activeCardTokenMetrics.cacheCreate > 0 ? (
+                          <span className="shrink-0" title="Anthropic 缓存写入 Tokens">建 {formatCompactNumber(activeCardTokenMetrics.cacheCreate)}</span>
                         ) : availableGroups.length > 1 ? (
-                          <span>共 {availableGroups.length} 语义组</span>
+                          <span className="shrink-0">{availableGroups.length} 语义组</span>
                         ) : null}
                       </div>
                     </div>
-                  ) : (
-                    <span>当前时段暂无已归类 Token 用量。</span>
-                  )
-                }
-              />
+                  }
+                />
 
-              {/* 卡片 4：延迟与输出速率 */}
-              <div
-                className="flex min-w-0 flex-col justify-between gap-2 rounded-[10px] border border-border bg-card px-4 py-3.5"
-                style={{ boxShadow: "var(--card-shadow)" }}
-              >
-                <div className="flex min-w-0 items-center justify-between gap-2">
-                  <span className="min-w-0 text-xs font-medium text-muted-foreground">延迟与流式速率</span>
-                  <span
-                    className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[10.5px] text-muted-foreground"
-                    title="P50/P95 由对数桶直方图估算，均值由精确累计和计算"
-                  >
-                    直方图估算 · 均值精确
-                  </span>
-                </div>
-                <div className="grid gap-1.5 text-xs mono-num">
-                  <div className="flex items-baseline justify-between gap-2">
-                    <span className="text-muted-foreground">TTFB P50 / P95</span>
-                    <span className="text-foreground">
-                      <strong>{formatDurationMs(attSummary.latency.ttfb_p50_ms)}</strong>
-                      {" / "}{formatDurationMs(attSummary.latency.ttfb_p95_ms)}
-                      <span className="ml-1 text-[11px] text-muted-foreground">
-                        (均 {formatDurationMs(attSummary.latency.ttfb_avg_ms)})
-                      </span>
+                {/* 卡片 4：延迟与流式速率（严格单行不折行，防悬停高度跳动） */}
+                <div
+                  className={
+                    "flex min-w-0 flex-col justify-between gap-2 rounded-[10px] border border-border bg-card px-4 py-3.5 " +
+                    scrubCardClass
+                  }
+                  style={{ boxShadow: "var(--card-shadow)" }}
+                >
+                  <div className="flex min-w-0 flex-nowrap items-center justify-between gap-2 whitespace-nowrap">
+                    <span className="shrink-0 text-xs font-medium text-muted-foreground">延迟与流式速率</span>
+                    <span
+                      className="truncate rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground"
+                      title="P50/P95 由对数桶直方图估算，均值由精确累计和计算"
+                    >
+                      P50/P95 · 均值
                     </span>
                   </div>
-                  <div className="flex items-baseline justify-between gap-2">
-                    <span className="text-muted-foreground">TTFT P50 / P95</span>
-                    <span className="text-foreground">
-                      <strong>{formatDurationMs(attSummary.latency.ttft_p50_ms)}</strong>
-                      {" / "}{formatDurationMs(attSummary.latency.ttft_p95_ms)}
-                      <span className="ml-1 text-[11px] text-muted-foreground">
-                        (均 {formatDurationMs(attSummary.latency.ttft_avg_ms)})
-                      </span>
-                    </span>
+                  <div className="mono-num tabular-nums grid gap-1 text-[11px]">
+                    {effectiveScope === "request" ? (
+                      <>
+                        <div className="flex h-[1.35rem] flex-nowrap items-center justify-between gap-1.5 overflow-hidden rounded-[5px] bg-muted/55 px-1.5 -mx-1.5 whitespace-nowrap">
+                          <span className="inline-flex shrink-0 items-center gap-1 font-medium text-foreground">
+                            <span className="inline-block size-1.5 rounded-full" style={{ background: "var(--runtime-duration)" }} />
+                            请求耗时
+                          </span>
+                          <span className="shrink-0 text-foreground">
+                            <strong>{formatDurationMs(activeReqSummary.duration.p50_ms)}</strong>
+                            /{formatDurationMs(activeReqSummary.duration.p95_ms)}
+                            <span className="ml-1 text-[10.5px] text-muted-foreground">
+                              (均 {formatDurationMs(activeReqSummary.duration.avg_ms)})
+                            </span>
+                          </span>
+                        </div>
+                        <div className="flex h-[1.35rem] flex-nowrap items-center justify-between gap-1.5 overflow-hidden whitespace-nowrap">
+                          <span className="shrink-0 text-muted-foreground" title="全局尝试口径（未按请求筛选）">
+                            TTFB <span className="text-[10px] opacity-75">全局</span>
+                          </span>
+                          <span className="shrink-0 text-foreground">
+                            <strong>{formatDurationMs(activeAttSummary.latency.ttfb_p50_ms)}</strong>
+                            /{formatDurationMs(activeAttSummary.latency.ttfb_p95_ms)}
+                            <span className="ml-1 text-[10.5px] text-muted-foreground">
+                              (均 {formatDurationMs(activeAttSummary.latency.ttfb_avg_ms)})
+                            </span>
+                          </span>
+                        </div>
+                        <div className="flex h-[1.35rem] flex-nowrap items-center justify-between gap-1.5 overflow-hidden whitespace-nowrap">
+                          <span className="shrink-0 text-muted-foreground" title="全局尝试口径（未按请求筛选）">
+                            TTFT <span className="text-[10px] opacity-75">全局</span>
+                          </span>
+                          <span className="shrink-0 text-foreground">
+                            <strong>{formatDurationMs(activeAttSummary.latency.ttft_p50_ms)}</strong>
+                            /{formatDurationMs(activeAttSummary.latency.ttft_p95_ms)}
+                            <span className="ml-1 text-[10.5px] text-muted-foreground">
+                              (均 {formatDurationMs(activeAttSummary.latency.ttft_avg_ms)})
+                            </span>
+                          </span>
+                        </div>
+                      </>
+                    ) : (
+                      <>
+                        <div className="flex h-[1.35rem] flex-nowrap items-center justify-between gap-1.5 overflow-hidden whitespace-nowrap">
+                          <span className="shrink-0 text-muted-foreground">TTFB</span>
+                          <span className="shrink-0 text-foreground">
+                            <strong>{formatDurationMs(activeAttSummary.latency.ttfb_p50_ms)}</strong>
+                            /{formatDurationMs(activeAttSummary.latency.ttfb_p95_ms)}
+                            <span className="ml-1 text-[10.5px] text-muted-foreground">
+                              (均 {formatDurationMs(activeAttSummary.latency.ttfb_avg_ms)})
+                            </span>
+                          </span>
+                        </div>
+                        <div className="flex h-[1.35rem] flex-nowrap items-center justify-between gap-1.5 overflow-hidden whitespace-nowrap">
+                          <span className="shrink-0 text-muted-foreground">TTFT</span>
+                          <span className="shrink-0 text-foreground">
+                            <strong>{formatDurationMs(activeAttSummary.latency.ttft_p50_ms)}</strong>
+                            /{formatDurationMs(activeAttSummary.latency.ttft_p95_ms)}
+                            <span className="ml-1 text-[10.5px] text-muted-foreground">
+                              (均 {formatDurationMs(activeAttSummary.latency.ttft_avg_ms)})
+                            </span>
+                          </span>
+                        </div>
+                        <div className="flex h-[1.35rem] flex-nowrap items-center justify-between gap-1.5 overflow-hidden whitespace-nowrap">
+                          <span className="shrink-0 text-muted-foreground">总耗时</span>
+                          <span className="shrink-0 text-foreground">
+                            <strong>{formatDurationMs(activeAttSummary.latency.duration_p50_ms)}</strong>
+                            /{formatDurationMs(activeAttSummary.latency.duration_p95_ms)}
+                            <span className="ml-1 text-[10.5px] text-muted-foreground">
+                              (均 {formatDurationMs(activeAttSummary.latency.duration_avg_ms)})
+                            </span>
+                          </span>
+                        </div>
+                      </>
+                    )}
                   </div>
-                  <div className="flex items-baseline justify-between gap-2">
-                    <span className="text-muted-foreground">总耗时 P50 / P95</span>
-                    <span className="text-foreground">
-                      <strong>{formatDurationMs(attSummary.latency.duration_p50_ms)}</strong>
-                      {" / "}{formatDurationMs(attSummary.latency.duration_p95_ms)}
-                      <span className="ml-1 text-[11px] text-muted-foreground">
-                        (均 {formatDurationMs(attSummary.latency.duration_avg_ms)})
-                      </span>
+                  <div className="mono-num tabular-nums flex h-[1.25rem] flex-nowrap items-center justify-between gap-1 overflow-hidden border-t border-border pt-2 whitespace-nowrap text-[11px] text-muted-foreground">
+                    <span className="inline-flex shrink-0 items-center gap-1">
+                      <Gauge size={12} aria-hidden />
+                      有效流式速率
+                      {effectiveScope === "request" && (
+                        <span className="text-[10px] opacity-75">(全局)</span>
+                      )}
                     </span>
+                    <strong className="shrink-0 text-foreground">
+                      {formatTokensPerSec(activeAttSummary.tokens_per_sec) ?? "—"}
+                    </strong>
                   </div>
-                </div>
-                <div className="mono-num flex items-center justify-between border-t border-border pt-2 text-[11.5px] text-muted-foreground">
-                  <span className="inline-flex items-center gap-1"><Gauge size={12} aria-hidden />有效流式速率</span>
-                  <strong className="text-foreground">
-                    {formatTokensPerSec(attSummary.tokens_per_sec) ?? "—"}
-                  </strong>
                 </div>
               </div>
             </div>
@@ -1000,23 +1792,52 @@ export function AnalyticsPage() {
             {/* 板块 2：交互式趋势总览图表 */}
             <Panel
               title="趋势总览"
-              description="点击任意时间桶可直接下钻至「明细观测」查看该时段原始明细。"
+              description="悬停联动上方快照卡，水平拖拽框选缩放时段，单击任意时间桶下钻「明细观测」。"
               actions={
                 <div className="flex flex-wrap items-center gap-2">
                   {chartMode === "tokens" && availableGroups.length > 1 && (
-                    <select
-                      aria-label="趋势图表语义分组"
-                      className="!min-h-7.5 !w-auto !rounded-md !px-2 !py-0.5 !text-xs"
+                    <FilterSelect
+                      ariaLabel="趋势图表语义分组"
+                      compact
+                      searchable={false}
+                      minPopoverWidth={160}
+                      className="w-[10rem]"
                       value={activeSemantics}
-                      onChange={(e) => setSelectedSemantics(e.target.value as UsageSemantics)}
-                    >
-                      {availableGroups.map((g) => (
-                        <option key={g.semantics} value={g.semantics}>
-                          {usageSemanticsLabels[g.semantics] ?? g.semantics}
-                        </option>
-                      ))}
-                    </select>
+                      options={availableGroups.map((g) => ({
+                        value: g.semantics,
+                        label: usageSemanticsLabels[g.semantics] ?? g.semantics,
+                      }))}
+                      onChange={(next) => setSelectedSemantics(next as UsageSemantics)}
+                    />
                   )}
+
+                  {(chartMode === "requests" || chartMode === "tokens") && (
+                    <div className="view-switcher" role="group" aria-label="图表拆解方式">
+                      <button
+                        type="button"
+                        data-active={effectiveBreakdownView === "standard"}
+                        aria-pressed={effectiveBreakdownView === "standard"}
+                        onClick={() => setChartBreakdownView("standard")}
+                      >
+                        {chartMode === "requests" ? "按结果" : "按构成"}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={!hasBreakdownSeries}
+                        data-active={effectiveBreakdownView === "dimension"}
+                        aria-pressed={effectiveBreakdownView === "dimension"}
+                        title={
+                          hasBreakdownSeries
+                            ? `按当前排行维度「${currentDimLabel}」Top 5 + 其他拆解堆叠趋势`
+                            : "当前时段或维度暂无可拆解的排行序列数据"
+                        }
+                        onClick={() => setChartBreakdownView("dimension")}
+                      >
+                        按「{currentDimLabel}」拆解
+                      </button>
+                    </div>
+                  )}
+
                   <div className="view-switcher" role="tablist" aria-label="趋势图表指标">
                     <button
                       type="button"
@@ -1054,12 +1875,19 @@ export function AnalyticsPage() {
                 seriesStep={data.series_step}
                 tzMode={activeDataTzMode}
                 mode={chartMode}
+                breakdownView={effectiveBreakdownView}
+                breakdownSeries={breakdownSeries}
+                effectiveScope={effectiveScope}
                 semantics={activeSemantics}
-                onSelectBucket={(point) => {
+                dimensionMaps={dimensionMaps}
+                hoveredIdx={hoveredBucketIdx}
+                onHoverChange={setHoveredBucketIdx}
+                onZoomRange={handleZoomRange}
+                onSelectBucket={(point, preferredView) => {
                   drillDownToObservations({
                     since: point.start,
                     until: point.end,
-                    view: chartMode === "latency" ? "attempt" : undefined,
+                    view: preferredView,
                   });
                 }}
               />
@@ -1068,7 +1896,7 @@ export function AnalyticsPage() {
             {/* 板块 3：多维用量与性能排行 */}
             <Panel
               title="多维用量与性能排行"
-              description="按所选维度统计 Top 20 流量、成功率、缓存命中、延迟分位与流式速率；点击对象名称一键下钻明细。"
+              description="按所选维度统计 Top 20 流量、成功率、缓存命中、延迟分位与流式速率；点击对象名称在本页聚焦筛选，点击「明细 ↗」查看原始观测。"
               actions={
                 <div className="view-switcher" role="tablist" aria-label="排行维度">
                   {breakdownDimensions.map((dim) => (
@@ -1091,12 +1919,15 @@ export function AnalyticsPage() {
                 scope={data.breakdown.scope}
                 items={data.breakdown.items}
                 activeSemantics={activeSemantics}
+                focusedKey={appliedFilters[dimensionToFilterKey[activeBreakdownDimension]]}
                 keyMap={keyMap}
                 upstreamMap={upstreamMap}
                 credentialMap={credentialMap}
                 profileMap={profileMap}
+                onToggleFocus={(item) => toggleFocusDimensionItem(activeBreakdownDimension, item.key)}
                 onDrillDown={(item) => {
                   if (!item.key) return;
+                  const preferAttemptView = data.breakdown.scope === "attempt";
                   if (activeBreakdownDimension === "upstream") {
                     drillDownToObservations({ view: "attempt", upstream_id: item.key });
                   } else if (activeBreakdownDimension === "credential") {
@@ -1104,7 +1935,7 @@ export function AnalyticsPage() {
                   } else if (activeBreakdownDimension === "wire_model") {
                     drillDownToObservations({ view: "attempt", wire_model: item.key });
                   } else if (activeBreakdownDimension === "caller") {
-                    drillDownToObservations({ view: "request", caller_id: item.key });
+                    drillDownToObservations({ view: preferAttemptView ? "attempt" : "request", caller_id: item.key });
                   } else if (activeBreakdownDimension === "model") {
                     drillDownToObservations({ view: "request", model: item.key });
                   } else if (activeBreakdownDimension === "request_profile") {
@@ -1112,15 +1943,15 @@ export function AnalyticsPage() {
                   } else if (activeBreakdownDimension === "operation") {
                     drillDownToObservations({ view: "request", operation: item.key });
                   } else if (activeBreakdownDimension === "reasoning_effort") {
-                    drillDownToObservations({ view: "request", reasoning_effort: item.key });
+                    drillDownToObservations({ view: preferAttemptView ? "attempt" : "request", reasoning_effort: item.key });
                   } else {
-                    drillDownToObservations({ view: "request" });
+                    drillDownToObservations({ view: preferAttemptView ? "attempt" : "request" });
                   }
                 }}
               />
             </Panel>
 
-            {/* 板块 4：故障与重试归因 */}
+            {/* 板块 4：故障与重试归因（不受悬停影响） */}
             <Panel
               title="故障与重试归因"
               description="统计重试触发、重试兜底成功率及四类错误分布；点击错误原因下钻排查失败记录。"
@@ -1136,21 +1967,21 @@ export function AnalyticsPage() {
                   <div className="grid grid-cols-3 gap-2">
                     <MetricCard
                       size="compact"
-                      label="一次成功率"
+                      label={effectiveScope === "attempt" ? "一次成功率 (全局)" : "一次成功率"}
                       tone="good"
-                      value={formatPct(reqSummary.first_try_ok, reqSummary.total - reqSummary.canceled)}
+                      value={formatPct(fullReqSummary.first_try_ok, fullReqSummary.total - fullReqSummary.canceled)}
                     />
                     <MetricCard
                       size="compact"
-                      label="重试触发率"
-                      value={formatPct(reqSummary.retried_requests, reqSummary.total)}
+                      label={effectiveScope === "attempt" ? "重试触发率 (全局)" : "重试触发率"}
+                      value={formatPct(fullReqSummary.retried_requests, fullReqSummary.total)}
                     />
                     <MetricCard
                       size="compact"
-                      label="重试兜底率"
+                      label={effectiveScope === "attempt" ? "重试兜底率 (全局)" : "重试兜底率"}
                       value={
-                        reqSummary.retried_requests > 0
-                          ? formatPct(reqSummary.retry_recovered, reqSummary.retried_requests)
+                        fullReqSummary.retried_requests > 0
+                          ? formatPct(fullReqSummary.retry_recovered, fullReqSummary.retried_requests)
                           : "—"
                       }
                     />
@@ -1255,107 +2086,504 @@ export function AnalyticsPage() {
 }
 
 /* ============================================================================
- * 响应式交互 SVG 趋势图（零重型依赖，支持深浅主题与窄屏）
+ * 响应式交互 SVG 趋势图
+ * 支持：口径自适应、Top 5 维度拆解、单指标延迟区间柱/密度自适应带、
+ *       流式速率子视图、缓存命中率副轴折线、可点击图例显隐、
+ *       Portal Tooltip、拖拽刷选缩放与键盘导航
  * ============================================================================ */
+
+interface LatencyBucketStat {
+  p50: number;
+  p95: number;
+  avg?: number;
+  samples: number;
+  isSingle: boolean;
+}
+
+function getAnalyticsLatencyStat(
+  pt: AnalyticsSeriesPoint,
+  metric: Exclude<LatencySubMetric, "tps">,
+): LatencyBucketStat | null {
+  let rawP50: number | undefined;
+  let rawP95: number | undefined;
+  let rawAvg: number | undefined;
+  let samples: number;
+
+  if (metric === "req_duration") {
+    rawP50 = finiteNonNegative(pt.requests.duration.p50_ms);
+    rawP95 = finiteNonNegative(pt.requests.duration.p95_ms);
+    rawAvg = finiteNonNegative(pt.requests.duration.avg_ms);
+    samples = pt.requests.duration.samples;
+  } else if (metric === "ttfb") {
+    rawP50 = finiteNonNegative(pt.attempts.latency.ttfb_p50_ms);
+    rawP95 = finiteNonNegative(pt.attempts.latency.ttfb_p95_ms);
+    rawAvg = finiteNonNegative(pt.attempts.latency.ttfb_avg_ms);
+    samples = pt.attempts.latency.ttfb_samples;
+  } else if (metric === "ttft") {
+    rawP50 = finiteNonNegative(pt.attempts.latency.ttft_p50_ms);
+    rawP95 = finiteNonNegative(pt.attempts.latency.ttft_p95_ms);
+    rawAvg = finiteNonNegative(pt.attempts.latency.ttft_avg_ms);
+    samples = pt.attempts.latency.ttft_samples;
+  } else {
+    rawP50 = finiteNonNegative(pt.attempts.latency.duration_p50_ms);
+    rawP95 = finiteNonNegative(pt.attempts.latency.duration_p95_ms);
+    rawAvg = finiteNonNegative(pt.attempts.latency.duration_avg_ms);
+    samples = pt.attempts.latency.duration_samples;
+  }
+
+  if (samples <= 0 || (rawP50 == null && rawAvg == null)) return null;
+  const p50 = rawP50 ?? rawAvg!;
+  const p95 = Math.max(rawP95 ?? p50, p50);
+  const isSingle = samples === 1 || (p50 === p95 && (rawAvg == null || Math.abs(rawAvg - p50) < 0.5));
+  return { p50, p95, avg: rawAvg, samples, isSingle };
+}
+
+interface LegendItem {
+  key: string;
+  label: string;
+  color: string;
+  kind?: "swatch" | "range" | "line" | "dashed" | "diamond";
+}
+
+interface BrushState {
+  pointerId: number;
+  startClientX: number;
+  startIdx: number;
+  currentIdx: number;
+  isDragging: boolean;
+}
 
 function TrendChart({
   series,
   seriesStep,
   tzMode,
   mode,
+  breakdownView,
+  breakdownSeries,
+  effectiveScope,
   semantics,
+  dimensionMaps,
+  hoveredIdx,
+  onHoverChange,
+  onZoomRange,
   onSelectBucket,
 }: {
   series: AnalyticsSeriesPoint[];
   seriesStep: "5m" | "1h" | "day";
   tzMode: TzMode;
   mode: ChartMode;
+  breakdownView: ChartBreakdownView;
+  breakdownSeries?: AnalyticsBreakdownSeries;
+  effectiveScope: EffectiveScope;
   semantics: UsageSemantics | "";
-  onSelectBucket: (point: AnalyticsSeriesPoint) => void;
+  dimensionMaps: DimensionMaps;
+  hoveredIdx: number | null;
+  onHoverChange: (idx: number | null) => void;
+  onZoomRange: (startIso: string, endIso: string) => void;
+  onSelectBucket: (point: AnalyticsSeriesPoint, preferredView?: "request" | "attempt") => void;
 }) {
-  const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+  const { anchor: tooltipAnchor, show: showTooltip, hide: hideTooltip } = usePortalTooltip();
   const svgRef = useRef<SVGSVGElement>(null);
+  const hitRefs = useRef<(SVGRectElement | null)[]>([]);
+  const suppressClickRef = useRef(false);
+  const brushRef = useRef<BrushState | null>(null);
 
-  if (!series.length) {
-    return <Empty>当前筛选时段内暂无趋势序列数据</Empty>;
-  }
+  const [selectedLatencyMetric, setSelectedLatencyMetric] = useState<LatencySubMetric | null>(null);
+  const [hiddenKeys, setHiddenKeys] = useState<Set<string>>(() => new Set());
+  const [focusedBucketIdx, setFocusedBucketIdx] = useState<number>(0);
+  const [brush, setBrush] = useState<BrushState | null>(null);
+  brushRef.current = brush;
 
+  const n = series.length;
+
+  // Reset latency manual override when effectiveScope changes
+  useEffect(() => {
+    setSelectedLatencyMetric(null);
+  }, [effectiveScope]);
+
+  // Reset hidden legend toggles when switching views / dimensions / sub-metrics
+  const breakdownDimKey = breakdownSeries?.dimension ?? "";
+  useEffect(() => {
+    setHiddenKeys(new Set());
+  }, [mode, breakdownView, effectiveScope, breakdownDimKey, selectedLatencyMetric]);
+
+  // Hide tooltip when hover clears externally or series changes
+  useEffect(() => {
+    if (hoveredIdx == null) {
+      hideTooltip();
+    }
+  }, [hoveredIdx, hideTooltip]);
+
+  useEffect(() => {
+    setFocusedBucketIdx((cur) => (n > 0 ? Math.min(cur, n - 1) : 0));
+    setBrush(null);
+  }, [n]);
+
+  // Available latency metrics order based on effectiveScope
+  const latencyMetricChoices = useMemo<LatencySubMetric[]>(
+    () =>
+      effectiveScope === "request"
+        ? ["req_duration", "ttfb", "ttft", "tps"]
+        : ["ttfb", "ttft", "duration", "tps"],
+    [effectiveScope],
+  );
+
+  const latencySampleFlags = useMemo<Record<LatencySubMetric, boolean>>(
+    () => ({
+      req_duration: series.some((pt) => getAnalyticsLatencyStat(pt, "req_duration") != null),
+      ttfb: series.some((pt) => getAnalyticsLatencyStat(pt, "ttfb") != null),
+      ttft: series.some((pt) => getAnalyticsLatencyStat(pt, "ttft") != null),
+      duration: series.some((pt) => getAnalyticsLatencyStat(pt, "duration") != null),
+      tps: series.some((pt) => finitePositive(pt.attempts.tokens_per_sec) != null),
+    }),
+    [series],
+  );
+
+  const activeLatencyMetric: LatencySubMetric = useMemo(() => {
+    if (selectedLatencyMetric && latencyMetricChoices.includes(selectedLatencyMetric)) {
+      return selectedLatencyMetric;
+    }
+    for (const candidate of latencyMetricChoices) {
+      if (latencySampleFlags[candidate]) return candidate;
+    }
+    return latencyMetricChoices[0];
+  }, [selectedLatencyMetric, latencyMetricChoices, latencySampleFlags]);
+
+  const activeLatencyMeta = LATENCY_METRIC_META[activeLatencyMetric];
+
+  // Prepare mode-specific series rows
+  const isDimensionStacked = (mode === "requests" || mode === "tokens") && breakdownView === "dimension" && Boolean(breakdownSeries);
+
+  const breakdownKeysMeta = useMemo(() => {
+    if (!breakdownSeries) return [];
+    const entries: { key: string; label: string; color: string }[] = breakdownSeries.top_keys.map((k, i) => ({
+      key: k,
+      label: resolveDimensionPlainLabel(breakdownSeries.dimension, k, dimensionMaps),
+      color: BREAKDOWN_TOP_COLORS[i % BREAKDOWN_TOP_COLORS.length],
+    }));
+    if (breakdownSeries.has_other) {
+      entries.push({
+        key: "__other__",
+        label: "其他",
+        color: BREAKDOWN_OTHER_COLOR,
+      });
+    }
+    return entries;
+  }, [breakdownSeries, dimensionMaps]);
+
+  const breakdownStackedRows = useMemo(() => {
+    if (!isDimensionStacked || !breakdownSeries) return [];
+    return breakdownSeries.points.map((bpt) => {
+      const lookup = new Map<string, AnalyticsBreakdownSeriesBucket>();
+      for (const item of bpt.items) {
+        lookup.set(item.key, item);
+      }
+      if (bpt.other) {
+        lookup.set(bpt.other.key || "__other__", bpt.other);
+      }
+      const values: Record<string, number> = {};
+      for (const entry of breakdownKeysMeta) {
+        const bucket = lookup.get(entry.key);
+        if (!bucket) {
+          values[entry.key] = 0;
+          continue;
+        }
+        if (mode === "requests") {
+          values[entry.key] = bucket.count;
+        } else {
+          const groups = bucket.groups ?? [];
+          const matched = semantics ? groups.find((g) => g.semantics === semantics) : groups[0];
+          values[entry.key] = parseSemanticGroup(matched)?.total ?? 0;
+        }
+      }
+      return values;
+    });
+  }, [isDimensionStacked, breakdownSeries, breakdownKeysMeta, mode, semantics]);
+
+  // Standard requests rows (request-scope 3-seg vs attempt-scope 5-seg)
+  const useRequestScopeBars = effectiveScope === "request";
+  const requestStandardRows = useMemo(() => {
+    if (useRequestScopeBars) {
+      return series.map((pt) => ({
+        ok: pt.requests.ok,
+        failed: pt.requests.failed,
+        canceled: pt.requests.canceled,
+        total: pt.requests.ok + pt.requests.failed + pt.requests.canceled,
+      }));
+    }
+    return series.map((pt) => {
+      const o = pt.attempts.outcomes;
+      return {
+        s2xx: o.success_2xx,
+        rl429: o.rate_limited_429,
+        c4xx: o.client_4xx,
+        s5xx: o.server_or_transport,
+        canceled: o.canceled,
+        total: o.success_2xx + o.rate_limited_429 + o.client_4xx + o.server_or_transport + o.canceled,
+      };
+    });
+  }, [series, useRequestScopeBars]);
+
+  // Standard tokens rows + per-bucket cache hit rate %
+  const tokenStandardRows = useMemo(() => {
+    return series.map((pt) => {
+      const groups = selectScopedGroups(pt.requests.groups, pt.attempts.groups, effectiveScope);
+      const matched = semantics ? groups.find((g) => g.semantics === semantics) : groups[0];
+      const parsed = parseSemanticGroup(matched);
+      if (!parsed) {
+        return {
+          freshInput: 0,
+          cacheRead: 0,
+          output: 0,
+          reasoning: 0,
+          totalInput: 0,
+          totalOutput: 0,
+          total: 0,
+          cachePct: undefined as number | undefined,
+        };
+      }
+      const nonReasonOut = Math.max(0, parsed.output - parsed.reasoning);
+      const total = parsed.freshInput + parsed.cacheRead + nonReasonOut + parsed.reasoning;
+      const cachePct = parsed.totalInput > 0 ? Math.min(100, (parsed.cacheRead / parsed.totalInput) * 100) : undefined;
+      return {
+        freshInput: parsed.freshInput,
+        cacheRead: parsed.cacheRead,
+        output: nonReasonOut,
+        reasoning: parsed.reasoning,
+        totalInput: parsed.totalInput,
+        totalOutput: parsed.output,
+        total,
+        cachePct,
+      };
+    });
+  }, [series, effectiveScope, semantics]);
+
+  const hasAnyCache = useMemo(
+    () => tokenStandardRows.some((r) => r.cacheRead > 0),
+    [tokenStandardRows],
+  );
+  const showCacheOverlay = mode === "tokens" && !isDimensionStacked && hasAnyCache && !hiddenKeys.has("cachePct");
+
+  // Latency / TPS rows
+  const latencyStats = useMemo<(LatencyBucketStat | null)[]>(() => {
+    if (mode !== "latency" || activeLatencyMetric === "tps") return [];
+    return series.map((pt) => getAnalyticsLatencyStat(pt, activeLatencyMetric));
+  }, [series, mode, activeLatencyMetric]);
+
+  const tpsValues = useMemo<(number | undefined)[]>(() => {
+    if (mode !== "latency" || activeLatencyMetric !== "tps") return [];
+    return series.map((pt) => finitePositive(pt.attempts.tokens_per_sec));
+  }, [series, mode, activeLatencyMetric]);
+
+  const highDensityLatency = n > 40;
+  const highDensityTps = n > 28;
+
+  // Legend items per active view
+  const legendItems = useMemo<LegendItem[]>(() => {
+    if (isDimensionStacked) {
+      return breakdownKeysMeta.map((e) => ({
+        key: e.key,
+        label: e.label,
+        color: e.color,
+        kind: "swatch",
+      }));
+    }
+    if (mode === "requests") {
+      if (useRequestScopeBars) {
+        return [
+          { key: "ok", label: "成功", color: "var(--good-fg)", kind: "swatch" },
+          { key: "failed", label: "失败", color: "var(--danger-fg)", kind: "swatch" },
+          { key: "canceled", label: "取消", color: "var(--muted-fg)", kind: "swatch" },
+        ];
+      }
+      return [
+        { key: "s2xx", label: "2xx 正常", color: "var(--good-fg)", kind: "swatch" },
+        { key: "rl429", label: "429 限流", color: "var(--warn-fg)", kind: "swatch" },
+        { key: "c4xx", label: "其他 4xx", color: "var(--runtime-4xx)", kind: "swatch" },
+        { key: "s5xx", label: "5xx / 传输", color: "var(--danger-fg)", kind: "swatch" },
+        { key: "canceled", label: "取消", color: "var(--muted-fg)", kind: "swatch" },
+      ];
+    }
+    if (mode === "tokens") {
+      const base: LegendItem[] = [
+        { key: "freshInput", label: "新增输入", color: "var(--runtime-ttft)", kind: "swatch" },
+        { key: "cacheRead", label: "缓存命中", color: "var(--good-fg)", kind: "swatch" },
+        { key: "output", label: "常规输出", color: "var(--runtime-duration)", kind: "swatch" },
+        { key: "reasoning", label: "思考输出", color: "var(--analytics-rose)", kind: "swatch" },
+      ];
+      if (hasAnyCache) {
+        base.push({ key: "cachePct", label: "缓存命中率 %", color: "var(--analytics-cache)", kind: "dashed" });
+      }
+      return base;
+    }
+    if (activeLatencyMetric === "tps") {
+      return [{ key: "tps", label: "有效流式速率 (tok/s)", color: "#0ea5e9", kind: "line" }];
+    }
+    return [
+      { key: "range", label: "P50–P95 区间", color: activeLatencyMeta.color, kind: "range" },
+      { key: "p50", label: "P50 中位", color: activeLatencyMeta.color, kind: "line" },
+      {
+        key: "avg",
+        label: "精确均值",
+        color: "var(--foreground)",
+        kind: highDensityLatency ? "dashed" : "diamond",
+      },
+    ];
+  }, [
+    isDimensionStacked, breakdownKeysMeta, mode, useRequestScopeBars,
+    hasAnyCache, activeLatencyMetric, activeLatencyMeta.color, highDensityLatency,
+  ]);
+
+  const toggleLegendKey = useCallback((key: string) => {
+    setHiddenKeys((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  }, []);
+
+  // Build visible stacked segments per bucket (for requests, tokens, and dimension breakdown)
+  const stackedSeriesPerBucket = useMemo(() => {
+    if (mode === "latency") return [];
+    if (isDimensionStacked) {
+      return breakdownStackedRows.map((row) => {
+        const segs: { key: string; count: number; color: string }[] = [];
+        for (const entry of breakdownKeysMeta) {
+          if (hiddenKeys.has(entry.key)) continue;
+          const val = row[entry.key] ?? 0;
+          if (val > 0) segs.push({ key: entry.key, count: val, color: entry.color });
+        }
+        const total = segs.reduce((acc, s) => acc + s.count, 0);
+        return { segs, total };
+      });
+    }
+    if (mode === "requests") {
+      if (useRequestScopeBars) {
+        return requestStandardRows.map((row) => {
+          const r = row as { ok: number; failed: number; canceled: number };
+          const candidates = [
+            { key: "ok", count: r.ok, color: "var(--good-fg)" },
+            { key: "canceled", count: r.canceled, color: "var(--muted-fg)" },
+            { key: "failed", count: r.failed, color: "var(--danger-fg)" },
+          ];
+          const segs = candidates.filter((c) => !hiddenKeys.has(c.key) && c.count > 0);
+          const total = segs.reduce((acc, s) => acc + s.count, 0);
+          return { segs, total };
+        });
+      }
+      return requestStandardRows.map((row) => {
+        const r = row as { s2xx: number; rl429: number; c4xx: number; s5xx: number; canceled: number };
+        const candidates = [
+          { key: "s2xx", count: r.s2xx, color: "var(--good-fg)" },
+          { key: "canceled", count: r.canceled, color: "var(--muted-fg)" },
+          { key: "c4xx", count: r.c4xx, color: "var(--runtime-4xx)" },
+          { key: "rl429", count: r.rl429, color: "var(--warn-fg)" },
+          { key: "s5xx", count: r.s5xx, color: "var(--danger-fg)" },
+        ];
+        const segs = candidates.filter((c) => !hiddenKeys.has(c.key) && c.count > 0);
+        const total = segs.reduce((acc, s) => acc + s.count, 0);
+        return { segs, total };
+      });
+    }
+    // tokens standard
+    return tokenStandardRows.map((row) => {
+      const candidates = [
+        { key: "freshInput", count: row.freshInput, color: "var(--runtime-ttft)" },
+        { key: "cacheRead", count: row.cacheRead, color: "var(--good-fg)" },
+        { key: "output", count: row.output, color: "var(--runtime-duration)" },
+        { key: "reasoning", count: row.reasoning, color: "var(--analytics-rose)" },
+      ];
+      const segs = candidates.filter((c) => !hiddenKeys.has(c.key) && c.count > 0);
+      const total = segs.reduce((acc, s) => acc + s.count, 0);
+      return { segs, total };
+    });
+  }, [
+    mode, isDimensionStacked, breakdownStackedRows, breakdownKeysMeta,
+    hiddenKeys, useRequestScopeBars, requestStandardRows, tokenStandardRows,
+  ]);
+
+  const showLatencyRange = !hiddenKeys.has("range");
+  const showLatencyP50 = !hiddenKeys.has("p50");
+  const showLatencyAvg = !hiddenKeys.has("avg");
+  const showTpsLine = !hiddenKeys.has("tps");
+
+  // Compute dynamic Y-axis max based on ONLY currently visible series
+  const rawMax = useMemo(() => {
+    if (mode !== "latency") {
+      return Math.max(0, ...stackedSeriesPerBucket.map((b) => b.total));
+    }
+    if (activeLatencyMetric === "tps") {
+      if (!showTpsLine) return 0;
+      return Math.max(0, ...tpsValues.filter((v): v is number => v != null));
+    }
+    let m = 0;
+    for (const stat of latencyStats) {
+      if (!stat) continue;
+      if (showLatencyRange && stat.p95 > m) m = stat.p95;
+      if ((showLatencyRange || showLatencyP50) && stat.p50 > m) m = stat.p50;
+      if (showLatencyAvg && stat.avg != null && stat.avg > m) m = stat.avg;
+    }
+    return m;
+  }, [
+    mode, stackedSeriesPerBucket, activeLatencyMetric, showTpsLine,
+    tpsValues, latencyStats, showLatencyRange, showLatencyP50, showLatencyAvg,
+  ]);
+
+  const { yMax, yTicks } = useMemo(() => {
+    if (mode === "latency") {
+      const maxVal = activeLatencyMetric === "tps" ? niceAxisMax(rawMax, 10) : niceAxisMax(rawMax, 100);
+      return {
+        yMax: maxVal,
+        yTicks: [0, 0.25, 0.5, 0.75, 1].map((ratio) => ratio * maxVal),
+      };
+    }
+    const axis = computeCountAxis(rawMax);
+    return { yMax: axis.yMax, yTicks: axis.ticks };
+  }, [mode, activeLatencyMetric, rawMax]);
+
+  const allSeriesHidden =
+    legendItems.length > 0 &&
+    legendItems.every((item) => hiddenKeys.has(item.key));
+
+  // SVG Geometry
   const W = 920;
-  const H = 264;
-  const PAD = { top: 18, right: 20, bottom: 34, left: 54 };
+  const H = 272;
+  const PAD = {
+    top: 20,
+    right: showCacheOverlay ? 44 : 20,
+    bottom: 34,
+    left: mode === "latency" ? 64 : 54,
+  };
   const plotW = W - PAD.left - PAD.right;
   const plotH = H - PAD.top - PAD.bottom;
-  const n = series.length;
+  const yZero = PAD.top + plotH;
   const stepX = plotW / Math.max(1, n);
-  const barW = Math.max(3, Math.min(28, stepX * 0.68));
+  const barW = Math.max(2.5, Math.min(26, stepX * 0.64));
+  const boxW = Math.max(6, Math.min(20, stepX * 0.52));
+  const capW = Math.min(12, boxW * 0.72);
 
-  // Prepare mode-specific series data
-  const requestRows = series.map((pt) => {
-    const o = pt.attempts.outcomes;
-    const total = o.success_2xx + o.rate_limited_429 + o.client_4xx + o.server_or_transport + o.canceled;
-    return {
-      ok: o.success_2xx,
-      rl429: o.rate_limited_429,
-      c4xx: o.client_4xx,
-      s5xx: o.server_or_transport,
-      canceled: o.canceled,
-      total,
-    };
-  });
-
-  const tokenRows = series.map((pt) => {
-    const groups = pt.requests.groups.length > 0 ? pt.requests.groups : pt.attempts.groups;
-    const matched = semantics ? groups.find((g) => g.semantics === semantics) : groups[0];
-    const parsed = parseSemanticGroup(matched);
-    if (!parsed) {
-      return { freshInput: 0, cacheRead: 0, output: 0, reasoning: 0, total: 0 };
-    }
-    const nonReasonOut = Math.max(0, parsed.output - parsed.reasoning);
-    const total = parsed.freshInput + parsed.cacheRead + nonReasonOut + parsed.reasoning;
-    return {
-      freshInput: parsed.freshInput,
-      cacheRead: parsed.cacheRead,
-      output: nonReasonOut,
-      reasoning: parsed.reasoning,
-      total,
-    };
-  });
-
-  const latencyRows = series.map((pt) => ({
-    ttfb50: pt.attempts.latency.ttfb_p50_ms,
-    ttfb95: pt.attempts.latency.ttfb_p95_ms,
-    ttft50: pt.attempts.latency.ttft_p50_ms,
-    ttft95: pt.attempts.latency.ttft_p95_ms,
-    dur50: pt.attempts.latency.duration_p50_ms,
-    dur95: pt.attempts.latency.duration_p95_ms,
-  }));
-
-  const rawMax =
-    mode === "requests"
-      ? Math.max(0, ...requestRows.map((r) => r.total))
-      : mode === "tokens"
-        ? Math.max(0, ...tokenRows.map((r) => r.total))
-        : Math.max(
-            0,
-            ...latencyRows.flatMap((r) =>
-              [r.ttfb50, r.ttfb95, r.ttft50, r.ttft95, r.dur50, r.dur95].filter((v): v is number => v != null),
-            ),
-          );
-
-  const yMax = niceAxisMax(rawMax);
-  const yTicks = [0, 0.25, 0.5, 0.75, 1].map((ratio) => ratio * yMax);
   const toY = (val: number) => PAD.top + plotH - (Math.max(0, val) / yMax) * plotH;
+  const toPctY = (pct: number) => PAD.top + plotH - (Math.max(0, Math.min(100, pct)) / 100) * plotH;
   const centerX = (idx: number) => PAD.left + idx * stepX + stepX / 2;
 
   // Choose at most 7 clean x-axis tick indices
-  const xTickStep = Math.max(1, Math.ceil(n / 7));
-  const xTickIndices: number[] = [];
-  for (let i = 0; i < n; i += xTickStep) xTickIndices.push(i);
-  if (xTickIndices[xTickIndices.length - 1] !== n - 1 && n > 1 && n - 1 - xTickIndices[xTickIndices.length - 1] >= Math.floor(xTickStep / 2)) {
-    xTickIndices.push(n - 1);
-  }
+  const xTickIndices = useMemo(() => {
+    if (n === 0) return [];
+    const xTickStep = Math.max(1, Math.ceil(n / 7));
+    const indices: number[] = [];
+    for (let i = 0; i < n; i += xTickStep) indices.push(i);
+    if (
+      indices[indices.length - 1] !== n - 1 &&
+      n > 1 &&
+      n - 1 - indices[indices.length - 1] >= Math.floor(xTickStep / 2)
+    ) {
+      indices.push(n - 1);
+    }
+    return indices;
+  }, [n]);
 
-  function buildLinePath(values: (number | undefined)[]): string {
+  function buildPolylinePath(values: (number | undefined)[], yMapper: (v: number) => number): string {
     let d = "";
     let penDown = false;
     for (let i = 0; i < values.length; i++) {
@@ -1365,74 +2593,645 @@ function TrendChart({
         continue;
       }
       const x = centerX(i).toFixed(1);
-      const y = toY(v).toFixed(1);
+      const y = yMapper(v).toFixed(1);
       d += penDown ? ` L${x},${y}` : ` M${x},${y}`;
       penDown = true;
     }
     return d;
   }
 
-  const hoveredPoint = hoverIdx != null && hoverIdx >= 0 && hoverIdx < n ? series[hoverIdx] : null;
-  const hoveredLeftPct = hoverIdx != null ? ((centerX(hoverIdx) / W) * 100) : 50;
+  // Contiguous non-null index runs (used for high-density latency bands and TPS area fills)
+  function collectContiguousRuns<T>(items: (T | null | undefined)[]): [number, number][] {
+    const runs: [number, number][] = [];
+    let start = -1;
+    for (let i = 0; i < items.length; i++) {
+      if (items[i] != null) {
+        if (start < 0) start = i;
+      } else if (start >= 0) {
+        runs.push([start, i - 1]);
+        start = -1;
+      }
+    }
+    if (start >= 0) runs.push([start, items.length - 1]);
+    return runs;
+  }
 
-  // Legend items per mode
-  const legendItems =
-    mode === "requests"
-      ? [
-          { label: "2xx 正常", color: "var(--good-fg)" },
-          { label: "429 限流", color: "var(--warn-fg)" },
-          { label: "其他 4xx", color: "#d97706" },
-          { label: "5xx / 传输", color: "var(--danger-fg)" },
-          { label: "取消", color: "var(--muted-fg)" },
-        ]
-      : mode === "tokens"
-        ? [
-            { label: "新增输入", color: "#3b82f6" },
-            { label: "缓存命中", color: "var(--good-fg)" },
-            { label: "常规输出", color: "#8b5cf6" },
-            { label: "思考输出", color: "#ec4899" },
-          ]
-        : [
-            { label: "TTFB P50 / P95(虚线)", color: "var(--good-fg)" },
-            { label: "TTFT P50 / P95(虚线)", color: "#3b82f6" },
-            { label: "总耗时 P50 / P95(虚线)", color: "#8b5cf6" },
-          ];
+  // Determine preferred view when drilling down from a bucket click
+  const resolveDrillDownView = useCallback((): "request" | "attempt" | undefined => {
+    if (mode === "latency") {
+      return activeLatencyMetric === "req_duration" ? "request" : "attempt";
+    }
+    if (isDimensionStacked && breakdownSeries) {
+      return breakdownSeries.scope;
+    }
+    if (effectiveScope === "request") return "request";
+    if (effectiveScope === "attempt") return "attempt";
+    return undefined;
+  }, [mode, activeLatencyMetric, isDimensionStacked, breakdownSeries, effectiveScope]);
+
+  // Build focused lightweight Portal Tooltip content for a given bucket index
+  const buildBucketTooltipContent = useCallback(
+    (idx: number): ReactNode => {
+      const pt = series[idx];
+      if (!pt) return null;
+      const rangeHeader = (
+        <div className="mono-num mb-1.5 flex items-center justify-between gap-3 whitespace-nowrap border-b border-border pb-1 text-[11px]">
+          <strong className="font-semibold text-foreground">{formatBucketRange(pt.start, pt.end, tzMode)}</strong>
+        </div>
+      );
+
+      if (isDimensionStacked && breakdownSeries) {
+        const row = breakdownStackedRows[idx] ?? {};
+        const visibleItems = breakdownKeysMeta
+          .filter((entry) => !hiddenKeys.has(entry.key))
+          .map((entry) => ({ ...entry, val: row[entry.key] ?? 0 }))
+          .sort((a, b) => b.val - a.val);
+        const total = visibleItems.reduce((acc, x) => acc + x.val, 0);
+        const fmtVal = (v: number) => (mode === "tokens" ? formatCompactNumber(v) : formatCount(v));
+        return (
+          <div className="mono-num min-w-[15.5rem] max-w-[min(calc(100vw-24px),21rem)] text-[11.5px]">
+            {rangeHeader}
+            <div className="mb-1 flex items-center justify-between gap-3">
+              <span className="text-muted-foreground">
+                {mode === "tokens" ? "可见 Token 合计" : breakdownSeries.scope === "attempt" ? "可见尝试合计" : "可见请求合计"}
+              </span>
+              <strong className="text-foreground">{fmtVal(total)}</strong>
+            </div>
+            {total === 0 ? (
+              <div className="text-muted-foreground">该时段无可见维度记录</div>
+            ) : (
+              <div className="grid gap-0.5">
+                {visibleItems.map((item) => (
+                  <div
+                    key={item.key}
+                    className={
+                      "flex items-center justify-between gap-3 " +
+                      (item.val > 0 ? "text-foreground" : "text-muted-foreground/55")
+                    }
+                  >
+                    <span className="inline-flex min-w-0 items-center gap-1.5">
+                      <span
+                        aria-hidden
+                        className="inline-block size-2 shrink-0 rounded-[2px]"
+                        style={{ background: item.color, opacity: item.val > 0 ? 1 : 0.35 }}
+                      />
+                      <span className="truncate">{item.label}</span>
+                    </span>
+                    <span className="shrink-0">
+                      {fmtVal(item.val)}
+                      {item.val > 0 && (
+                        <span className="ml-1 text-[10.5px] text-muted-foreground">
+                          ({formatSharePct(item.val, total)})
+                        </span>
+                      )}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+            <div className="mt-1.5 border-t border-border pt-1 text-[10.5px] font-medium" style={{ color: "var(--brand)" }}>
+              点击下钻明细 · 拖拽缩放时段 ↗
+            </div>
+          </div>
+        );
+      }
+
+      if (mode === "requests") {
+        if (useRequestScopeBars) {
+          const r = pt.requests;
+          return (
+            <div className="mono-num min-w-[14.5rem] max-w-[min(calc(100vw-24px),20rem)] text-[11.5px]">
+              {rangeHeader}
+              <div className="grid gap-0.5">
+                <div className="flex justify-between gap-3">
+                  <span className="text-muted-foreground">请求总量</span>
+                  <strong className="text-foreground">{formatCount(r.total)}</strong>
+                </div>
+                <div className="flex justify-between gap-3">
+                  <span style={{ color: "var(--good-fg)" }}>成功</span>
+                  <span>{formatCount(r.ok)}</span>
+                </div>
+                <div className="flex justify-between gap-3">
+                  <span style={{ color: r.failed > 0 ? "var(--danger-fg)" : "var(--muted-fg)" }}>失败</span>
+                  <span>{formatCount(r.failed)}</span>
+                </div>
+                <div className="flex justify-between gap-3">
+                  <span className="text-muted-foreground">取消</span>
+                  <span>{formatCount(r.canceled)}</span>
+                </div>
+                <div className="mt-0.5 flex justify-between gap-3 border-t border-border pt-1 text-[11px] text-muted-foreground">
+                  <span>一次成功率</span>
+                  <span style={{ color: "var(--good-fg)" }}>{formatPct(r.first_try_ok, r.total - r.canceled)}</span>
+                </div>
+              </div>
+              <div className="mt-1.5 border-t border-border pt-1 text-[10.5px] font-medium" style={{ color: "var(--brand)" }}>
+                点击下钻明细 · 拖拽缩放时段 ↗
+              </div>
+            </div>
+          );
+        }
+        const o = pt.attempts.outcomes;
+        const rate = formatSuccessRate(o);
+        return (
+          <div className="mono-num min-w-[14.5rem] max-w-[min(calc(100vw-24px),20rem)] text-[11.5px]">
+            {rangeHeader}
+            <div className="mb-1 flex items-center justify-between gap-3">
+              <span className="text-muted-foreground">上游尝试</span>
+              <span className="text-foreground">
+                <strong>{formatCount(o.total)}</strong>
+                {rate ? <span className="ml-1 text-muted-foreground">({rate})</span> : null}
+              </span>
+            </div>
+            <div className="grid gap-0.5">
+              {[
+                { label: "2xx 正常", count: o.success_2xx, color: "var(--good-fg)" },
+                { label: "429 限流", count: o.rate_limited_429, color: "var(--warn-fg)" },
+                { label: "其他 4xx", count: o.client_4xx, color: "var(--runtime-4xx)" },
+                { label: "5xx / 传输", count: o.server_or_transport, color: "var(--danger-fg)" },
+                { label: "取消", count: o.canceled, color: "var(--muted-fg)" },
+              ].map((row) => (
+                <div
+                  key={row.label}
+                  className={
+                    "flex items-center justify-between gap-4 " +
+                    (row.count > 0 ? "text-foreground" : "text-muted-foreground/55")
+                  }
+                >
+                  <span className="inline-flex items-center gap-1.5">
+                    <span
+                      aria-hidden
+                      className="inline-block size-2 rounded-[2px]"
+                      style={{ background: row.color, opacity: row.count > 0 ? 1 : 0.35 }}
+                    />
+                    <span>{row.label}</span>
+                  </span>
+                  <span>{formatCount(row.count)}</span>
+                </div>
+              ))}
+            </div>
+            <div className="mt-1.5 border-t border-border pt-1 text-[10.5px] font-medium" style={{ color: "var(--brand)" }}>
+              点击下钻明细 · 拖拽缩放时段 ↗
+            </div>
+          </div>
+        );
+      }
+
+      if (mode === "tokens") {
+        const row = tokenStandardRows[idx];
+        return (
+          <div className="mono-num min-w-[14.5rem] max-w-[min(calc(100vw-24px),20rem)] text-[11.5px]">
+            {rangeHeader}
+            <div className="grid gap-0.5">
+              <div className="flex justify-between gap-3">
+                <span className="text-muted-foreground">Token 总计</span>
+                <strong className="text-foreground">{formatCount(row.total)}</strong>
+              </div>
+              <div className="flex justify-between gap-3">
+                <span className="inline-flex items-center gap-1.5 text-muted-foreground">
+                  <span className="inline-block size-2 rounded-[2px]" style={{ background: "var(--runtime-ttft)" }} />
+                  新增输入
+                </span>
+                <span>{formatCount(row.freshInput)}</span>
+              </div>
+              <div className="flex justify-between gap-3">
+                <span className="inline-flex items-center gap-1.5 text-muted-foreground">
+                  <span className="inline-block size-2 rounded-[2px]" style={{ background: "var(--good-fg)" }} />
+                  缓存命中
+                </span>
+                <span style={{ color: row.cacheRead > 0 ? "var(--good-fg)" : undefined }}>
+                  {formatCount(row.cacheRead)}
+                </span>
+              </div>
+              <div className="flex justify-between gap-3">
+                <span className="inline-flex items-center gap-1.5 text-muted-foreground">
+                  <span className="inline-block size-2 rounded-[2px]" style={{ background: "var(--runtime-duration)" }} />
+                  常规输出
+                </span>
+                <span>{formatCount(row.output)}</span>
+              </div>
+              {row.reasoning > 0 && (
+                <div className="flex justify-between gap-3">
+                  <span className="inline-flex items-center gap-1.5 text-muted-foreground">
+                    <span className="inline-block size-2 rounded-[2px]" style={{ background: "var(--analytics-rose)" }} />
+                    思考输出
+                  </span>
+                  <span style={{ color: "var(--analytics-rose)" }}>{formatCount(row.reasoning)}</span>
+                </div>
+              )}
+              <div className="mt-0.5 flex justify-between gap-3 border-t border-border pt-1">
+                <span className="inline-flex items-center gap-1.5 font-medium" style={{ color: "var(--analytics-cache)" }}>
+                  缓存命中率
+                </span>
+                <strong style={{ color: row.cachePct != null && row.cachePct > 0 ? "var(--analytics-cache)" : undefined }}>
+                  {row.cachePct != null ? `${row.cachePct.toFixed(1).replace(/\.0$/, "")}%` : "—"}
+                </strong>
+              </div>
+            </div>
+            <div className="mt-1.5 border-t border-border pt-1 text-[10.5px] font-medium" style={{ color: "var(--brand)" }}>
+              点击下钻明细 · 拖拽缩放时段 ↗
+            </div>
+          </div>
+        );
+      }
+
+      // mode === "latency"
+      if (activeLatencyMetric === "tps") {
+        const tps = finitePositive(pt.attempts.tokens_per_sec);
+        return (
+          <div className="mono-num min-w-[14.5rem] max-w-[min(calc(100vw-24px),20rem)] text-[11.5px]">
+            {rangeHeader}
+            <div className="grid gap-1">
+              <div className="flex justify-between gap-3">
+                <span className="text-muted-foreground">有效流式速率</span>
+                <strong style={{ color: tps != null ? "#0ea5e9" : undefined }}>
+                  {formatTokensPerSec(tps) ?? "无流式样本"}
+                </strong>
+              </div>
+              <div className="flex justify-between gap-3">
+                <span className="text-muted-foreground">流式输出 Tokens</span>
+                <span className="text-foreground">{formatCount(pt.attempts.stream_output_tokens)}</span>
+              </div>
+              <div className="flex justify-between gap-3">
+                <span className="text-muted-foreground">流式生成耗时</span>
+                <span className="text-foreground">{formatDurationMs(pt.attempts.stream_gen_ms)}</span>
+              </div>
+            </div>
+            <div className="mt-1.5 border-t border-border pt-1 text-[10.5px] font-medium" style={{ color: "var(--brand)" }}>
+              点击下钻明细 · 拖拽缩放时段 ↗
+            </div>
+          </div>
+        );
+      }
+
+      const activeStat = latencyStats[idx];
+      const metricRows: { key: Exclude<LatencySubMetric, "tps">; label: string; color: string; stat: LatencyBucketStat | null }[] = [
+        ...(effectiveScope === "request"
+          ? [{ key: "req_duration" as const, label: "请求总耗时", color: "var(--runtime-duration)", stat: getAnalyticsLatencyStat(pt, "req_duration") }]
+          : []),
+        { key: "ttfb", label: "TTFB", color: "var(--good-fg)", stat: getAnalyticsLatencyStat(pt, "ttfb") },
+        { key: "ttft", label: "TTFT", color: "var(--runtime-ttft)", stat: getAnalyticsLatencyStat(pt, "ttft") },
+        ...(effectiveScope !== "request"
+          ? [{ key: "duration" as const, label: "总耗时", color: "var(--runtime-duration)", stat: getAnalyticsLatencyStat(pt, "duration") }]
+          : []),
+      ];
+
+      return (
+        <div className="mono-num min-w-[17rem] max-w-[min(calc(100vw-24px),22rem)] text-[11.5px]">
+          <div className="mb-1.5 flex items-center justify-between gap-3 whitespace-nowrap border-b border-border pb-1 text-[11px]">
+            <strong className="font-semibold text-foreground">{formatBucketRange(pt.start, pt.end, tzMode)}</strong>
+            {activeStat && (
+              <span className="text-muted-foreground">
+                {activeStat.samples === 1 ? "单样本" : `${formatCount(activeStat.samples)} 样本`}
+              </span>
+            )}
+          </div>
+          <div className="grid gap-0.5">
+            <div className="grid grid-cols-[minmax(4.6rem,auto)_repeat(3,minmax(2.7rem,1fr))] items-center gap-x-2 px-1 text-[10px] text-muted-foreground">
+              <span>指标</span>
+              <span className="text-right">P50</span>
+              <span className="text-right">P95</span>
+              <span className="text-right">均值</span>
+            </div>
+            {metricRows.map((row) => {
+              const isAct = row.key === activeLatencyMetric;
+              return (
+                <div
+                  key={row.key}
+                  className={
+                    "grid grid-cols-[minmax(4.6rem,auto)_repeat(3,minmax(2.7rem,1fr))] items-center gap-x-2 rounded-[4px] px-1 py-0.5 text-[11px] " +
+                    (isAct ? "bg-muted/80 text-foreground" : row.stat ? "text-foreground" : "text-muted-foreground/55")
+                  }
+                  style={isAct ? { boxShadow: `inset 2px 0 0 ${row.color}` } : undefined}
+                >
+                  <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+                    <span
+                      aria-hidden
+                      className="inline-block size-1.5 shrink-0 rounded-full"
+                      style={{ background: row.color, opacity: row.stat ? 1 : 0.35 }}
+                    />
+                    <span className={isAct ? "font-semibold text-foreground" : "text-muted-foreground"}>{row.label}</span>
+                  </span>
+                  {row.stat ? (
+                    <>
+                      <span className="text-right font-semibold">{formatDurationMs(row.stat.p50)}</span>
+                      <span className="text-right">{formatDurationMs(row.stat.p95)}</span>
+                      <span className="text-right text-muted-foreground">{formatDurationMs(row.stat.avg)}</span>
+                    </>
+                  ) : (
+                    <span className="col-span-3 text-right text-muted-foreground/55">—</span>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+          <div className="mt-1.5 border-t border-border pt-1 text-[10.5px] font-medium" style={{ color: "var(--brand)" }}>
+            点击下钻明细 · 拖拽缩放时段 ↗
+          </div>
+        </div>
+      );
+    },
+    [
+      series, tzMode, isDimensionStacked, breakdownSeries, breakdownStackedRows,
+      breakdownKeysMeta, hiddenKeys, mode, useRequestScopeBars, tokenStandardRows,
+      activeLatencyMetric, latencyStats, effectiveScope,
+    ],
+  );
+
+  // Convert pointer clientX -> bucket index within [0, n-1]
+  const clientXToBucketIdx = useCallback(
+    (clientX: number): number => {
+      const svg = svgRef.current;
+      if (!svg || n <= 0) return 0;
+      const rect = svg.getBoundingClientRect();
+      if (rect.width <= 0) return 0;
+      const svgX = ((clientX - rect.left) / rect.width) * W;
+      const rawIdx = Math.floor((svgX - PAD.left) / stepX);
+      return Math.max(0, Math.min(n - 1, rawIdx));
+    },
+    [n, PAD.left, stepX],
+  );
+
+  const brushActive = brush !== null;
+  useEffect(() => {
+    if (!brushActive) return;
+
+    function onWindowPointerMove(e: PointerEvent) {
+      const cur = brushRef.current;
+      if (!cur || cur.pointerId !== e.pointerId) return;
+      const dx = Math.abs(e.clientX - cur.startClientX);
+      const nextIdx = clientXToBucketIdx(e.clientX);
+      const nextDragging = cur.isDragging || dx >= 10;
+      if (nextDragging && !cur.isDragging) {
+        hideTooltip();
+        onHoverChange(null);
+      }
+      if (nextDragging !== cur.isDragging || nextIdx !== cur.currentIdx) {
+        const updated: BrushState = { ...cur, currentIdx: nextIdx, isDragging: nextDragging };
+        brushRef.current = updated;
+        setBrush(updated);
+      }
+    }
+
+    function onWindowPointerEnd(e: PointerEvent, cancelled: boolean) {
+      const cur = brushRef.current;
+      if (!cur || cur.pointerId !== e.pointerId) return;
+      brushRef.current = null;
+      setBrush(null);
+      if (cancelled) return;
+      if (cur.isDragging) {
+        suppressClickRef.current = true;
+        window.setTimeout(() => {
+          suppressClickRef.current = false;
+        }, 0);
+        const leftIdx = Math.min(cur.startIdx, cur.currentIdx);
+        const rightIdx = Math.max(cur.startIdx, cur.currentIdx);
+        if (rightIdx - leftIdx >= 1 && series[leftIdx] && series[rightIdx]) {
+          onZoomRange(series[leftIdx].start, series[rightIdx].end);
+        }
+      }
+    }
+
+    function handleUp(e: PointerEvent) {
+      onWindowPointerEnd(e, false);
+    }
+
+    function handleCancel(e: PointerEvent) {
+      onWindowPointerEnd(e, true);
+    }
+
+    function handleEscape(e: KeyboardEvent) {
+      if (e.key === "Escape") {
+        brushRef.current = null;
+        setBrush(null);
+      }
+    }
+
+    window.addEventListener("pointermove", onWindowPointerMove);
+    window.addEventListener("pointerup", handleUp);
+    window.addEventListener("pointercancel", handleCancel);
+    window.addEventListener("keydown", handleEscape);
+    return () => {
+      window.removeEventListener("pointermove", onWindowPointerMove);
+      window.removeEventListener("pointerup", handleUp);
+      window.removeEventListener("pointercancel", handleCancel);
+      window.removeEventListener("keydown", handleEscape);
+    };
+  }, [brushActive, clientXToBucketIdx, hideTooltip, onHoverChange, onZoomRange, series]);
+
+  function handleSvgPointerDown(e: ReactPointerEvent<SVGSVGElement>) {
+    if (e.button !== 0 || n === 0) return;
+    const svg = svgRef.current;
+    if (!svg) return;
+    const rect = svg.getBoundingClientRect();
+    const svgX = ((e.clientX - rect.left) / rect.width) * W;
+    const svgY = ((e.clientY - rect.top) / rect.height) * H;
+    if (svgX < PAD.left || svgX > W - PAD.right || svgY < PAD.top || svgY > yZero) return;
+
+    const idx = clientXToBucketIdx(e.clientX);
+    suppressClickRef.current = false;
+    const initial: BrushState = {
+      pointerId: e.pointerId,
+      startClientX: e.clientX,
+      startIdx: idx,
+      currentIdx: idx,
+      isDragging: false,
+    };
+    brushRef.current = initial;
+    setBrush(initial);
+  }
+
+  if (!series.length) {
+    return <Empty>当前筛选时段内暂无趋势序列数据</Empty>;
+  }
+
+  const brushLeftIdx = brush?.isDragging ? Math.min(brush.startIdx, brush.currentIdx) : -1;
+  const brushRightIdx = brush?.isDragging ? Math.max(brush.startIdx, brush.currentIdx) : -1;
+  const brushSpanCount = brush?.isDragging ? brushRightIdx - brushLeftIdx + 1 : 0;
+
+  const hasLatencyData =
+    mode === "latency" &&
+    (activeLatencyMetric === "tps"
+      ? tpsValues.some((v) => v != null)
+      : latencyStats.some((s) => s != null));
+  const hasAnyLatencySampleInSeries =
+    latencySampleFlags.req_duration ||
+    latencySampleFlags.ttfb ||
+    latencySampleFlags.ttft ||
+    latencySampleFlags.duration ||
+    latencySampleFlags.tps;
+
+  const hasStackedData =
+    mode !== "latency" && stackedSeriesPerBucket.some((b) => b.total > 0);
 
   return (
     <div className="grid gap-2.5 p-4">
-      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
-        <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1">
-          {legendItems.map((item) => (
-            <span key={item.label} className="inline-flex items-center gap-1.5">
-              <span className="inline-block size-2.5 rounded-[3px]" style={{ background: item.color }} aria-hidden="true" />
-              <span>{item.label}</span>
-            </span>
-          ))}
+      {/* Sub-header row: Latency metric selector / Scope badge + interaction hint */}
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+        <div className="flex flex-wrap items-center gap-2">
+          {mode === "latency" ? (
+            <>
+              <div className="view-switcher" role="tablist" aria-label="延迟与速率指标">
+                {latencyMetricChoices.map((mKey) => {
+                  const meta = LATENCY_METRIC_META[mKey];
+                  const isAct = activeLatencyMetric === mKey;
+                  return (
+                    <button
+                      key={mKey}
+                      type="button"
+                      role="tab"
+                      aria-selected={isAct}
+                      data-active={isAct}
+                      className="!px-2.5 !py-0.5 !text-xs"
+                      onClick={() => {
+                        setSelectedLatencyMetric(mKey);
+                        hideTooltip();
+                      }}
+                    >
+                      <span
+                        aria-hidden
+                        className="inline-block size-1.5 rounded-full"
+                        style={{ background: meta.color, opacity: isAct ? 1 : 0.45 }}
+                      />
+                      {meta.label}
+                    </button>
+                  );
+                })}
+              </div>
+              {effectiveScope === "request" && activeLatencyMeta.isAttemptMetric && (
+                <Badge tone="neutral" dot={false} className="!text-[11px]">
+                  全局尝试口径 · 未按请求筛选
+                </Badge>
+              )}
+              {effectiveScope === "request" && !activeLatencyMeta.isAttemptMetric && (
+                <Badge tone="good" dot={false} className="!text-[11px]">
+                  请求口径
+                </Badge>
+              )}
+            </>
+          ) : (
+            <>
+              {isDimensionStacked && breakdownSeries ? (
+                <Badge tone="neutral" dot={false} className="!text-[11px]">
+                  {breakdownSeries.scope === "attempt" ? "尝试口径" : "请求口径"} · Top {breakdownSeries.top_keys.length}
+                  {breakdownSeries.has_other ? " + 其他" : ""}
+                </Badge>
+              ) : mode === "requests" ? (
+                <Badge tone={useRequestScopeBars ? "good" : "neutral"} dot={false} className="!text-[11px]">
+                  {useRequestScopeBars ? "请求口径" : "尝试口径"}
+                </Badge>
+              ) : (
+                <Badge tone="neutral" dot={false} className="!text-[11px]">
+                  {effectiveScope === "attempt" ? "尝试口径" : effectiveScope === "request" ? "请求口径" : "Token 构成"}
+                </Badge>
+              )}
+            </>
+          )}
         </div>
-        <span className="inline-flex items-center gap-1 text-[11.5px]">
+
+        <span className="inline-flex items-center gap-1 text-[11.5px] text-muted-foreground">
           <TrendingUp size={12} aria-hidden />
-          悬浮查看详情 · 点击柱子或时间点下钻明细
+          点击图例可显隐 · 水平拖拽缩放 · 单击下钻明细
         </span>
       </div>
 
+      {/* Clickable Legend Row */}
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+        <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1">
+          {legendItems.map((item) => {
+            const isHidden = hiddenKeys.has(item.key);
+            return (
+              <button
+                key={item.key}
+                type="button"
+                className="analytics-legend-btn"
+                data-hidden={isHidden ? "true" : "false"}
+                aria-pressed={!isHidden}
+                title={isHidden ? `点击重新显示「${item.label}」` : `点击隐藏「${item.label}」并重算纵轴`}
+                onClick={() => toggleLegendKey(item.key)}
+              >
+                {item.kind === "range" ? (
+                  <span
+                    aria-hidden
+                    className="inline-block h-2.5 w-3 rounded-[2px] border"
+                    style={{
+                      background: `color-mix(in srgb, ${item.color} 30%, transparent)`,
+                      borderColor: item.color,
+                    }}
+                  />
+                ) : item.kind === "line" ? (
+                  <span
+                    aria-hidden
+                    className="inline-block h-[2.5px] w-3 rounded-full"
+                    style={{ background: item.color }}
+                  />
+                ) : item.kind === "dashed" ? (
+                  <svg aria-hidden width="14" height="8" viewBox="0 0 14 8" className="shrink-0">
+                    <line
+                      x1="1"
+                      x2="13"
+                      y1="4"
+                      y2="4"
+                      stroke={item.color}
+                      strokeWidth="2"
+                      strokeDasharray="3 2"
+                      strokeLinecap="round"
+                    />
+                  </svg>
+                ) : item.kind === "diamond" ? (
+                  <svg aria-hidden width="10" height="10" viewBox="0 0 10 10" className="shrink-0">
+                    <polygon points="5,1 9,5 5,9 1,5" fill={item.color} />
+                  </svg>
+                ) : (
+                  <span
+                    aria-hidden
+                    className="inline-block size-2.5 shrink-0 rounded-[3px]"
+                    style={{ background: item.color }}
+                  />
+                )}
+                <span className="max-w-[12rem] truncate">{item.label}</span>
+              </button>
+            );
+          })}
+          {hiddenKeys.size > 0 && (
+            <button
+              type="button"
+              className="ml-1 inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium text-primary hover:bg-muted/70"
+              onClick={() => setHiddenKeys(new Set())}
+            >
+              恢复全部
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Main SVG Plot Area */}
       <div className="relative w-full">
         <svg
           ref={svgRef}
           viewBox={`0 0 ${W} ${H}`}
-          className="block h-auto w-full select-none"
+          className={"block h-auto w-full select-none " + (brush?.isDragging ? "cursor-col-resize" : "")}
+          style={{ touchAction: "pan-y" }}
           role="img"
           aria-label="统计分析趋势图表"
-          onMouseLeave={() => setHoverIdx(null)}
+          onPointerDown={handleSvgPointerDown}
+          onMouseLeave={() => {
+            if (!brush?.isDragging) {
+              onHoverChange(null);
+              hideTooltip();
+            }
+          }}
         >
-          {/* Y-axis gridlines & labels */}
+          {/* Left Y-axis gridlines & labels */}
           {yTicks.map((tick, i) => {
             const y = toY(tick);
             const label =
               mode === "latency"
-                ? formatDurationMs(tick)
+                ? activeLatencyMetric === "tps"
+                  ? formatTpsAxisTick(tick)
+                  : formatDurationMs(tick)
                 : formatCompactNumber(tick);
             return (
-              <g key={i}>
+              <g key={`y-${i}`}>
                 <line
                   x1={PAD.left}
                   x2={W - PAD.right}
@@ -1440,14 +3239,14 @@ function TrendChart({
                   y2={y}
                   stroke="var(--border)"
                   strokeDasharray={i === 0 ? undefined : "3 3"}
-                  strokeWidth="1"
+                  strokeWidth={i === 0 ? "1.2" : "1"}
                 />
                 <text
                   x={PAD.left - 8}
-                  y={y + 4}
+                  y={y + 3.5}
                   textAnchor="end"
                   fill="var(--muted-fg)"
-                  fontSize="11"
+                  fontSize="10.5"
                   className="mono-num"
                 >
                   {label}
@@ -1456,292 +3255,782 @@ function TrendChart({
             );
           })}
 
+          {/* Secondary Right Y-axis for Cache Hit Rate % */}
+          {showCacheOverlay && [0, 50, 100].map((pct) => {
+            const y = toPctY(pct);
+            return (
+              <text
+                key={`ry-${pct}`}
+                x={W - PAD.right + 7}
+                y={y + 3.5}
+                textAnchor="start"
+                fill="var(--analytics-cache)"
+                fontSize="10"
+                opacity="0.88"
+                className="mono-num"
+              >
+                {pct}%
+              </text>
+            );
+          })}
+
           {/* Hover vertical highlight column */}
-          {hoverIdx != null && (
+          {hoveredIdx != null && !brush?.isDragging && hoveredIdx >= 0 && hoveredIdx < n && (
             <rect
-              x={PAD.left + hoverIdx * stepX}
+              x={PAD.left + hoveredIdx * stepX}
               y={PAD.top}
               width={stepX}
               height={plotH}
+              rx="3"
               fill="var(--muted)"
-              opacity="0.45"
+              opacity="0.52"
             />
           )}
 
-          {/* Stacked bars for requests */}
-          {mode === "requests" && requestRows.map((row, idx) => {
-            const x = centerX(idx) - barW / 2;
-            const segments = [
-              { val: row.ok, color: "var(--good-fg)" },
-              { val: row.rl429, color: "var(--warn-fg)" },
-              { val: row.c4xx, color: "#d97706" },
-              { val: row.s5xx, color: "var(--danger-fg)" },
-              { val: row.canceled, color: "var(--muted-fg)" },
-            ];
-            let acc = 0;
-            return (
-              <g key={idx}>
-                {segments.map((seg, si) => {
-                  if (seg.val <= 0) return null;
-                  const yBottom = toY(acc);
-                  acc += seg.val;
-                  const yTop = toY(acc);
-                  const h = Math.max(1, yBottom - yTop);
+          {/* Stacked Bar Charts (requests / tokens / dimension breakdown) */}
+          {mode !== "latency" && (
+            allSeriesHidden ? (
+              <text
+                x={PAD.left + plotW / 2}
+                y={PAD.top + plotH / 2 + 4}
+                textAnchor="middle"
+                fill="var(--muted-fg)"
+                fontSize="12"
+              >
+                已隐藏全部图例系列，点击上方图例或「恢复全部」重新显示
+              </text>
+            ) : !hasStackedData ? (
+              <text
+                x={PAD.left + plotW / 2}
+                y={PAD.top + plotH / 2 + 4}
+                textAnchor="middle"
+                fill="var(--muted-fg)"
+                fontSize="12"
+              >
+                {isDimensionStacked && mode === "tokens"
+                  ? "当前语义分组暂无按维度拆解的 Token 数据"
+                  : "当前筛选条件下所选可见系列暂无数值"}
+              </text>
+            ) : (
+              stackedSeriesPerBucket.map((bucket, idx) => {
+                const cx = centerX(idx);
+                const isHov = hoveredIdx === idx;
+                const opacity = hoveredIdx == null || isHov ? 0.94 : 0.42;
+
+                if (bucket.total <= 0) {
+                  if (n > 48) return null;
+                  const tickW = Math.max(4, Math.min(barW * 0.72, 12));
                   return (
-                    <rect
-                      key={si}
-                      x={x}
-                      y={yTop}
-                      width={barW}
-                      height={h}
-                      rx={si === segments.length - 1 ? 2 : 0}
-                      fill={seg.color}
-                      opacity={hoverIdx == null || hoverIdx === idx ? 0.92 : 0.45}
+                    <line
+                      key={`empty-bar-${idx}`}
+                      x1={cx - tickW / 2}
+                      x2={cx + tickW / 2}
+                      y1={yZero - 1.5}
+                      y2={yZero - 1.5}
+                      stroke="var(--border)"
+                      strokeWidth="1.8"
+                      strokeLinecap="round"
+                      opacity={opacity}
                     />
                   );
-                })}
-              </g>
-            );
-          })}
+                }
 
-          {/* Stacked bars for tokens */}
-          {mode === "tokens" && tokenRows.map((row, idx) => {
-            const x = centerX(idx) - barW / 2;
-            const segments = [
-              { val: row.freshInput, color: "#3b82f6" },
-              { val: row.cacheRead, color: "var(--good-fg)" },
-              { val: row.output, color: "#8b5cf6" },
-              { val: row.reasoning, color: "#ec4899" },
-            ];
-            let acc = 0;
-            return (
-              <g key={idx}>
-                {segments.map((seg, si) => {
-                  if (seg.val <= 0) return null;
-                  const yBottom = toY(acc);
-                  acc += seg.val;
-                  const yTop = toY(acc);
-                  const h = Math.max(1, yBottom - yTop);
-                  return (
-                    <rect
-                      key={si}
-                      x={x}
-                      y={yTop}
-                      width={barW}
-                      height={h}
-                      fill={seg.color}
-                      opacity={hoverIdx == null || hoverIdx === idx ? 0.92 : 0.45}
-                    />
-                  );
-                })}
-              </g>
-            );
-          })}
-
-          {/* Multi-series lines for latency */}
-          {mode === "latency" && (
-            <g fill="none">
-              <path d={buildLinePath(latencyRows.map((r) => r.dur95))} stroke="#8b5cf6" strokeWidth="1.5" strokeDasharray="4 3" opacity="0.65" />
-              <path d={buildLinePath(latencyRows.map((r) => r.ttft95))} stroke="#3b82f6" strokeWidth="1.5" strokeDasharray="4 3" opacity="0.65" />
-              <path d={buildLinePath(latencyRows.map((r) => r.ttfb95))} stroke="var(--good-fg)" strokeWidth="1.5" strokeDasharray="4 3" opacity="0.65" />
-              <path d={buildLinePath(latencyRows.map((r) => r.dur50))} stroke="#8b5cf6" strokeWidth="2.2" />
-              <path d={buildLinePath(latencyRows.map((r) => r.ttft50))} stroke="#3b82f6" strokeWidth="2.2" />
-              <path d={buildLinePath(latencyRows.map((r) => r.ttfb50))} stroke="var(--good-fg)" strokeWidth="2.2" />
-
-              {hoverIdx != null && (() => {
-                const r = latencyRows[hoverIdx];
-                const cx = centerX(hoverIdx);
+                const totalH = (bucket.total / yMax) * plotH;
+                const segs = computeStackedSegments(bucket.segs, totalH, plotH, Math.min(2.5, plotH / 8));
                 return (
-                  <g>
-                    {r.dur50 != null && <circle cx={cx} cy={toY(r.dur50)} r="4" fill="#8b5cf6" stroke="var(--card)" strokeWidth="1.5" />}
-                    {r.ttft50 != null && <circle cx={cx} cy={toY(r.ttft50)} r="4" fill="#3b82f6" stroke="var(--card)" strokeWidth="1.5" />}
-                    {r.ttfb50 != null && <circle cx={cx} cy={toY(r.ttfb50)} r="4" fill="var(--good-fg)" stroke="var(--card)" strokeWidth="1.5" />}
+                  <g
+                    key={`bar-${idx}`}
+                    style={{ opacity, transition: "opacity 110ms ease" }}
+                  >
+                    {segs.map((seg, segIdx) => (
+                      <rect
+                        key={seg.key}
+                        x={cx - barW / 2}
+                        y={yZero - seg.topOffset}
+                        width={barW}
+                        height={seg.height}
+                        rx={segIdx === segs.length - 1 ? 2 : 0}
+                        fill={seg.color}
+                      />
+                    ))}
                   </g>
                 );
-              })()}
-            </g>
+              })
+            )
           )}
+
+          {/* Cache Hit Rate % Secondary Overlay Line (tokens standard view) */}
+          {showCacheOverlay && (() => {
+            const pctValues = tokenStandardRows.map((r) => r.cachePct);
+            const pathD = buildPolylinePath(pctValues, toPctY);
+            const runs = collectContiguousRuns(pctValues);
+            return (
+              <g pointerEvents="none">
+                {pathD && (
+                  <>
+                    <path
+                      d={pathD}
+                      fill="none"
+                      stroke="var(--card)"
+                      strokeWidth="3.6"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      opacity="0.72"
+                    />
+                    <path
+                      d={pathD}
+                      fill="none"
+                      stroke="var(--analytics-cache)"
+                      strokeWidth="1.9"
+                      strokeDasharray="4 3"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                  </>
+                )}
+                {/* Single isolated points or low-density points */}
+                {pctValues.map((pct, idx) => {
+                  if (pct == null) return null;
+                  const isIsolated = runs.some(([s, e]) => s === idx && e === idx);
+                  if (!isIsolated && n > 24 && hoveredIdx !== idx) return null;
+                  const isHov = hoveredIdx === idx;
+                  return (
+                    <circle
+                      key={`cache-dot-${idx}`}
+                      cx={centerX(idx)}
+                      cy={toPctY(pct)}
+                      r={isHov ? 4.4 : isIsolated ? 3 : 2.3}
+                      fill="var(--analytics-cache)"
+                      stroke="var(--card)"
+                      strokeWidth={isHov ? 1.8 : 1.3}
+                    />
+                  );
+                })}
+              </g>
+            );
+          })()}
+
+          {/* Latency Distribution Sub-view (Single Metric Independent Y-Axis) */}
+          {mode === "latency" && activeLatencyMetric !== "tps" && (
+            allSeriesHidden ? (
+              <text
+                x={PAD.left + plotW / 2}
+                y={PAD.top + plotH / 2 + 4}
+                textAnchor="middle"
+                fill="var(--muted-fg)"
+                fontSize="12"
+              >
+                已隐藏全部延迟图层，点击上方图例或「恢复全部」重新显示
+              </text>
+            ) : !hasLatencyData ? (
+              <text
+                x={PAD.left + plotW / 2}
+                y={PAD.top + plotH / 2 + 4}
+                textAnchor="middle"
+                fill="var(--muted-fg)"
+                fontSize="12"
+              >
+                {!hasAnyLatencySampleInSeries
+                  ? "当前时段内暂无延迟样本"
+                  : `当前时段暂无 ${activeLatencyMeta.label} 样本，可切换其他指标`}
+              </text>
+            ) : highDensityLatency ? (
+              /* High-density mode (n > 40): contiguous P50-P95 band + solid P50 line + dashed Avg line */
+              <g>
+                {collectContiguousRuns(latencyStats).map(([runStart, runEnd]) => {
+                  if (runStart === runEnd) {
+                    const stat = latencyStats[runStart]!;
+                    const cx = centerX(runStart);
+                    const yP50 = toY(stat.p50);
+                    const yP95 = toY(stat.p95);
+                    const barH = Math.max(4, yP50 - yP95);
+                    const barTop = Math.max(PAD.top, Math.min(yZero - 4, yP50 - barH));
+                    return (
+                      <g key={`hd-single-${runStart}`}>
+                        {showLatencyRange && !stat.isSingle && (
+                          <rect
+                            x={cx - 3}
+                            y={barTop}
+                            width={6}
+                            height={barH}
+                            rx="2"
+                            fill={activeLatencyMeta.color}
+                            fillOpacity="0.30"
+                            stroke={activeLatencyMeta.color}
+                            strokeWidth="1.2"
+                          />
+                        )}
+                        {showLatencyP50 && (
+                          <circle
+                            cx={cx}
+                            cy={yP50}
+                            r="3"
+                            fill={activeLatencyMeta.color}
+                            stroke="var(--card)"
+                            strokeWidth="1.2"
+                          />
+                        )}
+                        {showLatencyAvg && stat.avg != null && (
+                          <polygon
+                            points={`${cx},${toY(stat.avg) - 3} ${cx + 3},${toY(stat.avg)} ${cx},${toY(stat.avg) + 3} ${cx - 3},${toY(stat.avg)}`}
+                            fill="var(--foreground)"
+                            stroke="var(--card)"
+                            strokeWidth="1"
+                          />
+                        )}
+                      </g>
+                    );
+                  }
+
+                  let upperEdge = "";
+                  let lowerEdge = "";
+                  let p50Path = "";
+                  let avgPath = "";
+                  let avgPen = false;
+
+                  for (let i = runStart; i <= runEnd; i++) {
+                    const stat = latencyStats[i]!;
+                    const x = centerX(i).toFixed(1);
+                    const y95 = toY(stat.p95).toFixed(1);
+                    const y50 = toY(stat.p50).toFixed(1);
+                    upperEdge += i === runStart ? `M${x},${y95}` : ` L${x},${y95}`;
+                    p50Path += i === runStart ? `M${x},${y50}` : ` L${x},${y50}`;
+                    if (stat.avg != null) {
+                      const yA = toY(stat.avg).toFixed(1);
+                      avgPath += avgPen ? ` L${x},${yA}` : ` M${x},${yA}`;
+                      avgPen = true;
+                    } else {
+                      avgPen = false;
+                    }
+                  }
+                  for (let i = runEnd; i >= runStart; i--) {
+                    const stat = latencyStats[i]!;
+                    const x = centerX(i).toFixed(1);
+                    const y50 = toY(stat.p50).toFixed(1);
+                    lowerEdge += ` L${x},${y50}`;
+                  }
+                  const bandPath = `${upperEdge}${lowerEdge} Z`;
+
+                  return (
+                    <g key={`hd-run-${runStart}`}>
+                      {showLatencyRange && (
+                        <>
+                          <path d={bandPath} fill={activeLatencyMeta.color} fillOpacity="0.22" />
+                          <path
+                            d={upperEdge}
+                            fill="none"
+                            stroke={activeLatencyMeta.color}
+                            strokeWidth="1.15"
+                            strokeOpacity="0.58"
+                          />
+                        </>
+                      )}
+                      {showLatencyP50 && (
+                        <path
+                          d={p50Path}
+                          fill="none"
+                          stroke={activeLatencyMeta.color}
+                          strokeWidth="2.1"
+                          strokeLinejoin="round"
+                          strokeLinecap="round"
+                        />
+                      )}
+                      {showLatencyAvg && avgPath && (
+                        <path
+                          d={avgPath}
+                          fill="none"
+                          stroke="var(--foreground)"
+                          strokeWidth="1.4"
+                          strokeDasharray="3 3"
+                          strokeOpacity="0.72"
+                        />
+                      )}
+                    </g>
+                  );
+                })}
+
+                {/* High-density hover vertical indicator + P95 / P50 / Avg markers */}
+                {hoveredIdx != null && !brush?.isDragging && (() => {
+                  const stat = latencyStats[hoveredIdx];
+                  const cx = centerX(hoveredIdx);
+                  return (
+                    <g pointerEvents="none">
+                      <line
+                        x1={cx}
+                        x2={cx}
+                        y1={PAD.top}
+                        y2={yZero}
+                        stroke="var(--border-strong)"
+                        strokeWidth="1.2"
+                        strokeDasharray="2 2"
+                      />
+                      {stat && showLatencyRange && (
+                        <circle
+                          cx={cx}
+                          cy={toY(stat.p95)}
+                          r="3.6"
+                          fill="var(--card)"
+                          stroke={activeLatencyMeta.color}
+                          strokeWidth="1.8"
+                        />
+                      )}
+                      {stat && showLatencyP50 && (
+                        <circle
+                          cx={cx}
+                          cy={toY(stat.p50)}
+                          r="4.2"
+                          fill={activeLatencyMeta.color}
+                          stroke="var(--card)"
+                          strokeWidth="1.6"
+                        />
+                      )}
+                      {stat && showLatencyAvg && stat.avg != null && (() => {
+                        const yA = toY(stat.avg);
+                        const r = 4;
+                        return (
+                          <polygon
+                            points={`${cx},${yA - r} ${cx + r},${yA} ${cx},${yA + r} ${cx - r},${yA}`}
+                            fill="var(--foreground)"
+                            stroke="var(--card)"
+                            strokeWidth="1.3"
+                          />
+                        );
+                      })()}
+                    </g>
+                  );
+                })()}
+              </g>
+            ) : (
+              /* Standard density mode (n <= 40): P50-P95 floating rounded bars + bold P50 + dashed trend + Avg diamond */
+              <g>
+                {showLatencyP50 && (() => {
+                  const p50TrendPath = buildPolylinePath(
+                    latencyStats.map((s) => s?.p50),
+                    toY,
+                  );
+                  return p50TrendPath ? (
+                    <path
+                      d={p50TrendPath}
+                      fill="none"
+                      stroke={activeLatencyMeta.color}
+                      strokeWidth="1.5"
+                      strokeDasharray="3 3"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      opacity="0.42"
+                    />
+                  ) : null;
+                })()}
+
+                {latencyStats.map((stat, idx) => {
+                  if (!stat) return null;
+                  const cx = centerX(idx);
+                  const isHov = hoveredIdx === idx;
+                  const slotOpacity = hoveredIdx == null || isHov ? 1 : 0.42;
+                  const yP50 = toY(stat.p50);
+
+                  if (stat.isSingle) {
+                    return (
+                      <g
+                        key={`lat-single-${idx}`}
+                        style={{ opacity: slotOpacity, transition: "opacity 110ms ease" }}
+                      >
+                        {(showLatencyP50 || showLatencyRange) && (
+                          <>
+                            <line
+                              x1={cx - capW / 2}
+                              x2={cx + capW / 2}
+                              y1={yP50}
+                              y2={yP50}
+                              stroke={activeLatencyMeta.color}
+                              strokeWidth="1.7"
+                              strokeLinecap="round"
+                              opacity="0.78"
+                            />
+                            <circle
+                              cx={cx}
+                              cy={yP50}
+                              r={isHov ? 4.6 : 3.4}
+                              fill={activeLatencyMeta.color}
+                              stroke="var(--card)"
+                              strokeWidth="1.5"
+                            />
+                          </>
+                        )}
+                        {!showLatencyP50 && !showLatencyRange && showLatencyAvg && stat.avg != null && (
+                          <polygon
+                            points={`${cx},${toY(stat.avg) - 4} ${cx + 4},${toY(stat.avg)} ${cx},${toY(stat.avg) + 4} ${cx - 4},${toY(stat.avg)}`}
+                            fill="var(--foreground)"
+                            stroke="var(--card)"
+                            strokeWidth="1.3"
+                          />
+                        )}
+                      </g>
+                    );
+                  }
+
+                  const yP95 = toY(stat.p95);
+                  const rawBoxH = yP50 - yP95;
+                  const barH = Math.max(4, rawBoxH);
+                  const barTop = rawBoxH >= 4
+                    ? yP95
+                    : Math.max(PAD.top, Math.min(yZero - 4, yP50 - 4));
+                  const barBottom = barTop + barH;
+                  const yAvg = stat.avg != null ? toY(stat.avg) : undefined;
+                  const diamondR = isHov ? 4.3 : 3.3;
+
+                  return (
+                    <g
+                      key={`lat-bar-${idx}`}
+                      style={{ opacity: slotOpacity, transition: "opacity 110ms ease" }}
+                    >
+                      {/* Connector stem when Avg falls outside P50-P95 bar */}
+                      {showLatencyAvg && showLatencyRange && yAvg != null && yAvg < barTop && (
+                        <line
+                          x1={cx}
+                          x2={cx}
+                          y1={yAvg}
+                          y2={barTop}
+                          stroke="var(--foreground)"
+                          strokeWidth="1.2"
+                          opacity="0.65"
+                        />
+                      )}
+                      {showLatencyAvg && showLatencyRange && yAvg != null && yAvg > barBottom && (
+                        <line
+                          x1={cx}
+                          x2={cx}
+                          y1={barBottom}
+                          y2={yAvg}
+                          stroke="var(--foreground)"
+                          strokeWidth="1.2"
+                          opacity="0.65"
+                        />
+                      )}
+
+                      {/* P50-P95 floating rounded range bar */}
+                      {showLatencyRange && (
+                        <rect
+                          x={cx - boxW / 2}
+                          y={barTop}
+                          width={boxW}
+                          height={barH}
+                          rx="2.5"
+                          fill={activeLatencyMeta.color}
+                          fillOpacity={isHov ? 0.42 : 0.30}
+                          stroke={activeLatencyMeta.color}
+                          strokeWidth={isHov ? 1.7 : 1.35}
+                        />
+                      )}
+
+                      {/* Bold P50 median line */}
+                      {showLatencyP50 && (
+                        <line
+                          x1={cx - boxW / 2}
+                          x2={cx + boxW / 2}
+                          y1={yP50}
+                          y2={yP50}
+                          stroke={activeLatencyMeta.color}
+                          strokeWidth={isHov ? 2.8 : 2.4}
+                          strokeLinecap="round"
+                        />
+                      )}
+
+                      {/* Exact Avg diamond marker */}
+                      {showLatencyAvg && yAvg != null && (
+                        <polygon
+                          points={`${cx},${yAvg - diamondR} ${cx + diamondR},${yAvg} ${cx},${yAvg + diamondR} ${cx - diamondR},${yAvg}`}
+                          fill="var(--foreground)"
+                          stroke="var(--card)"
+                          strokeWidth="1.3"
+                        />
+                      )}
+                    </g>
+                  );
+                })}
+              </g>
+            )
+          )}
+
+          {/* Streaming Tokens/sec (tps) Sub-view */}
+          {mode === "latency" && activeLatencyMetric === "tps" && (
+            !showTpsLine ? (
+              <text
+                x={PAD.left + plotW / 2}
+                y={PAD.top + plotH / 2 + 4}
+                textAnchor="middle"
+                fill="var(--muted-fg)"
+                fontSize="12"
+              >
+                已隐藏流式速率图层，点击上方图例重新显示
+              </text>
+            ) : !hasLatencyData ? (
+              <text
+                x={PAD.left + plotW / 2}
+                y={PAD.top + plotH / 2 + 4}
+                textAnchor="middle"
+                fill="var(--muted-fg)"
+                fontSize="12"
+              >
+                当前时段内暂无有效流式速率样本（仅统计含流式生成耗时的样本）
+              </text>
+            ) : highDensityTps ? (
+              /* High density (> 28 buckets): contiguous area fill + crisp line */
+              <g>
+                {collectContiguousRuns(tpsValues).map(([runStart, runEnd]) => {
+                  if (runStart === runEnd) {
+                    const cx = centerX(runStart);
+                    const y = toY(tpsValues[runStart]!);
+                    return (
+                      <circle
+                        key={`tps-single-${runStart}`}
+                        cx={cx}
+                        cy={y}
+                        r={hoveredIdx === runStart ? 4.6 : 3.2}
+                        fill="#0ea5e9"
+                        stroke="var(--card)"
+                        strokeWidth="1.5"
+                      />
+                    );
+                  }
+                  let linePath = "";
+                  for (let i = runStart; i <= runEnd; i++) {
+                    const x = centerX(i).toFixed(1);
+                    const y = toY(tpsValues[i]!).toFixed(1);
+                    linePath += i === runStart ? `M${x},${y}` : ` L${x},${y}`;
+                  }
+                  const areaPath = `${linePath} L${centerX(runEnd).toFixed(1)},${yZero.toFixed(1)} L${centerX(runStart).toFixed(1)},${yZero.toFixed(1)} Z`;
+                  return (
+                    <g key={`tps-run-${runStart}`}>
+                      <path d={areaPath} fill="#0ea5e9" fillOpacity="0.18" />
+                      <path
+                        d={linePath}
+                        fill="none"
+                        stroke="#0ea5e9"
+                        strokeWidth="2.1"
+                        strokeLinejoin="round"
+                        strokeLinecap="round"
+                      />
+                    </g>
+                  );
+                })}
+                {hoveredIdx != null && !brush?.isDragging && (
+                  <g pointerEvents="none">
+                    <line
+                      x1={centerX(hoveredIdx)}
+                      x2={centerX(hoveredIdx)}
+                      y1={PAD.top}
+                      y2={yZero}
+                      stroke="var(--border-strong)"
+                      strokeWidth="1.2"
+                      strokeDasharray="2 2"
+                    />
+                    {tpsValues[hoveredIdx] != null && (
+                      <circle
+                        cx={centerX(hoveredIdx)}
+                        cy={toY(tpsValues[hoveredIdx]!)}
+                        r="4.5"
+                        fill="#0ea5e9"
+                        stroke="var(--card)"
+                        strokeWidth="1.8"
+                      />
+                    )}
+                  </g>
+                )}
+              </g>
+            ) : (
+              /* Low density (<= 28 buckets): soft rounded bars + top connecting line */
+              <g>
+                {tpsValues.map((val, idx) => {
+                  if (val == null) return null;
+                  const cx = centerX(idx);
+                  const yTop = toY(val);
+                  const h = Math.max(3, yZero - yTop);
+                  const isHov = hoveredIdx === idx;
+                  const opacity = hoveredIdx == null || isHov ? 1 : 0.44;
+                  return (
+                    <rect
+                      key={`tps-bar-${idx}`}
+                      x={cx - barW / 2}
+                      y={yZero - h}
+                      width={barW}
+                      height={h}
+                      rx="3"
+                      fill="#0ea5e9"
+                      fillOpacity={isHov ? 0.45 : 0.28}
+                      stroke="#0ea5e9"
+                      strokeWidth={isHov ? 1.6 : 1.25}
+                      style={{ opacity, transition: "opacity 110ms ease" }}
+                    />
+                  );
+                })}
+                {(() => {
+                  const lineD = buildPolylinePath(tpsValues, toY);
+                  return lineD ? (
+                    <path
+                      d={lineD}
+                      fill="none"
+                      stroke="#0ea5e9"
+                      strokeWidth="2"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      opacity="0.88"
+                    />
+                  ) : null;
+                })()}
+                {tpsValues.map((val, idx) => {
+                  if (val == null) return null;
+                  const isHov = hoveredIdx === idx;
+                  return (
+                    <circle
+                      key={`tps-dot-${idx}`}
+                      cx={centerX(idx)}
+                      cy={toY(val)}
+                      r={isHov ? 4.5 : 3}
+                      fill="#0ea5e9"
+                      stroke="var(--card)"
+                      strokeWidth="1.5"
+                    />
+                  );
+                })}
+              </g>
+            )
+          )}
+
+          {/* Brush-to-Zoom Selection Overlay */}
+          {brush?.isDragging && brushLeftIdx >= 0 && brushRightIdx >= 0 && (() => {
+            const x1 = PAD.left + brushLeftIdx * stepX;
+            const x2 = PAD.left + (brushRightIdx + 1) * stepX;
+            const selW = Math.max(4, x2 - x1);
+            const label =
+              brushSpanCount >= 2
+                ? `${formatBucketRangeShort(series[brushLeftIdx].start, series[brushRightIdx].end, tzMode)} · 松开缩放`
+                : "继续拖动选择至少 2 个时段";
+            const approxW = Math.min(plotW - 12, Math.max(130, label.length * 7.2 + 20));
+            const midX = Math.max(
+              PAD.left + approxW / 2 + 4,
+              Math.min(W - PAD.right - approxW / 2 - 4, x1 + selW / 2),
+            );
+            return (
+              <g pointerEvents="none">
+                <rect
+                  x={x1}
+                  y={PAD.top}
+                  width={selW}
+                  height={plotH}
+                  fill="var(--brand)"
+                  fillOpacity="0.16"
+                />
+                <line x1={x1} x2={x1} y1={PAD.top} y2={yZero} stroke="var(--brand)" strokeWidth="1.6" />
+                <line x1={x2} x2={x2} y1={PAD.top} y2={yZero} stroke="var(--brand)" strokeWidth="1.6" />
+                <rect
+                  x={midX - approxW / 2}
+                  y={PAD.top + 6}
+                  width={approxW}
+                  height={22}
+                  rx="6"
+                  fill="var(--elevated)"
+                  stroke="var(--brand)"
+                  strokeWidth="1"
+                />
+                <text
+                  x={midX}
+                  y={PAD.top + 20.5}
+                  textAnchor="middle"
+                  fill="var(--foreground)"
+                  fontSize="10.5"
+                  className="mono-num"
+                >
+                  {label}
+                </text>
+              </g>
+            );
+          })()}
 
           {/* X-axis tick labels */}
           {xTickIndices.map((idx) => (
             <text
-              key={idx}
+              key={`xtick-${idx}`}
               x={centerX(idx)}
               y={H - 10}
               textAnchor="middle"
               fill="var(--muted-fg)"
-              fontSize="11"
+              fontSize="10.5"
               className="mono-num"
             >
               {formatBucketTick(series[idx].start, seriesStep, tzMode)}
             </text>
           ))}
 
-          {/* Interactive hit targets per bucket */}
-          {series.map((pt, idx) => (
-            <rect
-              key={`hit-${idx}`}
-              x={PAD.left + idx * stepX}
-              y={PAD.top}
-              width={stepX}
-              height={plotH}
-              fill="transparent"
-              className="cursor-pointer"
-              onMouseEnter={() => setHoverIdx(idx)}
-              onClick={() => onSelectBucket(pt)}
-            />
-          ))}
+          {/* Interactive per-bucket hit targets (hover scrub, click drill-down, keyboard roving focus) */}
+          {series.map((pt, idx) => {
+            const ariaLabel = `${formatBucketRange(pt.start, pt.end, tzMode)}，请求 ${pt.requests.total} 次，尝试 ${pt.attempts.total} 次，按 Enter 查看明细，左右方向键切换时段`;
+            return (
+              <rect
+                key={`hit-${idx}`}
+                ref={(el) => {
+                  hitRefs.current[idx] = el;
+                }}
+                x={PAD.left + idx * stepX}
+                y={PAD.top}
+                width={stepX}
+                height={plotH}
+                fill="transparent"
+                role="button"
+                tabIndex={idx === focusedBucketIdx ? 0 : -1}
+                aria-label={ariaLabel}
+                className={"svg-hit-target " + (brush?.isDragging ? "cursor-col-resize" : "cursor-pointer")}
+                onMouseEnter={(e) => {
+                  if (brush?.isDragging) return;
+                  onHoverChange(idx);
+                  showTooltip(e.currentTarget, buildBucketTooltipContent(idx));
+                }}
+                onFocus={(e) => {
+                  setFocusedBucketIdx(idx);
+                  onHoverChange(idx);
+                  showTooltip(e.currentTarget, buildBucketTooltipContent(idx));
+                }}
+                onBlur={() => {
+                  onHoverChange(null);
+                  hideTooltip();
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "ArrowLeft") {
+                    e.preventDefault();
+                    const prev = Math.max(0, idx - 1);
+                    setFocusedBucketIdx(prev);
+                    hitRefs.current[prev]?.focus();
+                  } else if (e.key === "ArrowRight") {
+                    e.preventDefault();
+                    const next = Math.min(n - 1, idx + 1);
+                    setFocusedBucketIdx(next);
+                    hitRefs.current[next]?.focus();
+                  } else if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    hideTooltip();
+                    onSelectBucket(pt, resolveDrillDownView());
+                  } else if (e.key === "Escape") {
+                    e.preventDefault();
+                    brushRef.current = null;
+                    setBrush(null);
+                    onHoverChange(null);
+                    hideTooltip();
+                  }
+                }}
+                onClick={() => {
+                  if (suppressClickRef.current) {
+                    suppressClickRef.current = false;
+                    return;
+                  }
+                  hideTooltip();
+                  onSelectBucket(pt, resolveDrillDownView());
+                }}
+              />
+            );
+          })}
         </svg>
 
-        {/* Floating Tooltip */}
-        {hoveredPoint && hoverIdx != null && (() => {
-          const placeOnLeft = hoveredLeftPct > 50;
-          const latencyTableRows = [
-            {
-              label: "TTFB",
-              color: "var(--good-fg)",
-              p50: hoveredPoint.attempts.latency.ttfb_p50_ms,
-              p95: hoveredPoint.attempts.latency.ttfb_p95_ms,
-              avg: hoveredPoint.attempts.latency.ttfb_avg_ms,
-            },
-            {
-              label: "TTFT",
-              color: "#3b82f6",
-              p50: hoveredPoint.attempts.latency.ttft_p50_ms,
-              p95: hoveredPoint.attempts.latency.ttft_p95_ms,
-              avg: hoveredPoint.attempts.latency.ttft_avg_ms,
-            },
-            {
-              label: "总耗时",
-              color: "#8b5cf6",
-              p50: hoveredPoint.attempts.latency.duration_p50_ms,
-              p95: hoveredPoint.attempts.latency.duration_p95_ms,
-              avg: hoveredPoint.attempts.latency.duration_avg_ms,
-            },
-          ];
-          return (
-            <div
-              className="pointer-events-none absolute top-2 z-20 w-max min-w-64 max-w-[min(22rem,calc(100%-1rem))] rounded-[8px] border border-border px-3 py-2.5 text-xs"
-              style={{
-                background: "var(--elevated)",
-                boxShadow: "var(--shadow)",
-                left: placeOnLeft
-                  ? undefined
-                  : `max(0.5rem, min(calc(100% - 16.5rem), ${(hoveredLeftPct + 2).toFixed(2)}%))`,
-                right: placeOnLeft
-                  ? `max(0.5rem, min(calc(100% - 16.5rem), ${(100 - hoveredLeftPct + 2).toFixed(2)}%))`
-                  : undefined,
-              }}
-            >
-              <div className="mono-num mb-1.5 whitespace-nowrap border-b border-border pb-1 text-[11px] font-semibold text-foreground">
-                {formatBucketRange(hoveredPoint.start, hoveredPoint.end, tzMode)}
-              </div>
-
-              {mode === "requests" && (
-                <div className="mono-num grid gap-1 text-[11.5px]">
-                  <div className="flex justify-between gap-3">
-                    <span className="shrink-0 whitespace-nowrap text-muted-foreground">请求总量</span>
-                    <strong className="whitespace-nowrap text-right text-foreground">{formatCount(hoveredPoint.requests.total)}</strong>
-                  </div>
-                  <div className="flex justify-between gap-3">
-                    <span className="shrink-0 whitespace-nowrap text-muted-foreground">一次成功率</span>
-                    <span className="whitespace-nowrap text-right" style={{ color: "var(--good-fg)" }}>
-                      {formatPct(hoveredPoint.requests.first_try_ok, hoveredPoint.requests.total - hoveredPoint.requests.canceled)}
-                    </span>
-                  </div>
-                  <div className="flex justify-between gap-3">
-                    <span className="shrink-0 whitespace-nowrap text-muted-foreground">重试请求 / 兜底</span>
-                    <span className="whitespace-nowrap text-right">
-                      {formatCount(hoveredPoint.requests.retried_requests)} / {formatCount(hoveredPoint.requests.retry_recovered)}
-                    </span>
-                  </div>
-                  <div className="mt-0.5 flex flex-wrap gap-x-2 gap-y-0.5 border-t border-border pt-1 text-[11px]">
-                    <span style={{ color: "var(--good-fg)" }}>2xx:{hoveredPoint.attempts.outcomes.success_2xx}</span>
-                    <span style={{ color: "var(--warn-fg)" }}>429:{hoveredPoint.attempts.outcomes.rate_limited_429}</span>
-                    <span>4xx:{hoveredPoint.attempts.outcomes.client_4xx}</span>
-                    <span style={{ color: "var(--danger-fg)" }}>5xx/传:{hoveredPoint.attempts.outcomes.server_or_transport}</span>
-                    <span className="text-muted-foreground">取:{hoveredPoint.attempts.outcomes.canceled}</span>
-                  </div>
-                </div>
-              )}
-
-              {mode === "tokens" && (() => {
-                const row = tokenRows[hoverIdx];
-                const groups = hoveredPoint.requests.groups.length > 0 ? hoveredPoint.requests.groups : hoveredPoint.attempts.groups;
-                const parsed = parseSemanticGroup(semantics ? groups.find((g) => g.semantics === semantics) : groups[0]);
-                return (
-                  <div className="mono-num grid gap-1 text-[11.5px]">
-                    <div className="flex justify-between gap-3">
-                      <span className="shrink-0 whitespace-nowrap text-muted-foreground">总计</span>
-                      <strong className="whitespace-nowrap text-right text-foreground">{formatCount(parsed?.total ?? row.total)}</strong>
-                    </div>
-                    <div className="flex justify-between gap-3">
-                      <span className="shrink-0 whitespace-nowrap text-muted-foreground">新增输入</span>
-                      <span className="whitespace-nowrap text-right">{formatCount(row.freshInput)}</span>
-                    </div>
-                    <div className="flex justify-between gap-3">
-                      <span className="shrink-0 whitespace-nowrap text-muted-foreground">缓存命中</span>
-                      <span className="whitespace-nowrap text-right" style={{ color: "var(--good-fg)" }}>
-                        {formatCount(row.cacheRead)}
-                        {parsed && parsed.cacheRead > 0 ? ` (${parsed.cachePct.toFixed(1).replace(/\.0$/, "")}%)` : ""}
-                      </span>
-                    </div>
-                    <div className="flex justify-between gap-3">
-                      <span className="shrink-0 whitespace-nowrap text-muted-foreground">输出 / 思考</span>
-                      <span className="whitespace-nowrap text-right">{formatCount(parsed?.output ?? row.output)} / {formatCount(row.reasoning)}</span>
-                    </div>
-                  </div>
-                );
-              })()}
-
-              {mode === "latency" && (
-                <div className="mono-num grid gap-1.5 text-[11.5px]">
-                  <table className="w-full border-collapse">
-                    <thead>
-                      <tr className="text-[10.5px] text-muted-foreground">
-                        <th scope="col" className="pb-1 pr-3 text-left font-normal" aria-label="指标" />
-                        <th scope="col" className="pb-1 px-1.5 text-right font-normal whitespace-nowrap">P50</th>
-                        <th scope="col" className="pb-1 px-1.5 text-right font-normal whitespace-nowrap">P95</th>
-                        <th scope="col" className="pb-1 pl-1.5 text-right font-normal whitespace-nowrap">均值</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {latencyTableRows.map((row) => (
-                        <tr key={row.label}>
-                          <th scope="row" className="py-0.5 pr-3 text-left font-normal whitespace-nowrap text-muted-foreground">
-                            <span className="inline-flex items-center gap-1.5">
-                              <span
-                                className="inline-block size-1.5 shrink-0 rounded-full"
-                                style={{ background: row.color }}
-                                aria-hidden="true"
-                              />
-                              <span>{row.label}</span>
-                            </span>
-                          </th>
-                          <td className="py-0.5 px-1.5 text-right font-medium whitespace-nowrap text-foreground">
-                            {formatDurationMs(row.p50)}
-                          </td>
-                          <td className="py-0.5 px-1.5 text-right whitespace-nowrap text-foreground">
-                            {formatDurationMs(row.p95)}
-                          </td>
-                          <td className="py-0.5 pl-1.5 text-right whitespace-nowrap text-foreground">
-                            {formatDurationMs(row.avg)}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                  <div className="flex justify-between gap-3 border-t border-border pt-1">
-                    <span className="shrink-0 whitespace-nowrap text-muted-foreground">流式速率</span>
-                    <strong className="whitespace-nowrap text-right text-foreground">{formatTokensPerSec(hoveredPoint.attempts.tokens_per_sec) ?? "—"}</strong>
-                  </div>
-                </div>
-              )}
-
-              <div className="mt-1.5 whitespace-nowrap text-[10.5px] text-primary">点击查看该时段原始观测 →</div>
-            </div>
-          );
-        })()}
+        <FloatingPortalTooltip anchor={tooltipAnchor} />
       </div>
     </div>
   );
@@ -1749,6 +4038,8 @@ function TrendChart({
 
 /* ============================================================================
  * 多维用量与性能排行表格
+ * 支持：双侧合并指标展示（caller/reasoning_effort）、点击对象名一键聚焦本页、
+ *       行右侧独立「明细 ↗」按钮下钻原始观测
  * ============================================================================ */
 
 function BreakdownTable({
@@ -1756,20 +4047,24 @@ function BreakdownTable({
   scope,
   items,
   activeSemantics,
+  focusedKey,
   keyMap,
   upstreamMap,
   credentialMap,
   profileMap,
+  onToggleFocus,
   onDrillDown,
 }: {
   dimension: AnalyticsBreakdownDimension;
   scope: "request" | "attempt";
   items: AnalyticsBreakdownItem[];
   activeSemantics: UsageSemantics | "";
+  focusedKey: string;
   keyMap: Map<string, GatewayKey>;
   upstreamMap: Map<string, Upstream>;
   credentialMap: Map<string, Credential>;
   profileMap: Map<string, Item>;
+  onToggleFocus: (item: AnalyticsBreakdownItem) => void;
   onDrillDown: (item: AnalyticsBreakdownItem) => void;
 }) {
   if (!items.length) {
@@ -1778,6 +4073,9 @@ function BreakdownTable({
 
   const maxCount = Math.max(1, ...items.map((x) => x.count));
   const isAttemptScope = scope === "attempt";
+  const hasAttemptTelemetry =
+    isAttemptScope ||
+    items.some((item) => item.latency != null || item.tokens_per_sec != null || item.attempt_count != null);
 
   function renderDimensionLabel(key: string) {
     if (!key) {
@@ -1834,8 +4132,9 @@ function BreakdownTable({
             <th scope="col" className="min-w-[8.5rem]">{isAttemptScope ? "尝试次数 / 占比" : "请求次数 / 占比"}</th>
             <th scope="col">{isAttemptScope ? "成功率 & 结果分布" : "成功率 / 一次成功 / 重试"}</th>
             <th scope="col">Token 用量（含缓存与思考）</th>
-            <th scope="col">{isAttemptScope ? "TTFB · TTFT · 总耗时 (P50/P95/均)" : "总耗时 (P50 / P95 / 均)"}</th>
-            {isAttemptScope && <th scope="col" className="text-right">流式速率</th>}
+            <th scope="col">{hasAttemptTelemetry ? "TTFB · TTFT · 总耗时 (P50/P95/均)" : "总耗时 (P50 / P95 / 均)"}</th>
+            {hasAttemptTelemetry && <th scope="col" className="text-right">流式速率</th>}
+            <th scope="col" className="w-[1%] text-right">明细</th>
           </tr>
         </thead>
         <tbody>
@@ -1846,27 +4145,49 @@ function BreakdownTable({
               : item.groups[0];
             const usage: SemanticTokenMetrics | undefined = parseSemanticGroup(chosenGroup);
             const clickable = Boolean(item.key);
+            const isFocused = Boolean(item.key && focusedKey === item.key);
+            const hasItemLatency = Boolean(
+              item.latency &&
+              (item.latency.ttfb_samples > 0 || item.latency.ttft_samples > 0 || item.latency.duration_samples > 0),
+            );
             return (
-              <tr key={item.key || "__empty__"}>
+              <tr
+                key={item.key || "__empty__"}
+                style={isFocused ? { background: "color-mix(in srgb, var(--brand-soft) 65%, transparent)" } : undefined}
+              >
                 <td>
-                  {clickable ? (
-                    <button
-                      type="button"
-                      className="group inline-flex max-w-full items-center gap-1.5 text-left hover:text-primary"
-                      title="点击下钻至「明细观测」查看明细"
-                      onClick={() => onDrillDown(item)}
-                    >
-                      {renderDimensionLabel(item.key)}
-                      <ArrowUpRight size={12} className="shrink-0 text-muted-foreground opacity-60 group-hover:opacity-100" />
-                    </button>
-                  ) : (
-                    renderDimensionLabel(item.key)
-                  )}
+                  <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                    {clickable ? (
+                      <button
+                        type="button"
+                        className="group inline-flex max-w-full items-center gap-1.5 rounded-[5px] px-1 py-0.5 -mx-1 text-left transition-colors hover:bg-muted/70 hover:text-primary"
+                        aria-pressed={isFocused}
+                        title={isFocused ? "点击取消本页聚焦筛选" : "点击在统计分析页内聚焦筛选该对象"}
+                        onClick={() => onToggleFocus(item)}
+                      >
+                        {renderDimensionLabel(item.key)}
+                      </button>
+                    ) : (
+                      renderDimensionLabel(item.key)
+                    )}
+                    {isFocused && (
+                      <Badge tone="good" dot={false} className="!px-1.5 !py-0 !text-[10.5px]">
+                        已聚焦
+                      </Badge>
+                    )}
+                  </div>
                 </td>
                 <td>
                   <div className="grid gap-1">
                     <div className="mono-num flex items-baseline justify-between gap-2 text-xs">
-                      <strong className="text-foreground">{formatCount(item.count)}</strong>
+                      <strong className="text-foreground">
+                        {formatCount(item.count)}
+                        {!isAttemptScope && item.attempt_count != null && item.attempt_count > 0 && item.attempt_count !== item.count && (
+                          <span className="ml-1 text-[10.5px] font-normal text-muted-foreground" title="合并尝试总次数">
+                            ({formatCount(item.attempt_count)} 尝)
+                          </span>
+                        )}
+                      </strong>
                       <span className="text-[11px] text-muted-foreground">{pct}%</span>
                     </div>
                     <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
@@ -1917,7 +4238,7 @@ function BreakdownTable({
                           </span>
                         )}
                         {usage.reasoning > 0 && (
-                          <span className="text-[11px] text-violet-600 dark:text-violet-400">
+                          <span className="text-[11px]" style={{ color: "var(--analytics-rose)" }}>
                             思 {formatCompactNumber(usage.reasoning)}
                           </span>
                         )}
@@ -1932,7 +4253,7 @@ function BreakdownTable({
                   )}
                 </td>
                 <td className="mono-num whitespace-nowrap text-xs text-muted-foreground">
-                  {isAttemptScope && item.latency ? (
+                  {hasItemLatency && item.latency ? (
                     <div className="grid gap-0.5">
                       <div>
                         B {formatDurationMs(item.latency.ttfb_p50_ms)}/{formatDurationMs(item.latency.ttfb_p95_ms)}
@@ -1940,12 +4261,24 @@ function BreakdownTable({
                         T {formatDurationMs(item.latency.ttft_p50_ms)}/{formatDurationMs(item.latency.ttft_p95_ms)}
                       </div>
                       <div>
-                        总 <strong className="text-foreground">{formatDurationMs(item.latency.duration_p50_ms)}</strong>
-                        /{formatDurationMs(item.latency.duration_p95_ms)}
-                        <span className="ml-1 text-[11px]">(均 {formatDurationMs(item.latency.duration_avg_ms)})</span>
+                        总{" "}
+                        <strong className="text-foreground">
+                          {formatDurationMs(
+                            item.latency.duration_samples > 0 ? item.latency.duration_p50_ms : item.duration?.p50_ms,
+                          )}
+                        </strong>
+                        /
+                        {formatDurationMs(
+                          item.latency.duration_samples > 0 ? item.latency.duration_p95_ms : item.duration?.p95_ms,
+                        )}
+                        <span className="ml-1 text-[11px]">
+                          (均 {formatDurationMs(
+                            item.latency.duration_samples > 0 ? item.latency.duration_avg_ms : item.duration?.avg_ms,
+                          )})
+                        </span>
                       </div>
                     </div>
-                  ) : item.duration ? (
+                  ) : item.duration && item.duration.samples > 0 ? (
                     <div>
                       <strong className="text-foreground">{formatDurationMs(item.duration.p50_ms)}</strong>
                       {" / "}{formatDurationMs(item.duration.p95_ms)}
@@ -1955,11 +4288,25 @@ function BreakdownTable({
                     <span>—</span>
                   )}
                 </td>
-                {isAttemptScope && (
+                {hasAttemptTelemetry && (
                   <td className="mono-num whitespace-nowrap text-right text-xs font-medium text-foreground">
                     {formatTokensPerSec(item.tokens_per_sec) ?? <span className="text-muted-foreground">—</span>}
                   </td>
                 )}
+                <td className="whitespace-nowrap text-right">
+                  {clickable ? (
+                    <button
+                      type="button"
+                      className="button button-quiet !min-h-7 !px-2 !py-0.5 !text-xs whitespace-nowrap"
+                      title="跳转「明细观测」查看该对象的原始记录"
+                      onClick={() => onDrillDown(item)}
+                    >
+                      明细 <ArrowUpRight size={12} />
+                    </button>
+                  ) : (
+                    <span className="text-xs text-muted-foreground">—</span>
+                  )}
+                </td>
               </tr>
             );
           })}
