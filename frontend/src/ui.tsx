@@ -2,7 +2,7 @@ import * as AlertDialog from "@radix-ui/react-alert-dialog";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useBlocker } from "@tanstack/react-router";
 import {
-  AlertCircle, ArrowLeft, ArrowUpRight, Check, ChevronRight, CircleAlert, Clock3, Copy, Plus, RefreshCw, RotateCcw, X,
+  AlertCircle, ArrowLeft, ArrowUpRight, Check, ChevronRight, CircleAlert, CircleHelp, Clock3, Copy, Plus, RefreshCw, RotateCcw, X,
 } from "lucide-react";
 import { useEffect, useRef, useState, type ComponentPropsWithRef, type ReactNode } from "react";
 import { APIError, listQuery, type Application, type MutationResult, type Problem } from "./api";
@@ -62,8 +62,22 @@ export function PageHeader({ title, description, actions, parent }: {
   </header>;
 }
 
+export function HelpTip({ text, label = "查看说明" }: { text: string; label?: string }) {
+  return (
+    <span
+      className="help-tip"
+      role="img"
+      tabIndex={0}
+      aria-label={`${label}：${text}`}
+      title={text}
+    >
+      <CircleHelp size={13} aria-hidden />
+    </span>
+  );
+}
+
 export function Panel({ title, description, actions, children, className = "" }: {
-  title?: string;
+  title?: ReactNode;
   description?: ReactNode;
   actions?: ReactNode;
   children: ReactNode;
@@ -140,12 +154,14 @@ export const applicationLabels: Record<Application, string> = {
   applied: "已生效",
   pending: "等待生效",
   failed: "生效失败",
-  not_applicable: "无需生效",
+  not_applicable: "",
 };
 
 export function ApplicationBadge({ application }: { application: Application }) {
+  const label = applicationLabels[application];
+  if (!label) return null;
   const tone = application === "applied" ? "good" : application === "pending" ? "warn" : application === "failed" ? "danger" : "neutral";
-  return <Badge tone={tone}>{applicationLabels[application] ?? application}</Badge>;
+  return <Badge tone={tone}>{label}</Badge>;
 }
 
 export function MutationNotice({ data, onDismiss }: { data?: MutationResult; onDismiss?: () => void }) {
@@ -174,10 +190,10 @@ export function MutationNotice({ data, onDismiss }: { data?: MutationResult; onD
       </div>}
       {data.restriction && <ul className="mt-2 grid gap-1 text-xs">
         <li>{data.restriction.installed
-          ? data.restriction.enabled ? "当前已允许按配置发起新调用" : "当前已禁止开始新的调用"
-          : "当前使用限制待核实"}</li>
-        {data.restriction.abort_issued !== undefined && <li>{data.restriction.abort_issued ? "已向在途请求发出中止指令" : "未发出强中止指令（不影响已在途请求）"}</li>}
-        {data.restriction.local_stop_confirmed !== undefined && <li>{data.restriction.local_stop_confirmed ? "本进程停止已核实" : "本进程停止待核实"}</li>}
+          ? data.restriction.enabled ? "已允许接收新请求" : "已停止接收新请求"
+          : "启用状态待确认"}</li>
+        {data.restriction.abort_issued !== undefined && <li>{data.restriction.abort_issued ? "已向进行中的请求发送中止指令" : "进行中的请求不受影响"}</li>}
+        {data.restriction.local_stop_confirmed !== undefined && <li>{data.restriction.local_stop_confirmed ? "已确认停止" : "停止状态待确认"}</li>}
       </ul>}
       {data.material !== undefined && <div className="mt-2">
         <div className="text-xs font-medium">已生成密钥（请立即复制妥善保存）：</div>
@@ -210,15 +226,19 @@ export function CreationActions({ openCategory, openId, openLabel, onCreateAnoth
   </div>;
 }
 
-export function SecretValue({ value, label = "密钥", copiedMessage = "已复制到剪贴板" }: {
-  value: string; label?: string; copiedMessage?: string;
+export function SecretValue({ value, label = "密钥", copiedMessage = "已复制到剪贴板", buttonVariant = "outline", copyLabel = "复制" }: {
+  value: string;
+  label?: string;
+  copiedMessage?: string;
+  buttonVariant?: "default" | "outline" | "quiet" | "danger";
+  copyLabel?: string;
 }) {
   const [copyStatus, setCopyStatus] = useState<"idle" | "copied" | "failed">("idle");
   const timerRef = useRef<number | undefined>(undefined);
   useEffect(() => () => { if (timerRef.current !== undefined) window.clearTimeout(timerRef.current); }, []);
   return <div className="secret-value">
     <input aria-label={label} type="text" readOnly value={value} autoComplete="off" spellCheck={false} />
-    {navigator.clipboard && <Button variant="outline" onClick={async () => {
+    {navigator.clipboard && <Button variant={buttonVariant} onClick={async () => {
       if (timerRef.current !== undefined) window.clearTimeout(timerRef.current);
       try {
         await navigator.clipboard.writeText(value);
@@ -232,7 +252,7 @@ export function SecretValue({ value, label = "密钥", copiedMessage = "已复�
       }
     }}>
       {copyStatus === "copied" ? <Check size={13} /> : <Copy size={13} />}
-      {copyStatus === "copied" ? "已复制" : copyStatus === "failed" ? "请手动复制" : "复制"}
+      {copyStatus === "copied" ? "已复制" : copyStatus === "failed" ? "请手动复制" : copyLabel}
     </Button>}
   </div>;
 }
@@ -263,95 +283,95 @@ export function hasConflictRefs(details?: ConflictDetails): boolean {
 }
 
 const inputReasonLabels: Record<string, string> = {
-  invalid_native_interface: "所选原生接口无效。",
-  invalid_base_url: "Base URL 格式无效，请使用完整 http:// 或 https:// 地址且不含查询串与凭据信息。",
-  invalid_catalog_path: "模型目录路径格式无效。",
-  invalid_proxy_id: "所选出站代理编号格式无效。",
-  proxy_not_found: "所选出站代理不存在或已被删除，请重新选择网络出口。",
-  invalid_authentication: "接口认证（或所属上游默认认证）配置不完整或格式无效。",
-  invalid_material: "API 密钥为空、含非法字符，或含空白字符与 Bearer 认证不兼容。",
-  missing_connection: "该原生接口尚未在上游接入中配置连接地址。",
-  missing_authentication: "该原生接口尚未获得有效认证（请确认凭据已绑定此接口，且上游已设默认认证或凭据已单独覆盖）。",
-  upstream_disabled: "所属上游当前处于停用状态，无法发起在线目录获取。",
-  credential_disabled: "当前凭据处于停用状态，无法发起在线目录获取。",
-  missing_catalog_filter: "请先选择明确的目录采纳范围后再保存自动更新或采纳快照。",
-  env_locked: "该项已由部署环境变量锁定，不可在线修改。",
+  invalid_native_interface: "所选接口类型无效",
+  invalid_base_url: "Base URL 格式无效，请填写 http:// 或 https:// 开头、不含参数和账号密码的地址",
+  invalid_catalog_path: "模型目录路径格式无效",
+  invalid_proxy_id: "所选出站代理编号格式无效",
+  proxy_not_found: "所选出站代理不存在或已被删除，请重新选择",
+  invalid_authentication: "接口认证（或所属上游默认认证）配置不完整或格式无效",
+  invalid_material: "API 密钥为空、含非法字符，或包含空格与 Bearer 认证不兼容",
+  missing_connection: "该接口尚未在上游接入中配置连接地址",
+  missing_authentication: "该接口缺少有效认证，请确认凭据已绑定此接口并配置认证方式",
+  upstream_disabled: "所属上游已停用，无法获取在线模型目录",
+  credential_disabled: "当前凭据已停用，无法获取在线模型目录",
+  missing_catalog_filter: "请先选择模型目录范围，再开启自动更新或保存目录",
+  env_locked: "该项已由启动环境变量锁定，不可在线修改",
 };
 
 const catalogFailureLabels: Record<string, (status?: number) => string> = {
-  upstream_http_status: (status) => "上游模型目录接口返回异常 HTTP 状态码" + (status ? "（HTTP " + status + "）" : "") + "，请核对 Base URL、目录路径与认证密钥。",
-  upstream_unreachable: () => "无法连接到上游模型目录地址，请核实上游网络可达性、出站代理与端口。",
-  timeout: () => "请求上游模型目录超时，请稍后重试或检查上游响应速度。",
-  invalid_response: () => "上游返回的模型目录响应格式不符合协议规范，或分页内容不完整。",
-  response_too_large: () => "上游返回的模型目录体积或条目数量超出网关安全限制。",
-  canceled: () => "模型目录获取请求已取消，可重新发起获取。",
+  upstream_http_status: (status) => "上游模型目录接口返回异常" + (status ? "（HTTP " + status + "）" : "") + "，请核对 Base URL、目录路径与 API 密钥",
+  upstream_unreachable: () => "无法连接到上游模型目录地址，请检查网络、出站代理与端口",
+  timeout: () => "获取上游模型目录超时，请稍后重试",
+  invalid_response: () => "上游返回的模型目录格式无法识别，或内容不完整",
+  response_too_large: () => "上游返回的模型目录体积或条数超出上限",
+  canceled: () => "模型目录获取已取消，可重新尝试",
 };
 
 const exactMessageTranslations: Record<string, string> = {
-  "administrator authentication is not valid": "用户名或密码不正确，或当前管理会话已失效。",
-  "administrator account does not exist": "指定的管理账号不存在。",
-  "administrator username is already registered": "该管理用户名已被注册，请更换其他名称。",
-  "at least one administrator account must remain enabled": "操作被拒绝：系统至少需要保留一个处于启用状态的管理账号。",
-  "invalid administrator account input": "用户名（1–128 字节，无首尾空白与控制字符）或密码格式不符合要求。",
-  "request origin is not permitted": "请求来源（Origin）未获准许，请从同源管理地址访问控制台。",
-  "database commit outcome is unknown": "数据库提交结果未知。",
-  "database commit outcome unknown": "数据库提交结果未知。",
-  "current result cannot be verified": "暂时无法核实当前服务或数据库状态，请稍后重试。",
-  "request profile is referenced by gateway keys": "无法删除此请求配置：当前仍有网关 Key 绑定到该配置。",
-  "target label is already used in the selected dimensions": "目标新标签在所选范围内已被使用；标签纯改名不支持直接合并已有标签。",
-  "model catalog source changed during refresh": "目录快照在浏览期间已发生变化，请重新读取最新目录。",
-  "invalid JSON request": "请求数据格式无效，请检查输入内容后重试。",
-  "invalid management input": "提交的配置字段取值无效，请检查表单输入。",
-  "invalid upstream configuration": "上游连接配置无效，请检查默认地址、接口默认认证、出站代理、接口地址与操作路径。",
-  "invalid upstream credential configuration": "凭据配置无效，请检查认证方式、Header 名称、API 密钥及模型名单规则。",
-  "invalid request profile configuration": "请求配置无效，请检查准入条件、权重优先级、重试状态码（400–599）与超时/保活范围。",
-  "invalid request profile configuration: too many retry rules": "按错误分流规则最多配置 16 条。",
-  "invalid request profile configuration: retry rule must match at least one status or transport error": "每条按错误分流规则至少需选择一项 HTTP 状态码或传输失败类别。",
-  "invalid request profile configuration: invalid retry rule status": "按错误分流规则中的 HTTP 状态码无效，仅支持 400–599。",
-  "invalid request profile configuration: invalid retry rule transport error category": "按错误分流规则中的传输失败类别无效。",
-  "invalid request profile configuration: invalid retry rule mode": "按错误分流规则的分流模式无效。",
-  "invalid request profile configuration: invalid retry rule per-target attempt limit": "按错误分流规则中的单候选尝试次数上限无效，有效范围 1–32。",
-  "invalid request profile configuration: invalid retry rule same-target retry delay": "按错误分流规则中的同渠道重试间隔无效，有效范围 0–30000 毫秒。",
-  "invalid request profile configuration: failover_only retry rule cannot set same-target overrides": "「仅跨渠道切换」模式的分流规则不能设置同渠道重试覆写参数。",
-  "invalid gateway key": "网关 Key 配置无效，请选择有效的请求配置。",
-  "invalid target label rename": "标签名称无效：标签不能为空且不能包含控制字符。",
-  "invalid security restriction": "启停限制参数无效或缺少状态基线标记，请刷新后重试。",
-  "invalid policy configuration": "策略配置无效，请检查显示名称或 Starlark 源码。",
-  "invalid policy configuration: at most 8 policy bindings are allowed": "最多挂接 8 项策略。",
-  "invalid policy configuration: invalid policy_id": "策略编号格式无效。",
-  "invalid policy configuration: duplicate policy_id": "同一列表不能重复挂接相同策略。",
-  "invalid policy configuration: referenced policy does not exist": "引用的策略不存在或已被删除。",
-  "invalid policy configuration: policy_bindings cannot be null": "策略挂接列表不能为空值。",
-  "invalid outbound proxy configuration": "出站代理配置无效，请检查代理地址、协议与认证凭据。",
-  "invalid proxy configuration": "出站代理配置无效，请检查代理地址、协议与认证凭据。",
-  "invalid outbound proxy url": "代理地址格式无效：仅支持 http://、https://、socks5://，须含有效主机名与端口且禁止内嵌账号密码、路径或查询串。",
-  "invalid proxy url": "代理地址格式无效：仅支持 http://、https://、socks5://，须含有效主机名与端口且禁止内嵌账号密码、路径或查询串。",
-  "invalid outbound proxy authentication": "代理认证配置无效：清除字段请使用留空/清除；HTTP/HTTPS 用户名不可含冒号（:）；SOCKS5 设置密码时必须同时填写用户名且字节长度均不超过 255。",
-  "invalid proxy authentication": "代理认证配置无效：清除字段请使用留空/清除；HTTP/HTTPS 用户名不可含冒号（:）；SOCKS5 设置密码时必须同时填写用户名且字节长度均不超过 255。",
-  "invalid proxy_id": "出站代理编号格式无效。",
-  "referenced outbound proxy does not exist": "所选出站代理不存在或已被删除。",
-  "referenced proxy does not exist": "所选出站代理不存在或已被删除。",
-  "outbound proxy does not exist": "所请求的出站代理不存在或已被删除。",
-  "proxy does not exist": "所请求的出站代理不存在或已被删除。",
-  "outbound proxy password is not set": "当前出站代理未设置密码。",
-  "proxy password is not set": "当前出站代理未设置密码。",
-  "outbound proxy is still referenced": "无法删除此出站代理：当前仍有上游接入引用该代理。",
-  "proxy is still referenced": "无法删除此出站代理：当前仍有上游接入引用该代理。",
-  "outbound proxy is referenced by upstreams": "无法删除此出站代理：当前仍有上游接入引用该代理。",
-  "upstream does not exist": "所请求的上游接入不存在或已被删除。",
-  "upstream credential does not exist": "所请求的上游凭据不存在或已被删除。",
-  "request profile does not exist": "所请求的请求配置不存在或已被删除。",
-  "gateway key does not exist": "所请求的网关 Key 不存在或已被删除。",
-  "policy does not exist": "所请求的策略源码不存在或已被删除。",
-  "policy is still referenced": "无法删除此策略源码：当前仍有配置对象挂接引用此策略。",
-  "model does not exist": "所请求的公开模型不存在或已被删除。",
-  "public model or rule does not exist": "所请求的公开模型或匹配规则不存在，或已被删除。",
-  "public model request name is already registered": "该公开请求名已被其他公开模型占用，请更换名称。",
-  "session capacity exceeded": "当前活动管理会话数已达上限，请稍后再试。",
-  "admin token does not exist": "所请求的管理令牌不存在或已被删除。",
-  "management token does not exist": "所请求的管理令牌不存在或已被删除。",
-  "invalid admin token input": "管理令牌参数无效，请检查令牌名称、授权范围与有效期。",
-  "invalid management token input": "管理令牌参数无效，请检查令牌名称、授权范围与有效期。",
+  "administrator authentication is not valid": "用户名或密码不正确，或当前登录已过期",
+  "administrator account does not exist": "指定的管理账号不存在",
+  "administrator username is already registered": "该用户名已被使用，请更换其他名称",
+  "at least one administrator account must remain enabled": "系统至少需要保留一个启用状态的管理账号",
+  "invalid administrator account input": "用户名或密码格式不符合要求（用户名限 1–128 字符，不含首尾空格或特殊控制符）",
+  "request origin is not permitted": "请求来源不受信任，请通过正确的管理台地址访问",
+  "database commit outcome is unknown": "连接中断，无法确认是否保存成功",
+  "database commit outcome unknown": "连接中断，无法确认是否保存成功",
+  "current result cannot be verified": "暂时无法核实当前状态，请稍后重试",
+  "request profile is referenced by gateway keys": "无法删除此请求配置：仍有网关 Key 正在使用",
+  "target label is already used in the selected dimensions": "目标标签在所选范围内已被使用，标签改名不支持直接合并已有标签",
+  "model catalog source changed during refresh": "模型目录内容在浏览期间已更新，请重新读取",
+  "invalid JSON request": "提交的数据格式无效，请检查后重试",
+  "invalid management input": "部分配置项格式有误，请检查表单提示",
+  "invalid upstream configuration": "上游配置有误，请检查地址、认证、代理与端点路径",
+  "invalid upstream credential configuration": "凭据配置有误，请检查认证方式、API 密钥与模型范围",
+  "invalid request profile configuration": "请求配置有误，请检查准入条件、权重、重试状态码或超时设置",
+  "invalid request profile configuration: too many retry rules": "按错误分流规则最多配置 16 条",
+  "invalid request profile configuration: retry rule must match at least one status or transport error": "每条分流规则至少需选择一项 HTTP 状态码或网络传输错误",
+  "invalid request profile configuration: invalid retry rule status": "分流规则中的 HTTP 状态码无效（仅支持 400–599）",
+  "invalid request profile configuration: invalid retry rule transport error category": "分流规则中的传输错误类型无效",
+  "invalid request profile configuration: invalid retry rule mode": "分流规则的调度模式无效",
+  "invalid request profile configuration: invalid retry rule per-target attempt limit": "单候选尝试次数上限无效（范围 1–32）",
+  "invalid request profile configuration: invalid retry rule same-target retry delay": "同上游重试间隔无效（范围 0–30,000 毫秒）",
+  "invalid request profile configuration: failover_only retry rule cannot set same-target overrides": "「仅切换其他候选」模式下不能设置同上游重试参数",
+  "invalid gateway key": "网关 Key 配置有误，请选择有效的请求配置",
+  "invalid target label rename": "标签名称无效：不能为空，且不能包含特殊控制符",
+  "invalid security restriction": "启停状态已变化或参数无效，请刷新后重试",
+  "invalid policy configuration": "策略配置有误，请检查显示名称与 Starlark 源码",
+  "invalid policy configuration: at most 8 policy bindings are allowed": "最多挂接 8 项策略",
+  "invalid policy configuration: invalid policy_id": "策略编号格式无效",
+  "invalid policy configuration: duplicate policy_id": "同一列表不能重复挂接相同策略",
+  "invalid policy configuration: referenced policy does not exist": "引用的策略不存在或已被删除",
+  "invalid policy configuration: policy_bindings cannot be null": "策略挂接列表格式无效",
+  "invalid outbound proxy configuration": "出站代理配置有误，请检查代理地址与认证信息",
+  "invalid proxy configuration": "出站代理配置有误，请检查代理地址与认证信息",
+  "invalid outbound proxy url": "代理地址无效：仅支持 http://、https://、socks5://，须含主机名和端口，且不能内嵌账号密码或路径",
+  "invalid proxy url": "代理地址无效：仅支持 http://、https://、socks5://，须含主机名和端口，且不能内嵌账号密码或路径",
+  "invalid outbound proxy authentication": "代理认证配置有误：HTTP/HTTPS 用户名不能含冒号；SOCKS5 填密码时须同时填用户名（不超过 255 字节）",
+  "invalid proxy authentication": "代理认证配置有误：HTTP/HTTPS 用户名不能含冒号；SOCKS5 填密码时须同时填用户名（不超过 255 字节）",
+  "invalid proxy_id": "出站代理编号格式无效",
+  "referenced outbound proxy does not exist": "所选出站代理不存在或已被删除",
+  "referenced proxy does not exist": "所选出站代理不存在或已被删除",
+  "outbound proxy does not exist": "该出站代理不存在或已被删除",
+  "proxy does not exist": "该出站代理不存在或已被删除",
+  "outbound proxy password is not set": "当前出站代理未设置密码",
+  "proxy password is not set": "当前出站代理未设置密码",
+  "outbound proxy is still referenced": "无法删除此出站代理：仍有上游接入正在使用",
+  "proxy is still referenced": "无法删除此出站代理：仍有上游接入正在使用",
+  "outbound proxy is referenced by upstreams": "无法删除此出站代理：仍有上游接入正在使用",
+  "upstream does not exist": "该上游接入不存在或已被删除",
+  "upstream credential does not exist": "该上游凭据不存在或已被删除",
+  "request profile does not exist": "该请求配置不存在或已被删除",
+  "gateway key does not exist": "该网关 Key 不存在或已被删除",
+  "policy does not exist": "该策略不存在或已被删除",
+  "policy is still referenced": "无法删除此策略：仍有配置正在挂接使用",
+  "model does not exist": "该公开模型不存在或已被删除",
+  "public model or rule does not exist": "该公开模型或匹配规则不存在，或已被删除",
+  "public model request name is already registered": "该公开请求名已被其他公开模型占用，请更换名称",
+  "session capacity exceeded": "当前登录会话数已达上限，请稍后再试",
+  "admin token does not exist": "该管理令牌不存在或已被删除",
+  "management token does not exist": "该管理令牌不存在或已被删除",
+  "invalid admin token input": "管理令牌参数有误，请检查名称、权限范围与有效期",
+  "invalid management token input": "管理令牌参数有误，请检查名称、权限范围与有效期",
 };
 
 export function translateErrorMessage(message?: string): string {
@@ -359,40 +379,40 @@ export function translateErrorMessage(message?: string): string {
   const exact = exactMessageTranslations[message];
   if (exact) return exact;
   if (/proxy_id/i.test(message) && /not exist|not found/i.test(message)) {
-    return "所选出站代理不存在或已被删除。";
+    return "所选出站代理不存在或已被删除";
   }
   if (/invalid.*proxy_id/i.test(message)) {
-    return "出站代理编号格式无效。";
+    return "出站代理编号格式无效";
   }
   if (/referenced.*proxy.*(not exist|not found)|outbound proxy.*(not exist|not found)|^proxy.*(not exist|not found)/i.test(message)) {
-    return "所选出站代理不存在或已被删除。";
+    return "所选出站代理不存在或已被删除";
   }
   if (/proxy.*(still referenced|in use|referenced by)/i.test(message)) {
-    return "无法删除此出站代理：当前仍有上游接入引用该代理。";
+    return "无法删除此出站代理：仍有上游接入正在使用";
   }
   if (/socks5.*(user|pass|auth|255)|password.*requires.*username|username.*required.*password/i.test(message)) {
-    return "SOCKS5 认证配置无效：设置密码时必须同时填写用户名，且用户名和密码字节长度均不超过 255。";
+    return "SOCKS5 代理设置密码时须同时填写用户名，且长度均不超过 255 字节";
   }
   if (/username.*colon|username.*:|http.*username/i.test(message)) {
-    return "HTTP/HTTPS 代理用户名不能包含冒号（:）。";
+    return "HTTP/HTTPS 代理用户名不能包含冒号（:）";
   }
   if (/proxy.*(url|scheme|userinfo|host|port|path|query|fragment)|userinfo.*not allowed/i.test(message)) {
-    return "代理地址格式无效：仅支持 http://、https://、socks5://，须含非空主机名与合法端口，禁止内嵌账号密码、路径、查询串与片段。";
+    return "代理地址无效：仅支持 http://、https://、socks5://，须含主机名和端口，且不能内嵌账号密码或路径";
   }
   if (/proxy.*(username|password|auth)/i.test(message)) {
-    return "代理认证配置无效：用户名与密码不可为空字符串；HTTP/HTTPS 用户名不可含冒号（:）；SOCKS5 设置密码时须提供用户名且字节长度均不超过 255。";
+    return "代理认证配置有误，请检查用户名与密码格式";
   }
   if (/invalid.*(outbound )?proxy/i.test(message)) {
-    return "出站代理配置无效，请检查代理地址、协议与认证凭据。";
+    return "出站代理配置有误，请检查代理地址与认证信息";
   }
   if (/native[_ ]passthrough/i.test(message)) {
-    return "未登记模型原生直通模式无效，仅支持关闭、仅凭据已采纳名单或任意模型直通。";
+    return "未登记模型直通模式无效，请选择关闭、按凭据名单直通或任意模型直通";
   }
   if (/sqlite_compact.*sqlite|vacuum.*sqlite|only supported.*sqlite/i.test(message)) {
-    return "整理数据库空间仅适用于 SQLite 引擎。";
+    return "整理空间仅适用于 SQLite 数据库";
   }
   if (/vacuum.*in progress|compact.*in progress|already running/i.test(message)) {
-    return "已有空间整理任务正在执行，请稍后再试。";
+    return "已有空间整理任务正在执行，请稍后再试";
   }
   return message;
 }
@@ -403,20 +423,20 @@ export function translateProblem(error: Error, problem?: Problem, overrideMessag
 
   if (problem.code === "commit_unknown") {
     return {
-      title: "提交结果未知",
-      hint: "未收到可核实的持久保存回执。请先刷新核实当前列表或对象状态；创建类操作切勿盲目重复提交。",
+      title: "无法确认是否保存成功",
+      hint: "与服务端连接中断，未收到保存结果。请先刷新核实当前状态，创建类操作切勿直接重复提交。",
     };
   }
   if (problem.code === "edit_baseline") {
     return {
-      title: "编辑基线不匹配或已失效",
-      hint: "该对象可能已被其他操作修改或服务曾重启，本次修改未保存。请重新读取最新配置后再提交。",
+      title: "内容已被更新，本次未保存",
+      hint: "该配置可能已被其他操作修改或服务曾重启。请刷新获取最新内容后再保存。",
     };
   }
   if (problem.code === "incompatible_database") {
     return {
-      title: "当前数据库结构与程序版本不兼容",
-      hint: "程序已保留原数据库未做改动。开发环境下请另选空数据库并执行 admin init 初始化。",
+      title: "数据库版本与当前程序不兼容",
+      hint: "程序未改动现有数据库。请检查部署版本与迁移说明，或在全新空库执行 admin init 初始化。",
     };
   }
 
@@ -427,7 +447,7 @@ export function translateProblem(error: Error, problem?: Problem, overrideMessag
   if (problem.code === "invalid_input" && parsed?.reason === "env_locked") {
     return {
       title: parsed.env
-        ? `该项已由环境变量 ${parsed.env} 锁定，不可在线修改。`
+        ? `该项已由环境变量 ${parsed.env} 锁定，不可在线修改`
         : inputReasonLabels.env_locked,
     };
   }
@@ -437,13 +457,13 @@ export function translateProblem(error: Error, problem?: Problem, overrideMessag
   const hasRefs = hasConflictRefs(parsed);
   if (problem.code === "conflict" && hasRefs) {
     return {
-      title: "无法删除：当前对象仍被其他配置引用",
-      hint: "请先点击下方关联对象前往解除绑定或改绑后，再回来执行删除：",
+      title: "无法删除：仍有其他配置正在引用",
+      hint: "请先点击下方关联项解除绑定或替换后，再回来删除：",
     };
   }
   if (problem.line) {
     return {
-      title: "Starlark 策略源码校验未通过（本次未保存）",
+      title: "Starlark 策略校验未通过（本次未保存）",
       hint: problem.message,
     };
   }
@@ -451,19 +471,19 @@ export function translateProblem(error: Error, problem?: Problem, overrideMessag
   const mapped = translateErrorMessage(problem.message);
   if (mapped && mapped !== problem.message) return { title: mapped };
   if (/(policy|proxy).*in use|referenced by|still referenced/i.test(problem.message)) {
-    return { title: "无法删除：当前对象仍被其他配置引用。" };
+    return { title: "无法删除：仍有其他配置正在引用" };
   }
   if (/request_name.*taken|already exists|already used/i.test(problem.message)) {
-    return { title: "名称或标识已被现有对象占用，请更换后重试。" };
+    return { title: "该名称已被占用，请更换后重试" };
   }
   if (problem.code === "authentication_required") {
-    return { title: "用户名或密码不正确，或当前登录会话已过期。" };
+    return { title: problem.message === "登录状态已过期，请重新登录。" ? "登录状态已过期，请重新登录" : "用户名或密码不正确，或当前登录已过期" };
   }
   if (problem.code === "forbidden") {
-    return { title: "当前请求未被授权（请检查同源访问地址或登录状态）。" };
+    return { title: "当前请求无权访问，请检查登录状态或访问地址" };
   }
   if (problem.code === "not_found") {
-    return { title: "目标对象不存在或已被移除。" };
+    return { title: "目标不存在或已被删除" };
   }
   return { title: problem.message || error.message };
 }
@@ -502,14 +522,21 @@ export function ErrorNotice({ error, reload, message, showDetails = true, onDism
     <div>
       <strong>{title}</strong>
       {hint && <p>{hint}</p>}
-      {problem?.field && <p className="text-xs">定位字段：<code>{problem.field}</code></p>}
       {problem?.line && <p className="mono-num text-xs font-medium">源码位置：第 {problem.line} 行，第 {problem.column ?? 1} 列</p>}
       {parsed && hasStructuredRefs && <ConflictReferenceLinks details={parsed} />}
-      {showDetails && problem?.details != null && !hasStructuredRefs && !hasKnownReason && (
-        <pre className="json-view mt-2">{JSON.stringify(problem.details, null, 2)}</pre>
+      {(problem?.field || (showDetails && problem?.details != null && !hasStructuredRefs && !hasKnownReason)) && (
+        <details className="mt-2 text-xs">
+          <summary className="cursor-pointer text-muted-foreground hover:text-foreground">查看技术详情</summary>
+          <div className="mt-1.5 grid gap-1.5">
+            {problem?.field && <p className="text-xs text-muted-foreground">字段：<code>{problem.field}</code></p>}
+            {showDetails && problem?.details != null && !hasStructuredRefs && !hasKnownReason && (
+              <pre className="json-view">{JSON.stringify(problem.details, null, 2)}</pre>
+            )}
+          </div>
+        </details>
       )}
       {reload && <Button className="mt-2.5" variant="outline" onClick={reload}>
-        <RefreshCw size={13} />{unknown ? "核实当前状态" : "重新读取最新状态"}
+        <RefreshCw size={13} />{unknown ? "刷新核实" : "重新读取最新内容"}
       </Button>}
     </div>
     {onDismiss && <button type="button" className="notice-close" aria-label="关闭提示" onClick={onDismiss}><X size={14} /></button>}
@@ -594,24 +621,41 @@ export function RefreshButton({ busy, onClick, label = "刷新" }: { busy: boole
   return <Button variant="outline" disabled={busy} onClick={onClick}><RefreshCw size={14} className={busy ? "animate-spin" : ""} />{label}</Button>;
 }
 
-export function Confirm({ label, title, description, onConfirm, dangerous = true, disabled }: {
+export function Confirm({
+  label,
+  title,
+  description,
+  onConfirm,
+  dangerous = true,
+  disabled,
+  confirmLabel,
+  cancelLabel = "取消",
+  triggerTitle,
+}: {
   label: ReactNode;
   title: string;
-  description: string;
+  description: ReactNode;
   onConfirm: () => void;
   dangerous?: boolean;
   disabled?: boolean;
+  confirmLabel?: string;
+  cancelLabel?: string;
+  triggerTitle?: string;
 }) {
   return <AlertDialog.Root>
-    <AlertDialog.Trigger asChild><Button variant={dangerous ? "danger" : "outline"} disabled={disabled}>{label}</Button></AlertDialog.Trigger>
+    <AlertDialog.Trigger asChild>
+      <Button variant={dangerous ? "danger" : "outline"} disabled={disabled} title={triggerTitle}>{label}</Button>
+    </AlertDialog.Trigger>
     <AlertDialog.Portal>
       <AlertDialog.Overlay className="dialog-overlay" />
       <AlertDialog.Content className="dialog-content">
         <AlertDialog.Title className="text-base font-semibold">{title}</AlertDialog.Title>
         <AlertDialog.Description className="mt-2 text-[13px] leading-relaxed text-muted-foreground">{description}</AlertDialog.Description>
         <div className="dialog-actions">
-          <AlertDialog.Cancel asChild><Button variant="outline">取消</Button></AlertDialog.Cancel>
-          <AlertDialog.Action asChild><Button variant={dangerous ? "danger" : "default"} onClick={onConfirm}>确认</Button></AlertDialog.Action>
+          <AlertDialog.Cancel asChild><Button variant="outline">{cancelLabel}</Button></AlertDialog.Cancel>
+          <AlertDialog.Action asChild>
+            <Button variant={dangerous ? "danger" : "default"} onClick={onConfirm}>{confirmLabel ?? (dangerous ? "确认执行" : "确认")}</Button>
+          </AlertDialog.Action>
         </div>
       </AlertDialog.Content>
     </AlertDialog.Portal>

@@ -269,8 +269,11 @@
     box-shadow: var(--card-shadow);
   }
   .surface-heading { @apply flex flex-wrap items-center justify-between gap-2 border-b border-border px-4.5 py-3; }
-  .surface-heading h2 { @apply text-[14px] font-semibold; }
+  .surface-heading h2 { @apply inline-flex items-center gap-1.5 text-[14px] font-semibold; }
   .surface-heading p { @apply mt-0.5 text-xs leading-5 text-muted-foreground; }
+  .help-tip {
+    @apply inline-flex size-4 shrink-0 cursor-help items-center justify-center rounded-full text-muted-foreground transition-colors hover:text-foreground focus-visible:text-foreground;
+  }
   .section-stack { @apply grid min-w-0 grid-cols-[minmax(0,1fr)] gap-4; }
 
   .table-scroll { @apply relative w-full max-w-full overflow-x-auto; }
