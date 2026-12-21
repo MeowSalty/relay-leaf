@@ -821,6 +821,7 @@ export interface ObservationAnalyticsResponse {
   series_step: "5m" | "1h" | "day";
   tz_offset_min: number;
   latency_mode: "histogram_estimated";
+  latency_cap_ms?: number;
   retention: AnalyticsRetentionInfo;
   summary: {
     requests: AnalyticsRequestStats;
@@ -1302,11 +1303,26 @@ export function formatBytes(bytes?: number): string {
 
 export function formatDurationMs(ms?: number): string {
   if (ms == null || !Number.isFinite(ms) || ms < 0) return "—";
-  if (ms < 1000) return `${Math.round(ms)}ms`;
-  if (ms < 60_000) return `${(ms / 1000).toFixed(ms < 10_000 ? 2 : 1).replace(/\.?0+$/, "")}s`;
-  const mins = Math.floor(ms / 60_000);
-  const secs = Math.round((ms % 60_000) / 1000);
-  return secs > 0 ? `${mins}m${secs}s` : `${mins}m`;
+  const roundedMs = Math.round(ms);
+  if (roundedMs < 1000) return `${roundedMs}ms`;
+  if (ms < 60_000) {
+    const decimals = ms < 10_000 ? 2 : 1;
+    const factor = decimals === 2 ? 100 : 10;
+    const roundedSec = Math.round((ms / 1000) * factor) / factor;
+    if (roundedSec < 60) {
+      return `${roundedSec.toFixed(decimals).replace(/\.?0+$/, "")}s`;
+    }
+  }
+  const totalSecs = Math.round(ms / 1000);
+  if (totalSecs < 3600) {
+    const mins = Math.floor(totalSecs / 60);
+    const secs = totalSecs % 60;
+    return secs > 0 ? `${mins}m${secs}s` : `${mins}m`;
+  }
+  const totalMins = Math.round(ms / 60_000);
+  const hours = Math.floor(totalMins / 60);
+  const mins = totalMins % 60;
+  return mins > 0 ? `${hours}h${mins}m` : `${hours}h`;
 }
 
 export function formatTokensPerSec(tps?: number): string | null {

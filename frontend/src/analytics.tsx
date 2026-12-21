@@ -23,9 +23,10 @@ import {
 } from "./configuration";
 import {
   ALL_OPERATION_OPTIONS, FilterCombobox, FilterSelect, MetricCard, REASONING_EFFORT_OPTIONS,
-  ResourceIdFilter, buildSearchParams, formatCompactNumber, formatCount, formatOperationShort,
-  formatPct, isCategoryPathname, pad2, parseLocalToISO, parseSemanticGroup, readQueryParam,
-  toLocalDateTimeInput, usageSemanticsLabels, type FilterSelectOption, type SemanticTokenMetrics,
+  ResourceIdFilter, buildSearchParams, computeLatencyAxis, formatCompactNumber, formatCount,
+  formatOperationShort, formatPct, isCategoryPathname, pad2, parseLocalToISO, parseSemanticGroup,
+  readQueryParam, toLocalDateTimeInput, usageSemanticsLabels,
+  type FilterSelectOption, type SemanticTokenMetrics,
 } from "./observability-shared";
 import {
   FloatingPortalTooltip, StackedBarGroup, computeStackedSegments, usePortalTooltip,
@@ -42,6 +43,20 @@ type ChartMode = "requests" | "tokens" | "latency";
 type EffectiveScope = "both" | "request" | "attempt";
 type ChartBreakdownView = "standard" | "dimension";
 type LatencySubMetric = "req_duration" | "ttfb" | "ttft" | "duration" | "tps";
+type LatencyRenderMode = "standard" | "compact" | "band";
+
+const DEFAULT_LATENCY_CAP_MS = 3_600_000;
+
+function isLatencyCapped(ms: number | undefined, capMs?: number): boolean {
+  return Boolean(capMs && capMs > 0 && ms != null && Number.isFinite(ms) && ms >= capMs);
+}
+
+function formatCappedLatency(ms: number | undefined, capMs?: number): string {
+  if (isLatencyCapped(ms, capMs)) {
+    return `≥ ${formatDurationMs(capMs)}`;
+  }
+  return formatDurationMs(ms);
+}
 
 interface AnalyticsFilters {
   caller_id: string;
@@ -1024,6 +1039,10 @@ export function AnalyticsPage() {
   }, [data, sinceISO]);
 
   const gaps = parseCoverageGaps(data?.coverage);
+  const latencyCapMs =
+    data?.latency_cap_ms != null && Number.isFinite(data.latency_cap_ms) && data.latency_cap_ms > 0
+      ? data.latency_cap_ms
+      : DEFAULT_LATENCY_CAP_MS;
   const fullReqSummary = data?.summary.requests;
   const fullAttSummary = data?.summary.attempts;
   const scrubCardClass = hoveredPoint
@@ -1700,111 +1719,150 @@ export function AnalyticsPage() {
                 />
 
                 {/* 卡片 4：延迟与流式速率（严格单行不折行，防悬停高度跳动） */}
-                <div
-                  className={
-                    "flex min-w-0 flex-col justify-between gap-2 rounded-[10px] border border-border bg-card px-4 py-3.5 " +
-                    scrubCardClass
-                  }
-                  style={{ boxShadow: "var(--card-shadow)" }}
-                >
-                  <div className="flex min-w-0 flex-nowrap items-center justify-between gap-2 whitespace-nowrap">
-                    <span className="shrink-0 text-xs font-medium text-muted-foreground">延迟与流式速率</span>
-                    <span
-                      className="truncate rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground"
-                      title="P50 / P95 由直方图估算，均值为精确计算"
+                {(() => {
+                  const capLabel = formatDurationMs(latencyCapMs);
+                  const capRowHint = (p50?: number, p95?: number) =>
+                    isLatencyCapped(p50, latencyCapMs) || isLatencyCapped(p95, latencyCapMs)
+                      ? `估算分位已触及直方图上限（${capLabel}），实际耗时可能更高；均值仍为精确计算`
+                      : undefined;
+                  const reqDurCapHint = capRowHint(activeReqSummary.duration.p50_ms, activeReqSummary.duration.p95_ms);
+                  const ttfbCapHint = capRowHint(activeAttSummary.latency.ttfb_p50_ms, activeAttSummary.latency.ttfb_p95_ms);
+                  const ttftCapHint = capRowHint(activeAttSummary.latency.ttft_p50_ms, activeAttSummary.latency.ttft_p95_ms);
+                  const attDurCapHint = capRowHint(activeAttSummary.latency.duration_p50_ms, activeAttSummary.latency.duration_p95_ms);
+                  const anyCardCapped =
+                    effectiveScope === "request"
+                      ? Boolean(reqDurCapHint || ttfbCapHint || ttftCapHint)
+                      : Boolean(ttfbCapHint || ttftCapHint || attDurCapHint);
+                  return (
+                    <div
+                      className={
+                        "flex min-w-0 flex-col justify-between gap-2 rounded-[10px] border border-border bg-card px-4 py-3.5 " +
+                        scrubCardClass
+                      }
+                      style={{ boxShadow: "var(--card-shadow)" }}
                     >
-                      P50 / P95 · 均值
-                    </span>
-                  </div>
-                  <div className="mono-num tabular-nums grid gap-1 text-[11px]">
-                    {effectiveScope === "request" ? (
-                      <>
-                        <div className="flex h-[1.35rem] flex-nowrap items-center justify-between gap-1.5 overflow-hidden rounded-[5px] bg-muted/55 px-1.5 -mx-1.5 whitespace-nowrap">
-                          <span className="inline-flex shrink-0 items-center gap-1 font-medium text-foreground">
-                            <span className="inline-block size-1.5 rounded-full" style={{ background: "var(--runtime-duration)" }} />
-                            请求耗时
-                          </span>
-                          <span className="shrink-0 text-foreground">
-                            <strong>{formatDurationMs(activeReqSummary.duration.p50_ms)}</strong>
-                            /{formatDurationMs(activeReqSummary.duration.p95_ms)}
-                            <span className="ml-1 text-[10.5px] text-muted-foreground">
-                              （均值 {formatDurationMs(activeReqSummary.duration.avg_ms)}）
-                            </span>
-                          </span>
-                        </div>
-                        <div className="flex h-[1.35rem] flex-nowrap items-center justify-between gap-1.5 overflow-hidden whitespace-nowrap">
-                          <span className="shrink-0 text-muted-foreground" title="首响应头耗时（TTFB）· 全局尝试数据">
-                            TTFB <span className="text-[10px] opacity-75">全局</span>
-                          </span>
-                          <span className="shrink-0 text-foreground">
-                            <strong>{formatDurationMs(activeAttSummary.latency.ttfb_p50_ms)}</strong>
-                            /{formatDurationMs(activeAttSummary.latency.ttfb_p95_ms)}
-                            <span className="ml-1 text-[10.5px] text-muted-foreground">
-                              （均值 {formatDurationMs(activeAttSummary.latency.ttfb_avg_ms)}）
-                            </span>
-                          </span>
-                        </div>
-                        <div className="flex h-[1.35rem] flex-nowrap items-center justify-between gap-1.5 overflow-hidden whitespace-nowrap">
-                          <span className="shrink-0 text-muted-foreground" title="首内容耗时（TTFT）· 全局尝试数据">
-                            TTFT <span className="text-[10px] opacity-75">全局</span>
-                          </span>
-                          <span className="shrink-0 text-foreground">
-                            <strong>{formatDurationMs(activeAttSummary.latency.ttft_p50_ms)}</strong>
-                            /{formatDurationMs(activeAttSummary.latency.ttft_p95_ms)}
-                            <span className="ml-1 text-[10.5px] text-muted-foreground">
-                              （均值 {formatDurationMs(activeAttSummary.latency.ttft_avg_ms)}）
-                            </span>
-                          </span>
-                        </div>
-                      </>
-                    ) : (
-                      <>
-                        <div className="flex h-[1.35rem] flex-nowrap items-center justify-between gap-1.5 overflow-hidden whitespace-nowrap">
-                          <span className="shrink-0 text-muted-foreground" title="首响应头耗时（TTFB）">TTFB</span>
-                          <span className="shrink-0 text-foreground">
-                            <strong>{formatDurationMs(activeAttSummary.latency.ttfb_p50_ms)}</strong>
-                            /{formatDurationMs(activeAttSummary.latency.ttfb_p95_ms)}
-                            <span className="ml-1 text-[10.5px] text-muted-foreground">
-                              （均值 {formatDurationMs(activeAttSummary.latency.ttfb_avg_ms)}）
-                            </span>
-                          </span>
-                        </div>
-                        <div className="flex h-[1.35rem] flex-nowrap items-center justify-between gap-1.5 overflow-hidden whitespace-nowrap">
-                          <span className="shrink-0 text-muted-foreground" title="首内容耗时（TTFT）">TTFT</span>
-                          <span className="shrink-0 text-foreground">
-                            <strong>{formatDurationMs(activeAttSummary.latency.ttft_p50_ms)}</strong>
-                            /{formatDurationMs(activeAttSummary.latency.ttft_p95_ms)}
-                            <span className="ml-1 text-[10.5px] text-muted-foreground">
-                              （均值 {formatDurationMs(activeAttSummary.latency.ttft_avg_ms)}）
-                            </span>
-                          </span>
-                        </div>
-                        <div className="flex h-[1.35rem] flex-nowrap items-center justify-between gap-1.5 overflow-hidden whitespace-nowrap">
-                          <span className="shrink-0 text-muted-foreground">总耗时</span>
-                          <span className="shrink-0 text-foreground">
-                            <strong>{formatDurationMs(activeAttSummary.latency.duration_p50_ms)}</strong>
-                            /{formatDurationMs(activeAttSummary.latency.duration_p95_ms)}
-                            <span className="ml-1 text-[10.5px] text-muted-foreground">
-                              （均值 {formatDurationMs(activeAttSummary.latency.duration_avg_ms)}）
-                            </span>
-                          </span>
-                        </div>
-                      </>
-                    )}
-                  </div>
-                  <div className="mono-num tabular-nums flex h-[1.25rem] flex-nowrap items-center justify-between gap-1 overflow-hidden border-t border-border pt-2 whitespace-nowrap text-[11px] text-muted-foreground">
-                    <span className="inline-flex shrink-0 items-center gap-1">
-                      <Gauge size={12} aria-hidden />
-                      有效流式速率
-                      {effectiveScope === "request" && (
-                        <span className="text-[10px] opacity-75">（全局）</span>
-                      )}
-                    </span>
-                    <strong className="shrink-0 text-foreground">
-                      {formatTokensPerSec(activeAttSummary.tokens_per_sec) ?? "—"}
-                    </strong>
-                  </div>
-                </div>
+                      <div className="flex min-w-0 flex-nowrap items-center justify-between gap-2 whitespace-nowrap">
+                        <span className="shrink-0 text-xs font-medium text-muted-foreground">延迟与流式速率</span>
+                        <span
+                          className="truncate rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground"
+                          title={
+                            anyCardCapped
+                              ? `P50 / P95 由直方图估算（部分分位已触及上限 ${capLabel}），均值为精确计算`
+                              : `P50 / P95 由直方图估算（上限 ${capLabel}），均值为精确计算`
+                          }
+                        >
+                          P50 / P95 · 均值
+                        </span>
+                      </div>
+                      <div className="mono-num tabular-nums grid gap-1 text-[11px]">
+                        {effectiveScope === "request" ? (
+                          <>
+                            <div
+                              className="flex h-[1.35rem] flex-nowrap items-center justify-between gap-1.5 overflow-hidden rounded-[5px] bg-muted/55 px-1.5 -mx-1.5 whitespace-nowrap"
+                              title={reqDurCapHint}
+                            >
+                              <span className="inline-flex shrink-0 items-center gap-1 font-medium text-foreground">
+                                <span className="inline-block size-1.5 rounded-full" style={{ background: "var(--runtime-duration)" }} />
+                                请求耗时
+                              </span>
+                              <span className="shrink-0 text-foreground">
+                                <strong>{formatCappedLatency(activeReqSummary.duration.p50_ms, latencyCapMs)}</strong>
+                                /{formatCappedLatency(activeReqSummary.duration.p95_ms, latencyCapMs)}
+                                <span className="ml-1 text-[10.5px] text-muted-foreground">
+                                  （均值 {formatDurationMs(activeReqSummary.duration.avg_ms)}）
+                                </span>
+                              </span>
+                            </div>
+                            <div
+                              className="flex h-[1.35rem] flex-nowrap items-center justify-between gap-1.5 overflow-hidden whitespace-nowrap"
+                              title={ttfbCapHint}
+                            >
+                              <span className="shrink-0 text-muted-foreground" title="首响应头耗时（TTFB）· 全局尝试数据">
+                                TTFB <span className="text-[10px] opacity-75">全局</span>
+                              </span>
+                              <span className="shrink-0 text-foreground">
+                                <strong>{formatCappedLatency(activeAttSummary.latency.ttfb_p50_ms, latencyCapMs)}</strong>
+                                /{formatCappedLatency(activeAttSummary.latency.ttfb_p95_ms, latencyCapMs)}
+                                <span className="ml-1 text-[10.5px] text-muted-foreground">
+                                  （均值 {formatDurationMs(activeAttSummary.latency.ttfb_avg_ms)}）
+                                </span>
+                              </span>
+                            </div>
+                            <div
+                              className="flex h-[1.35rem] flex-nowrap items-center justify-between gap-1.5 overflow-hidden whitespace-nowrap"
+                              title={ttftCapHint}
+                            >
+                              <span className="shrink-0 text-muted-foreground" title="首内容耗时（TTFT）· 全局尝试数据">
+                                TTFT <span className="text-[10px] opacity-75">全局</span>
+                              </span>
+                              <span className="shrink-0 text-foreground">
+                                <strong>{formatCappedLatency(activeAttSummary.latency.ttft_p50_ms, latencyCapMs)}</strong>
+                                /{formatCappedLatency(activeAttSummary.latency.ttft_p95_ms, latencyCapMs)}
+                                <span className="ml-1 text-[10.5px] text-muted-foreground">
+                                  （均值 {formatDurationMs(activeAttSummary.latency.ttft_avg_ms)}）
+                                </span>
+                              </span>
+                            </div>
+                          </>
+                        ) : (
+                          <>
+                            <div
+                              className="flex h-[1.35rem] flex-nowrap items-center justify-between gap-1.5 overflow-hidden whitespace-nowrap"
+                              title={ttfbCapHint}
+                            >
+                              <span className="shrink-0 text-muted-foreground" title="首响应头耗时（TTFB）">TTFB</span>
+                              <span className="shrink-0 text-foreground">
+                                <strong>{formatCappedLatency(activeAttSummary.latency.ttfb_p50_ms, latencyCapMs)}</strong>
+                                /{formatCappedLatency(activeAttSummary.latency.ttfb_p95_ms, latencyCapMs)}
+                                <span className="ml-1 text-[10.5px] text-muted-foreground">
+                                  （均值 {formatDurationMs(activeAttSummary.latency.ttfb_avg_ms)}）
+                                </span>
+                              </span>
+                            </div>
+                            <div
+                              className="flex h-[1.35rem] flex-nowrap items-center justify-between gap-1.5 overflow-hidden whitespace-nowrap"
+                              title={ttftCapHint}
+                            >
+                              <span className="shrink-0 text-muted-foreground" title="首内容耗时（TTFT）">TTFT</span>
+                              <span className="shrink-0 text-foreground">
+                                <strong>{formatCappedLatency(activeAttSummary.latency.ttft_p50_ms, latencyCapMs)}</strong>
+                                /{formatCappedLatency(activeAttSummary.latency.ttft_p95_ms, latencyCapMs)}
+                                <span className="ml-1 text-[10.5px] text-muted-foreground">
+                                  （均值 {formatDurationMs(activeAttSummary.latency.ttft_avg_ms)}）
+                                </span>
+                              </span>
+                            </div>
+                            <div
+                              className="flex h-[1.35rem] flex-nowrap items-center justify-between gap-1.5 overflow-hidden whitespace-nowrap"
+                              title={attDurCapHint}
+                            >
+                              <span className="shrink-0 text-muted-foreground">总耗时</span>
+                              <span className="shrink-0 text-foreground">
+                                <strong>{formatCappedLatency(activeAttSummary.latency.duration_p50_ms, latencyCapMs)}</strong>
+                                /{formatCappedLatency(activeAttSummary.latency.duration_p95_ms, latencyCapMs)}
+                                <span className="ml-1 text-[10.5px] text-muted-foreground">
+                                  （均值 {formatDurationMs(activeAttSummary.latency.duration_avg_ms)}）
+                                </span>
+                              </span>
+                            </div>
+                          </>
+                        )}
+                      </div>
+                      <div className="mono-num tabular-nums flex h-[1.25rem] flex-nowrap items-center justify-between gap-1 overflow-hidden border-t border-border pt-2 whitespace-nowrap text-[11px] text-muted-foreground">
+                        <span className="inline-flex shrink-0 items-center gap-1">
+                          <Gauge size={12} aria-hidden />
+                          有效流式速率
+                          {effectiveScope === "request" && (
+                            <span className="text-[10px] opacity-75">（全局）</span>
+                          )}
+                        </span>
+                        <strong className="shrink-0 text-foreground">
+                          {formatTokensPerSec(activeAttSummary.tokens_per_sec) ?? "—"}
+                        </strong>
+                      </div>
+                    </div>
+                  );
+                })()}
               </div>
             </div>
 
@@ -1892,6 +1950,7 @@ export function AnalyticsPage() {
               <TrendChart
                 series={data.series}
                 seriesStep={data.series_step}
+                latencyCapMs={latencyCapMs}
                 tzMode={activeDataTzMode}
                 mode={chartMode}
                 breakdownView={effectiveBreakdownView}
@@ -1943,6 +2002,7 @@ export function AnalyticsPage() {
                 dimension={activeBreakdownDimension}
                 scope={data.breakdown.scope}
                 items={data.breakdown.items}
+                latencyCapMs={latencyCapMs}
                 activeSemantics={activeSemantics}
                 focusedKey={appliedFilters[dimensionToFilterKey[activeBreakdownDimension]]}
                 keyMap={keyMap}
@@ -2174,7 +2234,7 @@ interface LegendItem {
   key: string;
   label: string;
   color: string;
-  kind?: "swatch" | "range" | "line" | "dashed" | "diamond";
+  kind?: "swatch" | "range" | "line" | "dashed" | "diamond" | "dot";
 }
 
 interface BrushState {
@@ -2188,6 +2248,7 @@ interface BrushState {
 function TrendChart({
   series,
   seriesStep,
+  latencyCapMs = DEFAULT_LATENCY_CAP_MS,
   tzMode,
   mode,
   breakdownView,
@@ -2204,6 +2265,7 @@ function TrendChart({
 }: {
   series: AnalyticsSeriesPoint[];
   seriesStep: "5m" | "1h" | "day";
+  latencyCapMs?: number;
   tzMode: TzMode;
   mode: ChartMode;
   breakdownView: ChartBreakdownView;
@@ -2219,11 +2281,13 @@ function TrendChart({
   onResetFilters: () => void;
 }) {
   const { anchor: tooltipAnchor, show: showTooltip, hide: hideTooltip } = usePortalTooltip();
+  const plotContainerRef = useRef<HTMLDivElement>(null);
   const svgRef = useRef<SVGSVGElement>(null);
   const hitRefs = useRef<(SVGRectElement | null)[]>([]);
   const suppressClickRef = useRef(false);
   const brushRef = useRef<BrushState | null>(null);
 
+  const [containerWidth, setContainerWidth] = useState<number>(920);
   const [selectedLatencyMetric, setSelectedLatencyMetric] = useState<LatencySubMetric | null>(null);
   const [hiddenKeys, setHiddenKeys] = useState<Set<string>>(() => new Set());
   const [focusedBucketIdx, setFocusedBucketIdx] = useState<number>(0);
@@ -2231,6 +2295,27 @@ function TrendChart({
   brushRef.current = brush;
 
   const n = series.length;
+  const hasSeries = n > 0;
+
+  // Measure actual plot container width via ResizeObserver so SVG renders at 1:1 CSS pixels
+  useEffect(() => {
+    const el = plotContainerRef.current;
+    if (!el) return;
+    const updateWidth = (rawW: number) => {
+      if (!Number.isFinite(rawW) || rawW <= 0) return;
+      const next = Math.max(260, Math.round(rawW));
+      setContainerWidth((prev) => (prev === next ? prev : next));
+    };
+    updateWidth(el.getBoundingClientRect().width);
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        updateWidth(entry.contentRect?.width ?? el.getBoundingClientRect().width);
+      }
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [hasSeries]);
 
   // Reset latency manual override when effectiveScope changes
   useEffect(() => {
@@ -2411,8 +2496,27 @@ function TrendChart({
     return series.map((pt) => finitePositive(pt.attempts.tokens_per_sec));
   }, [series, mode, activeLatencyMetric]);
 
-  const highDensityLatency = n > 40;
-  const highDensityTps = n > 28;
+  // SVG Geometry derived from measured container width (stepX = true CSS px per bucket)
+  const W = Math.max(260, Math.round(containerWidth));
+  const H = 272;
+  const PAD = {
+    top: 20,
+    right: showCacheOverlay ? 44 : 20,
+    bottom: 34,
+    left: mode === "latency" ? 64 : 54,
+  };
+  const plotW = Math.max(120, W - PAD.left - PAD.right);
+  const plotH = H - PAD.top - PAD.bottom;
+  const yZero = PAD.top + plotH;
+  const stepX = plotW / Math.max(1, n);
+  const barW = Math.max(2.5, Math.min(26, stepX * 0.64));
+  const standardBoxW = Math.max(8, Math.min(20, stepX * 0.52));
+  const standardCapW = Math.min(12, standardBoxW * 0.72);
+  const compactBoxW = Math.max(3.5, Math.min(10, stepX * 0.62));
+
+  const latencyRenderMode: LatencyRenderMode =
+    stepX >= 14 ? "standard" : stepX >= 6 ? "compact" : "band";
+  const highDensityTps = stepX < 10;
 
   // Legend items per active view
   const legendItems = useMemo<LegendItem[]>(() => {
@@ -2462,12 +2566,12 @@ function TrendChart({
         key: "avg",
         label: "精确均值",
         color: "var(--foreground)",
-        kind: highDensityLatency ? "dashed" : "diamond",
+        kind: latencyRenderMode === "band" ? "dashed" : latencyRenderMode === "compact" ? "dot" : "diamond",
       },
     ];
   }, [
     isDimensionStacked, breakdownKeysMeta, mode, useRequestScopeBars,
-    hasAnyCache, activeLatencyMetric, activeLatencyMeta.color, highDensityLatency,
+    hasAnyCache, activeLatencyMetric, activeLatencyMeta.color, latencyRenderMode,
   ]);
 
   const toggleLegendKey = useCallback((key: string) => {
@@ -2568,45 +2672,43 @@ function TrendChart({
 
   const { yMax, yTicks } = useMemo(() => {
     if (mode === "latency") {
-      const maxVal = activeLatencyMetric === "tps" ? niceAxisMax(rawMax, 10) : niceAxisMax(rawMax, 100);
-      return {
-        yMax: maxVal,
-        yTicks: [0, 0.25, 0.5, 0.75, 1].map((ratio) => ratio * maxVal),
-      };
+      if (activeLatencyMetric === "tps") {
+        const maxVal = niceAxisMax(rawMax, 10);
+        return {
+          yMax: maxVal,
+          yTicks: [0, 0.25, 0.5, 0.75, 1].map((ratio) => ratio * maxVal),
+        };
+      }
+      const axis = computeLatencyAxis(rawMax);
+      return { yMax: axis.yMax, yTicks: axis.ticks };
     }
     const axis = computeCountAxis(rawMax);
     return { yMax: axis.yMax, yTicks: axis.ticks };
   }, [mode, activeLatencyMetric, rawMax]);
 
+  const hasCappedVisibleLatency = useMemo(() => {
+    if (mode !== "latency" || activeLatencyMetric === "tps" || latencyCapMs <= 0) return false;
+    return latencyStats.some((stat) => {
+      if (!stat) return false;
+      if (showLatencyRange && isLatencyCapped(stat.p95, latencyCapMs)) return true;
+      if ((showLatencyRange || showLatencyP50) && isLatencyCapped(stat.p50, latencyCapMs)) return true;
+      return false;
+    });
+  }, [mode, activeLatencyMetric, latencyCapMs, latencyStats, showLatencyRange, showLatencyP50]);
+
   const allSeriesHidden =
     legendItems.length > 0 &&
     legendItems.every((item) => hiddenKeys.has(item.key));
-
-  // SVG Geometry
-  const W = 920;
-  const H = 272;
-  const PAD = {
-    top: 20,
-    right: showCacheOverlay ? 44 : 20,
-    bottom: 34,
-    left: mode === "latency" ? 64 : 54,
-  };
-  const plotW = W - PAD.left - PAD.right;
-  const plotH = H - PAD.top - PAD.bottom;
-  const yZero = PAD.top + plotH;
-  const stepX = plotW / Math.max(1, n);
-  const barW = Math.max(2.5, Math.min(26, stepX * 0.64));
-  const boxW = Math.max(6, Math.min(20, stepX * 0.52));
-  const capW = Math.min(12, boxW * 0.72);
 
   const toY = (val: number) => PAD.top + plotH - (Math.max(0, val) / yMax) * plotH;
   const toPctY = (pct: number) => PAD.top + plotH - (Math.max(0, Math.min(100, pct)) / 100) * plotH;
   const centerX = (idx: number) => PAD.left + idx * stepX + stepX / 2;
 
-  // Choose at most 7 clean x-axis tick indices
+  // Dynamically choose clean x-axis tick count based on measured plot width
+  const maxXTicks = Math.max(4, Math.min(10, Math.floor(plotW / 105)));
   const xTickIndices = useMemo(() => {
     if (n === 0) return [];
-    const xTickStep = Math.max(1, Math.ceil(n / 7));
+    const xTickStep = Math.max(1, Math.ceil(n / maxXTicks));
     const indices: number[] = [];
     for (let i = 0; i < n; i += xTickStep) indices.push(i);
     if (
@@ -2617,7 +2719,7 @@ function TrendChart({
       indices.push(n - 1);
     }
     return indices;
-  }, [n]);
+  }, [n, maxXTicks]);
 
   function buildPolylinePath(values: (number | undefined)[], yMapper: (v: number) => number): string {
     let d = "";
@@ -2895,9 +2997,14 @@ function TrendChart({
           ? [{ key: "duration" as const, label: "总耗时", color: "var(--runtime-duration)", stat: getAnalyticsLatencyStat(pt, "duration") }]
           : []),
       ];
+      const hasCappedInTooltip = metricRows.some(
+        (row) =>
+          row.stat != null &&
+          (isLatencyCapped(row.stat.p50, latencyCapMs) || isLatencyCapped(row.stat.p95, latencyCapMs)),
+      );
 
       return (
-        <div className="mono-num min-w-[17rem] max-w-[min(calc(100vw-24px),22rem)] text-[11.5px]">
+        <div className="mono-num min-w-[17.5rem] max-w-[min(calc(100vw-24px),23rem)] text-[11.5px]">
           <div className="mb-1.5 flex items-center justify-between gap-3 whitespace-nowrap border-b border-border pb-1 text-[11px]">
             <strong className="font-semibold text-foreground">{formatBucketRange(pt.start, pt.end, tzMode)}</strong>
             {activeStat && (
@@ -2907,7 +3014,7 @@ function TrendChart({
             )}
           </div>
           <div className="grid gap-0.5">
-            <div className="grid grid-cols-[minmax(4.6rem,auto)_repeat(3,minmax(2.7rem,1fr))] items-center gap-x-2 px-1 text-[10px] text-muted-foreground">
+            <div className="grid grid-cols-[minmax(4.6rem,auto)_repeat(3,minmax(3.1rem,1fr))] items-center gap-x-2 px-1 text-[10px] text-muted-foreground">
               <span>指标</span>
               <span className="text-right">P50</span>
               <span className="text-right">P95</span>
@@ -2919,7 +3026,7 @@ function TrendChart({
                 <div
                   key={row.key}
                   className={
-                    "grid grid-cols-[minmax(4.6rem,auto)_repeat(3,minmax(2.7rem,1fr))] items-center gap-x-2 rounded-[4px] px-1 py-0.5 text-[11px] " +
+                    "grid grid-cols-[minmax(4.6rem,auto)_repeat(3,minmax(3.1rem,1fr))] items-center gap-x-2 rounded-[4px] px-1 py-0.5 text-[11px] " +
                     (isAct ? "bg-muted/80 text-foreground" : row.stat ? "text-foreground" : "text-muted-foreground/55")
                   }
                   style={isAct ? { boxShadow: `inset 2px 0 0 ${row.color}` } : undefined}
@@ -2934,9 +3041,15 @@ function TrendChart({
                   </span>
                   {row.stat ? (
                     <>
-                      <span className="text-right font-semibold">{formatDurationMs(row.stat.p50)}</span>
-                      <span className="text-right">{formatDurationMs(row.stat.p95)}</span>
-                      <span className="text-right text-muted-foreground">{formatDurationMs(row.stat.avg)}</span>
+                      <span className="whitespace-nowrap text-right font-semibold">
+                        {formatCappedLatency(row.stat.p50, latencyCapMs)}
+                      </span>
+                      <span className="whitespace-nowrap text-right">
+                        {formatCappedLatency(row.stat.p95, latencyCapMs)}
+                      </span>
+                      <span className="whitespace-nowrap text-right text-muted-foreground">
+                        {formatDurationMs(row.stat.avg)}
+                      </span>
                     </>
                   ) : (
                     <span className="col-span-3 text-right text-muted-foreground/55">—</span>
@@ -2945,13 +3058,18 @@ function TrendChart({
               );
             })}
           </div>
+          {hasCappedInTooltip && (
+            <div className="mt-1.5 border-t border-border pt-1 text-[10.5px] leading-snug text-muted-foreground">
+              ≥ {formatDurationMs(latencyCapMs)} 表示估算分位已触及直方图上限，均值仍为精确计算
+            </div>
+          )}
         </div>
       );
     },
     [
       series, tzMode, isDimensionStacked, breakdownSeries, breakdownStackedRows,
       breakdownKeysMeta, hiddenKeys, mode, useRequestScopeBars, tokenStandardRows,
-      activeLatencyMetric, latencyStats, effectiveScope,
+      activeLatencyMetric, latencyStats, effectiveScope, latencyCapMs,
     ],
   );
 
@@ -2966,7 +3084,7 @@ function TrendChart({
       const rawIdx = Math.floor((svgX - PAD.left) / stepX);
       return Math.max(0, Math.min(n - 1, rawIdx));
     },
-    [n, PAD.left, stepX],
+    [n, W, PAD.left, stepX],
   );
 
   const brushActive = brush !== null;
@@ -3041,6 +3159,7 @@ function TrendChart({
     const svg = svgRef.current;
     if (!svg) return;
     const rect = svg.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
     const svgX = ((e.clientX - rect.left) / rect.width) * W;
     const svgY = ((e.clientY - rect.top) / rect.height) * H;
     if (svgX < PAD.left || svgX > W - PAD.right || svgY < PAD.top || svgY > yZero) return;
@@ -3091,7 +3210,7 @@ function TrendChart({
     mode !== "latency" && stackedSeriesPerBucket.some((b) => b.total > 0);
 
   return (
-    <div className="grid gap-2.5 p-4">
+    <div className="grid min-w-0 gap-2.5 p-4">
       {/* Sub-header row: Latency metric selector / Scope badge + interaction hint */}
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
         <div className="flex flex-wrap items-center gap-2">
@@ -3209,6 +3328,10 @@ function TrendChart({
                   <svg aria-hidden width="10" height="10" viewBox="0 0 10 10" className="shrink-0">
                     <polygon points="5,1 9,5 5,9 1,5" fill={item.color} />
                   </svg>
+                ) : item.kind === "dot" ? (
+                  <svg aria-hidden width="10" height="10" viewBox="0 0 10 10" className="shrink-0">
+                    <circle cx="5" cy="5" r="3" fill={item.color} />
+                  </svg>
                 ) : (
                   <span
                     aria-hidden
@@ -3233,12 +3356,13 @@ function TrendChart({
       </div>
 
       {/* Main SVG Plot Area */}
-      <div className="relative w-full">
+      <div ref={plotContainerRef} className="relative min-w-0 w-full">
         <svg
           ref={svgRef}
+          height={H}
           viewBox={`0 0 ${W} ${H}`}
-          className={"block h-auto w-full select-none " + (brush?.isDragging ? "cursor-col-resize" : "")}
-          style={{ touchAction: "pan-y" }}
+          className={"block w-full select-none " + (brush?.isDragging ? "cursor-col-resize" : "")}
+          style={{ touchAction: "pan-y", height: H }}
           role="img"
           aria-label="统计分析趋势图表"
           onPointerDown={handleSvgPointerDown}
@@ -3346,7 +3470,7 @@ function TrendChart({
                 const opacity = hoveredIdx == null || isHov ? 0.94 : 0.42;
 
                 if (bucket.total <= 0) {
-                  if (n > 48) return null;
+                  if (stepX < 14) return null;
                   const tickW = Math.max(4, Math.min(barW * 0.72, 12));
                   return (
                     <line
@@ -3413,7 +3537,7 @@ function TrendChart({
                 {pctValues.map((pct, idx) => {
                   if (pct == null) return null;
                   const isIsolated = runs.some(([s, e]) => s === idx && e === idx);
-                  if (!isIsolated && n > 24 && hoveredIdx !== idx) return null;
+                  if (!isIsolated && stepX < 28 && hoveredIdx !== idx) return null;
                   const isHov = hoveredIdx === idx;
                   return (
                     <circle
@@ -3432,198 +3556,419 @@ function TrendChart({
           })()}
 
           {/* Latency Distribution Sub-view (Single Metric Independent Y-Axis) */}
-          {mode === "latency" && activeLatencyMetric !== "tps" && (
-            allSeriesHidden ? (
-              <text
-                x={PAD.left + plotW / 2}
-                y={PAD.top + plotH / 2 + 4}
-                textAnchor="middle"
-                fill="var(--muted-fg)"
-                fontSize="12"
-              >
-                已隐藏全部延迟图层，点击上方图例或「恢复全部」重新显示
-              </text>
-            ) : !hasLatencyData ? (
-              <text
-                x={PAD.left + plotW / 2}
-                y={PAD.top + plotH / 2 + 4}
-                textAnchor="middle"
-                fill="var(--muted-fg)"
-                fontSize="12"
-              >
-                {!hasAnyLatencySampleInSeries
-                  ? "当前时段内暂无延迟样本"
-                  : `当前时段暂无 ${activeLatencyMeta.label} 样本，可切换其他指标`}
-              </text>
-            ) : highDensityLatency ? (
-              /* High-density mode (n > 40): contiguous P50-P95 band + solid P50 line + dashed Avg line */
-              <g>
-                {collectContiguousRuns(latencyStats).map(([runStart, runEnd]) => {
-                  if (runStart === runEnd) {
-                    const stat = latencyStats[runStart]!;
-                    const cx = centerX(runStart);
-                    const yP50 = toY(stat.p50);
-                    const yP95 = toY(stat.p95);
-                    const barH = Math.max(4, yP50 - yP95);
-                    const barTop = Math.max(PAD.top, Math.min(yZero - 4, yP50 - barH));
+          {mode === "latency" && activeLatencyMetric !== "tps" && (() => {
+            const renderCappedTopCap = (cx: number, yTop: number, width: number, isHov: boolean) => {
+              const half = width >= 8 ? width / 2 + 1.5 : Math.max(width / 2 + 1, 2.8);
+              return (
+                <line
+                  x1={cx - half}
+                  x2={cx + half}
+                  y1={yTop}
+                  y2={yTop}
+                  stroke="var(--warn-fg)"
+                  strokeWidth={isHov ? 2.2 : 1.8}
+                  strokeDasharray={width >= 8 ? "2.6 1.8" : "2 1.4"}
+                  strokeLinecap="round"
+                />
+              );
+            };
+
+            const capReferenceLine = hasCappedVisibleLatency && (() => {
+              const yCap = toY(latencyCapMs);
+              return (
+                <g pointerEvents="none">
+                  <line
+                    x1={PAD.left}
+                    x2={W - PAD.right}
+                    y1={yCap}
+                    y2={yCap}
+                    stroke="var(--warn-fg)"
+                    strokeOpacity="0.46"
+                    strokeWidth="1.2"
+                    strokeDasharray="4 3"
+                  />
+                  <text
+                    x={W - PAD.right}
+                    y={Math.max(12, yCap - 5)}
+                    textAnchor="end"
+                    fill="var(--warn-fg)"
+                    fontSize="10"
+                    opacity="0.88"
+                    className="mono-num"
+                  >
+                    直方图上限 {formatDurationMs(latencyCapMs)}
+                  </text>
+                </g>
+              );
+            })();
+
+            if (allSeriesHidden) {
+              return (
+                <text
+                  x={PAD.left + plotW / 2}
+                  y={PAD.top + plotH / 2 + 4}
+                  textAnchor="middle"
+                  fill="var(--muted-fg)"
+                  fontSize="12"
+                >
+                  已隐藏全部延迟图层，点击上方图例或「恢复全部」重新显示
+                </text>
+              );
+            }
+
+            if (!hasLatencyData) {
+              return (
+                <text
+                  x={PAD.left + plotW / 2}
+                  y={PAD.top + plotH / 2 + 4}
+                  textAnchor="middle"
+                  fill="var(--muted-fg)"
+                  fontSize="12"
+                >
+                  {!hasAnyLatencySampleInSeries
+                    ? "当前时段内暂无延迟样本"
+                    : `当前时段暂无 ${activeLatencyMeta.label} 样本，可切换其他指标`}
+                </text>
+              );
+            }
+
+            if (latencyRenderMode === "band") {
+              /* High-density band mode (stepX < 6px): contiguous P50-P95 band + solid P50 line + dashed Avg line */
+              return (
+                <g>
+                  {capReferenceLine}
+                  {collectContiguousRuns(latencyStats).map(([runStart, runEnd]) => {
+                    if (runStart === runEnd) {
+                      const stat = latencyStats[runStart]!;
+                      const cx = centerX(runStart);
+                      const yP50 = toY(stat.p50);
+                      const yP95 = toY(stat.p95);
+                      const barH = Math.max(4, yP50 - yP95);
+                      const barTop = Math.max(PAD.top, Math.min(yZero - 4, yP50 - barH));
+                      const p95Capped = isLatencyCapped(stat.p95, latencyCapMs);
+                      return (
+                        <g key={`hd-single-${runStart}`}>
+                          {showLatencyRange && !stat.isSingle && (
+                            <>
+                              <rect
+                                x={cx - 3}
+                                y={barTop}
+                                width={6}
+                                height={barH}
+                                rx="2"
+                                fill={activeLatencyMeta.color}
+                                fillOpacity="0.30"
+                                stroke={activeLatencyMeta.color}
+                                strokeWidth="1.2"
+                              />
+                              {p95Capped && renderCappedTopCap(cx, barTop, 6, hoveredIdx === runStart)}
+                            </>
+                          )}
+                          {showLatencyP50 && (
+                            <circle
+                              cx={cx}
+                              cy={yP50}
+                              r="3"
+                              fill={activeLatencyMeta.color}
+                              stroke="var(--card)"
+                              strokeWidth="1.2"
+                            />
+                          )}
+                          {showLatencyAvg && stat.avg != null && (
+                            <polygon
+                              points={`${cx},${toY(stat.avg) - 3} ${cx + 3},${toY(stat.avg)} ${cx},${toY(stat.avg) + 3} ${cx - 3},${toY(stat.avg)}`}
+                              fill="var(--foreground)"
+                              stroke="var(--card)"
+                              strokeWidth="1"
+                            />
+                          )}
+                        </g>
+                      );
+                    }
+
+                    let upperEdge = "";
+                    let lowerEdge = "";
+                    let p50Path = "";
+                    let avgPath = "";
+                    let avgPen = false;
+
+                    for (let i = runStart; i <= runEnd; i++) {
+                      const stat = latencyStats[i]!;
+                      const x = centerX(i).toFixed(1);
+                      const y95 = toY(stat.p95).toFixed(1);
+                      const y50 = toY(stat.p50).toFixed(1);
+                      upperEdge += i === runStart ? `M${x},${y95}` : ` L${x},${y95}`;
+                      p50Path += i === runStart ? `M${x},${y50}` : ` L${x},${y50}`;
+                      if (stat.avg != null) {
+                        const yA = toY(stat.avg).toFixed(1);
+                        avgPath += avgPen ? ` L${x},${yA}` : ` M${x},${yA}`;
+                        avgPen = true;
+                      } else {
+                        avgPen = false;
+                      }
+                    }
+                    for (let i = runEnd; i >= runStart; i--) {
+                      const stat = latencyStats[i]!;
+                      const x = centerX(i).toFixed(1);
+                      const y50 = toY(stat.p50).toFixed(1);
+                      lowerEdge += ` L${x},${y50}`;
+                    }
+                    const bandPath = `${upperEdge}${lowerEdge} Z`;
+
                     return (
-                      <g key={`hd-single-${runStart}`}>
-                        {showLatencyRange && !stat.isSingle && (
-                          <rect
-                            x={cx - 3}
-                            y={barTop}
-                            width={6}
-                            height={barH}
-                            rx="2"
-                            fill={activeLatencyMeta.color}
-                            fillOpacity="0.30"
-                            stroke={activeLatencyMeta.color}
-                            strokeWidth="1.2"
-                          />
+                      <g key={`hd-run-${runStart}`}>
+                        {showLatencyRange && (
+                          <>
+                            <path d={bandPath} fill={activeLatencyMeta.color} fillOpacity="0.22" />
+                            <path
+                              d={upperEdge}
+                              fill="none"
+                              stroke={activeLatencyMeta.color}
+                              strokeWidth="1.15"
+                              strokeOpacity="0.58"
+                            />
+                          </>
                         )}
                         {showLatencyP50 && (
-                          <circle
-                            cx={cx}
-                            cy={yP50}
-                            r="3"
-                            fill={activeLatencyMeta.color}
-                            stroke="var(--card)"
-                            strokeWidth="1.2"
+                          <path
+                            d={p50Path}
+                            fill="none"
+                            stroke={activeLatencyMeta.color}
+                            strokeWidth="2.1"
+                            strokeLinejoin="round"
+                            strokeLinecap="round"
                           />
                         )}
-                        {showLatencyAvg && stat.avg != null && (
-                          <polygon
-                            points={`${cx},${toY(stat.avg) - 3} ${cx + 3},${toY(stat.avg)} ${cx},${toY(stat.avg) + 3} ${cx - 3},${toY(stat.avg)}`}
-                            fill="var(--foreground)"
-                            stroke="var(--card)"
-                            strokeWidth="1"
+                        {showLatencyAvg && avgPath && (
+                          <path
+                            d={avgPath}
+                            fill="none"
+                            stroke="var(--foreground)"
+                            strokeWidth="1.4"
+                            strokeDasharray="3 3"
+                            strokeOpacity="0.72"
                           />
                         )}
                       </g>
                     );
-                  }
+                  })}
 
-                  let upperEdge = "";
-                  let lowerEdge = "";
-                  let p50Path = "";
-                  let avgPath = "";
-                  let avgPen = false;
-
-                  for (let i = runStart; i <= runEnd; i++) {
-                    const stat = latencyStats[i]!;
-                    const x = centerX(i).toFixed(1);
-                    const y95 = toY(stat.p95).toFixed(1);
-                    const y50 = toY(stat.p50).toFixed(1);
-                    upperEdge += i === runStart ? `M${x},${y95}` : ` L${x},${y95}`;
-                    p50Path += i === runStart ? `M${x},${y50}` : ` L${x},${y50}`;
-                    if (stat.avg != null) {
-                      const yA = toY(stat.avg).toFixed(1);
-                      avgPath += avgPen ? ` L${x},${yA}` : ` M${x},${yA}`;
-                      avgPen = true;
-                    } else {
-                      avgPen = false;
-                    }
-                  }
-                  for (let i = runEnd; i >= runStart; i--) {
-                    const stat = latencyStats[i]!;
-                    const x = centerX(i).toFixed(1);
-                    const y50 = toY(stat.p50).toFixed(1);
-                    lowerEdge += ` L${x},${y50}`;
-                  }
-                  const bandPath = `${upperEdge}${lowerEdge} Z`;
-
-                  return (
-                    <g key={`hd-run-${runStart}`}>
-                      {showLatencyRange && (
-                        <>
-                          <path d={bandPath} fill={activeLatencyMeta.color} fillOpacity="0.22" />
-                          <path
-                            d={upperEdge}
-                            fill="none"
-                            stroke={activeLatencyMeta.color}
-                            strokeWidth="1.15"
-                            strokeOpacity="0.58"
+                  {/* High-density hover vertical indicator + P95 / P50 / Avg markers */}
+                  {hoveredIdx != null && !brush?.isDragging && (() => {
+                    const stat = latencyStats[hoveredIdx];
+                    const cx = centerX(hoveredIdx);
+                    const p95Capped = stat != null && isLatencyCapped(stat.p95, latencyCapMs);
+                    return (
+                      <g pointerEvents="none">
+                        <line
+                          x1={cx}
+                          x2={cx}
+                          y1={PAD.top}
+                          y2={yZero}
+                          stroke="var(--border-strong)"
+                          strokeWidth="1.2"
+                          strokeDasharray="2 2"
+                        />
+                        {stat && showLatencyRange && (
+                          <circle
+                            cx={cx}
+                            cy={toY(stat.p95)}
+                            r="3.6"
+                            fill="var(--card)"
+                            stroke={p95Capped ? "var(--warn-fg)" : activeLatencyMeta.color}
+                            strokeWidth="1.8"
                           />
-                        </>
-                      )}
-                      {showLatencyP50 && (
-                        <path
-                          d={p50Path}
-                          fill="none"
-                          stroke={activeLatencyMeta.color}
-                          strokeWidth="2.1"
-                          strokeLinejoin="round"
-                          strokeLinecap="round"
-                        />
-                      )}
-                      {showLatencyAvg && avgPath && (
-                        <path
-                          d={avgPath}
-                          fill="none"
-                          stroke="var(--foreground)"
-                          strokeWidth="1.4"
-                          strokeDasharray="3 3"
-                          strokeOpacity="0.72"
-                        />
-                      )}
-                    </g>
-                  );
-                })}
+                        )}
+                        {stat && showLatencyP50 && (
+                          <circle
+                            cx={cx}
+                            cy={toY(stat.p50)}
+                            r="4.2"
+                            fill={activeLatencyMeta.color}
+                            stroke="var(--card)"
+                            strokeWidth="1.6"
+                          />
+                        )}
+                        {stat && showLatencyAvg && stat.avg != null && (() => {
+                          const yA = toY(stat.avg);
+                          const r = 4;
+                          return (
+                            <polygon
+                              points={`${cx},${yA - r} ${cx + r},${yA} ${cx},${yA + r} ${cx - r},${yA}`}
+                              fill="var(--foreground)"
+                              stroke="var(--card)"
+                              strokeWidth="1.3"
+                            />
+                          );
+                        })()}
+                      </g>
+                    );
+                  })()}
+                </g>
+              );
+            }
 
-                {/* High-density hover vertical indicator + P95 / P50 / Avg markers */}
-                {hoveredIdx != null && !brush?.isDragging && (() => {
-                  const stat = latencyStats[hoveredIdx];
-                  const cx = centerX(hoveredIdx);
-                  return (
-                    <g pointerEvents="none">
-                      <line
-                        x1={cx}
-                        x2={cx}
-                        y1={PAD.top}
-                        y2={yZero}
-                        stroke="var(--border-strong)"
-                        strokeWidth="1.2"
-                        strokeDasharray="2 2"
-                      />
-                      {stat && showLatencyRange && (
-                        <circle
-                          cx={cx}
-                          cy={toY(stat.p95)}
-                          r="3.6"
-                          fill="var(--card)"
-                          stroke={activeLatencyMeta.color}
-                          strokeWidth="1.8"
-                        />
-                      )}
-                      {stat && showLatencyP50 && (
-                        <circle
-                          cx={cx}
-                          cy={toY(stat.p50)}
-                          r="4.2"
-                          fill={activeLatencyMeta.color}
-                          stroke="var(--card)"
-                          strokeWidth="1.6"
-                        />
-                      )}
-                      {stat && showLatencyAvg && stat.avg != null && (() => {
-                        const yA = toY(stat.avg);
-                        const r = 4;
-                        return (
-                          <polygon
-                            points={`${cx},${yA - r} ${cx + r},${yA} ${cx},${yA + r} ${cx - r},${yA}`}
+            if (latencyRenderMode === "compact") {
+              /* Compact range-bar mode (6px <= stepX < 14px): slim bars, crisp P50 ticks, subtle Avg dots, hover crosshair */
+              const dotR = Math.max(1.7, Math.min(2.3, compactBoxW * 0.28));
+              const singleDotR = Math.max(2.1, Math.min(2.8, compactBoxW * 0.34));
+              const barRx = compactBoxW >= 6 ? 1.8 : 1.1;
+
+              return (
+                <g>
+                  {capReferenceLine}
+                  {hoveredIdx != null && !brush?.isDragging && hoveredIdx >= 0 && hoveredIdx < n && (
+                    <line
+                      pointerEvents="none"
+                      x1={centerX(hoveredIdx)}
+                      x2={centerX(hoveredIdx)}
+                      y1={PAD.top}
+                      y2={yZero}
+                      stroke="var(--border-strong)"
+                      strokeWidth="1.15"
+                      strokeDasharray="2 2"
+                    />
+                  )}
+
+                  {latencyStats.map((stat, idx) => {
+                    if (!stat) return null;
+                    const cx = centerX(idx);
+                    const isHov = hoveredIdx === idx;
+                    const slotOpacity = hoveredIdx == null || isHov ? 1 : 0.45;
+                    const yP50 = toY(stat.p50);
+
+                    if (stat.isSingle) {
+                      const p50Capped = isLatencyCapped(stat.p50, latencyCapMs);
+                      return (
+                        <g
+                          key={`lat-compact-single-${idx}`}
+                          style={{ opacity: slotOpacity, transition: "opacity 110ms ease" }}
+                        >
+                          {(showLatencyP50 || showLatencyRange) && (
+                            <>
+                              <line
+                                x1={cx - compactBoxW / 2}
+                                x2={cx + compactBoxW / 2}
+                                y1={yP50}
+                                y2={yP50}
+                                stroke={activeLatencyMeta.color}
+                                strokeWidth={isHov ? 1.8 : 1.3}
+                                strokeLinecap="round"
+                                opacity="0.82"
+                              />
+                              <circle
+                                cx={cx}
+                                cy={yP50}
+                                r={isHov ? 3.8 : singleDotR}
+                                fill={activeLatencyMeta.color}
+                                stroke="var(--card)"
+                                strokeWidth={isHov ? 1.5 : 1}
+                              />
+                              {p50Capped && renderCappedTopCap(cx, Math.max(PAD.top, yP50 - (isHov ? 4.5 : 3.5)), compactBoxW, isHov)}
+                            </>
+                          )}
+                          {!showLatencyP50 && !showLatencyRange && showLatencyAvg && stat.avg != null && (
+                            <circle
+                              cx={cx}
+                              cy={toY(stat.avg)}
+                              r={isHov ? 3.8 : dotR}
+                              fill="var(--foreground)"
+                              stroke="var(--card)"
+                              strokeWidth={isHov ? 1.5 : 1}
+                            />
+                          )}
+                        </g>
+                      );
+                    }
+
+                    const yP95 = toY(stat.p95);
+                    const rawBoxH = yP50 - yP95;
+                    const barH = Math.max(3, rawBoxH);
+                    const barTop = rawBoxH >= 3
+                      ? yP95
+                      : Math.max(PAD.top, Math.min(yZero - 3, yP50 - 3));
+                    const barBottom = barTop + barH;
+                    const yAvg = stat.avg != null ? toY(stat.avg) : undefined;
+                    const p95Capped = isLatencyCapped(stat.p95, latencyCapMs);
+
+                    return (
+                      <g
+                        key={`lat-compact-bar-${idx}`}
+                        style={{ opacity: slotOpacity, transition: "opacity 110ms ease" }}
+                      >
+                        {showLatencyAvg && showLatencyRange && yAvg != null && yAvg < barTop && (
+                          <line
+                            x1={cx}
+                            x2={cx}
+                            y1={yAvg}
+                            y2={barTop}
+                            stroke="var(--foreground)"
+                            strokeWidth={isHov ? 1.2 : 0.9}
+                            opacity={isHov ? 0.8 : 0.48}
+                          />
+                        )}
+                        {showLatencyAvg && showLatencyRange && yAvg != null && yAvg > barBottom && (
+                          <line
+                            x1={cx}
+                            x2={cx}
+                            y1={barBottom}
+                            y2={yAvg}
+                            stroke="var(--foreground)"
+                            strokeWidth={isHov ? 1.2 : 0.9}
+                            opacity={isHov ? 0.8 : 0.48}
+                          />
+                        )}
+
+                        {showLatencyRange && (
+                          <>
+                            <rect
+                              x={cx - compactBoxW / 2}
+                              y={barTop}
+                              width={compactBoxW}
+                              height={barH}
+                              rx={barRx}
+                              fill={activeLatencyMeta.color}
+                              fillOpacity={isHov ? 0.44 : 0.30}
+                              stroke={activeLatencyMeta.color}
+                              strokeWidth={isHov ? 1.5 : 1}
+                            />
+                            {p95Capped && renderCappedTopCap(cx, barTop, compactBoxW, isHov)}
+                          </>
+                        )}
+
+                        {showLatencyP50 && (
+                          <line
+                            x1={cx - compactBoxW / 2}
+                            x2={cx + compactBoxW / 2}
+                            y1={yP50}
+                            y2={yP50}
+                            stroke={activeLatencyMeta.color}
+                            strokeWidth={isHov ? 2.3 : 1.75}
+                            strokeLinecap="round"
+                          />
+                        )}
+
+                        {showLatencyAvg && yAvg != null && (
+                          <circle
+                            cx={cx}
+                            cy={yAvg}
+                            r={isHov ? 3.8 : dotR}
                             fill="var(--foreground)"
                             stroke="var(--card)"
-                            strokeWidth="1.3"
+                            strokeWidth={isHov ? 1.5 : 0.9}
                           />
-                        );
-                      })()}
-                    </g>
-                  );
-                })()}
-              </g>
-            ) : (
-              /* Standard density mode (n <= 40): P50-P95 floating rounded bars + bold P50 + dashed trend + Avg diamond */
+                        )}
+                      </g>
+                    );
+                  })}
+                </g>
+              );
+            }
+
+            /* Standard density mode (stepX >= 14px): P50-P95 floating rounded bars + bold P50 + faint dashed trend + Avg diamond */
+            return (
               <g>
+                {capReferenceLine}
                 {showLatencyP50 && (() => {
                   const p50TrendPath = buildPolylinePath(
                     latencyStats.map((s) => s?.p50),
@@ -3651,6 +3996,7 @@ function TrendChart({
                   const yP50 = toY(stat.p50);
 
                   if (stat.isSingle) {
+                    const p50Capped = isLatencyCapped(stat.p50, latencyCapMs);
                     return (
                       <g
                         key={`lat-single-${idx}`}
@@ -3659,8 +4005,8 @@ function TrendChart({
                         {(showLatencyP50 || showLatencyRange) && (
                           <>
                             <line
-                              x1={cx - capW / 2}
-                              x2={cx + capW / 2}
+                              x1={cx - standardCapW / 2}
+                              x2={cx + standardCapW / 2}
                               y1={yP50}
                               y2={yP50}
                               stroke={activeLatencyMeta.color}
@@ -3676,6 +4022,7 @@ function TrendChart({
                               stroke="var(--card)"
                               strokeWidth="1.5"
                             />
+                            {p50Capped && renderCappedTopCap(cx, Math.max(PAD.top, yP50 - (isHov ? 5.5 : 4.5)), standardBoxW, isHov)}
                           </>
                         )}
                         {!showLatencyP50 && !showLatencyRange && showLatencyAvg && stat.avg != null && (
@@ -3699,6 +4046,7 @@ function TrendChart({
                   const barBottom = barTop + barH;
                   const yAvg = stat.avg != null ? toY(stat.avg) : undefined;
                   const diamondR = isHov ? 4.3 : 3.3;
+                  const p95Capped = isLatencyCapped(stat.p95, latencyCapMs);
 
                   return (
                     <g
@@ -3731,24 +4079,27 @@ function TrendChart({
 
                       {/* P50-P95 floating rounded range bar */}
                       {showLatencyRange && (
-                        <rect
-                          x={cx - boxW / 2}
-                          y={barTop}
-                          width={boxW}
-                          height={barH}
-                          rx="2.5"
-                          fill={activeLatencyMeta.color}
-                          fillOpacity={isHov ? 0.42 : 0.30}
-                          stroke={activeLatencyMeta.color}
-                          strokeWidth={isHov ? 1.7 : 1.35}
-                        />
+                        <>
+                          <rect
+                            x={cx - standardBoxW / 2}
+                            y={barTop}
+                            width={standardBoxW}
+                            height={barH}
+                            rx="2.5"
+                            fill={activeLatencyMeta.color}
+                            fillOpacity={isHov ? 0.42 : 0.30}
+                            stroke={activeLatencyMeta.color}
+                            strokeWidth={isHov ? 1.7 : 1.35}
+                          />
+                          {p95Capped && renderCappedTopCap(cx, barTop, standardBoxW, isHov)}
+                        </>
                       )}
 
                       {/* Bold P50 median line */}
                       {showLatencyP50 && (
                         <line
-                          x1={cx - boxW / 2}
-                          x2={cx + boxW / 2}
+                          x1={cx - standardBoxW / 2}
+                          x2={cx + standardBoxW / 2}
                           y1={yP50}
                           y2={yP50}
                           stroke={activeLatencyMeta.color}
@@ -3770,8 +4121,8 @@ function TrendChart({
                   );
                 })}
               </g>
-            )
-          )}
+            );
+          })()}
 
           {/* Streaming Tokens/sec (tps) Sub-view */}
           {mode === "latency" && activeLatencyMetric === "tps" && (
@@ -3796,7 +4147,7 @@ function TrendChart({
                 当前时段内暂无有效流式速率样本（仅统计含流式生成耗时的样本）
               </text>
             ) : highDensityTps ? (
-              /* High density (> 28 buckets): contiguous area fill + crisp line */
+              /* High density (stepX < 10px): contiguous area fill + crisp line */
               <g>
                 {collectContiguousRuns(tpsValues).map(([runStart, runEnd]) => {
                   if (runStart === runEnd) {
@@ -3859,63 +4210,70 @@ function TrendChart({
                   </g>
                 )}
               </g>
-            ) : (
-              /* Low density (<= 28 buckets): soft rounded bars + top connecting line */
-              <g>
-                {tpsValues.map((val, idx) => {
-                  if (val == null) return null;
-                  const cx = centerX(idx);
-                  const yTop = toY(val);
-                  const h = Math.max(3, yZero - yTop);
-                  const isHov = hoveredIdx === idx;
-                  const opacity = hoveredIdx == null || isHov ? 1 : 0.44;
-                  return (
-                    <rect
-                      key={`tps-bar-${idx}`}
-                      x={cx - barW / 2}
-                      y={yZero - h}
-                      width={barW}
-                      height={h}
-                      rx="3"
-                      fill="#0ea5e9"
-                      fillOpacity={isHov ? 0.45 : 0.28}
-                      stroke="#0ea5e9"
-                      strokeWidth={isHov ? 1.6 : 1.25}
-                      style={{ opacity, transition: "opacity 110ms ease" }}
-                    />
-                  );
-                })}
-                {(() => {
-                  const lineD = buildPolylinePath(tpsValues, toY);
-                  return lineD ? (
-                    <path
-                      d={lineD}
-                      fill="none"
-                      stroke="#0ea5e9"
-                      strokeWidth="2"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      opacity="0.88"
-                    />
-                  ) : null;
-                })()}
-                {tpsValues.map((val, idx) => {
-                  if (val == null) return null;
-                  const isHov = hoveredIdx === idx;
-                  return (
-                    <circle
-                      key={`tps-dot-${idx}`}
-                      cx={centerX(idx)}
-                      cy={toY(val)}
-                      r={isHov ? 4.5 : 3}
-                      fill="#0ea5e9"
-                      stroke="var(--card)"
-                      strokeWidth="1.5"
-                    />
-                  );
-                })}
-              </g>
-            )
+            ) : (() => {
+              /* Standard / compact bar density (stepX >= 10px): soft rounded bars + top connecting line */
+              const tpsRuns = collectContiguousRuns(tpsValues);
+              const tpsBarRx = barW >= 7 ? 3 : 1.6;
+              return (
+                <g>
+                  {tpsValues.map((val, idx) => {
+                    if (val == null) return null;
+                    const cx = centerX(idx);
+                    const yTop = toY(val);
+                    const h = Math.max(3, yZero - yTop);
+                    const isHov = hoveredIdx === idx;
+                    const opacity = hoveredIdx == null || isHov ? 1 : 0.44;
+                    return (
+                      <rect
+                        key={`tps-bar-${idx}`}
+                        x={cx - barW / 2}
+                        y={yZero - h}
+                        width={barW}
+                        height={h}
+                        rx={tpsBarRx}
+                        fill="#0ea5e9"
+                        fillOpacity={isHov ? 0.45 : 0.28}
+                        stroke="#0ea5e9"
+                        strokeWidth={isHov ? 1.6 : stepX < 16 ? 1.0 : 1.25}
+                        style={{ opacity, transition: "opacity 110ms ease" }}
+                      />
+                    );
+                  })}
+                  {(() => {
+                    const lineD = buildPolylinePath(tpsValues, toY);
+                    return lineD ? (
+                      <path
+                        d={lineD}
+                        fill="none"
+                        stroke="#0ea5e9"
+                        strokeWidth={stepX < 16 ? 1.7 : 2}
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        opacity="0.88"
+                      />
+                    ) : null;
+                  })()}
+                  {tpsValues.map((val, idx) => {
+                    if (val == null) return null;
+                    const isHov = hoveredIdx === idx;
+                    const isIsolated = tpsRuns.some(([s, e]) => s === idx && e === idx);
+                    if (!isHov && !isIsolated && stepX < 16) return null;
+                    const baseR = isIsolated ? 2.8 : stepX < 22 ? 2.2 : 3;
+                    return (
+                      <circle
+                        key={`tps-dot-${idx}`}
+                        cx={centerX(idx)}
+                        cy={toY(val)}
+                        r={isHov ? 4.5 : baseR}
+                        fill="#0ea5e9"
+                        stroke="var(--card)"
+                        strokeWidth={isHov ? 1.6 : 1.3}
+                      />
+                    );
+                  })}
+                </g>
+              );
+            })()
           )}
 
           {/* Brush-to-Zoom Selection Overlay */}
@@ -3969,19 +4327,26 @@ function TrendChart({
           })()}
 
           {/* X-axis tick labels */}
-          {xTickIndices.map((idx) => (
-            <text
-              key={`xtick-${idx}`}
-              x={centerX(idx)}
-              y={H - 10}
-              textAnchor="middle"
-              fill="var(--muted-fg)"
-              fontSize="10.5"
-              className="mono-num"
-            >
-              {formatBucketTick(series[idx].start, seriesStep, tzMode)}
-            </text>
-          ))}
+          {xTickIndices.map((idx) => {
+            const cx = centerX(idx);
+            const clampRight = idx === n - 1 && cx + 36 > W - 2;
+            const clampLeft = idx === 0 && cx - 36 < PAD.left - 8;
+            const anchor = clampRight ? "end" : clampLeft ? "start" : "middle";
+            const x = clampRight ? W - 4 : clampLeft ? PAD.left : cx;
+            return (
+              <text
+                key={`xtick-${idx}`}
+                x={x}
+                y={H - 10}
+                textAnchor={anchor}
+                fill="var(--muted-fg)"
+                fontSize="10.5"
+                className="mono-num"
+              >
+                {formatBucketTick(series[idx].start, seriesStep, tzMode)}
+              </text>
+            );
+          })}
 
           {/* Interactive per-bucket hit targets (hover scrub, click drill-down, keyboard roving focus) */}
           {series.map((pt, idx) => {
@@ -4067,6 +4432,7 @@ function BreakdownTable({
   dimension,
   scope,
   items,
+  latencyCapMs = DEFAULT_LATENCY_CAP_MS,
   activeSemantics,
   focusedKey,
   keyMap,
@@ -4081,6 +4447,7 @@ function BreakdownTable({
   dimension: AnalyticsBreakdownDimension;
   scope: "request" | "attempt";
   items: AnalyticsBreakdownItem[];
+  latencyCapMs?: number;
   activeSemantics: UsageSemantics | "";
   focusedKey: string;
   keyMap: Map<string, GatewayKey>;
@@ -4288,42 +4655,63 @@ function BreakdownTable({
                     <span className="text-muted-foreground">—</span>
                   )}
                 </td>
-                <td className="mono-num whitespace-nowrap text-xs text-muted-foreground">
-                  {hasItemLatency && item.latency ? (
-                    <div className="grid gap-0.5">
-                      <div>
-                        <span title="首响应头耗时（TTFB）">TTFB</span> {formatDurationMs(item.latency.ttfb_p50_ms)}/{formatDurationMs(item.latency.ttfb_p95_ms)}
-                        {" · "}
-                        <span title="首内容耗时（TTFT）">TTFT</span> {formatDurationMs(item.latency.ttft_p50_ms)}/{formatDurationMs(item.latency.ttft_p95_ms)}
-                      </div>
-                      <div>
-                        总耗时{" "}
-                        <strong className="text-foreground">
-                          {formatDurationMs(
-                            item.latency.duration_samples > 0 ? item.latency.duration_p50_ms : item.duration?.p50_ms,
-                          )}
-                        </strong>
-                        /
-                        {formatDurationMs(
-                          item.latency.duration_samples > 0 ? item.latency.duration_p95_ms : item.duration?.p95_ms,
-                        )}
-                        <span className="ml-1 text-[11px]">
-                          （均值 {formatDurationMs(
-                            item.latency.duration_samples > 0 ? item.latency.duration_avg_ms : item.duration?.avg_ms,
-                          )}）
-                        </span>
-                      </div>
-                    </div>
-                  ) : item.duration && item.duration.samples > 0 ? (
-                    <div>
-                      <strong className="text-foreground">{formatDurationMs(item.duration.p50_ms)}</strong>
-                      {" / "}{formatDurationMs(item.duration.p95_ms)}
-                      <span className="ml-1 text-[11px]">（均值 {formatDurationMs(item.duration.avg_ms)}）</span>
-                    </div>
-                  ) : (
-                    <span>—</span>
-                  )}
-                </td>
+                {(() => {
+                  const durP50 = hasItemLatency && item.latency
+                    ? (item.latency.duration_samples > 0 ? item.latency.duration_p50_ms : item.duration?.p50_ms)
+                    : item.duration?.p50_ms;
+                  const durP95 = hasItemLatency && item.latency
+                    ? (item.latency.duration_samples > 0 ? item.latency.duration_p95_ms : item.duration?.p95_ms)
+                    : item.duration?.p95_ms;
+                  const durAvg = hasItemLatency && item.latency
+                    ? (item.latency.duration_samples > 0 ? item.latency.duration_avg_ms : item.duration?.avg_ms)
+                    : item.duration?.avg_ms;
+                  const rowCapped = hasItemLatency && item.latency
+                    ? [
+                        item.latency.ttfb_p50_ms,
+                        item.latency.ttfb_p95_ms,
+                        item.latency.ttft_p50_ms,
+                        item.latency.ttft_p95_ms,
+                        durP50,
+                        durP95,
+                      ].some((v) => isLatencyCapped(v, latencyCapMs))
+                    : [durP50, durP95].some((v) => isLatencyCapped(v, latencyCapMs));
+                  const capTitle = rowCapped
+                    ? `部分估算分位已触及直方图上限（${formatDurationMs(latencyCapMs)}），均值仍为精确计算`
+                    : undefined;
+
+                  return (
+                    <td className="mono-num whitespace-nowrap text-xs text-muted-foreground" title={capTitle}>
+                      {hasItemLatency && item.latency ? (
+                        <div className="grid gap-0.5">
+                          <div>
+                            <span title="首响应头耗时（TTFB）">TTFB</span> {formatCappedLatency(item.latency.ttfb_p50_ms, latencyCapMs)}/{formatCappedLatency(item.latency.ttfb_p95_ms, latencyCapMs)}
+                            {" · "}
+                            <span title="首内容耗时（TTFT）">TTFT</span> {formatCappedLatency(item.latency.ttft_p50_ms, latencyCapMs)}/{formatCappedLatency(item.latency.ttft_p95_ms, latencyCapMs)}
+                          </div>
+                          <div>
+                            总耗时{" "}
+                            <strong className="text-foreground">
+                              {formatCappedLatency(durP50, latencyCapMs)}
+                            </strong>
+                            /
+                            {formatCappedLatency(durP95, latencyCapMs)}
+                            <span className="ml-1 text-[11px]">
+                              （均值 {formatDurationMs(durAvg)}）
+                            </span>
+                          </div>
+                        </div>
+                      ) : item.duration && item.duration.samples > 0 ? (
+                        <div>
+                          <strong className="text-foreground">{formatCappedLatency(durP50, latencyCapMs)}</strong>
+                          {" / "}{formatCappedLatency(durP95, latencyCapMs)}
+                          <span className="ml-1 text-[11px]">（均值 {formatDurationMs(durAvg)}）</span>
+                        </div>
+                      ) : (
+                        <span>—</span>
+                      )}
+                    </td>
+                  );
+                })()}
                 {hasAttemptTelemetry && (
                   <td className="mono-num whitespace-nowrap text-right text-xs font-medium text-foreground">
                     {formatTokensPerSec(item.tokens_per_sec) ?? <span className="text-muted-foreground">—</span>}
