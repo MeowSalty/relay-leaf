@@ -1,0 +1,30 @@
+# RelayLeaf
+
+> RelayLeaf 是一个单文件 Go 原生 AI API 网关，直接透传 OpenAI、Anthropic、Gemini 原生协议，内置中文管理台、纯 Go SQLite / PostgreSQL 存储与基于 `starlark-go` 的进程内沙箱策略引擎。
+
+## Starlark 策略编写（面向 AI / LLM）
+
+- [Starlark 策略编写手册（LLM 专用规范）](https://meowsalty.github.io/relay-leaf/llms-starlark.txt): 完整、零冗余的 Starlark 宿主约束、5 窗口 `ctx` 类型签名、返回值契约、受保护字段、硬上限、5 个可直接编译运行的完整配方及 CLI 离线测试说明。**让 AI 编写或审查 RelayLeaf Starlark 策略时优先提供此文档。**
+- [策略入门与执行边界](https://meowsalty.github.io/relay-leaf/policies/): 策略挂接顺序、多策略串联/冲突规则、沙箱限制与资源预算。
+- [生命周期与 API 参考](https://meowsalty.github.io/relay-leaf/policies/reference): 5 个钩子函数、`ctx` 权限矩阵、返回值表与 `recovery_memory` 机制。
+- [常见策略示例](https://meowsalty.github.io/relay-leaf/policies/examples): 可直接复用的请求清洗、预提交修复重试、健康隔离与恢复记忆闭环示例。
+
+## 使用指南
+
+- [介绍与定位](https://meowsalty.github.io/relay-leaf/guide/introduction): 设计取舍、核心能力与边界说明。
+- [快速开始](https://meowsalty.github.io/relay-leaf/guide/quick-start): 构建、初始化管理员与首次原生协议调用。
+- [部署与运维](https://meowsalty.github.io/relay-leaf/guide/deployment): CLI 子命令、一键安装脚本、环境变量全表、SQLite/PostgreSQL 部署与反向代理配置。
+- [核心概念与配置](https://meowsalty.github.io/relay-leaf/guide/concepts): 上游、凭据继承、独立代理、模型目录同步与发布机制。
+- [路由、粘性与故障转移](https://meowsalty.github.io/relay-leaf/guide/routing): 模型解析、会话软粘性、Responses 引用追踪、动态健康与隔离。
+- [用量与观测诊断](https://meowsalty.github.io/relay-leaf/guide/observability): 请求/尝试时间线、统计分析、实时状态与脱敏策略。
+
+## 接口参考
+
+- [数据面原生接口](https://meowsalty.github.io/relay-leaf/reference/data-plane): OpenAI、Anthropic、Gemini 原生端点、认证载体与模型发现。
+- [管理 API 概览](https://meowsalty.github.io/relay-leaf/reference/management-api): `/api/admin/v1/` 接口分组、登录会话与管理令牌鉴权。
+- [本地开发与文档协作](https://meowsalty.github.io/relay-leaf/development/contributing): 仓库结构、Taskfile 任务与文档验收。
+
+## 离线策略 CLI
+
+- `relay-leaf policy check [--json] <FILE|->`: 离线编译校验 Starlark 策略语法、钩子签名与编译期预算（退出码 `0` 通过、`1` 校验失败、`2` 用法错误）。
+- `relay-leaf policy test <FILE|-> --window WINDOW [--input FILE|-] [--memory-enabled]`: 使用真实策略宿主对单个窗口进行离线模拟执行，输出结构化返回值与预算消耗。

@@ -1,0 +1,581 @@
+# RelayLeaf Starlark Policy Authoring Guide (for LLMs)
+
+> 本文档是 RelayLeaf 内嵌 Starlark 策略引擎（基于 Go `starlark-go`）的唯一权威编程规范，供 AI 助手与开发者编写、修改和审查策略脚本使用。所有规则均与当前服务端宿主实现严格一致。
+
+## 1. 角色与快速工作流
+
+RelayLeaf 策略脚本负责**纯确定性计算**：读取只读上下文 `ctx`，返回结构化修改建议或控制意图；真实网络发送、等待、重试、隔离与记忆落库均由网关程序校验并执行。
+
+推荐编写与验证闭环：
+1. 明确需求涉及的窗口（`prepare_request` / `response_headers` / `response_body` / `response_frame` / `attempt_result`）及是否需要 `recovery_memory`。
+2. 严守下方「硬性禁区清单」与「类型签名参考」编写脚本。
+3. 使用离线 CLI 验证语法、钩子签名与单窗口真实执行结果：
+   - `relay-leaf policy check <policy.star>`
+   - `relay-leaf policy test <policy.star> --window <WINDOW> --input <fixture.json>`
+4. 在管理台「策略」页粘贴保存（支持行级编译报错定位）并挂接到 `Request Profile`、`Upstream` 或 `Credential`。
+
+## 2. 硬性禁区清单（违反即编译失败或运行时丢弃）
+
+1. **零外部模块**：禁止 `import`、`from ... import`、`load(...)`。无 `json`、`re`、`time`、`math`、`http`、`open` 等模块；JSON 读写仅通过 `ctx.*_json()` 与 `{"json": val}` 完成。
+2. **严禁 Python 专有语法**：
+   - 禁止 `is` / `is not`（必须用 `== None` / `!= None`）；
+   - 禁止 f-string（`f"..."`，请用字符串拼接、`"%s" % (x,)` 或 `"{}".format(x)`）；
+   - 禁止 `while` 循环（必须用有界 `for ... in range(...)`）；
+   - 禁止递归（自递归或互递归均会报错）；
+   - 禁止 `set` 字面量 `{1, 2}` 或 `set()` 内置函数（请用 `dict` 键代替）；
+   - 禁止 `try` / `except` / `finally` / `raise` / `with` / `class` / `yield` / `async` / `await` / `del` / `assert` / `global` / `nonlocal`；
+   - 禁止顶层 `if` / `for` 语句与全局变量重赋值（顶层仅允许定义常量与 `def` 函数）。
+3. **钩子签名硬约束**：每份脚本必须至少定义 5 个支持钩子之一；每个钩子必须是顶层 `def <hook>(ctx):`，**精确 1 个必填位置参数**（禁止默认值、`*args`、`**kwargs`）。
+4. **每次调用完全无状态**：每次钩子调用都会重新初始化模块级全局变量；禁止用顶层 `dict`/`list` 跨请求存状态（跨请求必须使用 `recovery_memory`）。
+5. **`ctx` 深度只读冻结**：`ctx` 及其直接属性（`facts`、`headers`、`query`、`previous_failure`、`continue_plan`、`runtime_health`、`memory`、`target_memory`、`pending_memory`）均不可原地修改；若需加工请先拷贝（如 `list(...)`、`dict(...)`）。仅 `ctx.*_json()` 返回全新可变的 `dict`/`list`。
+6. **返回值原子校验**：钩子只能返回 `None` 或 `dict`（最多 `12` 个键，每个键 `<= 24` 字节）。只要存在任意非法键、受保护字段、越界值或窗口不合法字段，**整个钩子返回值全部丢弃**并报 `ErrOutput`。
+7. **`model` 与 `body` 互斥**：在 `prepare_request` 的同一次返回中，严禁同时返回 `"model"` 和 `"body"`。
+8. **安全读取 `status`**：传输失败时 `ctx.facts` 不含 `"status"` 键；在响应/尝试窗口中**必须始终使用 `ctx.facts.get("status", 0)`**。
+9. **恢复记忆属性守卫**：仅当策略挂接项开启 `recovery_memory: true` 时，`ctx` 才存在 `memory`、`target_memory`、`pending_memory` 属性；未开启时直接访问会抛运行时错误。兼容两种模式时必须先用 `hasattr(ctx, "memory")` / `hasattr(ctx, "target_memory")` / `hasattr(ctx, "pending_memory")` 检查。
+10. **预提交缓冲前提**：`response_body` 仅在非 SSE、非二进制响应且 `response_headers` 成功返回 `buffer` 时才会触发；`response_headers` 中不存在 `ctx.text()` / `ctx.json()`。
+11. **SSE 提交后禁止重试/修复**：SSE 响应头已提交给客户端后，在 `response_frame` 中返回 `continue` 或 `repair` 属于非法输出，会立即中断流式响应。
+12. **仅标准 Starlark 内置函数**：可用 `len`、`str`、`int`、`float`、`bool`、`dict`、`list`、`tuple`、`range`、`enumerate`、`sorted`、`min`、`max`、`all`、`any`、`type`、`hasattr`、`getattr`、`dir`、`repr`、`reversed`、`zip`、`fail`、`hash`、`abs`、`chr`、`ord`、`print`（静默空操作）；无自定义全局符号。
+
+## 3. 类型签名参考
+
+```pyi
+from typing import Any, Literal, TypedDict
+
+Window = Literal[
+    "prepare_request",
+    "response_headers",
+    "response_body",
+    "response_frame",
+    "attempt_result",
+]
+
+# --- Facts 结构（按窗口区分） ---
+
+class EntryPrepareFacts(TypedDict):
+    scope: Literal["entry"]
+    native_interface: Literal["openai", "anthropic", "gemini"]
+    version: Literal["v1", "v1beta"]
+    operation: str  # 如 "chat_completions" | "responses" | "messages" | "generate"
+    model: str
+    original_model: str
+    original_model_state: Literal["available", "missing", "invalid", "ambiguous", "unavailable"]
+
+class TargetPrepareFacts(TypedDict):
+    scope: Literal["target"]
+    native_interface: Literal["openai", "anthropic", "gemini"]
+    version: Literal["v1", "v1beta"]
+    operation: str
+    model: str  # 当前 wire_model
+    original_model: str
+    original_model_state: Literal["available", "missing", "invalid", "ambiguous", "unavailable"]
+    attempt: int               # 1-based 当前总尝试序号
+    max_attempts: int
+    same_target_attempts: int  # 当前目标已尝试次数
+    remaining_candidates: int  # 剩余未尝试且可用候选数
+
+class ResponseAttemptFacts(TypedDict, total=False):
+    # 必选字段
+    native_interface: Literal["openai", "anthropic", "gemini"]
+    version: Literal["v1", "v1beta"]
+    operation: str
+    wire_model: str
+    selected_wire_model: str
+    original_model: str
+    original_model_state: Literal["available", "missing", "invalid", "ambiguous", "unavailable"]
+    attempt: int
+    max_attempts: int
+    same_target_attempts: int
+    remaining_candidates: int
+    upstream_id: int
+    credential_id: int
+    sending: Literal["unknown", "not_sent", "sent"]
+    attempt_state: Literal["response_received", "transport_failure"]
+    # 条件存在字段：务必用 .get() 读取
+    status: int  # 仅 attempt_state == "response_received" 时存在
+    transport_error: Literal["connect", "timeout", "write", "response", "other"]  # 仅 transport_failure 时存在
+
+# --- 子视图结构 ---
+
+class PreviousFailure(TypedDict, total=False):
+    status: int
+    state: str
+    sending: str
+    upstream_id: int
+    credential_id: int
+    wire_model: str
+    transport_error: str  # 可选
+
+class RuntimeHealth(TypedDict):
+    error_rate: float           # 短窗口 60s 失败率
+    smoothed_ttfb_ms: int | None
+    tokens_per_sec: float | None
+    in_flight: int
+    tier: Literal["fast", "normal", "slow", "degraded", "suspended"]
+    cooldown: bool
+    suspended: bool
+    sample_count: int
+
+class ContinuePlan(TypedDict):
+    action: Literal["stop", "retry_same", "reselect"]
+    delay_ms: int
+
+class PendingMemory(TypedDict):
+    data: Any
+    action: Literal["write", "forget"]
+    scope: Literal["independent", "target"]
+    evidence: str               # "original" | "written" | ""
+    require_delivery: bool
+
+# --- 各窗口只读上下文 ctx ---
+
+class BaseContext:
+    window: Window
+    facts: dict[str, Any]
+    headers: dict[str, list[str]]  # 键统一小写，已剥离受保护头
+    previous_failure: PreviousFailure | None
+    runtime_health: RuntimeHealth | None  # entry prepare_request 中为 None
+    def previous_text(self) -> tuple[str | None, str | None]: ...
+    def previous_json(self) -> tuple[Any, str | None]: ...
+    # 以下 3 个属性仅在挂接项开启 recovery_memory: true 时存在（未开启时属性不存在！）
+    memory: Any
+    target_memory: Any
+    pending_memory: PendingMemory | None
+
+class PrepareRequestContext(BaseContext):
+    window: Literal["prepare_request"]
+    facts: EntryPrepareFacts | TargetPrepareFacts
+    query: dict[str, list[str]]    # 保留原始大小写，已剥离受保护查询参数
+    def text(self) -> tuple[str | None, str | None]: ...
+    def json(self) -> tuple[Any, str | None]: ...
+
+class ResponseHeadersContext(BaseContext):
+    window: Literal["response_headers"]
+    facts: ResponseAttemptFacts
+    continue_plan: ContinuePlan | None
+    # 注意：response_headers 没有 ctx.text() 和 ctx.json()
+    def replay_text(self) -> tuple[str | None, str | None]: ...
+    def replay_json(self) -> tuple[Any, str | None]: ...
+    def final_text(self) -> tuple[str | None, str | None]: ...
+    def final_json(self) -> tuple[Any, str | None]: ...
+
+class ResponseBodyContext(BaseContext):
+    window: Literal["response_body"]
+    facts: ResponseAttemptFacts
+    continue_plan: ContinuePlan | None
+    def text(self) -> tuple[str | None, str | None]: ...
+    def json(self) -> tuple[Any, str | None]: ...
+    def replay_text(self) -> tuple[str | None, str | None]: ...
+    def replay_json(self) -> tuple[Any, str | None]: ...
+    def final_text(self) -> tuple[str | None, str | None]: ...
+    def final_json(self) -> tuple[Any, str | None]: ...
+
+class ResponseFrameContext(BaseContext):
+    window: Literal["response_frame"]
+    facts: ResponseAttemptFacts
+    continue_plan: ContinuePlan | None
+    def text(self) -> tuple[str | None, str | None]: ...  # 原始单条 SSE 帧文本
+    def json(self) -> tuple[Any, str | None]: ...         # 解析 SSE data: 负载为 JSON
+    def replay_text(self) -> tuple[str | None, str | None]: ...
+    def replay_json(self) -> tuple[Any, str | None]: ...
+    def final_text(self) -> tuple[str | None, str | None]: ...
+    def final_json(self) -> tuple[Any, str | None]: ...
+
+class AttemptResultContext(BaseContext):
+    window: Literal["attempt_result"]
+    facts: ResponseAttemptFacts
+    continue_plan: ContinuePlan | None
+    def text(self) -> tuple[str | None, str | None]: ...  # 未缓冲时返回 (None, err)
+    def json(self) -> tuple[Any, str | None]: ...
+    def replay_text(self) -> tuple[str | None, str | None]: ...
+    def replay_json(self) -> tuple[Any, str | None]: ...
+    def final_text(self) -> tuple[str | None, str | None]: ...
+    def final_json(self) -> tuple[Any, str | None]: ...
+
+# --- 钩子返回值结构（返回 None 或 dict） ---
+
+BodyEdit = dict[Literal["json"], Any] | dict[Literal["text"], str]
+FrameBodyEdit = BodyEdit | dict[Literal["drop"], Literal[True]]
+
+class BufferRequest(TypedDict):
+    max_bytes: int           # 1..262144
+    allow_passthrough: bool
+
+class ContinueProposal(TypedDict, total=False):
+    action: Literal["stop", "retry_same", "reselect"]  # 必填
+    delay_ms: int  # 0..30000；action == "stop" 时禁止非零
+
+class IsolateProposal(TypedDict, total=False):
+    scope: Literal["target", "credential", "upstream"]  # 必填
+    mode: Literal["cooldown", "suspend"]                # 必填
+    reason: str                                         # 必填，1..64 UTF-8 字节
+    duration_ms: int  # cooldown 必填正整数（钳位至 3600000）；suspend 禁止非零
+
+class MemoryWriteProposal(TypedDict, total=False):
+    action: Literal["write"]              # 必填
+    scope: Literal["independent", "target"]  # 必填
+    evidence: Literal["original", "written"] # 必填
+    data: Any                             # 必填，JSON 编码 <= 4096 字节
+    require_delivery: bool                # 可选，默认 False
+
+class MemoryForgetProposal(TypedDict):
+    action: Literal["forget"]
+    scope: Literal["independent", "target"]  # 禁止附带 data / evidence / require_delivery=True
+
+class PolicyResult(TypedDict, total=False):
+    headers: dict[str, list[str] | tuple[str, ...] | None]  # prepare_request, response_headers；空列表 [] 非法，None 表示删除
+    query: dict[str, list[str] | tuple[str, ...] | None]    # prepare_request；None 表示删除
+    model: str                                              # prepare_request；非空，且禁止与 body 同返
+    body: BodyEdit | FrameBodyEdit | None                   # prepare_request, response_body, response_frame（drop 仅 response_frame）
+    buffer: BufferRequest                                   # response_headers
+    repair: BodyEdit | None                                 # 4 个响应/尝试窗口（禁止 drop）
+    continue_: ContinueProposal                             # 实际键名为 "continue"，4 个响应/尝试窗口
+    isolate: IsolateProposal | None                         # 4 个响应/尝试窗口
+    memory: MemoryWriteProposal | MemoryForgetProposal      # 全部 5 窗口（须 recovery_memory: true）
+    use_target_memory: bool                                 # prepare_request（须 recovery_memory: true 且 ctx.target_memory != None）
+    confirm_memory: bool                                    # 4 个响应/尝试窗口（须 recovery_memory: true 且 ctx.pending_memory != None）
+```
+
+> 说明：由于 `continue` 是 Python 关键字，上面 `pyi` 存根中写作 `continue_`，**实际 Starlark 返回字典中的键名必须是 `"continue"`**。
+
+### 单窗口允许返回键速查
+
+| 返回键 | `prepare_request` | `response_headers` | `response_body` | `response_frame` | `attempt_result` |
+| --- | --- | --- | --- | --- | --- |
+| `headers` | 允许 | 允许 | — | — | — |
+| `query` | 允许 | — | — | — | — |
+| `model` | 允许（不可与 `body` 同返） | — | — | — | — |
+| `body` | 允许（`json`/`text`） | — | 允许（`json`/`text`） | 允许（`json`/`text`/`drop`） | — |
+| `buffer` | — | 允许 | — | — | — |
+| `repair` | — | 允许 | 允许 | 允许（仅预提交） | 允许 |
+| `continue` | — | 允许 | 允许 | 允许（仅预提交） | 允许 |
+| `isolate` | — | 允许 | 允许 | 允许 | 允许 |
+| `memory` | 需开启记忆 | 需开启记忆 | 需开启记忆 | 需开启记忆 | 需开启记忆 |
+| `use_target_memory` | 需开启记忆且有目标记忆 | — | — | — | — |
+| `confirm_memory` | — | 需开启记忆且有待确认记忆 | 同左 | 同左 | 同左 |
+
+## 4. 受保护字段与资源硬上限
+
+### 受保护字段（不可读写，返回修改直接触发 `ErrOutput`）
+
+- **受保护 HTTP 头（共 20 个，大小写不敏感）**：
+  `authorization`, `x-api-key`, `api-key`, `x-goog-api-key`, `proxy-authorization`, `proxy-authenticate`, `www-authenticate`, `cookie`, `set-cookie`, `host`, `connection`, `proxy-connection`, `keep-alive`, `upgrade`, `content-length`, `content-type`, `content-encoding`, `transfer-encoding`, `te`, `trailer`
+- **受保护查询参数（共 6 个）**：
+  `key`, `alt`, `api_key`, `apikey`, `access_token`, `token`
+
+### 硬上限速查
+
+| 限制项 | 单次钩子上限 | 执行单元/全局上限 | 备注 |
+| --- | --- | --- | --- |
+| 策略源码体积 | `128 KiB`（`131,072` B） | — | UTF-8 编码 |
+| 执行步数（Steps） | `100,000` | `400,000` | 编译初始化同为 `100,000` |
+| 输入读取（InputBytes） | `256 KiB` | `1 MiB` | `ctx.*_text()`/`ctx.*_json()` 按需计费 |
+| 输出返回（OutputBytes） | `256 KiB` | `1 MiB` | 含头、查询、正文、修复、隔离、记忆 |
+| 墙钟时间（WallTime） | `250 ms` | `500 ms` | 编译初始化同为 `250 ms` |
+| 返回字典规模 | 最多 `12` 键，单键 `<= 24 B` | — | 空字典 `{}` 等同 `None` |
+| JSON 嵌套深度 | `48` 层 | — | 读写双向检查 |
+| 预提交缓冲 `buffer` | `1 B`–`262,144 B`（`256 KiB`） | 等待上限 `5 s` | 必须同时传 `max_bytes` 与 `allow_passthrough` |
+| 单条 SSE 帧 | `1 MiB` | — | `text` 改写须以 `\n\n` 结尾且不含内嵌 `\n\n` |
+| `continue.delay_ms` | `0`–`30,000 ms` | `60,000 ms`（单请求总计） | `"stop"` 禁止非零延迟 |
+| `isolate` | `duration_ms`: `1`–`3,600,000 ms` | `reason`: `1`–`64 B` | `suspend` 禁止非零 `duration_ms` |
+| `recovery_memory` | 单条 `4 KiB` JSON | `2048` 条 / `4 MiB` / 默认 `30 min` TTL | 仅进程内有效（TTL 可在系统设置调整） |
+
+## 5. 完整可编译实战配方
+
+> 以下 5 个脚本均为**完整、独立、可直接通过 `relay-leaf policy check` 编译**的 Starlark 策略源码。
+
+### 配方 1：请求 JSON 清理与无损兜底
+
+```python
+DROP_KEYS = ("unsupported_vendor_flag", "client_debug_tag")
+
+def prepare_request(ctx):
+    headers = {}
+    if ctx.facts["scope"] == "target" and ctx.runtime_health != None:
+        headers["X-Relay-Health-Tier"] = [ctx.runtime_health["tier"]]
+
+    data, err = ctx.json()
+    if err != None or type(data) != "dict":
+        if len(headers) > 0:
+            return {"headers": headers}
+        return None
+
+    changed = False
+    for key in DROP_KEYS:
+        if key in data:
+            data.pop(key)
+            changed = True
+
+    if not changed:
+        return {"headers": headers} if len(headers) > 0 else None
+
+    result = {"body": {"json": data}}
+    if len(headers) > 0:
+        result["headers"] = headers
+    return result
+```
+
+### 配方 2：429/400 预提交缓冲、参数修复与退避重试
+
+```python
+def response_headers(ctx):
+    status = ctx.facts.get("status", 0)
+    if status == 400 or status == 429 or status == 503:
+        return {
+            "buffer": {
+                "max_bytes": 16384,
+                "allow_passthrough": True,
+            }
+        }
+    return None
+
+def response_body(ctx):
+    status = ctx.facts.get("status", 0)
+
+    if status == 429:
+        retry_after = ctx.headers.get("retry-after", [])
+        delay_ms = 2000
+        if len(retry_after) > 0 and retry_after[0].isdigit():
+            delay_ms = min(int(retry_after[0]) * 1000, 30000)
+
+        action = "reselect" if ctx.facts["remaining_candidates"] > 0 else "retry_same"
+        return {
+            "continue": {
+                "action": action,
+                "delay_ms": delay_ms,
+            }
+        }
+
+    if status == 400 and ctx.facts["attempt"] < ctx.facts["max_attempts"]:
+        err_body, err = ctx.json()
+        replay, replay_err = ctx.replay_json()
+        if err == None and replay_err == None and type(replay) == "dict":
+            if "reasoning_effort" in replay:
+                replay.pop("reasoning_effort")
+                return {
+                    "repair": {"json": replay},
+                    "continue": {
+                        "action": "retry_same",
+                        "delay_ms": 100,
+                    },
+                }
+
+    return None
+```
+
+### 配方 3：SSE 流式帧过滤与改写
+
+```python
+def response_frame(ctx):
+    data, err = ctx.json()
+    if err != None or type(data) != "dict":
+        return None
+
+    # 1. 丢弃上游多余的调试心跳事件
+    if data.get("type") == "debug_ping":
+        return {"body": {"drop": True}}
+
+    # 2. 清理流式块中不希望暴露给客户端的私有字段
+    if "internal_debug" in data:
+        data.pop("internal_debug")
+        return {"body": {"json": data}}
+
+    return None
+```
+
+### 配方 4：动态健康冷却隔离与传输失败转移
+
+```python
+def response_headers(ctx):
+    status = ctx.facts.get("status", 0)
+    health = ctx.runtime_health
+
+    if status >= 500 and health != None:
+        if health["sample_count"] >= 4 and health["error_rate"] >= 0.5:
+            result = {
+                "isolate": {
+                    "scope": "credential",
+                    "mode": "cooldown",
+                    "duration_ms": 60000,
+                    "reason": "high_5xx_error_rate",
+                }
+            }
+            if ctx.facts["remaining_candidates"] > 0:
+                result["continue"] = {"action": "reselect"}
+            return result
+
+    return None
+
+def attempt_result(ctx):
+    if ctx.facts.get("attempt_state") == "transport_failure":
+        if ctx.facts["remaining_candidates"] > 0:
+            err_kind = ctx.facts.get("transport_error", "other")
+            return {
+                "isolate": {
+                    "scope": "upstream",
+                    "mode": "cooldown",
+                    "duration_ms": 30000,
+                    "reason": "transport_" + err_kind,
+                },
+                "continue": {"action": "reselect"},
+            }
+    return None
+```
+
+### 配方 5：会话恢复记忆（`recovery_memory`）两阶段确认闭环
+
+> 挂接此策略到 `Upstream` 或 `Credential` 时须开启 `recovery_memory: true`，所属 Request Profile 须开启 `allow_retries: true`。
+
+```python
+def prepare_request(ctx):
+    if ctx.facts["scope"] != "target" or not hasattr(ctx, "target_memory"):
+        return None
+
+    mem = ctx.target_memory
+    if type(mem) != "dict" or not mem.get("drop_reasoning_effort", False):
+        return None
+
+    data, err = ctx.json()
+    if err != None or type(data) != "dict" or "reasoning_effort" not in data:
+        return None
+
+    data.pop("reasoning_effort")
+    return {
+        "body": {"json": data},
+        "use_target_memory": True,
+    }
+
+def response_headers(ctx):
+    if ctx.facts.get("status", 0) == 400:
+        return {
+            "buffer": {
+                "max_bytes": 16384,
+                "allow_passthrough": True,
+            }
+        }
+    return None
+
+def response_body(ctx):
+    if ctx.facts.get("status", 0) != 400:
+        return None
+    if ctx.facts["attempt"] >= ctx.facts["max_attempts"]:
+        return None
+
+    err_text, text_err = ctx.text()
+    replay, replay_err = ctx.replay_json()
+    if text_err != None or replay_err != None or type(replay) != "dict":
+        return None
+    if "reasoning_effort" not in replay or "reasoning_effort" not in err_text:
+        return None
+
+    replay.pop("reasoning_effort")
+    result = {
+        "repair": {"json": replay},
+        "continue": {
+            "action": "retry_same",
+            "delay_ms": 50,
+        },
+    }
+    if hasattr(ctx, "memory"):
+        result["memory"] = {
+            "action": "write",
+            "scope": "target",
+            "evidence": "written",
+            "require_delivery": True,
+            "data": {"drop_reasoning_effort": True},
+        }
+    return result
+
+def attempt_result(ctx):
+    if not hasattr(ctx, "pending_memory"):
+        return None
+
+    state = ctx.facts.get("attempt_state", "")
+    status = ctx.facts.get("status", 0)
+
+    if ctx.pending_memory != None:
+        if state == "response_received" and status >= 200 and status < 300:
+            return {"confirm_memory": True}
+        if state == "response_received" and status >= 400:
+            return {"confirm_memory": False}
+        return None
+
+    # 若已有目标记忆生效后依然返回 400，主动遗忘陈旧记忆
+    if ctx.target_memory != None and state == "response_received" and status == 400:
+        return {
+            "memory": {
+                "action": "forget",
+                "scope": "target",
+            }
+        }
+    return None
+```
+
+## 6. CLI 离线校验与模拟
+
+无需启动数据库或网关服务，使用 `relay-leaf` 二进制即可完成离线语法检查与真实宿主模拟：
+
+```bash
+# 1. 离线编译与钩子签名检查（支持 --json 与从 stdin 读取 "-"）
+relay-leaf policy check ./my_policy.star
+relay-leaf policy check --json ./my_policy.star
+
+# 2. 单窗口真实宿主模拟执行（支持参数在文件前或文件后）
+relay-leaf policy test ./my_policy.star --window response_body --input ./fixture.json
+relay-leaf policy test ./my_policy.star --window prepare_request --memory-enabled --input ./fixture.json
+```
+
+退出码：`0` 成功；`1` I/O、夹具 JSON 非法、策略编译/执行/返回值或预算错误；`2` CLI 用法、未知窗口或参数错误。注意：不可同时对脚本与 `--input` 均传入 `-`。
+
+典型 `--input` 测试夹具（JSON，字段均可选，按窗口按需提供）：
+
+```json
+{
+  "facts": {
+    "native_interface": "openai",
+    "version": "v1",
+    "operation": "chat_completions",
+    "wire_model": "gpt-5",
+    "selected_wire_model": "gpt-5",
+    "original_model": "gpt-5",
+    "original_model_state": "available",
+    "attempt": 1,
+    "max_attempts": 3,
+    "same_target_attempts": 1,
+    "remaining_candidates": 1,
+    "upstream_id": 1,
+    "credential_id": 1,
+    "sending": "sent",
+    "attempt_state": "response_received",
+    "status": 400
+  },
+  "headers": {
+    "x-request-id": ["req_123"]
+  },
+  "body": {
+    "error": {
+      "message": "Unknown parameter: reasoning_effort"
+    }
+  },
+  "replay_body": {
+    "model": "gpt-5",
+    "reasoning_effort": "high",
+    "messages": [{"role": "user", "content": "hi"}]
+  },
+  "memory_enabled": true
+}
+```
+
+夹具完整支持的顶层键：`facts`、`headers`、`query`、`body` / `body_text`、`replay_body` / `replay_body_text`、`final_body` / `final_body_text`、`previous_failure`、`previous_body` / `previous_body_text`、`continue_plan`、`runtime_health`、`memory_enabled`、`memory`、`target_memory`、`pending_memory`。
+
+## 7. 输出前自检清单
+
+输出策略代码给用户前，逐项核对：
+- [ ] 无 `import`、`load`、`while`、递归、`set`、`is` / `is not`、f-string、`try`/`except`、顶层 `if`/`for` 或全局重赋值。
+- [ ] 至少定义 1 个支持钩子，且签名严格为 `def <hook>(ctx):`。
+- [ ] 未原地修改 `ctx.facts`、`ctx.headers`、`ctx.query`、`ctx.runtime_health`、`ctx.memory` 等冻结对象。
+- [ ] 响应/尝试窗口统一通过 `ctx.facts.get("status", 0)` 读取状态码。
+- [ ] `prepare_request` 未同时返回 `"model"` 与 `"body"`；未读写任何受保护头或受保护查询参数。
+- [ ] 返回字典中的 `headers`/`query` 值为非空列表或 `None`（绝无空列表 `[]`）。
+- [ ] 若使用 `response_body`，已在 `response_headers` 返回合法 `buffer`（`1 <= max_bytes <= 262144` 且含布尔值 `allow_passthrough`）。
+- [ ] 若使用 `recovery_memory`，读取前已用 `hasattr(ctx, ...)` 守卫，且 `use_target_memory` / `confirm_memory` 仅在对应记忆非 `None` 时返回。
+- [ ] 若涉及 `continue`，已提醒用户确认目标 Request Profile 开启 `allow_retries: true` 且留有 `max_attempts` 余量。
