@@ -2,6 +2,10 @@
 
 本页完整列出 RelayLeaf Starlark 策略宿主支持的钩子函数、`ctx` 只读上下文结构、返回值规范及跨请求恢复记忆接口。
 
+::: tip 面向 AI 助手的精简规范
+如果你希望让大模型直接编写或审查 RelayLeaf Starlark 策略，建议直接提供面向 LLM 优化的纯文本规范 [llms-starlark.txt](/llms-starlark.txt)（含完整 `pyi` 类型签名、禁区清单与可编译配方）。
+:::
+
 ## 1. 支持的 5 个钩子函数
 
 每份策略源码必须至少定义以下 5 个顶层函数之一，且**必须且仅接收 1 个必填位置参数**（`def <hook>(ctx):`，不得有默认值、`*args` 或 `**kwargs`）：
@@ -87,7 +91,7 @@
       "smoothed_ttfb_ms": 420,   # int 或 None
       "tokens_per_sec": 68.5,    # float 或 None
       "in_flight": 2,            # int，当前在途并发数
-      "tier": "normal",          # "fast" | "normal" | "slow" | "degraded"
+      "tier": "normal",          # "fast" | "normal" | "slow" | "degraded" | "suspended"
       "cooldown": False,         # bool
       "suspended": False,        # bool
       "sample_count": 8,         # int，短窗口样本数
@@ -120,4 +124,4 @@
 - **两类作用域**：
   - `"independent"`：仅按调用方 + 会话隔离，可在 `request_profile`、`upstream`、`credential` 任一层级使用，后续通过 `ctx.memory` 读取；
   - `"target"`：进一步绑定到具体 `(upstream, credential, native, version, wire_model)`，仅限 `upstream` / `credential` 挂接层使用，后续通过 `ctx.target_memory` 读取。
-- **两阶段确认写入**：在准备或响应阶段通过 `"memory": {"action": "write", ...}` 提出写入后，会进入 `ctx.pending_memory`；需在响应/尝试窗口返回 `"confirm_memory": True` 且满足采纳证据（`evidence` 与可选 `require_delivery`）后才会真正写入内存存储（单条上限 `4 KiB` JSON，TTL `30 分钟`，全局上限 `2048` 条 / `4 MiB`）。
+- **两阶段确认写入**：在准备或响应阶段通过 `"memory": {"action": "write", ...}` 提出写入后，会进入 `ctx.pending_memory`；需在响应/尝试窗口返回 `"confirm_memory": True` 且满足采纳证据（`evidence` 与可选 `require_delivery`）后才会真正写入内存存储（单条上限 `4 KiB` JSON，默认 TTL `30 分钟`，全局上限 `2048` 条 / `4 MiB`）。完整闭环写法参见 [常见策略示例 — 示例 4：会话恢复记忆](/policies/examples#示例-4-会话恢复记忆-recovery-memory-两阶段确认闭环)。

@@ -45,7 +45,7 @@ flowchart LR
 - **单二进制部署**：Go 单进程内嵌 React 中文管理台（`/admin/`），运行时零 Node 依赖；默认纯 Go SQLite（无 CGO），也支持 PostgreSQL。
 - **多上游与模型治理**：同一上游可按协议拆分地址、端点与认证；支持上游目录自动同步、手工模型名单、公开模型映射、原生模型直通，以及按上游配置的 HTTP/HTTPS/SOCKS5 代理或强制直连。
 - **粘性与故障转移**：支持会话软粘性、OpenAI Responses 引用追踪、单次尝试超时、SSE 保活、分错误重试，以及基于实时表现的动态健康分层与自动隔离。
-- **Starlark 策略扩展**：不改网关源码即可在进程内安全运行策略脚本，支持多策略有序挂接、请求清理、响应预提交修复、退避重试与会话级恢复记忆。
+- **Starlark 策略扩展**：不改网关源码即可在进程内安全运行策略脚本，支持多策略有序挂接、请求清理、响应预提交修复、退避重试、会话级恢复记忆，以及本地离线 CLI 校验与模拟（`relay-leaf policy check` / `policy test`）。
 - **观测与脱敏**：异步记录请求/尝试时间线、Token 用量、TTFB / TTFT 耗时分位与实时在途状态，并提供独立「统计分析」页与两级 UTC 预聚合趋势及多维排行；日志与诊断文本自动脱敏，默认不存请求正文。
 - **在线运维与数据维护**：提供系统设置面板，支持热调留存期限、目录刷新、动态健康门槛与会话时限，内置自动/手动数据清理、SQLite 空间整理与运行态日志级别热切。
 
@@ -93,7 +93,7 @@ task run '--' --listen 127.0.0.1:8080
 - [核心概念与配置](docs/guide/concepts.md) — 上游、凭据继承、代理、模型名单与发布机制
 - [路由、粘性与故障转移](docs/guide/routing.md) — 模型解析、粘性追踪、超时、重试与动态健康
 - [用量与观测诊断](docs/guide/observability.md) — 统计视图、实时运行态与数据保留
-- [Starlark 策略脚本](docs/policies/index.md) — 执行边界、[API 参考](docs/policies/reference.md) 与 [常见示例](docs/policies/examples.md)
+- [Starlark 策略脚本](docs/policies/index.md) — 执行边界、[API 参考](docs/policies/reference.md)、[常见示例](docs/policies/examples.md) 与面向 AI 编写的 [`llms-starlark.txt`](docs/public/llms-starlark.txt)（站点索引见 [`llms.txt`](docs/public/llms.txt)）
 - [数据面原生接口](docs/reference/data-plane.md) · [管理 API 概览](docs/reference/management-api.md)
 
 ## 本地开发

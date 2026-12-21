@@ -145,3 +145,104 @@ def attempt_result(ctx):
             }
     return None
 ```
+
+## 示例 4：会话恢复记忆（`recovery_memory`）两阶段确认闭环
+
+当某个特定上游拒绝某扩展参数（例如 `reasoning_effort` 返回 `400`）时，结合 `recovery_memory` 可以在首次失败修复后记住该结论，避免同一会话后续每次请求都重复试错：
+
+1. **首次失败并提议记忆**：`response_headers` 对 `400` 申请预提交缓冲；`response_body` 确认错误与 `reasoning_effort` 相关后，移除该字段生成 `repair` 与 `continue`，同时通过 `"memory": {"action": "write", "scope": "target", ...}` 提出待确认记忆；
+2. **两阶段确认或遗忘**：在重试成功返回 `2xx` 后，`attempt_result` 返回 `{"confirm_memory": True}` 正式提交记忆；若重试仍返回 `4xx/5xx` 则返回 `{"confirm_memory": False}` 拒绝；若已生效的旧记忆仍触发 `400`，主动通过 `action: "forget"` 清除；
+3. **后续请求直接复用**：`prepare_request`（`scope == "target"`）读取 `ctx.target_memory`，提前剔除 `reasoning_effort` 并声明 `"use_target_memory": True`。
+
+::: tip 生效前提
+本示例使用 `scope: "target"` 恢复记忆，须挂接在 `Upstream` 或 `Credential` 层并开启 `recovery_memory: true`；所属 Request Profile 须开启 `allow_retries: true` 且 `max_attempts >= 2`。脚本通过 `hasattr(ctx, ...)` 守卫记忆属性，未开启记忆时会自动退化为普通重试修复。
+:::
+
+```python
+def prepare_request(ctx):
+    if ctx.facts["scope"] != "target" or not hasattr(ctx, "target_memory"):
+        return None
+
+    mem = ctx.target_memory
+    if type(mem) != "dict" or not mem.get("drop_reasoning_effort", False):
+        return None
+
+    data, err = ctx.json()
+    if err != None or type(data) != "dict" or "reasoning_effort" not in data:
+        return None
+
+    data.pop("reasoning_effort")
+    return {
+        "body": {"json": data},
+        "use_target_memory": True,
+    }
+
+def response_headers(ctx):
+    if ctx.facts.get("status", 0) == 400:
+        return {
+            "buffer": {
+                "max_bytes": 16384,
+                "allow_passthrough": True,
+            }
+        }
+    return None
+
+def response_body(ctx):
+    if ctx.facts.get("status", 0) != 400:
+        return None
+    if ctx.facts["attempt"] >= ctx.facts["max_attempts"]:
+        return None
+
+    err_text, text_err = ctx.text()
+    replay, replay_err = ctx.replay_json()
+    if text_err != None or replay_err != None or type(replay) != "dict":
+        return None
+    if "reasoning_effort" not in replay or "reasoning_effort" not in err_text:
+        return None
+
+    replay.pop("reasoning_effort")
+    result = {
+        "repair": {"json": replay},
+        "continue": {
+            "action": "retry_same",
+            "delay_ms": 50,
+        },
+    }
+    if hasattr(ctx, "memory"):
+        result["memory"] = {
+            "action": "write",
+            "scope": "target",
+            "evidence": "written",
+            "require_delivery": True,
+            "data": {"drop_reasoning_effort": True},
+        }
+    return result
+
+def attempt_result(ctx):
+    if not hasattr(ctx, "pending_memory"):
+        return None
+
+    state = ctx.facts.get("attempt_state", "")
+    status = ctx.facts.get("status", 0)
+
+    if ctx.pending_memory != None:
+        if state == "response_received" and status >= 200 and status < 300:
+            return {"confirm_memory": True}
+        if state == "response_received" and status >= 400:
+            return {"confirm_memory": False}
+        return None
+
+    # 若已有目标记忆生效后依然返回 400，主动遗忘陈旧记忆
+    if ctx.target_memory != None and state == "response_received" and status == 400:
+        return {
+            "memory": {
+                "action": "forget",
+                "scope": "target",
+            }
+        }
+    return None
+```
+
+::: tip 本地离线校验与模拟
+修改示例后，可在不启动数据库与网关服务的情况下直接用 `relay-leaf policy check ./policy.star` 检查编译与钩子签名，并用 `relay-leaf policy test ./policy.star --window response_body --memory-enabled --input ./fixture.json` 模拟单窗口真实执行与预算消耗。详细用法见 [部署与运维 — `policy check / policy test`](/guide/deployment#policy-check-policy-test-—-离线策略校验与模拟)。
+:::

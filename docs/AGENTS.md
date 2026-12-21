@@ -26,13 +26,14 @@
 
 | 代码改动范围 | 需要核对与更新的文档 |
 | --- | --- |
-| `backend/cmd/relay-leaf/`（CLI 子命令、Flag、退出码、环境变量） | `docs/guide/quick-start.md`、`docs/guide/deployment.md`、根 `README.md` |
+| `backend/cmd/relay-leaf/`（CLI 子命令、Flag、退出码、环境变量） | `docs/guide/quick-start.md`、`docs/guide/deployment.md`、`docs/public/llms.txt`、`docs/public/llms-starlark.txt`、根 `README.md` |
 | `backend/internal/database/`（数据库配置、路由字段、超时/重试/代理/观测上限） | `docs/guide/deployment.md`、`docs/guide/concepts.md`、`docs/guide/routing.md`、`docs/guide/observability.md` |
 | `backend/internal/gateway/`（数据面端点、认证载体、模型发现、粘性、动态健康、隔离） | `docs/reference/data-plane.md`、`docs/guide/routing.md`、`docs/guide/concepts.md` |
-| `backend/internal/policy/`、`backend/internal/recovery/`（Starlark 钩子、`ctx` 字段、返回值、预算、恢复记忆） | `docs/policies/index.md`、`docs/policies/reference.md`、`docs/policies/examples.md` |
+| `backend/internal/policy/`、`backend/internal/recovery/`（Starlark 钩子、`ctx` 字段、返回值、预算、恢复记忆） | `docs/policies/index.md`、`docs/policies/reference.md`、`docs/policies/examples.md`、`docs/public/llms-starlark.txt`、`frontend/src/policy-assist.ts` |
 | `backend/internal/management/`、`api/management.md`（管理接口分组、鉴权、状态语义） | `docs/reference/management-api.md`、`docs/guide/concepts.md` |
 | `frontend/`（构建要求、`/admin/` 入口或核心配置流程变化） | `docs/guide/quick-start.md`、`docs/development/contributing.md`、根 `README.md` |
 | `Taskfile.yml`（构建/开发任务调整） | `docs/development/contributing.md`、根 `README.md` |
+| `docs/` 页面增删或重命名 | `docs/.vitepress/config.mts`、`docs/public/llms.txt`、根 `README.md` |
 
 ## 4. 写作风格与视觉规范
 

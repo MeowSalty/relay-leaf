@@ -9,6 +9,8 @@ relay-leaf serve [--listen ADDRESS] [--log-level LEVEL] [--log-format FORMAT]
 relay-leaf admin status
 relay-leaf admin init --username NAME
 relay-leaf admin recover --username NAME [--enable]
+relay-leaf policy check [--json] <FILE|->
+relay-leaf policy test <FILE|-> --window WINDOW [--input FILE|-] [--memory-enabled]
 relay-leaf version
 ```
 
@@ -62,6 +64,29 @@ relay-leaf admin recover --username admin [--enable]
 ```bash
 printf '%s\n' "$ADMIN_PASSWORD" | relay-leaf admin init --username admin
 ```
+
+### `policy check` / `policy test` — 离线策略校验与模拟
+
+无需连接数据库或启动网关服务，直接调用内嵌的真实 Starlark 策略宿主进行离线编译校验与单窗口执行模拟（参数支持放在脚本路径之前或之后；传入 `-` 可从 `stdin` 读取，但 `policy test` 不可同时对脚本与 `--input` 均传入 `-`）：
+
+```bash
+# 离线编译检查：校验语法、128 KiB 源码上限、钩子签名与编译期预算
+relay-leaf policy check ./my_policy.star
+relay-leaf policy check --json ./my_policy.star
+
+# 单窗口真实宿主模拟：输出结构化返回值与步数/字节/耗时预算占用
+relay-leaf policy test ./my_policy.star --window response_body --input ./fixture.json
+relay-leaf policy test ./my_policy.star --window prepare_request --memory-enabled --input ./fixture.json
+```
+
+| 子命令与参数 | 说明 |
+| --- | --- |
+| `policy check [--json] <FILE\|->` | 编译并校验 Starlark 源码与钩子签名；加 `--json` 输出结构化结果（含已定义钩子列表与错误定位） |
+| `policy test <FILE\|-> --window WINDOW` | 必填 `--window`：`prepare_request`、`response_headers`、`response_body`、`response_frame`、`attempt_result` |
+| `--input FILE\|-` | 可选 JSON 测试夹具文件（或 `-` 从 `stdin` 读取）；支持 `facts`、`headers`、`query`、`body` / `body_text`、`replay_body` / `replay_body_text`、`final_body` / `final_body_text`、`previous_failure`、`previous_body` / `previous_body_text`、`continue_plan`、`runtime_health`、`memory_enabled`、`memory`、`target_memory`、`pending_memory` |
+| `--memory-enabled` | 显式开启恢复记忆上下文（等价于夹具中 `"memory_enabled": true`） |
+
+- 退出码：`0` 表示编译/执行通过；`1` 表示文件读写失败、夹具 JSON 非法、策略语法、钩子签名、运行时错误、预算耗尽或返回值非法；`2` 表示 CLI 用法错误、未知窗口名或缺少必填参数。
 
 ### 退出码约定
 

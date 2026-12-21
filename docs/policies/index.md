@@ -68,6 +68,33 @@ Starlark 是源自 Bazel 的类 Python 确定性配置与脚本语言。语法�
 入口 `prepare_request`、每次尝试的目标 `prepare_request`、以及每个响应/帧/尝试窗口各自拥有一份共享的 `UnitBudget`（`400,000` 步 / `1 MiB` 输入 / `1 MiB` 输出 / `500 ms`）。超出累计预算时，观测诊断会归因到对应阶段作用域，而非简单怪罪链条上最后一份策略。
 :::
 
+## 5. 本地离线校验与 AI 辅助编写
+
+除了在管理台直接编辑并触发服务端行级编译校验外，RelayLeaf 还提供两类辅助工具：
+
+### 本地 CLI 离线检查与模拟
+
+无需启动数据库或网关服务，可直接通过二进制在本地完成编译检查和单窗口真实宿主模拟：
+
+```bash
+# 检查语法、钩子签名与编译期预算（支持 --json 或用 "-" 从 stdin 读取）
+relay-leaf policy check ./my_policy.star
+
+# 使用 JSON 夹具在真实宿主中模拟单个窗口执行，输出结构化返回值与预算消耗
+relay-leaf policy test ./my_policy.star --window prepare_request --input ./fixture.json
+```
+
+完整参数、夹具字段与退出码约定见 [部署与运维 — `policy check / policy test`](/guide/deployment#policy-check-policy-test-—-离线策略校验与模拟)。
+
+### 让 AI 准确编写 RelayLeaf Starlark 策略
+
+Starlark 虽与 Python 高度相似，但缺少 `import`/`while`/`set`/`is`/f-string 且对 `ctx` 只读视图和返回值有严格原子校验。为了让大模型一次性写出可直接编译运行的策略，文档站随静态资源发布了面向 LLM 的高密度规范文件：
+
+- **[llms-starlark.txt](/llms-starlark.txt)**：专为 AI 编写 Starlark 策略整理的权威规范，包含硬性禁区清单、5 窗口完整 `pyi` 类型签名、受保护字段、硬上限、5 个可直接编译的实战配方与输出前自检清单；
+- **[llms.txt](/llms.txt)**：RelayLeaf 文档站全局索引，便于外部 AI 工具快速发现策略规范与运维参考。
+
+在向任意 AI 助手提问时，可将 `llms-starlark.txt` 的内容或线上链接连同你的上游报错样本一并提供，并在生成后用 `relay-leaf policy check` / `policy test` 验收。
+
 ## 下一步
 
 - 查阅完整的钩子签名、`ctx` 属性权限矩阵、返回值结构与恢复记忆机制：[生命周期与 API 参考](/policies/reference)
