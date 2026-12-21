@@ -32,13 +32,13 @@ const scopeDefinitions: {
     value: "read",
     label: "只读（read）",
     badge: "只读",
-    description: "读取配置列表与详情、运行概览、统计分析与明细观测，以及只读无出网预览（永久不含密钥原文）。",
+    description: "查看配置、运行概览、统计分析与明细观测（不可查看任何密钥明文）。",
   },
   {
     value: "config:write",
-    label: "业务配置写（config:write）",
-    badge: "业务配置写",
-    description: "维护上游接入、凭据、模型、出站代理、请求配置、网关 Key、标签改名与目录/冷却运维。",
+    label: "配置管理（config:write）",
+    badge: "配置管理",
+    description: "增改业务配置（上游、凭据、代理、模型、请求配置、网关 Key）及执行目录与冷却运维。",
   },
 ];
 
@@ -92,7 +92,7 @@ export function AdminTokensPage() {
     setCreatedToken(undefined);
   }, []);
 
-  const draftDirty = creating && displayName.trim().length > 0;
+  const draftDirty = Boolean(createdToken) || (creating && displayName.trim().length > 0);
   const nowMs = Date.now();
   const items = query.data ?? [];
   const activeCount = items.filter((item) => getTokenStatus(item, nowMs).kind === "active").length;
@@ -148,7 +148,7 @@ export function AdminTokensPage() {
       <UnsavedChangesGuard dirty={draftDirty} />
       <PageHeader
         title="管理令牌"
-        description="签发 Bearer 令牌（rlm_...）供外部脚本调用管理 API；不可查看密钥原文、编辑策略/账号或修改系统设置。"
+        description="签发受控 API 令牌供外部脚本调用管理接口。"
         actions={
           <>
             <RefreshButton busy={query.isFetching} onClick={() => void refresh()} />
@@ -184,10 +184,9 @@ export function AdminTokensPage() {
           <Panel
             className="token-created-card"
             title={`已创建管理令牌：${createdToken.item.display_name}`}
-            description="完整令牌仅显示一次，离开或关闭后无法找回。"
             actions={
               <Badge tone="good" dot={false}>
-                <Check size={12} />一次性展示
+                <Check size={12} />仅显示一次
               </Badge>
             }
           >
@@ -195,9 +194,9 @@ export function AdminTokensPage() {
               <div className="notice notice-warn">
                 <ShieldAlert size={16} />
                 <div>
-                  <strong>请立即复制并保存</strong>
+                  <strong>请立即复制并保存，关闭后无法找回</strong>
                   <p className="text-xs">
-                    调用管理 API 时携带请求头 <code>Authorization: Bearer &lt;令牌&gt;</code>；若泄露请立即在下方吊销或删除。
+                    调用管理 API 时携带请求头 <code>Authorization: Bearer &lt;令牌&gt;</code>；若泄露请立即在下方吊销。
                   </p>
                 </div>
               </div>
@@ -208,6 +207,8 @@ export function AdminTokensPage() {
                   value={createdToken.token}
                   label="新建管理令牌明文"
                   copiedMessage="管理令牌已复制到剪贴板"
+                  buttonVariant="default"
+                  copyLabel="复制令牌"
                 />
               </div>
 
@@ -217,7 +218,7 @@ export function AdminTokensPage() {
                   <code className="text-foreground">{formatTokenPrefix(createdToken.item.token_prefix)}</code>
                 </span>
                 <span className="inline-flex flex-wrap items-center gap-1.5">
-                  <span>作用域：</span>
+                  <span>权限范围：</span>
                   {createdToken.item.scopes.map((scope) => (
                     <Badge key={scope} tone="neutral" dot={false}>{scopeBadgeLabel(scope)}</Badge>
                   ))}
@@ -229,7 +230,7 @@ export function AdminTokensPage() {
               </div>
 
               <div className="form-actions">
-                <Button variant="default" onClick={() => setCreatedToken(undefined)}>
+                <Button variant="outline" onClick={() => setCreatedToken(undefined)}>
                   <Check size={14} />我已保存，关闭显示
                 </Button>
               </div>
@@ -240,7 +241,7 @@ export function AdminTokensPage() {
         {creating && (
           <Panel
             title="创建新管理令牌"
-            description="归属当前账号，重启后仍有效，直至到期、吊销或所属账号停用。"
+            description="归属当前账号，重启后仍有效；不可用于查看密钥明文、编辑策略/账号或修改系统设置。"
           >
             <form
               className="form"
@@ -287,12 +288,12 @@ export function AdminTokensPage() {
               <div className="form-grid">
                 <Field
                   label="令牌名称"
-                  hint="必填，1–128 字节 UTF-8 字符；建议按使用场景或脚本用途命名。"
+                  hint="必填，1–128 字符；建议按用途或脚本名称填写。"
                 >
                   <input
                     required
                     autoComplete="off"
-                    placeholder="例如 all-api-hub-import"
+                    placeholder="例如 定时同步脚本"
                     value={displayName}
                     onChange={(event) => setDisplayName(event.target.value)}
                   />
@@ -318,12 +319,12 @@ export function AdminTokensPage() {
                       );
                     })}
                   </div>
-                  <small>到期后令牌将自动失效（返回 401）；如需长期集成可选择永不过期并定期轮换。</small>
+                  <small>到期后自动失效；如需长期集成可选择「永不过期」并定期轮换。</small>
                 </div>
               </div>
 
               <fieldset className="form-fieldset">
-                <legend>授权范围（至少选择一项）</legend>
+                <legend>权限范围（至少选择一项）</legend>
                 <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2">
                   {scopeDefinitions.map((def) => {
                     const checked = selectedScopes.includes(def.value);
@@ -343,7 +344,7 @@ export function AdminTokensPage() {
                   })}
                 </div>
                 {selectedScopes.length === 0 && (
-                  <span role="alert" className="field-error">请至少勾选一项授权范围。</span>
+                  <span role="alert" className="field-error">请至少勾选一项权限范围。</span>
                 )}
               </fieldset>
 
@@ -377,7 +378,7 @@ export function AdminTokensPage() {
             </div>
           )}
           {query.data && items.length === 0 && (
-            <Empty>暂无管理令牌，点击右上角「创建管理令牌」为自动化脚本或同步器签发受控凭证。</Empty>
+            <Empty>暂无管理令牌。需要用外部脚本调用管理接口时，可点击右上角「创建管理令牌」。</Empty>
           )}
           {items.length > 0 && (
             <div className="table-scroll">
@@ -386,7 +387,7 @@ export function AdminTokensPage() {
                   <tr>
                     <th scope="col">名称 / 前缀</th>
                     <th scope="col">归属账号</th>
-                    <th scope="col">作用域</th>
+                    <th scope="col">权限范围</th>
                     <th scope="col">状态</th>
                     <th scope="col">创建时间</th>
                     <th scope="col">到期时间</th>
@@ -434,10 +435,11 @@ export function AdminTokensPage() {
                           <div className="inline-flex items-center justify-end gap-1.5">
                             {isActive && (
                               <Confirm
-                                dangerous={false}
+                                dangerous
                                 label={<><Ban size={13} />吊销</>}
                                 title={`吊销管理令牌「${item.display_name}」`}
-                                description="吊销后令牌立即永久失效且不可恢复，记录仍保留在列表中。"
+                                confirmLabel="确认吊销"
+                                description="吊销后令牌立即失效，使用该令牌的脚本将立刻中断且不可恢复（记录仍保留在列表中）。"
                                 disabled={operation.busy || operation.blocked}
                                 onConfirm={() => {
                                   setErrorSource("mutate");
@@ -471,6 +473,7 @@ export function AdminTokensPage() {
                               dangerous
                               label={<><Trash2 size={13} />删除</>}
                               title={`永久删除管理令牌「${item.display_name}」`}
+                              confirmLabel="永久删除"
                               description={
                                 isActive
                                   ? "将永久删除该令牌记录；当前仍有效，删除后立即失效且不可恢复。"

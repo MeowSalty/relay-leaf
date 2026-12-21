@@ -43,7 +43,7 @@ export function AccountsPage() {
 
   return <>
     <UnsavedChangesGuard dirty={draftDirty} />
-    <PageHeader title="管理账号" description="管理可登录本控制台的管理员账号（权限相同），至少保留一个启用账号。" actions={<>
+    <PageHeader title="管理账号" description="管理可登录管理台的账号（权限相同），至少保留一个启用账号。" actions={<>
       <RefreshButton busy={query.isFetching} onClick={() => void refresh()} />
       <Button variant={creating ? "outline" : "default"} onClick={() => {
         setCreating((previous) => !previous);
@@ -63,7 +63,7 @@ export function AccountsPage() {
     />
     <div className="section-stack">
       {showBlockingFallback && operation.error && <ErrorNotice error={operation.error} reload={() => void refresh()} />}
-      {creating && <Panel title="创建新管理账号" description="设置初始密码并妥善告知对应管理员；密码保存后不可回读。">
+      {creating && <Panel title="创建新管理账号" description="设置初始密码并妥善保存，密码保存后无法再次查看。">
         <form className="form" onSubmit={(event) => {
           event.preventDefault();
           const trimmed = username.trim();
@@ -90,7 +90,7 @@ export function AccountsPage() {
           );
         }}>
           {showCreateInlineError && operation.error && <ErrorNotice error={operation.error} />}
-          <Field label="管理用户名" hint="1–128 字节 UTF-8 字符，不含首尾空白或控制字符。">
+          <Field label="用户名" hint="1–128 字符，不含首尾空格或特殊控制符。">
             <input required autoComplete="off" placeholder="例如 ops-admin"
               value={username} onChange={(event) => setUsername(event.target.value)} />
           </Field>
@@ -123,7 +123,7 @@ export function AccountsPage() {
         </form>
       </Panel>}
       <Panel
-        title="管理员账号列表"
+        title="管理账号列表"
         actions={query.data && <Badge tone="neutral" dot={false}>{enabledCount} 启用 / 共 {query.data.length} 个</Badge>}
       >
         {query.isLoading && <Loading />}
@@ -133,7 +133,7 @@ export function AccountsPage() {
           <thead>
             <tr>
               <th scope="col">用户名</th>
-              <th scope="col">账号标识</th>
+              <th scope="col">编号</th>
               <th scope="col">状态</th>
               <th scope="col" className="text-right">操作</th>
             </tr>
@@ -153,13 +153,15 @@ export function AccountsPage() {
               <td className="text-right">
                 <Confirm
                   label={account.enabled ? "停用" : "启用"}
-                  title={(account.enabled ? "停用管理账号 " : "启用管理账号 ") + account.username}
+                  title={(account.enabled ? "停用管理账号「" : "启用管理账号「") + account.username + "」"}
+                  confirmLabel={account.enabled ? (isSelf ? "停用并退出" : "确认停用") : "确认启用"}
+                  triggerTitle={isLastEnabled ? "至少需保留一个启用状态的管理账号" : undefined}
                   description={account.enabled
                     ? (isSelf
-                      ? "停用当前登录账号后，您的管理会话及名下全部有效管理令牌将立即永久失效并退出，后续需由其他启用管理员或部署侧命令恢复。"
-                      : "停用后该账号将失去管理权限，其全部现有登录会话与有效管理令牌将立即永久失效。")
-                    : "启用后该账号可重新凭有效密码登录建立管理会话（历史已吊销的管理令牌不会恢复）。"}
-                  dangerous={account.enabled && isSelf}
+                      ? "停用后您将被立即退出登录，且名下全部有效管理令牌将立即失效。后续需通过其他启用账号或服务器命令行恢复。"
+                      : "停用后该账号将无法登录，其现有登录会话与名下全部有效管理令牌将立即失效。")
+                    : "启用后该账号可重新登录管理台（此前已吊销的管理令牌不会恢复）。"}
+                  dangerous={account.enabled}
                   disabled={operation.busy || operation.blocked || isLastEnabled}
                   onConfirm={() => {
                     const disabling = account.enabled;
@@ -265,7 +267,7 @@ export function PasswordPage() {
             }}
           />
         </Field>
-        <Field label="新密码" hint={sameAsCurrent ? "提示：新密码与当前密码相同，提交后仍会使所有旧会话失效。" : "1–1024 字节单行 UTF-8 密码。"}>
+        <Field label="新密码" hint={sameAsCurrent ? "提示：新密码与当前密码相同，提交后仍会使所有旧登录会话失效。" : "支持 1–1024 字符单行密码。"}>
           <input
             required
             type="password"
