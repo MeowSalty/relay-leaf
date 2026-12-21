@@ -19,6 +19,7 @@ import {
 } from "./api";
 import { operationNames, protocols, type Protocol } from "./configuration";
 import { notifyError, toast } from "./feedback";
+import { computeLatencyAxis } from "./observability-shared";
 import {
   Badge, Button, Confirm, ErrorNotice, HelpTip, Panel, RefreshButton, ResourceReference,
 } from "./ui";
@@ -312,15 +313,6 @@ function getBucketLatencyStat(
     samples,
     isSingle,
   };
-}
-
-function niceAxisMax(maxVal: number): number {
-  if (!Number.isFinite(maxVal) || maxVal <= 0) return 100;
-  if (maxVal <= 10) return 10;
-  const mag = Math.pow(10, Math.floor(Math.log10(maxVal)));
-  const norm = maxVal / mag;
-  const nice = norm <= 1 ? 1 : norm <= 2 ? 2 : norm <= 5 ? 5 : 10;
-  return nice * mag;
 }
 
 function niceEvenCountMax(maxVal: number): number {
@@ -1212,7 +1204,10 @@ function RuntimeBucketChart({
       ),
     [latencyStats],
   );
-  const latencyYMax = niceAxisMax(latencyMaxRaw);
+  const { yMax: latencyYMax, ticks: latencyYTicks } = useMemo(
+    () => computeLatencyAxis(latencyMaxRaw, 2),
+    [latencyMaxRaw],
+  );
 
   const firstClock = visibleBuckets.length > 0 ? formatBucketClock(visibleBuckets[0].start) : "—";
   const midBucket =
@@ -1623,8 +1618,7 @@ function RuntimeBucketChart({
               onMouseLeave={clearChartHover}
             >
               {/* Y-axis ticks & gridlines */}
-              {[0, 0.5, 1].map((ratio, i) => {
-                const val = ratio * latencyYMax;
+              {latencyYTicks.map((val, i) => {
                 const y = toLatencyY(val);
                 return (
                   <g key={i}>

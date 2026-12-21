@@ -155,6 +155,89 @@ export function formatCacheRate(pct: number): string {
   return `${Math.min(100, pct).toFixed(1)}%`;
 }
 
+const LATENCY_AXIS_BASE_STEPS_MS: readonly number[] = [
+  1, 2, 5, 10, 20, 25, 50, 100, 200, 250, 500,
+  1_000, 2_000, 2_500, 5_000, 10_000, 15_000, 20_000, 30_000,
+  60_000, 120_000, 180_000, 300_000, 600_000, 900_000, 1_200_000, 1_800_000,
+  3_600_000,
+];
+
+export interface LatencyAxisResult {
+  yMax: number;
+  ticks: number[];
+}
+
+export function computeLatencyAxis(rawMaxMs: number, tickCount = 4): LatencyAxisResult {
+  const targetSteps = Math.max(2, Math.round(Number.isFinite(tickCount) ? tickCount : 4));
+  if (!Number.isFinite(rawMaxMs) || rawMaxMs <= 0) {
+    const defaultStep = targetSteps === 2 ? 50 : targetSteps === 3 ? 50 : 25;
+    const yMax = defaultStep * targetSteps;
+    return {
+      yMax,
+      ticks: Array.from({ length: targetSteps + 1 }, (_, i) => i * defaultStep),
+    };
+  }
+
+  const minSteps = targetSteps <= 2 ? 2 : Math.max(2, targetSteps - 1);
+  const maxSteps = targetSteps <= 2 ? 3 : targetSteps + 1;
+
+  const candidates: number[] = [...LATENCY_AXIS_BASE_STEPS_MS];
+  const hourMs = 3_600_000;
+  if (rawMaxMs > hourMs * maxSteps) {
+    let mult = 1;
+    while (true) {
+      for (const factor of [1, 2, 5]) {
+        const step = hourMs * mult * factor;
+        if (step > hourMs) candidates.push(step);
+      }
+      if (hourMs * mult * 5 * maxSteps >= rawMaxMs) {
+        candidates.push(hourMs * mult * 10);
+        break;
+      }
+      mult *= 10;
+      if (!Number.isFinite(mult) || mult > 1e9) break;
+    }
+  }
+
+  let bestStep = 0;
+  let bestSteps = targetSteps;
+  let bestYMax = Number.POSITIVE_INFINITY;
+  let bestStepDist = Number.POSITIVE_INFINITY;
+
+  for (const step of candidates) {
+    const needed = Math.ceil((rawMaxMs - 1e-9) / step);
+    const steps = Math.max(minSteps, needed);
+    if (steps > maxSteps) continue;
+    const yMax = steps * step;
+    const dist = Math.abs(steps - targetSteps);
+    if (
+      yMax < bestYMax ||
+      (yMax === bestYMax && dist < bestStepDist) ||
+      (yMax === bestYMax && dist === bestStepDist && steps > bestSteps)
+    ) {
+      bestStep = step;
+      bestSteps = steps;
+      bestYMax = yMax;
+      bestStepDist = dist;
+    }
+  }
+
+  if (bestStep <= 0) {
+    const rough = rawMaxMs / targetSteps;
+    const step = Math.max(1, Math.ceil(rough));
+    const steps = Math.max(minSteps, Math.ceil(rawMaxMs / step));
+    return {
+      yMax: step * steps,
+      ticks: Array.from({ length: steps + 1 }, (_, i) => i * step),
+    };
+  }
+
+  return {
+    yMax: bestYMax,
+    ticks: Array.from({ length: bestSteps + 1 }, (_, i) => i * bestStep),
+  };
+}
+
 export function parseOperationParts(operation?: string): { protocolLabel?: string; shortOp: string; fullLabel: string } {
   if (!operation) return { shortOp: "—", fullLabel: "—" };
   const parts = operation.split("/");
