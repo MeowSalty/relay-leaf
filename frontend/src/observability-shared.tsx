@@ -9,7 +9,7 @@ import {
 } from "./api";
 import {
   endpointPaths, nameOf, operationNames, protocols,
-  type Item, type Protocol, type Upstream,
+  type Credential, type Item, type Protocol, type Upstream,
 } from "./configuration";
 import {
   HealthStateBadge, RuntimeStatusPills, resolveEffectiveHealthState,
@@ -931,6 +931,8 @@ export interface RuntimeHealthComparisonTableProps {
   upstreams: RuntimeUpstream[];
   credentials: RuntimeCredential[];
   upstreamMap: Map<string, Upstream>;
+  credentialMap?: Map<string, Credential>;
+  emptyContent?: ReactNode;
 }
 
 export function RuntimeHealthComparisonTable({
@@ -938,14 +940,18 @@ export function RuntimeHealthComparisonTable({
   upstreams,
   credentials,
   upstreamMap,
+  credentialMap,
+  emptyContent,
 }: RuntimeHealthComparisonTableProps) {
   const rows = mode === "upstream" ? upstreams : credentials;
   if (!rows.length) {
     return (
       <Empty>
-        <div className="inline-flex items-center gap-1.5">
-          <Sparkles size={14} />暂无活跃的上游或凭据运行记录
-        </div>
+        {emptyContent ?? (
+          <div className="inline-flex items-center gap-1.5">
+            <Sparkles size={14} />暂无活跃的上游或凭据运行记录
+          </div>
+        )}
       </Empty>
     );
   }
@@ -972,10 +978,18 @@ export function RuntimeHealthComparisonTable({
                 const errPct = sw && sw.sample_count > 0 ? `${(sw.error_rate * 100).toFixed(1).replace(/\.0$/, "")}%` : "—";
                 const effectiveState = resolveEffectiveHealthState(u);
                 const waiting = u.waiting_capacity ?? 0;
+                const isDisabled = upstreamMap.get(u.upstream_id)?.enabled === false;
                 return (
                   <tr key={u.upstream_id}>
                     <td className="whitespace-nowrap">
-                      <ResourceReference category="upstreams" id={u.upstream_id} />
+                      <div className="inline-flex items-center gap-1.5">
+                        <ResourceReference category="upstreams" id={u.upstream_id} />
+                        {isDisabled && (
+                          <Badge tone="neutral" dot={false} className="!text-[11px]">
+                            已停用
+                          </Badge>
+                        )}
+                      </div>
                     </td>
                     <td className="whitespace-nowrap">
                       <div className="flex flex-wrap items-center gap-1">
@@ -1052,13 +1066,26 @@ export function RuntimeHealthComparisonTable({
                 const rate = formatSuccessRate(c.window);
                 const errPct = sw && sw.sample_count > 0 ? `${(sw.error_rate * 100).toFixed(1).replace(/\.0$/, "")}%` : "—";
                 const parentUpstream = upstreamMap.get(c.upstream_id);
+                const credentialDisabled = credentialMap?.get(c.credential_id)?.enabled === false;
+                const parentDisabled = parentUpstream?.enabled === false;
                 const effectiveState = resolveEffectiveHealthState(c);
                 const waiting = c.waiting_capacity ?? 0;
                 return (
                   <tr key={c.credential_id}>
                     <td className="whitespace-nowrap">
                       <div className="grid gap-0.5">
-                        <ResourceReference category="credentials" id={c.credential_id} />
+                        <div className="inline-flex items-center gap-1.5">
+                          <ResourceReference category="credentials" id={c.credential_id} />
+                          {credentialDisabled ? (
+                            <Badge tone="neutral" dot={false} className="!text-[11px]">
+                              已停用
+                            </Badge>
+                          ) : parentDisabled ? (
+                            <Badge tone="neutral" dot={false} className="!text-[11px]">
+                              上游已停用
+                            </Badge>
+                          ) : null}
+                        </div>
                         <span className="text-[11px] text-muted-foreground">
                           {parentUpstream ? nameOf(parentUpstream) : `上游 #${c.upstream_id}`}
                         </span>
