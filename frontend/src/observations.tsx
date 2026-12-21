@@ -1,10 +1,10 @@
 import { useQuery } from "@tanstack/react-query";
-import { Link, useRouterState } from "@tanstack/react-router";
+import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
 import {
   Activity, ArrowUpRight, CalendarClock, Check, ChevronDown, ChevronLeft, ChevronRight,
-  ChevronsLeft, ChevronUp, CircleAlert, Copy, Filter, RotateCcw,
+  ChevronsLeft, ChevronUp, CircleAlert, Copy, Filter, RotateCcw, X,
 } from "lucide-react";
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   api, formatDurationMs, formatSuccessRate, listQuery, runtimeInFlightQuery,
   type Attempt, type AttemptBreakdown, type AttemptOutcomeFilter, type AttemptState,
@@ -21,10 +21,10 @@ import {
 } from "./configuration";
 import { toast } from "./feedback";
 import {
-  ALL_OPERATION_OPTIONS, MetricCard, REASONING_EFFORT_OPTIONS, ResourceIdFilter,
-  buildSearchParams, formatCompactNumber, formatCount, parseSemanticGroup,
-  readQueryParam, toLocalDateTimeInput, usageSemanticsLabels,
-  type SemanticTokenMetrics,
+  ALL_OPERATION_OPTIONS, DEFAULT_NUMERIC_ID_SEARCH_KEYS, FilterCombobox, FilterSelect, MetricCard,
+  REASONING_EFFORT_OPTIONS, ResourceIdFilter, buildRouterSearchParams, buildSearchParams,
+  formatCompactNumber, formatCount, formatOperationShort, parseSemanticGroup, readQueryParam,
+  toLocalDateTimeInput, usageSemanticsLabels, type FilterSelectOption, type SemanticTokenMetrics,
 } from "./observability-shared";
 import { RequestDetailDrawer, type DrawerHelpers } from "./request-detail-drawer";
 import {
@@ -67,6 +67,10 @@ type ActiveTimeMode = TimePresetKey | "custom";
 
 const DEFAULT_TIME_PRESET: TimePresetKey = "15m";
 const pageSizeOptions = ["20", "50", "100", "200"] as const;
+const pageSizeSelectOptions: readonly FilterSelectOption[] = pageSizeOptions.map((size) => ({
+  value: size,
+  label: `${size}`,
+}));
 
 const emptyFilters: Filters = {
   since: "",
@@ -99,6 +103,22 @@ const attemptOutcomeOptions: readonly { value: AttemptOutcomeFilter; label: stri
   { value: "server_or_transport_error", label: "5xx / 传输失败" },
   { value: "canceled", label: "客户端取消" },
 ];
+
+const attemptFailureSubOptions: readonly { value: AttemptOutcomeFilter; label: string }[] = [
+  { value: "failed", label: "全部失败" },
+  { value: "rate_limited", label: "429 限流" },
+  { value: "client_error", label: "其他 4xx" },
+  { value: "server_or_transport_error", label: "5xx / 传输" },
+];
+
+function isAttemptFailureOutcome(value: ObservationOutcomeFilter): boolean {
+  return (
+    value === "failed" ||
+    value === "rate_limited" ||
+    value === "client_error" ||
+    value === "server_or_transport_error"
+  );
+}
 
 const validRequestOutcomes = new Set<ObservationOutcomeFilter>(requestOutcomeOptions.map((o) => o.value));
 const validAttemptOutcomes = new Set<ObservationOutcomeFilter>(attemptOutcomeOptions.map((o) => o.value));
@@ -742,16 +762,122 @@ function UsageRingCell({ summary, observationState }: { summary?: ParsedUsageSum
   );
 }
 
-function ReasoningEffortBadge({ value }: { value?: string }) {
+function ReasoningEffortBadge({
+  value,
+  active = false,
+  onToggle,
+}: {
+  value?: string;
+  active?: boolean;
+  onToggle?: (effort: string) => void;
+}) {
   const trimmed = value?.trim();
   if (!trimmed) return null;
+  if (!onToggle) {
+    return (
+      <span
+        className="mono-num inline-flex items-center rounded bg-violet-500/10 px-1.5 py-0.5 text-[11px] font-medium text-violet-700 dark:text-violet-300"
+        title={`推理等级：${trimmed}`}
+      >
+        {trimmed}
+      </span>
+    );
+  }
   return (
-    <span
-      className="mono-num inline-flex items-center rounded bg-violet-500/10 px-1.5 py-0.5 text-[11px] font-medium text-violet-700 dark:text-violet-300"
-      title={`推理等级：${trimmed}`}
+    <button
+      type="button"
+      aria-pressed={active}
+      title={active ? `已按推理等级「${trimmed}」筛选，点击取消` : `点击按推理等级「${trimmed}」筛选`}
+      onClick={(event) => {
+        event.stopPropagation();
+        onToggle(trimmed);
+      }}
+      className={
+        "mono-num inline-flex cursor-pointer items-center rounded px-1.5 py-0.5 text-[11px] font-medium transition-colors " +
+        (active
+          ? "bg-primary/15 text-primary ring-1 ring-primary/45 hover:bg-primary/20"
+          : "bg-violet-500/10 text-violet-700 hover:bg-violet-500/20 hover:ring-1 hover:ring-violet-500/35 dark:text-violet-300 dark:hover:bg-violet-500/25")
+      }
     >
       {trimmed}
-    </span>
+    </button>
+  );
+}
+
+function QuickFilterCodeButton({
+  value,
+  label,
+  active,
+  emphasis = "semibold",
+  onToggle,
+}: {
+  value: string;
+  label: string;
+  active: boolean;
+  emphasis?: "semibold" | "medium";
+  onToggle: (val: string) => void;
+}) {
+  return (
+    <button
+      type="button"
+      aria-pressed={active}
+      title={active ? `已按${label}「${value}」筛选，点击取消` : `点击按${label}「${value}」筛选`}
+      onClick={(event) => {
+        event.stopPropagation();
+        onToggle(value);
+      }}
+      className={
+        "group inline-flex max-w-full cursor-pointer items-center rounded px-1 py-0.5 -mx-1 text-left transition-colors " +
+        (active
+          ? "bg-primary/12 text-primary ring-1 ring-primary/35 hover:bg-primary/18"
+          : "hover:bg-muted/80 hover:text-primary")
+      }
+    >
+      <code
+        className={`text-xs ${emphasis === "semibold" ? "font-semibold" : "font-medium"} ${active ? "text-primary" : "text-foreground group-hover:text-primary"}`}
+      >
+        {value}
+      </code>
+    </button>
+  );
+}
+
+function AttemptResourceFilterCell({
+  category,
+  id,
+  label,
+  active,
+  onToggle,
+}: {
+  category: "upstreams" | "credentials";
+  id?: string;
+  label: string;
+  active: boolean;
+  onToggle: (id: string) => void;
+}) {
+  if (!id) return <span className="text-muted-foreground">—</span>;
+  return (
+    <div className="group/cell inline-flex max-w-full items-center gap-1">
+      <ResourceReference category={category} id={id} />
+      <button
+        type="button"
+        aria-pressed={active}
+        aria-label={active ? `取消按${label} #${id} 筛选` : `按${label} #${id} 筛选`}
+        title={active ? `已按该${label}筛选，点击取消` : `点击仅筛选该${label}的尝试`}
+        onClick={(event) => {
+          event.stopPropagation();
+          onToggle(id);
+        }}
+        className={
+          "inline-flex size-5.5 shrink-0 cursor-pointer items-center justify-center rounded border transition-all " +
+          (active
+            ? "border-primary/40 bg-primary/12 text-primary opacity-100 hover:bg-primary/20"
+            : "border-transparent text-muted-foreground opacity-0 group-hover/row:opacity-65 group-hover/cell:opacity-100 focus-visible:opacity-100 hover:!opacity-100 hover:border-border hover:bg-muted hover:text-primary [@media(hover:none)]:opacity-70")
+        }
+      >
+        <Filter size={11} />
+      </button>
+    </div>
   );
 }
 
@@ -770,6 +896,87 @@ function CallerIdentityCell({ callerId, keys }: { callerId?: string; keys?: Gate
   return <span className="mono-num whitespace-nowrap text-xs text-muted-foreground">Key #{callerId}</span>;
 }
 
+const POSITIVE_INT_RE = /^[1-9]\d*$/;
+const OBSERVATION_NUMERIC_SEARCH_KEYS: ReadonlySet<string> = new Set([
+  ...DEFAULT_NUMERIC_ID_SEARCH_KEYS,
+  "in_flight",
+]);
+
+type ActiveFilterChipKey =
+  | "caller_id"
+  | "model"
+  | "request_profile_id"
+  | "operation"
+  | "reasoning_effort"
+  | "upstream_id"
+  | "credential_id"
+  | "wire_model"
+  | "onlyInFlight";
+
+type PublicModelSummary = {
+  id: string;
+  request_name?: string;
+};
+
+function readNormalizedIdParam(params: URLSearchParams, key: string): string {
+  let val = readQueryParam(params, key);
+  while (val.length >= 2 && val.startsWith("\"") && val.endsWith("\"")) {
+    val = val.slice(1, -1).trim();
+  }
+  return val;
+}
+
+function buildCanonicalObservationsSearch(state: {
+  byAttempt: boolean;
+  timeMode: ActiveTimeMode;
+  customSince: string;
+  customUntil: string;
+  onlyInFlight: boolean;
+  caller_id: string;
+  reasoning_effort: string;
+  outcome: ObservationOutcomeFilter;
+  request_profile_id: string;
+  operation: string;
+  model: string;
+  upstream_id: string;
+  credential_id: string;
+  wire_model: string;
+}): Record<string, string> {
+  const isCustom = state.timeMode === "custom";
+  return buildSearchParams({
+    view: state.byAttempt ? "attempt" : undefined,
+    range: !isCustom && state.timeMode !== DEFAULT_TIME_PRESET ? state.timeMode : undefined,
+    since: isCustom ? toISOOrEmpty(state.customSince) || undefined : undefined,
+    until: isCustom ? toISOOrEmpty(state.customUntil) || undefined : undefined,
+    in_flight: state.onlyInFlight ? "1" : undefined,
+    caller_id: state.caller_id,
+    reasoning_effort: state.reasoning_effort,
+    outcome: state.outcome,
+    request_profile_id: !state.byAttempt ? state.request_profile_id : undefined,
+    operation: !state.byAttempt ? state.operation : undefined,
+    model: !state.byAttempt ? state.model : undefined,
+    upstream_id: state.byAttempt ? state.upstream_id : undefined,
+    credential_id: state.byAttempt ? state.credential_id : undefined,
+    wire_model: state.byAttempt ? state.wire_model : undefined,
+  });
+}
+
+function canonicalSearchKey(record: Record<string, string>): string {
+  return JSON.stringify(
+    Object.keys(record)
+      .sort()
+      .map((k) => [k, record[k]]),
+  );
+}
+
+function formatReadableEntity(item: Item | undefined, id: string, fallbackPrefix: string): string {
+  if (item) {
+    const label = nameOf(item);
+    return label === `#${id}` ? `${fallbackPrefix} #${id}` : `${label} (#${id})`;
+  }
+  return `${fallbackPrefix} #${id}`;
+}
+
 function parseLocalDateTimeFromQuery(raw: string): string {
   if (!raw) return "";
   const parsed = new Date(raw);
@@ -783,21 +990,20 @@ function parseInitialStateFromSearch(searchStr: string): {
   byAttempt: boolean;
   showTimeDetails: boolean;
   onlyInFlight: boolean;
-  showMoreFilters: boolean;
 } {
   const params = new URLSearchParams(searchStr.startsWith("?") ? searchStr.slice(1) : searchStr);
   const rawView = readQueryParam(params, "view").toLowerCase();
   const rawRange = readQueryParam(params, "range").toLowerCase();
   const rawSince = readQueryParam(params, "since");
   const rawUntil = readQueryParam(params, "until");
-  const caller_id = readQueryParam(params, "caller_id");
-  const request_profile_id = readQueryParam(params, "request_profile_id");
+  const caller_id = readNormalizedIdParam(params, "caller_id");
+  const request_profile_id = readNormalizedIdParam(params, "request_profile_id");
   const operation = readQueryParam(params, "operation");
   const model = readQueryParam(params, "model");
   const reasoning_effort = readQueryParam(params, "reasoning_effort");
   const rawOutcome = readQueryParam(params, "outcome") as ObservationOutcomeFilter;
-  const upstream_id = readQueryParam(params, "upstream_id");
-  const credential_id = readQueryParam(params, "credential_id");
+  const upstream_id = readNormalizedIdParam(params, "upstream_id");
+  const credential_id = readNormalizedIdParam(params, "credential_id");
   const wire_model = readQueryParam(params, "wire_model");
   const rawInFlight = (readQueryParam(params, "in_flight") || readQueryParam(params, "only_in_flight")).toLowerCase();
   const onlyInFlight = rawInFlight === "1" || rawInFlight === "true";
@@ -814,7 +1020,6 @@ function parseInitialStateFromSearch(searchStr: string): {
       byAttempt: false,
       showTimeDetails: false,
       onlyInFlight: false,
-      showMoreFilters: false,
     };
   }
 
@@ -832,11 +1037,6 @@ function parseInitialStateFromSearch(searchStr: string): {
   const since = parseLocalDateTimeFromQuery(rawSince);
   const until = parseLocalDateTimeFromQuery(rawUntil);
   const hasExplicitTime = Boolean(since || until);
-  const showMoreFilters = Boolean(
-    (!byAttempt && (request_profile_id || operation)) ||
-    reasoning_effort ||
-    (byAttempt && caller_id),
-  );
 
   const base: Partial<Filters> = {
     caller_id,
@@ -862,7 +1062,6 @@ function parseInitialStateFromSearch(searchStr: string): {
       byAttempt,
       showTimeDetails: true,
       onlyInFlight,
-      showMoreFilters,
     };
   }
 
@@ -876,23 +1075,25 @@ function parseInitialStateFromSearch(searchStr: string): {
     byAttempt,
     showTimeDetails: false,
     onlyInFlight,
-    showMoreFilters,
   };
 }
 
 export function ObservationsPage() {
+  const navigate = useNavigate();
   const searchStr = useRouterState({ select: (state) => state.location.searchStr });
   const initialStateRef = useRef<ReturnType<typeof parseInitialStateFromSearch> | null>(null);
   if (!initialStateRef.current) {
     initialStateRef.current = parseInitialStateFromSearch(searchStr);
   }
   const lastSearchRef = useRef(searchStr);
+  const internalSyncKeyRef = useRef<string | null>(null);
 
   const [draft, setDraft] = useState<Filters>(initialStateRef.current.filters);
   const [filters, setFilters] = useState<Filters>(initialStateRef.current.filters);
   const [timeMode, setTimeMode] = useState<ActiveTimeMode>(initialStateRef.current.timeMode);
+  const [appliedTimeMode, setAppliedTimeMode] = useState<ActiveTimeMode>(initialStateRef.current.timeMode);
   const [showTimeDetails, setShowTimeDetails] = useState(initialStateRef.current.showTimeDetails);
-  const [showMoreFilters, setShowMoreFilters] = useState(initialStateRef.current.showMoreFilters);
+  const [showFilters, setShowFilters] = useState(false);
   const [requestCursors, setRequestCursors] = useState<(string | undefined)[]>([undefined]);
   const [attemptCursors, setAttemptCursors] = useState<(string | undefined)[]>([undefined]);
 
@@ -907,19 +1108,42 @@ export function ObservationsPage() {
   const [showBreakdown, setShowBreakdown] = useState(false);
   const [showStatsDetail, setShowStatsDetail] = useState(false);
   const [copiedId, setCopiedId] = useState<string>();
+  const [seenModels, setSeenModels] = useState<string[]>([]);
+  const [seenWireModels, setSeenWireModels] = useState<string[]>([]);
 
+  // URL -> State sync (external navigation / browser back-forward)
   useEffect(() => {
     if (searchStr === lastSearchRef.current) return;
     lastSearchRef.current = searchStr;
-    if (!searchStr || searchStr === "?") return;
     const parsed = parseInitialStateFromSearch(searchStr);
+    const urlKey = canonicalSearchKey(buildCanonicalObservationsSearch({
+      byAttempt: parsed.byAttempt,
+      timeMode: parsed.timeMode,
+      customSince: parsed.timeMode === "custom" ? parsed.filters.since : "",
+      customUntil: parsed.timeMode === "custom" ? parsed.filters.until : "",
+      onlyInFlight: parsed.onlyInFlight,
+      caller_id: parsed.filters.caller_id,
+      reasoning_effort: parsed.filters.reasoning_effort,
+      outcome: parsed.filters.outcome,
+      request_profile_id: parsed.filters.request_profile_id,
+      operation: parsed.filters.operation,
+      model: parsed.filters.model,
+      upstream_id: parsed.filters.upstream_id,
+      credential_id: parsed.filters.credential_id,
+      wire_model: parsed.filters.wire_model,
+    }));
+    if (internalSyncKeyRef.current === urlKey) {
+      internalSyncKeyRef.current = null;
+      return;
+    }
+    internalSyncKeyRef.current = null;
     setDraft(parsed.filters);
     setFilters(parsed.filters);
     setTimeMode(parsed.timeMode);
+    setAppliedTimeMode(parsed.timeMode);
     setByAttempt(parsed.byAttempt);
     setShowTimeDetails(parsed.showTimeDetails);
     setOnlyInFlight(parsed.onlyInFlight);
-    setShowMoreFilters(parsed.showMoreFilters);
     setSelection(undefined);
     setRequestCursors([undefined]);
     setAttemptCursors([undefined]);
@@ -927,28 +1151,129 @@ export function ObservationsPage() {
 
   const drawerHeadingRef = useRef<HTMLHeadingElement>(null);
   const pendingFocusDrawer = useRef(false);
-  const tabsBaseId = useId();
 
   const requestPage = requestCursors.length;
   const attemptPage = attemptCursors.length;
   const requestCursor = requestCursors[requestCursors.length - 1];
   const attemptCursor = attemptCursors[attemptCursors.length - 1];
   const isFirstPage = byAttempt ? attemptPage === 1 : requestPage === 1;
-  const activePresetDurationMs = presetDurationMs(timeMode);
+  const activePresetDurationMs = presetDurationMs(appliedTimeMode);
 
   const gatewayKeysQuery = useQuery(listQuery<GatewayKey>("/gateway-keys"));
   const upstreamsQuery = useQuery({
     ...listQuery<Upstream>("/upstreams"),
-    enabled: byAttempt,
+    enabled: byAttempt || Boolean(filters.upstream_id.trim() || draft.upstream_id.trim()),
   });
   const credentialsQuery = useQuery({
     ...listQuery<Credential>("/credentials"),
-    enabled: byAttempt,
+    enabled: byAttempt || Boolean(filters.credential_id.trim() || draft.credential_id.trim()),
   });
   const profilesQuery = useQuery({
     ...listQuery<Item>("/request-profiles"),
-    enabled: !byAttempt,
+    enabled: !byAttempt || Boolean(filters.request_profile_id.trim() || draft.request_profile_id.trim()),
   });
+  const publicModelsQuery = useQuery({
+    ...listQuery<PublicModelSummary>("/models"),
+    enabled: !byAttempt,
+    retry: false,
+  });
+
+  const keyMap = useMemo(() => new Map((gatewayKeysQuery.data ?? []).map((k) => [k.id, k])), [gatewayKeysQuery.data]);
+  const upstreamMap = useMemo(() => new Map((upstreamsQuery.data ?? []).map((u) => [u.id, u])), [upstreamsQuery.data]);
+  const credentialMap = useMemo(() => new Map((credentialsQuery.data ?? []).map((c) => [c.id, c])), [credentialsQuery.data]);
+  const profileMap = useMemo(() => new Map((profilesQuery.data ?? []).map((p) => [p.id, p])), [profilesQuery.data]);
+
+  // Upstream -> Credential cascading dropdown options
+  const filteredCredentials = useMemo(() => {
+    const all = credentialsQuery.data ?? [];
+    const uid = draft.upstream_id.trim();
+    if (!uid) return all;
+    return all.filter((c) => c.upstream_id === uid);
+  }, [credentialsQuery.data, draft.upstream_id]);
+
+  // State -> URL bidirectional sync (non-default params only; preset mode omits since/until so 15s sliding window never jitters URL)
+  const effectiveCustomSince = appliedTimeMode === "custom" ? filters.since : "";
+  const effectiveCustomUntil = appliedTimeMode === "custom" ? filters.until : "";
+  const appliedTimeOrderError = hasInvalidTimeOrder(effectiveCustomSince, effectiveCustomUntil);
+  const desiredSearch = useMemo(
+    () =>
+      buildCanonicalObservationsSearch({
+        byAttempt,
+        timeMode: appliedTimeMode,
+        customSince: effectiveCustomSince,
+        customUntil: effectiveCustomUntil,
+        onlyInFlight,
+        caller_id: filters.caller_id,
+        reasoning_effort: filters.reasoning_effort,
+        outcome: filters.outcome,
+        request_profile_id: filters.request_profile_id,
+        operation: filters.operation,
+        model: filters.model,
+        upstream_id: filters.upstream_id,
+        credential_id: filters.credential_id,
+        wire_model: filters.wire_model,
+      }),
+    [
+      byAttempt,
+      appliedTimeMode,
+      effectiveCustomSince,
+      effectiveCustomUntil,
+      onlyInFlight,
+      filters.caller_id,
+      filters.reasoning_effort,
+      filters.outcome,
+      filters.request_profile_id,
+      filters.operation,
+      filters.model,
+      filters.upstream_id,
+      filters.credential_id,
+      filters.wire_model,
+    ],
+  );
+
+  useEffect(() => {
+    if (appliedTimeOrderError) return;
+    if (appliedTimeMode === "custom" && !toISOOrEmpty(effectiveCustomSince) && !toISOOrEmpty(effectiveCustomUntil)) return;
+    const nextKey = canonicalSearchKey(desiredSearch);
+    const currentParsed = parseInitialStateFromSearch(searchStr);
+    const currentKey = canonicalSearchKey(buildCanonicalObservationsSearch({
+      byAttempt: currentParsed.byAttempt,
+      timeMode: currentParsed.timeMode,
+      customSince: currentParsed.timeMode === "custom" ? currentParsed.filters.since : "",
+      customUntil: currentParsed.timeMode === "custom" ? currentParsed.filters.until : "",
+      onlyInFlight: currentParsed.onlyInFlight,
+      caller_id: currentParsed.filters.caller_id,
+      reasoning_effort: currentParsed.filters.reasoning_effort,
+      outcome: currentParsed.filters.outcome,
+      request_profile_id: currentParsed.filters.request_profile_id,
+      operation: currentParsed.filters.operation,
+      model: currentParsed.filters.model,
+      upstream_id: currentParsed.filters.upstream_id,
+      credential_id: currentParsed.filters.credential_id,
+      wire_model: currentParsed.filters.wire_model,
+    }));
+    const urlParams = new URLSearchParams(searchStr.startsWith("?") ? searchStr.slice(1) : searchStr);
+    const hasQuotedNumericId = Array.from(OBSERVATION_NUMERIC_SEARCH_KEYS).some((k) => {
+      const raw = urlParams.get(k);
+      return Boolean(raw && raw.startsWith("\"") && raw.endsWith("\"") && POSITIVE_INT_RE.test(raw.slice(1, -1)));
+    });
+    if (nextKey === currentKey && !hasQuotedNumericId) return;
+    internalSyncKeyRef.current = nextKey;
+    void navigate({
+      to: "/$category",
+      params: { category: "observations" },
+      search: buildRouterSearchParams(desiredSearch, OBSERVATION_NUMERIC_SEARCH_KEYS) as never,
+      replace: true,
+    });
+  }, [
+    desiredSearch,
+    searchStr,
+    appliedTimeOrderError,
+    appliedTimeMode,
+    effectiveCustomSince,
+    effectiveCustomUntil,
+    navigate,
+  ]);
 
   const pollInterval = autoRefresh && isFirstPage ? 3000 : false;
 
@@ -1012,18 +1337,101 @@ export function ObservationsPage() {
     const id = window.setInterval(() => {
       const nextSince = toLocalDateTimeInput(new Date(Date.now() - activePresetDurationMs));
       setFilters((prev) => (prev.since === nextSince && prev.until === "" ? prev : { ...prev, since: nextSince, until: "" }));
-      setDraft((prev) => (prev.since === nextSince && prev.until === "" ? prev : { ...prev, since: nextSince, until: "" }));
+      setDraft((prev) => {
+        if (timeMode !== appliedTimeMode) return prev;
+        return prev.since === nextSince && prev.until === "" ? prev : { ...prev, since: nextSince, until: "" };
+      });
     }, 15_000);
     return () => window.clearInterval(id);
-  }, [autoRefresh, isFirstPage, activePresetDurationMs]);
+  }, [autoRefresh, isFirstPage, activePresetDurationMs, timeMode, appliedTimeMode]);
 
   const items = query.data?.items ?? [];
   const attemptItems = attempts.data?.items ?? [];
   const rawInFlightItems = inFlightQuery.data?.items ?? [];
 
+  // Harvest model & wire_model suggestions for filter datalists across the session
+  useEffect(() => {
+    const reqCandidates: string[] = [];
+    const wireCandidates: string[] = [];
+
+    for (const m of publicModelsQuery.data ?? []) {
+      const name = m.request_name?.trim();
+      if (name) reqCandidates.push(name);
+    }
+    for (const item of query.data?.items ?? []) {
+      const reqModel = item.model?.trim();
+      if (reqModel) reqCandidates.push(reqModel);
+      for (const a of item.attempts ?? []) {
+        const wm = a.wire_model?.trim();
+        if (wm) wireCandidates.push(wm);
+      }
+    }
+    for (const item of attempts.data?.items ?? []) {
+      const wm = item.wire_model?.trim();
+      if (wm) wireCandidates.push(wm);
+    }
+    for (const live of inFlightQuery.data?.items ?? []) {
+      const reqModel = live.model?.trim();
+      if (reqModel) reqCandidates.push(reqModel);
+      const curWm = live.current_attempt?.wire_model?.trim();
+      if (curWm) wireCandidates.push(curWm);
+      for (const completed of live.completed_attempts ?? []) {
+        const wm = completed.wire_model?.trim();
+        if (wm) wireCandidates.push(wm);
+      }
+    }
+    const breakdown = statsQuery.data?.breakdown;
+    if (breakdown?.group_by === "wire_model") {
+      for (const row of breakdown.items) {
+        const key = row.key?.trim();
+        if (key) wireCandidates.push(key);
+      }
+    }
+    if (filters.model.trim()) reqCandidates.push(filters.model.trim());
+    if (filters.wire_model.trim()) wireCandidates.push(filters.wire_model.trim());
+
+    if (reqCandidates.length > 0) {
+      setSeenModels((prev) => {
+        const next = new Set(prev);
+        let changed = false;
+        for (const m of reqCandidates) {
+          if (!next.has(m)) {
+            next.add(m);
+            changed = true;
+          }
+        }
+        return changed ? Array.from(next).sort() : prev;
+      });
+    }
+    if (wireCandidates.length > 0) {
+      setSeenWireModels((prev) => {
+        const next = new Set(prev);
+        let changed = false;
+        for (const m of wireCandidates) {
+          if (!next.has(m)) {
+            next.add(m);
+            changed = true;
+          }
+        }
+        return changed ? Array.from(next).sort() : prev;
+      });
+    }
+  }, [
+    publicModelsQuery.data,
+    query.data,
+    attempts.data,
+    inFlightQuery.data,
+    statsQuery.data?.breakdown,
+    filters.model,
+    filters.wire_model,
+  ]);
+
   const savedRequestIds = new Set(items.map((item) => item.id));
   const reasoningEffortFilter = filters.reasoning_effort.trim();
   const modelFilter = filters.model.trim();
+  const wireModelFilter = filters.wire_model.trim();
+  const upstreamFilter = filters.upstream_id.trim();
+  const credentialFilter = filters.credential_id.trim();
   const requestProfileFilter = filters.request_profile_id.trim();
   const operationFilter = filters.operation.trim();
   const outcomeFilter = filters.outcome.trim();
@@ -1173,9 +1581,32 @@ export function ObservationsPage() {
     }
   }
 
+  function applyDraftFilters() {
+    if (timeRangeError) {
+      setShowTimeDetails(true);
+      return;
+    }
+    const normalized: Filters = { ...draft, limit: normalizeLimit(draft.limit) };
+    setDraft(normalized);
+    setAppliedTimeMode(timeMode);
+    setSelection(undefined);
+    resetPagination();
+    setFilters(normalized);
+  }
+
+  function applyOutcome(nextOutcome: ObservationOutcomeFilter) {
+    if (filters.outcome === nextOutcome && draft.outcome === nextOutcome) return;
+    setDraft((prev) => ({ ...prev, outcome: nextOutcome }));
+    setFilters((prev) => ({ ...prev, outcome: nextOutcome }));
+    setSelection(undefined);
+    resetPagination();
+  }
+
   function applyTimePreset(preset: { key: TimePresetKey; durationMs: number }) {
     const nextFilters = createPresetFilters(preset.key, draft);
     setTimeMode(preset.key);
+    setAppliedTimeMode(preset.key);
+    setShowTimeDetails(false);
     setDraft(nextFilters);
     setSelection(undefined);
     resetPagination();
@@ -1193,11 +1624,78 @@ export function ObservationsPage() {
   function resetAllFilters() {
     const nextFilters = createPresetFilters(DEFAULT_TIME_PRESET, { limit: filters.limit });
     setTimeMode(DEFAULT_TIME_PRESET);
+    setAppliedTimeMode(DEFAULT_TIME_PRESET);
+    setShowTimeDetails(false);
     setDraft(nextFilters);
     setSelection(undefined);
     setOnlyInFlight(false);
     resetPagination();
     setFilters(nextFilters);
+  }
+
+  function removeActiveFilter(key: ActiveFilterChipKey) {
+    if (key === "onlyInFlight") {
+      setOnlyInFlight(false);
+      setSelection(undefined);
+      resetPagination();
+      return;
+    }
+    setDraft((prev) => ({ ...prev, [key]: "" }));
+    setFilters((prev) => ({ ...prev, [key]: "" }));
+    setSelection(undefined);
+    resetPagination();
+  }
+
+  function clearDimensionFilters(includeInFlight = false) {
+    const cleared: Partial<Filters> = {
+      caller_id: "",
+      request_profile_id: "",
+      operation: "",
+      model: "",
+      upstream_id: "",
+      credential_id: "",
+      wire_model: "",
+      reasoning_effort: "",
+    };
+    setDraft((prev) => ({ ...prev, ...cleared }));
+    setFilters((prev) => ({ ...prev, ...cleared }));
+    if (includeInFlight) setOnlyInFlight(false);
+    setSelection(undefined);
+    resetPagination();
+  }
+
+  function toggleQuickFilter(
+    key: "model" | "wire_model" | "reasoning_effort" | "upstream_id" | "credential_id",
+    value: string,
+  ) {
+    const trimmed = value.trim();
+    if (!trimmed) return;
+    const nextValue = filters[key].trim() === trimmed ? "" : trimmed;
+    const applyPatch = (prev: Filters): Filters => {
+      if (key === "upstream_id") {
+        let nextCred = prev.credential_id;
+        if (nextValue && nextCred) {
+          const cred = credentialMap.get(nextCred);
+          if (cred && cred.upstream_id !== nextValue) {
+            nextCred = "";
+          }
+        }
+        return { ...prev, upstream_id: nextValue, credential_id: nextCred };
+      }
+      return { ...prev, [key]: nextValue };
+    };
+    setDraft(applyPatch);
+    setFilters(applyPatch);
+    setSelection(undefined);
+    resetPagination();
+  }
+
+  function toggleAttemptOutcome(nextOutcome: AttemptOutcomeFilter) {
+    const target: ObservationOutcomeFilter = filters.outcome === nextOutcome ? "" : nextOutcome;
+    setDraft((prev) => ({ ...prev, outcome: target }));
+    setFilters((prev) => ({ ...prev, outcome: target }));
+    setSelection(undefined);
+    resetPagination();
   }
 
   async function refresh() {
@@ -1234,15 +1732,119 @@ export function ObservationsPage() {
     ? `${activeMetrics.cachePct >= 99.95 ? "100" : activeMetrics.cachePct.toFixed(1).replace(/\.0$/, "")}%`
     : undefined;
 
-  const activeHiddenFilterCount = byAttempt
-    ? [filters.caller_id, filters.reasoning_effort].filter((v) => v.trim() !== "").length
-    : [filters.request_profile_id, filters.operation, filters.reasoning_effort].filter((v) => v.trim() !== "").length;
+  const activeDimensionFilterCount = byAttempt
+    ? [filters.upstream_id, filters.credential_id, filters.wire_model, filters.caller_id, filters.reasoning_effort]
+        .filter((v) => v.trim() !== "").length
+    : [filters.caller_id, filters.model, filters.request_profile_id, filters.operation, filters.reasoning_effort]
+        .filter((v) => v.trim() !== "").length;
 
-  const isAnalyticsPreset = timeMode === "1h" || timeMode === "24h" || timeMode === "7d";
-  const analyticsSearch = buildSearchParams({
-    range: isAnalyticsPreset ? timeMode : undefined,
-    since: timeMode === "custom" || timeMode === "15m" ? toISOOrEmpty(filters.since) : undefined,
-    until: timeMode === "custom" || timeMode === "15m" ? toISOOrEmpty(filters.until) : undefined,
+  const hasDraftDimensionChanges = byAttempt
+    ? draft.upstream_id !== filters.upstream_id ||
+      draft.credential_id !== filters.credential_id ||
+      draft.wire_model !== filters.wire_model ||
+      draft.caller_id !== filters.caller_id ||
+      draft.reasoning_effort !== filters.reasoning_effort
+    : draft.caller_id !== filters.caller_id ||
+      draft.model !== filters.model ||
+      draft.request_profile_id !== filters.request_profile_id ||
+      draft.operation !== filters.operation ||
+      draft.reasoning_effort !== filters.reasoning_effort;
+
+  const hasAnyDraftDimension = byAttempt
+    ? Boolean(
+        draft.upstream_id.trim() ||
+        draft.credential_id.trim() ||
+        draft.wire_model.trim() ||
+        draft.caller_id.trim() ||
+        draft.reasoning_effort.trim(),
+      )
+    : Boolean(
+        draft.caller_id.trim() ||
+        draft.model.trim() ||
+        draft.request_profile_id.trim() ||
+        draft.operation.trim() ||
+        draft.reasoning_effort.trim(),
+      );
+
+  const hasCustomTimeChanges =
+    timeMode !== appliedTimeMode || draft.since !== filters.since || draft.until !== filters.until;
+
+  const operationSelectOptions = useMemo<FilterSelectOption[]>(() => {
+    const opts: FilterSelectOption[] = [{ value: "", label: "全部接口操作" }];
+    if (draft.operation && !ALL_OPERATION_OPTIONS.some((op) => op.value === draft.operation)) {
+      opts.push({ value: draft.operation, label: draft.operation });
+    }
+    for (const op of ALL_OPERATION_OPTIONS) {
+      opts.push({ value: op.value, label: op.label, keywords: op.value });
+    }
+    return opts;
+  }, [draft.operation]);
+
+  const activeFilterChips = useMemo(() => {
+    const entries: { key: ActiveFilterChipKey; label?: string; valueText: string }[] = [];
+
+    if (!byAttempt) {
+      if (filters.caller_id.trim()) {
+        const id = filters.caller_id.trim();
+        entries.push({ key: "caller_id", label: "调用方", valueText: formatReadableEntity(keyMap.get(id), id, "Key") });
+      }
+      if (filters.model.trim()) {
+        entries.push({ key: "model", label: "请求模型", valueText: filters.model.trim() });
+      }
+      if (filters.request_profile_id.trim()) {
+        const id = filters.request_profile_id.trim();
+        entries.push({
+          key: "request_profile_id",
+          label: "请求配置",
+          valueText: formatReadableEntity(profileMap.get(id), id, "请求配置"),
+        });
+      }
+      if (filters.operation.trim()) {
+        entries.push({ key: "operation", label: "接口操作", valueText: formatOperationShort(filters.operation.trim()) });
+      }
+      if (filters.reasoning_effort.trim()) {
+        entries.push({ key: "reasoning_effort", label: "推理等级", valueText: filters.reasoning_effort.trim() });
+      }
+    } else {
+      if (filters.upstream_id.trim()) {
+        const id = filters.upstream_id.trim();
+        entries.push({
+          key: "upstream_id",
+          label: "上游接入",
+          valueText: formatReadableEntity(upstreamMap.get(id), id, "上游"),
+        });
+      }
+      if (filters.credential_id.trim()) {
+        const id = filters.credential_id.trim();
+        entries.push({
+          key: "credential_id",
+          label: "上游凭据",
+          valueText: formatReadableEntity(credentialMap.get(id), id, "凭据"),
+        });
+      }
+      if (filters.wire_model.trim()) {
+        entries.push({ key: "wire_model", label: "出站模型", valueText: filters.wire_model.trim() });
+      }
+      if (filters.caller_id.trim()) {
+        const id = filters.caller_id.trim();
+        entries.push({ key: "caller_id", label: "调用方", valueText: formatReadableEntity(keyMap.get(id), id, "Key") });
+      }
+      if (filters.reasoning_effort.trim()) {
+        entries.push({ key: "reasoning_effort", label: "推理等级", valueText: filters.reasoning_effort.trim() });
+      }
+    }
+
+    if (onlyInFlight) {
+      entries.push({ key: "onlyInFlight", valueText: "仅看在途" });
+    }
+    return entries;
+  }, [byAttempt, filters, onlyInFlight, keyMap, upstreamMap, credentialMap, profileMap]);
+
+  const isAnalyticsPreset = appliedTimeMode === "1h" || appliedTimeMode === "24h" || appliedTimeMode === "7d";
+  const analyticsSearch = buildRouterSearchParams({
+    range: isAnalyticsPreset ? appliedTimeMode : undefined,
+    since: appliedTimeMode === "custom" || appliedTimeMode === "15m" ? toISOOrEmpty(filters.since) : undefined,
+    until: appliedTimeMode === "custom" || appliedTimeMode === "15m" ? toISOOrEmpty(filters.until) : undefined,
     caller_id: filters.caller_id,
     request_profile_id: !byAttempt ? filters.request_profile_id : undefined,
     operation: !byAttempt ? filters.operation : undefined,
@@ -1295,22 +1897,9 @@ export function ObservationsPage() {
 
       {/* 筛选栏（置顶） */}
       <Panel>
-        <form
-          className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-3 p-4"
-          onSubmit={(event) => {
-            event.preventDefault();
-            if (timeRangeError) {
-              setShowTimeDetails(true);
-              return;
-            }
-            const normalized: Filters = { ...draft, limit: normalizeLimit(draft.limit) };
-            setDraft(normalized);
-            setSelection(undefined);
-            resetPagination();
-            setFilters(normalized);
-          }}
-        >
-          <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-border pb-3">
+        <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-3 p-4">
+          {/* 第 1 行：时间预设 + 视角切换 + 维度筛选开关 */}
+          <div className="flex flex-wrap items-center justify-between gap-2.5">
             <div className="catalog-controls" role="group" aria-label="快捷时间段">
               {timePresets.map((preset) => {
                 const active = timeMode === preset.key;
@@ -1328,7 +1917,7 @@ export function ObservationsPage() {
               })}
               <Button
                 variant="outline"
-                aria-expanded={showTimeDetails}
+                aria-expanded={showTimeDetails || timeMode === "custom"}
                 className={"!min-h-7.5 !px-2.5 !py-1 !text-xs" + (timeMode === "custom" ? " catalog-range-active" : "")}
                 onClick={() => setShowTimeDetails((prev) => !prev)}
               >
@@ -1358,188 +1947,107 @@ export function ObservationsPage() {
               </div>
 
               <Button
-                variant={showMoreFilters || activeHiddenFilterCount > 0 ? "default" : "outline"}
+                variant={showFilters || activeDimensionFilterCount > 0 ? "default" : "outline"}
                 className="!min-h-7.5 !px-2.5 !py-1 !text-xs"
-                aria-expanded={showMoreFilters}
-                onClick={() => setShowMoreFilters((prev) => !prev)}
+                aria-expanded={showFilters}
+                onClick={() => setShowFilters((prev) => !prev)}
               >
                 <Filter size={13} />
-                更多筛选
-                {activeHiddenFilterCount > 0 && (
+                维度筛选
+                {activeDimensionFilterCount > 0 && (
                   <span className="mono-num ml-0.5 rounded-full bg-white/20 px-1.5 text-[11px]">
-                    {activeHiddenFilterCount}
+                    {activeDimensionFilterCount}
                   </span>
                 )}
-                {showMoreFilters ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+                {showFilters ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
               </Button>
             </div>
           </div>
 
-          <div className={byAttempt
-            ? "grid grid-cols-1 items-end gap-3 sm:grid-cols-2 lg:grid-cols-5"
-            : "grid grid-cols-1 items-end gap-3 sm:grid-cols-2 lg:grid-cols-4"}>
-            {!byAttempt && (
-              <>
-                <ResourceIdFilter
-                  label="调用方 Key"
-                  allLabel="全部调用方 Key"
-                  manualOptionLabel="手动输入历史调用方编号…"
-                  manualPlaceholder="输入历史调用方数字编号…"
-                  items={gatewayKeysQuery.data}
-                  isPending={gatewayKeysQuery.isPending}
-                  formatOption={(key) => `${nameOf(key)} (Key #${key.id})`}
-                  value={draft.caller_id}
-                  onChange={(caller_id) => setDraft({ ...draft, caller_id })}
-                />
-
-                <Field label="请求模型">
-                  <input
-                    placeholder="精确匹配请求模型…"
-                    value={draft.model}
-                    onChange={(event) => setDraft({ ...draft, model: event.target.value })}
-                  />
-                </Field>
-              </>
-            )}
-
-            {byAttempt && (
-              <>
-                <ResourceIdFilter
-                  label="上游接入"
-                  allLabel="全部上游接入"
-                  manualOptionLabel="手动输入历史上游编号…"
-                  manualPlaceholder="输入历史上游数字编号…"
-                  items={upstreamsQuery.data}
-                  isPending={upstreamsQuery.isPending}
-                  formatOption={(upstream) => `${nameOf(upstream)} (#${upstream.id})`}
-                  value={draft.upstream_id}
-                  onChange={(upstream_id) => setDraft({ ...draft, upstream_id })}
-                />
-
-                <ResourceIdFilter
-                  label="上游凭据"
-                  allLabel="全部上游凭据"
-                  manualOptionLabel="手动输入历史凭据编号…"
-                  manualPlaceholder="输入历史凭据数字编号…"
-                  items={credentialsQuery.data}
-                  isPending={credentialsQuery.isPending}
-                  formatOption={(cred) => `${nameOf(cred)} (#${cred.id})`}
-                  value={draft.credential_id}
-                  onChange={(credential_id) => setDraft({ ...draft, credential_id })}
-                />
-
-                <Field label="出站模型">
-                  <input
-                    placeholder="精确匹配上游模型 ID…"
-                    value={draft.wire_model}
-                    onChange={(event) => setDraft({ ...draft, wire_model: event.target.value })}
-                  />
-                </Field>
-              </>
-            )}
-
-            <Field label="结果">
-              <select
-                aria-label="结果"
-                value={draft.outcome}
-                onChange={(event) => setDraft({ ...draft, outcome: event.target.value as ObservationOutcomeFilter })}
-              >
-                {(byAttempt ? attemptOutcomeOptions : requestOutcomeOptions).map((opt) => (
-                  <option key={opt.value || "__all__"} value={opt.value}>{opt.label}</option>
-                ))}
-              </select>
-            </Field>
-
-            <div className="form-actions">
-              <Button type="submit">查询</Button>
-              {(hasActiveFilter(draft, timeMode, byAttempt) || hasActiveFilter(filters, timeMode, byAttempt) || onlyInFlight) && (
-                <Button variant="quiet" onClick={resetAllFilters}>
-                  <RotateCcw size={13} />重置
-                </Button>
-              )}
-            </div>
-          </div>
-
-          {showMoreFilters && (
-            <div className={byAttempt
-              ? "grid grid-cols-1 items-end gap-3 rounded-[8px] border border-border bg-muted/25 p-3 sm:grid-cols-3"
-              : "grid grid-cols-1 items-end gap-3 rounded-[8px] border border-border bg-muted/25 p-3 sm:grid-cols-2 lg:grid-cols-4"}>
-              {!byAttempt && (
+          {/* 第 2 行：轻量结果分段筛选（点击即生效） */}
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-2.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs font-medium text-muted-foreground">结果</span>
+              {!byAttempt ? (
+                <div className="view-switcher" role="group" aria-label="请求结果筛选">
+                  {requestOutcomeOptions.map((opt) => {
+                    const active = filters.outcome === opt.value;
+                    return (
+                      <button
+                        key={opt.value || "__all__"}
+                        type="button"
+                        data-active={active}
+                        aria-pressed={active}
+                        onClick={() => applyOutcome(opt.value)}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : (
                 <>
-                  <ResourceIdFilter
-                    label="请求配置"
-                    allLabel="全部请求配置"
-                    manualOptionLabel="手动输入历史请求配置编号…"
-                    manualPlaceholder="输入历史请求配置数字编号…"
-                    items={profilesQuery.data}
-                    isPending={profilesQuery.isPending}
-                    formatOption={(profile) => `${nameOf(profile)} (#${profile.id})`}
-                    value={draft.request_profile_id}
-                    onChange={(request_profile_id) => setDraft({ ...draft, request_profile_id })}
-                  />
+                  <div className="view-switcher" role="group" aria-label="上游尝试结果筛选">
+                    {(
+                      [
+                        { key: "", label: "全部", active: filters.outcome === "" },
+                        { key: "ok", label: "2xx 正常", active: filters.outcome === "ok" },
+                        { key: "failed", label: "失败", active: isAttemptFailureOutcome(filters.outcome) },
+                        { key: "canceled", label: "已取消", active: filters.outcome === "canceled" },
+                      ] as const
+                    ).map((opt) => (
+                      <button
+                        key={opt.key || "__all__"}
+                        type="button"
+                        data-active={opt.active}
+                        aria-pressed={opt.active}
+                        onClick={() => applyOutcome(opt.key)}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
 
-                  <Field label="接口操作">
-                    <select
-                      aria-label="接口操作"
-                      value={draft.operation}
-                      onChange={(event) => setDraft({ ...draft, operation: event.target.value })}
-                    >
-                      <option value="">全部接口操作</option>
-                      {draft.operation && !ALL_OPERATION_OPTIONS.some((op) => op.value === draft.operation) && (
-                        <option value={draft.operation}>{draft.operation}</option>
-                      )}
-                      {ALL_OPERATION_OPTIONS.map((op) => (
-                        <option key={op.value} value={op.value}>{op.label}</option>
-                      ))}
-                    </select>
-                  </Field>
+                  {isAttemptFailureOutcome(filters.outcome) && (
+                    <div className="outcome-subfilters" role="group" aria-label="失败细分筛选">
+                      <span className="text-border" aria-hidden="true">|</span>
+                      {attemptFailureSubOptions.map((sub) => {
+                        const active = filters.outcome === sub.value;
+                        return (
+                          <button
+                            key={sub.value}
+                            type="button"
+                            className="outcome-subpill"
+                            data-active={active || undefined}
+                            aria-pressed={active}
+                            onClick={() => applyOutcome(sub.value)}
+                          >
+                            {sub.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
                 </>
               )}
-
-              {byAttempt && (
-                <ResourceIdFilter
-                  label="调用方 Key"
-                  allLabel="全部调用方 Key"
-                  manualOptionLabel="手动输入历史调用方编号…"
-                  manualPlaceholder="输入历史调用方数字编号…"
-                  items={gatewayKeysQuery.data}
-                  isPending={gatewayKeysQuery.isPending}
-                  formatOption={(key) => `${nameOf(key)} (Key #${key.id})`}
-                  value={draft.caller_id}
-                  onChange={(caller_id) => setDraft({ ...draft, caller_id })}
-                />
-              )}
-
-              <Field label="推理等级">
-                <input
-                  list={tabsBaseId + "-reasoning-effort-options"}
-                  placeholder="如 low / medium / high…"
-                  value={draft.reasoning_effort}
-                  onChange={(event) => setDraft({ ...draft, reasoning_effort: event.target.value })}
-                />
-                <datalist id={tabsBaseId + "-reasoning-effort-options"}>
-                  {REASONING_EFFORT_OPTIONS.map((effort) => (
-                    <option key={effort} value={effort} />
-                  ))}
-                </datalist>
-              </Field>
-
-              <Field label="单页条数">
-                <select
-                  aria-label="单页条数"
-                  value={draft.limit}
-                  onChange={(event) => setDraft({ ...draft, limit: normalizeLimit(event.target.value) })}
-                >
-                  {pageSizeOptions.map((size) => (
-                    <option key={size} value={size}>{size} 条 / 页</option>
-                  ))}
-                </select>
-              </Field>
             </div>
-          )}
 
+            {(hasActiveFilter(draft, timeMode, byAttempt) || hasActiveFilter(filters, appliedTimeMode, byAttempt) || onlyInFlight) && (
+              <Button variant="quiet" className="!min-h-7 !px-2 !py-0.5 !text-xs" onClick={resetAllFilters}>
+                <RotateCcw size={12} />重置
+              </Button>
+            )}
+          </div>
+
+          {/* 自定义精确起止时间 */}
           {(showTimeDetails || timeMode === "custom" || !!timeRangeError) && (
-            <div className="grid grid-cols-1 items-start gap-3 rounded-[8px] border border-border bg-muted/35 p-3 sm:grid-cols-2">
+            <form
+              className="grid grid-cols-1 items-end gap-3 rounded-[8px] border border-border bg-muted/35 p-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]"
+              onSubmit={(event) => {
+                event.preventDefault();
+                applyDraftFilters();
+              }}
+            >
               <Field label="开始时间（本地）" error={timeRangeError}>
                 <input
                   type="datetime-local"
@@ -1564,9 +2072,213 @@ export function ObservationsPage() {
                   }}
                 />
               </Field>
+              <div className="form-actions">
+                <Button type="submit" disabled={Boolean(timeRangeError) || !hasCustomTimeChanges}>
+                  应用时间
+                </Button>
+              </div>
+            </form>
+          )}
+
+          {/* 可展开维度筛选 */}
+          {showFilters && (
+            <form
+              className="grid gap-3 rounded-[8px] border border-border bg-muted/25 p-3.5"
+              onSubmit={(event) => {
+                event.preventDefault();
+                applyDraftFilters();
+              }}
+            >
+              <div className="grid grid-cols-1 items-end gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                {!byAttempt && (
+                  <>
+                    <ResourceIdFilter
+                      label="调用方 Key"
+                      allLabel="全部调用方 Key"
+                      manualOptionLabel="手动输入历史调用方编号…"
+                      manualPlaceholder="输入历史调用方数字编号…"
+                      items={gatewayKeysQuery.data}
+                      isPending={gatewayKeysQuery.isPending}
+                      formatOption={(key) => `${nameOf(key)} (Key #${key.id})`}
+                      value={draft.caller_id}
+                      onChange={(caller_id) => setDraft({ ...draft, caller_id })}
+                    />
+
+                    <div className="field">
+                      <span>请求模型</span>
+                      <FilterCombobox
+                        ariaLabel="请求模型"
+                        mono
+                        placeholder="选择或精确输入请求模型…"
+                        suggestions={seenModels}
+                        value={draft.model}
+                        onChange={(model) => setDraft({ ...draft, model })}
+                      />
+                    </div>
+
+                    <ResourceIdFilter
+                      label="请求配置"
+                      allLabel="全部请求配置"
+                      manualOptionLabel="手动输入历史请求配置编号…"
+                      manualPlaceholder="输入历史请求配置数字编号…"
+                      items={profilesQuery.data}
+                      isPending={profilesQuery.isPending}
+                      formatOption={(profile) => `${nameOf(profile)} (#${profile.id})`}
+                      value={draft.request_profile_id}
+                      onChange={(request_profile_id) => setDraft({ ...draft, request_profile_id })}
+                    />
+
+                    <div className="field">
+                      <span>接口操作</span>
+                      <FilterSelect
+                        ariaLabel="接口操作"
+                        value={draft.operation}
+                        options={operationSelectOptions}
+                        searchable
+                        searchPlaceholder="搜索协议或接口操作…"
+                        emptyText="无匹配的接口操作"
+                        onChange={(operation) => setDraft({ ...draft, operation })}
+                      />
+                    </div>
+                  </>
+                )}
+
+                {byAttempt && (
+                  <>
+                    <ResourceIdFilter
+                      label="上游接入"
+                      allLabel="全部上游接入"
+                      manualOptionLabel="手动输入历史上游编号…"
+                      manualPlaceholder="输入历史上游数字编号…"
+                      items={upstreamsQuery.data}
+                      isPending={upstreamsQuery.isPending}
+                      formatOption={(upstream) => `${nameOf(upstream)} (#${upstream.id})`}
+                      value={draft.upstream_id}
+                      onChange={(upstream_id) => {
+                        setDraft((prev) => {
+                          let nextCred = prev.credential_id;
+                          if (upstream_id && nextCred) {
+                            const cred = credentialMap.get(nextCred);
+                            if (cred && cred.upstream_id !== upstream_id) {
+                              nextCred = "";
+                            }
+                          }
+                          return { ...prev, upstream_id, credential_id: nextCred };
+                        });
+                      }}
+                    />
+
+                    <ResourceIdFilter
+                      label="上游凭据"
+                      allLabel={draft.upstream_id.trim() ? "该上游全部凭据" : "全部上游凭据"}
+                      manualOptionLabel="手动输入历史凭据编号…"
+                      manualPlaceholder="输入历史凭据数字编号…"
+                      items={filteredCredentials}
+                      isPending={credentialsQuery.isPending}
+                      formatOption={(cred) => `${nameOf(cred)} (#${cred.id})`}
+                      value={draft.credential_id}
+                      onChange={(credential_id) => setDraft({ ...draft, credential_id })}
+                    />
+
+                    <div className="field">
+                      <span>出站模型</span>
+                      <FilterCombobox
+                        ariaLabel="出站模型"
+                        mono
+                        placeholder="选择或精确输入上游模型 ID…"
+                        suggestions={seenWireModels}
+                        value={draft.wire_model}
+                        onChange={(wire_model) => setDraft({ ...draft, wire_model })}
+                      />
+                    </div>
+
+                    <ResourceIdFilter
+                      label="调用方 Key"
+                      allLabel="全部调用方 Key"
+                      manualOptionLabel="手动输入历史调用方编号…"
+                      manualPlaceholder="输入历史调用方数字编号…"
+                      items={gatewayKeysQuery.data}
+                      isPending={gatewayKeysQuery.isPending}
+                      formatOption={(key) => `${nameOf(key)} (Key #${key.id})`}
+                      value={draft.caller_id}
+                      onChange={(caller_id) => setDraft({ ...draft, caller_id })}
+                    />
+                  </>
+                )}
+
+                <div className="field">
+                  <span>推理等级</span>
+                  <FilterCombobox
+                    ariaLabel="推理等级"
+                    mono
+                    placeholder="如 low / medium / high…"
+                    suggestions={REASONING_EFFORT_OPTIONS}
+                    value={draft.reasoning_effort}
+                    onChange={(reasoning_effort) => setDraft({ ...draft, reasoning_effort })}
+                  />
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs text-muted-foreground">
+                  提示：也可直接点击下方列表中的模型、推理等级或上游标签快速筛选。
+                </span>
+                <div className="form-actions">
+                  <Button type="submit" disabled={!hasDraftDimensionChanges && activeDimensionFilterCount === 0}>
+                    应用筛选
+                  </Button>
+                  {(activeDimensionFilterCount > 0 || hasAnyDraftDimension) && (
+                    <Button variant="quiet" onClick={() => clearDimensionFilters(false)}>
+                      <RotateCcw size={13} />清空维度
+                    </Button>
+                  )}
+                </div>
+              </div>
+            </form>
+          )}
+
+          {/* 常驻活跃筛选 Chip 栏 */}
+          {activeFilterChips.length > 0 && (
+            <div
+              className="flex flex-wrap items-center gap-1.5 border-t border-border pt-2.5"
+              aria-label="已生效筛选条件"
+            >
+              <span className="mr-0.5 text-[11.5px] font-medium text-muted-foreground">已筛选：</span>
+              {activeFilterChips.map((chip) => (
+                <span key={chip.key} className="analytics-filter-chip">
+                  {chip.label ? (
+                    <span className="text-muted-foreground">{chip.label}:</span>
+                  ) : (
+                    <span
+                      className="size-1.5 shrink-0 rounded-full"
+                      style={{ background: "var(--brand)" }}
+                      aria-hidden="true"
+                    />
+                  )}
+                  <span className="max-w-[15rem] truncate font-medium text-foreground" title={chip.valueText}>
+                    {chip.valueText}
+                  </span>
+                  <button
+                    type="button"
+                    className="analytics-filter-chip-remove"
+                    aria-label={chip.label ? `移除筛选 ${chip.label}: ${chip.valueText}` : `移除筛选 ${chip.valueText}`}
+                    title={chip.label ? `移除「${chip.label}」筛选` : `取消「${chip.valueText}」`}
+                    onClick={() => removeActiveFilter(chip.key)}
+                  >
+                    <X size={11} />
+                  </button>
+                </span>
+              ))}
+              <button
+                type="button"
+                className="ml-auto inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                onClick={() => clearDimensionFilters(true)}
+              >
+                <RotateCcw size={11} />清空筛选
+              </button>
             </div>
           )}
-        </form>
+        </div>
       </Panel>
 
       {/* 紧凑精确汇总条 */}
@@ -1616,19 +2328,21 @@ export function ObservationsPage() {
               )}
 
               {availableGroups.length > 1 && (
-                <select
-                  aria-label="计量语义分组"
-                  title="不同协议的计量口径不同，严禁跨语义组相加；请切换查看单个分组的精确汇总。"
-                  className="h-7 rounded-[7px] border border-border bg-card px-2 text-xs text-foreground"
-                  value={activeSemantics}
-                  onChange={(event) => setSelectedSemantics(event.target.value as UsageSemantics)}
-                >
-                  {availableGroups.map((group) => (
-                    <option key={group.semantics} value={group.semantics}>
-                      {usageSemanticsLabels[group.semantics] ?? group.semantics}
-                    </option>
-                  ))}
-                </select>
+                <div title="不同协议的计量口径不同，严禁跨语义组相加；请切换查看单个分组的精确汇总。">
+                  <FilterSelect
+                    ariaLabel="计量语义分组"
+                    compact
+                    searchable={false}
+                    minPopoverWidth={160}
+                    className="w-[10.5rem]"
+                    value={activeSemantics}
+                    options={availableGroups.map((group) => ({
+                      value: group.semantics,
+                      label: usageSemanticsLabels[group.semantics] ?? group.semantics,
+                    }))}
+                    onChange={(next) => setSelectedSemantics(next as UsageSemantics)}
+                  />
+                </div>
               )}
               {availableGroups.length === 1 && (
                 <span className="inline-flex items-center rounded-full border border-border bg-muted/40 px-2 py-0.5 text-[11.5px] text-foreground">
@@ -1695,13 +2409,80 @@ export function ObservationsPage() {
                       {(() => {
                         const o = activeStats.outcomes;
                         const rate = formatSuccessRate(o);
+                        const outcomeItems: {
+                          outcome: AttemptOutcomeFilter;
+                          label: string;
+                          filterLabel: string;
+                          tone: "good" | "warn" | "danger" | "neutral";
+                          show: boolean;
+                        }[] = [
+                          {
+                            outcome: "ok",
+                            label: `2xx ${formatCount(o.success_2xx)}`,
+                            filterLabel: "2xx 正常",
+                            tone: o.success_2xx > 0 ? "good" : "neutral",
+                            show: true,
+                          },
+                          {
+                            outcome: "rate_limited",
+                            label: `429 ${formatCount(o.rate_limited_429)}`,
+                            filterLabel: "429 限流",
+                            tone: "warn",
+                            show: o.rate_limited_429 > 0 || filters.outcome === "rate_limited",
+                          },
+                          {
+                            outcome: "client_error",
+                            label: `4xx ${formatCount(o.client_4xx)}`,
+                            filterLabel: "其他 4xx",
+                            tone: "warn",
+                            show: o.client_4xx > 0 || filters.outcome === "client_error",
+                          },
+                          {
+                            outcome: "server_or_transport_error",
+                            label: `5xx/传输 ${formatCount(o.server_or_transport)}`,
+                            filterLabel: "5xx / 传输失败",
+                            tone: "danger",
+                            show: o.server_or_transport > 0 || filters.outcome === "server_or_transport_error",
+                          },
+                          {
+                            outcome: "canceled",
+                            label: `取消 ${formatCount(o.canceled)}`,
+                            filterLabel: "客户端取消",
+                            tone: "neutral",
+                            show: o.canceled > 0 || filters.outcome === "canceled",
+                          },
+                        ];
                         return <>
                           {rate && <Badge tone="good" dot={false} className="mono-num">成功率 {rate}</Badge>}
-                          <Badge tone={o.success_2xx > 0 ? "good" : "neutral"} dot={false} className="mono-num">2xx {formatCount(o.success_2xx)}</Badge>
-                          {o.rate_limited_429 > 0 && <Badge tone="warn" dot={false} className="mono-num">429 {formatCount(o.rate_limited_429)}</Badge>}
-                          {o.client_4xx > 0 && <Badge tone="warn" dot={false} className="mono-num">4xx {formatCount(o.client_4xx)}</Badge>}
-                          {o.server_or_transport > 0 && <Badge tone="danger" dot={false} className="mono-num">5xx/传输 {formatCount(o.server_or_transport)}</Badge>}
-                          {o.canceled > 0 && <Badge tone="neutral" dot={false} className="mono-num">取消 {formatCount(o.canceled)}</Badge>}
+                          {outcomeItems.filter((item) => item.show).map((item) => {
+                            if (!byAttempt) {
+                              return (
+                                <Badge key={item.outcome} tone={item.tone} dot={false} className="mono-num">
+                                  {item.label}
+                                </Badge>
+                              );
+                            }
+                            const isActive = filters.outcome === item.outcome;
+                            return (
+                              <button
+                                key={item.outcome}
+                                type="button"
+                                aria-pressed={isActive}
+                                title={
+                                  isActive
+                                    ? `已按「${item.filterLabel}」筛选，点击取消`
+                                    : `点击按「${item.filterLabel}」筛选尝试`
+                                }
+                                onClick={() => toggleAttemptOutcome(item.outcome)}
+                                className={
+                                  `badge badge-${item.tone} mono-num cursor-pointer transition-all hover:brightness-95 dark:hover:brightness-110` +
+                                  (isActive ? " !border-primary ring-2 ring-primary/35 shadow-2xs" : "")
+                                }
+                              >
+                                {item.label}
+                              </button>
+                            );
+                          })}
                         </>;
                       })()}
                     </div>
@@ -1748,7 +2529,7 @@ export function ObservationsPage() {
         <Panel
           title="分组对比（明细精确分位）"
           description={showBreakdown
-            ? "点击任意分组行快速按该维度筛选下方尝试列表。"
+            ? "点击任意分组行聚焦或取消筛选下方尝试列表；点击名称旁 ↗ 图标前往对应配置页。"
             : "按上游、凭据、出站模型、调用方 Key 或推理等级精确分组统计；按需展开加载。"}
           className={showBreakdown ? undefined : "[&>.surface-heading]:border-b-0"}
           actions={
@@ -1812,6 +2593,7 @@ export function ObservationsPage() {
                     </thead>
                     <tbody>
                       {statsQuery.data.breakdown.items.map((row) => {
+                        const breakdownDim = statsQuery.data?.breakdown?.group_by ?? groupBy;
                         const rate = formatSuccessRate(row.outcomes);
                         const rowGroup = row.groups.find((g) => g.semantics === activeSemantics) ?? row.groups[0];
                         const hasRowCounters = Boolean(rowGroup?.counters && Object.keys(rowGroup.counters).length > 0);
@@ -1823,39 +2605,105 @@ export function ObservationsPage() {
                             ? `计量分组：${usageSemanticsLabels[rowGroup.semantics] ?? rowGroup.semantics}`
                             : undefined;
                         const canDrillDown = Boolean(row.key);
+                        const focusedValue =
+                          breakdownDim === "upstream" ? upstreamFilter
+                            : breakdownDim === "credential" ? credentialFilter
+                              : breakdownDim === "wire_model" ? wireModelFilter
+                                : breakdownDim === "caller" ? filters.caller_id.trim()
+                                  : reasoningEffortFilter;
+                        const isFocused = Boolean(row.key && focusedValue === row.key);
                         const applyDrillDown = () => {
                           if (!row.key) return;
-                          const patch: Partial<Filters> =
-                            groupBy === "upstream" ? { upstream_id: row.key }
-                              : groupBy === "credential" ? { credential_id: row.key }
-                                : groupBy === "wire_model" ? { wire_model: row.key }
-                                  : groupBy === "caller" ? { caller_id: row.key }
-                                    : { reasoning_effort: row.key };
-                          setDraft((prev) => ({ ...prev, ...patch }));
-                          setFilters((prev) => ({ ...prev, ...patch }));
-                          setAttemptCursors([undefined]);
+                          const nextValue = isFocused ? "" : row.key;
+                          const applyPatch = (prev: Filters): Filters => {
+                            if (breakdownDim === "upstream") {
+                              let nextCred = prev.credential_id;
+                              if (nextValue && nextCred) {
+                                const cred = credentialMap.get(nextCred);
+                                if (cred && cred.upstream_id !== nextValue) {
+                                  nextCred = "";
+                                }
+                              }
+                              return { ...prev, upstream_id: nextValue, credential_id: nextCred };
+                            }
+                            if (breakdownDim === "credential") return { ...prev, credential_id: nextValue };
+                            if (breakdownDim === "wire_model") return { ...prev, wire_model: nextValue };
+                            if (breakdownDim === "caller") return { ...prev, caller_id: nextValue };
+                            return { ...prev, reasoning_effort: nextValue };
+                          };
+                          setDraft(applyPatch);
+                          setFilters(applyPatch);
+                          setSelection(undefined);
+                          resetPagination();
+                        };
+                        const renderBreakdownObject = () => {
+                          if (!row.key) {
+                            return (
+                              <span className="text-xs text-muted-foreground">
+                                {breakdownDim === "reasoning_effort" ? "未指定" : "未归类"}
+                              </span>
+                            );
+                          }
+                          if (breakdownDim === "upstream" || breakdownDim === "credential" || breakdownDim === "caller") {
+                            const entity =
+                              breakdownDim === "upstream"
+                                ? upstreamMap.get(row.key)
+                                : breakdownDim === "credential"
+                                  ? credentialMap.get(row.key)
+                                  : keyMap.get(row.key);
+                            const fallbackLabel =
+                              breakdownDim === "upstream" ? "上游" : breakdownDim === "credential" ? "凭据" : "Key";
+                            const displayName = entity?.display_name?.trim() || fallbackLabel;
+                            const linkCategory =
+                              breakdownDim === "upstream"
+                                ? "upstreams"
+                                : breakdownDim === "credential"
+                                  ? "credentials"
+                                  : "gateway-keys";
+                            return (
+                              <>
+                                <span className="inline-flex items-center gap-1.5">
+                                  <span className="font-medium text-foreground">{displayName}</span>
+                                  <IdPill id={row.key} />
+                                </span>
+                                <Link
+                                  to="/$category/$id"
+                                  params={{ category: linkCategory, id: row.key }}
+                                  className="inline-flex size-5 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-muted hover:text-primary"
+                                  title={`前往配置页查看 ${displayName} (#${row.key})`}
+                                  aria-label={`前往配置页查看 ${displayName} (#${row.key})`}
+                                  onClick={(event) => event.stopPropagation()}
+                                >
+                                  <ArrowUpRight size={12} />
+                                </Link>
+                              </>
+                            );
+                          }
+                          return <code className="text-xs font-medium text-foreground">{row.key}</code>;
                         };
                         return (
                           <tr
                             key={row.key || "__unclassified__"}
-                            className={canDrillDown ? "cursor-pointer transition-colors hover:bg-muted/50" : undefined}
-                            title={canDrillDown ? "点击按此项筛选尝试" : undefined}
+                            className={
+                              (canDrillDown ? "cursor-pointer transition-colors " : "") +
+                              (isFocused
+                                ? "bg-primary/[0.06] hover:bg-primary/[0.10]"
+                                : canDrillDown
+                                  ? "hover:bg-muted/50"
+                                  : "")
+                            }
+                            title={canDrillDown ? (isFocused ? "点击取消按此项筛选" : "点击按此项筛选尝试") : undefined}
                             onClick={canDrillDown ? applyDrillDown : undefined}
                           >
                             <td>
-                              {!row.key ? (
-                                <span className="text-xs text-muted-foreground">
-                                  {groupBy === "reasoning_effort" ? "未指定" : "未归类"}
-                                </span>
-                              ) : groupBy === "upstream" ? (
-                                <ResourceReference category="upstreams" id={row.key} />
-                              ) : groupBy === "credential" ? (
-                                <ResourceReference category="credentials" id={row.key} />
-                              ) : groupBy === "caller" ? (
-                                <ResourceReference category="gateway-keys" id={row.key} />
-                              ) : (
-                                <code className="text-xs font-medium text-foreground">{row.key}</code>
-                              )}
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                {renderBreakdownObject()}
+                                {isFocused && (
+                                  <Badge tone="good" dot={false} className="!px-1.5 !py-0 !text-[10.5px]">
+                                    已聚焦
+                                  </Badge>
+                                )}
+                              </div>
                             </td>
                             <td className="mono-num text-right font-semibold">{formatCount(row.count)}</td>
                             <td>
@@ -2050,12 +2898,26 @@ export function ObservationsPage() {
                           <td>
                             <div className="grid gap-1">
                               <div className="flex flex-wrap items-center gap-1.5">
-                                {displayModel ? (
+                                {live.model?.trim() ? (
+                                  <QuickFilterCodeButton
+                                    value={live.model.trim()}
+                                    label="请求模型"
+                                    active={modelFilter === live.model.trim()}
+                                    onToggle={(val) => toggleQuickFilter("model", val)}
+                                  />
+                                ) : displayModel ? (
                                   <code className="text-xs font-semibold text-foreground">{displayModel}</code>
                                 ) : (
                                   <span className="text-xs text-muted-foreground">—</span>
                                 )}
-                                <ReasoningEffortBadge value={live.reasoning_effort ?? ca?.reasoning_effort} />
+                                <ReasoningEffortBadge
+                                  value={live.reasoning_effort ?? ca?.reasoning_effort}
+                                  active={Boolean(
+                                    (live.reasoning_effort ?? ca?.reasoning_effort)?.trim() &&
+                                    reasoningEffortFilter === (live.reasoning_effort ?? ca?.reasoning_effort)?.trim(),
+                                  )}
+                                  onToggle={(effort) => toggleQuickFilter("reasoning_effort", effort)}
+                                />
                                 {wireDiff && ca?.wire_model && (
                                   <span
                                     className="mono-num inline-flex items-center rounded bg-muted px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground"
@@ -2194,12 +3056,24 @@ export function ObservationsPage() {
                         <td>
                           <div className="grid gap-1">
                             <div className="flex flex-wrap items-center gap-1.5">
-                              {item.model ? (
-                                <code className="text-xs font-semibold text-foreground">{item.model}</code>
+                              {item.model?.trim() ? (
+                                <QuickFilterCodeButton
+                                  value={item.model.trim()}
+                                  label="请求模型"
+                                  active={modelFilter === item.model.trim()}
+                                  onToggle={(val) => toggleQuickFilter("model", val)}
+                                />
                               ) : (
                                 <span className="text-xs text-muted-foreground">—</span>
                               )}
-                              <ReasoningEffortBadge value={item.reasoning_effort} />
+                              <ReasoningEffortBadge
+                                value={item.reasoning_effort}
+                                active={Boolean(
+                                  item.reasoning_effort?.trim() &&
+                                  reasoningEffortFilter === item.reasoning_effort.trim(),
+                                )}
+                                onToggle={(effort) => toggleQuickFilter("reasoning_effort", effort)}
+                              />
                               {reportedMismatch && (
                                 <span
                                   className="mono-num inline-flex items-center rounded px-1.5 py-0.5 text-[11px] font-medium"
@@ -2425,6 +3299,7 @@ export function ObservationsPage() {
                       return (
                         <tr
                           key={`inflight-active:${req.id}:${live.ordinal}`}
+                          className="group/row"
                           style={{ background: "color-mix(in srgb, var(--good-bg) 42%, transparent)" }}
                         >
                           <td>
@@ -2444,15 +3319,44 @@ export function ObservationsPage() {
                             <DateTime value={live.started_at} />
                           </td>
                           <td>
-                            <ResourceReference category="upstreams" id={live.upstream_id} />
+                            <AttemptResourceFilterCell
+                              category="upstreams"
+                              id={live.upstream_id}
+                              label="上游接入"
+                              active={upstreamFilter === live.upstream_id}
+                              onToggle={(id) => toggleQuickFilter("upstream_id", id)}
+                            />
                           </td>
                           <td>
-                            <ResourceReference category="credentials" id={live.credential_id} />
+                            <AttemptResourceFilterCell
+                              category="credentials"
+                              id={live.credential_id}
+                              label="上游凭据"
+                              active={credentialFilter === live.credential_id}
+                              onToggle={(id) => toggleQuickFilter("credential_id", id)}
+                            />
                           </td>
                           <td>
                             <div className="flex flex-wrap items-center gap-1.5">
-                              {live.wire_model ? <code className="text-xs font-medium">{live.wire_model}</code> : <span className="text-muted-foreground">—</span>}
-                              <ReasoningEffortBadge value={live.reasoning_effort ?? req.reasoning_effort} />
+                              {live.wire_model?.trim() ? (
+                                <QuickFilterCodeButton
+                                  value={live.wire_model.trim()}
+                                  label="出站模型"
+                                  emphasis="medium"
+                                  active={wireModelFilter === live.wire_model.trim()}
+                                  onToggle={(val) => toggleQuickFilter("wire_model", val)}
+                                />
+                              ) : (
+                                <span className="text-muted-foreground">—</span>
+                              )}
+                              <ReasoningEffortBadge
+                                value={live.reasoning_effort ?? req.reasoning_effort}
+                                active={Boolean(
+                                  (live.reasoning_effort ?? req.reasoning_effort)?.trim() &&
+                                  reasoningEffortFilter === (live.reasoning_effort ?? req.reasoning_effort)?.trim(),
+                                )}
+                                onToggle={(effort) => toggleQuickFilter("reasoning_effort", effort)}
+                              />
                             </div>
                           </td>
                           <td className="whitespace-nowrap">
@@ -2491,6 +3395,7 @@ export function ObservationsPage() {
                       return (
                         <tr
                           key={`inflight-completed:${req.id}:${completed.ordinal}`}
+                          className="group/row"
                           style={{ background: "color-mix(in srgb, var(--warn-bg) 32%, transparent)" }}
                         >
                           <td>
@@ -2510,15 +3415,44 @@ export function ObservationsPage() {
                             <DateTime value={completed.started_at} />
                           </td>
                           <td>
-                            <ResourceReference category="upstreams" id={completed.upstream_id} />
+                            <AttemptResourceFilterCell
+                              category="upstreams"
+                              id={completed.upstream_id}
+                              label="上游接入"
+                              active={upstreamFilter === completed.upstream_id}
+                              onToggle={(id) => toggleQuickFilter("upstream_id", id)}
+                            />
                           </td>
                           <td>
-                            <ResourceReference category="credentials" id={completed.credential_id} />
+                            <AttemptResourceFilterCell
+                              category="credentials"
+                              id={completed.credential_id}
+                              label="上游凭据"
+                              active={credentialFilter === completed.credential_id}
+                              onToggle={(id) => toggleQuickFilter("credential_id", id)}
+                            />
                           </td>
                           <td>
                             <div className="flex flex-wrap items-center gap-1.5">
-                              {completed.wire_model ? <code className="text-xs font-medium">{completed.wire_model}</code> : <span className="text-muted-foreground">—</span>}
-                              <ReasoningEffortBadge value={completed.reasoning_effort ?? req.reasoning_effort} />
+                              {completed.wire_model?.trim() ? (
+                                <QuickFilterCodeButton
+                                  value={completed.wire_model.trim()}
+                                  label="出站模型"
+                                  emphasis="medium"
+                                  active={wireModelFilter === completed.wire_model.trim()}
+                                  onToggle={(val) => toggleQuickFilter("wire_model", val)}
+                                />
+                              ) : (
+                                <span className="text-muted-foreground">—</span>
+                              )}
+                              <ReasoningEffortBadge
+                                value={completed.reasoning_effort ?? req.reasoning_effort}
+                                active={Boolean(
+                                  (completed.reasoning_effort ?? req.reasoning_effort)?.trim() &&
+                                  reasoningEffortFilter === (completed.reasoning_effort ?? req.reasoning_effort)?.trim(),
+                                )}
+                                onToggle={(effort) => toggleQuickFilter("reasoning_effort", effort)}
+                              />
                             </div>
                           </td>
                           <td className="whitespace-nowrap">
@@ -2569,7 +3503,7 @@ export function ObservationsPage() {
                     const totalMs = attemptTotalMs(item);
                     const tpsLabel = formatTokensPerSec(computeDerivedTokensPerSec(item));
                     return (
-                    <tr key={`saved:${item.request_id ?? "req"}:${item.ordinal ?? idx}`}>
+                    <tr key={`saved:${item.request_id ?? "req"}:${item.ordinal ?? idx}`} className="group/row">
                       <td>
                         <div className="flex flex-wrap items-center gap-1.5">
                           {item.request_id ? (
@@ -2591,24 +3525,45 @@ export function ObservationsPage() {
                         {item.started_at ? <DateTime value={item.started_at} /> : <span className="text-muted-foreground">未知</span>}
                       </td>
                       <td>
-                        {item.upstream_id ? (
-                          <ResourceReference category="upstreams" id={item.upstream_id} />
-                        ) : (
-                          <span className="text-muted-foreground">—</span>
-                        )}
+                        <AttemptResourceFilterCell
+                          category="upstreams"
+                          id={item.upstream_id}
+                          label="上游接入"
+                          active={Boolean(item.upstream_id && upstreamFilter === item.upstream_id)}
+                          onToggle={(id) => toggleQuickFilter("upstream_id", id)}
+                        />
                       </td>
                       <td>
-                        {item.credential_id ? (
-                          <ResourceReference category="credentials" id={item.credential_id} />
-                        ) : (
-                          <span className="text-muted-foreground">—</span>
-                        )}
+                        <AttemptResourceFilterCell
+                          category="credentials"
+                          id={item.credential_id}
+                          label="上游凭据"
+                          active={Boolean(item.credential_id && credentialFilter === item.credential_id)}
+                          onToggle={(id) => toggleQuickFilter("credential_id", id)}
+                        />
                       </td>
                       <td>
                         <div className="grid gap-1">
                           <div className="flex flex-wrap items-center gap-1.5">
-                            {item.wire_model ? <code className="text-xs font-medium">{item.wire_model}</code> : <span className="text-muted-foreground">—</span>}
-                            <ReasoningEffortBadge value={item.reasoning_effort} />
+                            {item.wire_model?.trim() ? (
+                              <QuickFilterCodeButton
+                                value={item.wire_model.trim()}
+                                label="出站模型"
+                                emphasis="medium"
+                                active={wireModelFilter === item.wire_model.trim()}
+                                onToggle={(val) => toggleQuickFilter("wire_model", val)}
+                              />
+                            ) : (
+                              <span className="text-muted-foreground">—</span>
+                            )}
+                            <ReasoningEffortBadge
+                              value={item.reasoning_effort}
+                              active={Boolean(
+                                item.reasoning_effort?.trim() &&
+                                reasoningEffortFilter === item.reasoning_effort.trim(),
+                              )}
+                              onToggle={(effort) => toggleQuickFilter("reasoning_effort", effort)}
+                            />
                           </div>
                           {item.reported_model && item.reported_model !== item.wire_model && (
                             <span
@@ -2740,20 +3695,20 @@ function PaginationBar({
       </div>
 
       <div className="flex flex-wrap items-center gap-2">
-        <label className="inline-flex items-center gap-1.5">
+        <div className="inline-flex items-center gap-1.5">
           <span>每页</span>
-          <select
-            aria-label="每页显示条数"
-            className="mono-num h-7.5 rounded-[7px] border border-border bg-card px-2 text-xs text-foreground"
+          <FilterSelect
+            ariaLabel="每页显示条数"
+            compact
+            searchable={false}
+            minPopoverWidth={88}
+            className="mono-num w-[4.4rem]"
             value={pageSize}
-            onChange={(event) => onPageSizeChange(event.target.value)}
-          >
-            {pageSizeOptions.map((size) => (
-              <option key={size} value={size}>{size}</option>
-            ))}
-          </select>
+            options={pageSizeSelectOptions}
+            onChange={onPageSizeChange}
+          />
           <span>条</span>
-        </label>
+        </div>
 
         <div className="inline-flex items-center gap-1.5">
           <Button
