@@ -3,6 +3,7 @@ package database
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"math"
 	"slices"
 	"strconv"
@@ -16,12 +17,13 @@ import (
 )
 
 const (
-	defaultAnalyticsTopN = 15
-	maxAnalyticsTopN     = 50
-	minTZOffsetMin       = -720
-	maxTZOffsetMin       = 840
-	maxDenseSeriesPoints = 1000
-	analyticsScanBatch   = 512
+	defaultAnalyticsTopN            = 15
+	maxAnalyticsTopN                = 50
+	maxAnalyticsBreakdownSeriesKeys = 5
+	minTZOffsetMin                  = -720
+	maxTZOffsetMin                  = 840
+	maxDenseSeriesPoints            = 1000
+	analyticsScanBatch              = 512
 )
 
 type ObservationAnalyticsQuery struct {
@@ -115,6 +117,27 @@ type AnalyticsBreakdown struct {
 	Items     []AnalyticsBreakdownItem `json:"items"`
 }
 
+type AnalyticsBreakdownSeriesBucket struct {
+	Key    string                   `json:"key"`
+	Count  int64                    `json:"count"`
+	Groups []observation.UsageGroup `json:"groups,omitempty"`
+}
+
+type AnalyticsBreakdownSeriesPoint struct {
+	Start time.Time                        `json:"start"`
+	End   time.Time                        `json:"end"`
+	Items []AnalyticsBreakdownSeriesBucket `json:"items"`
+	Other *AnalyticsBreakdownSeriesBucket  `json:"other,omitempty"`
+}
+
+type AnalyticsBreakdownSeries struct {
+	Dimension string                          `json:"dimension"`
+	Scope     string                          `json:"scope"`
+	TopKeys   []string                        `json:"top_keys"`
+	HasOther  bool                            `json:"has_other"`
+	Points    []AnalyticsBreakdownSeriesPoint `json:"points"`
+}
+
 type AnalyticsBreakdownItem struct {
 	Key                string                   `json:"key"`
 	Count              int64                    `json:"count"`
@@ -164,15 +187,16 @@ type AnalyticsRetention struct {
 }
 
 type ObservationAnalyticsResult struct {
-	Resolution  string                 `json:"resolution"`
-	SeriesStep  string                 `json:"series_step"`
-	TZOffsetMin int                    `json:"tz_offset_min"`
-	LatencyMode string                 `json:"latency_mode"`
-	Retention   AnalyticsRetention     `json:"retention"`
-	Summary     AnalyticsSummary       `json:"summary"`
-	Series      []AnalyticsSeriesPoint `json:"series"`
-	Breakdown   AnalyticsBreakdown     `json:"breakdown"`
-	Errors      AnalyticsErrors        `json:"errors"`
+	Resolution      string                   `json:"resolution"`
+	SeriesStep      string                   `json:"series_step"`
+	TZOffsetMin     int                      `json:"tz_offset_min"`
+	LatencyMode     string                   `json:"latency_mode"`
+	Retention       AnalyticsRetention       `json:"retention"`
+	Summary         AnalyticsSummary         `json:"summary"`
+	Series          []AnalyticsSeriesPoint   `json:"series"`
+	Breakdown       AnalyticsBreakdown       `json:"breakdown"`
+	BreakdownSeries AnalyticsBreakdownSeries `json:"breakdown_series"`
+	Errors          AnalyticsErrors          `json:"errors"`
 }
 
 func validAnalyticsBreakdown(dim string) bool {
@@ -397,6 +421,45 @@ func (a *analyticsAttemptAcc) toSummary() AnalyticsAttemptSummary {
 	}
 }
 
+type breakdownSeriesCellAcc struct {
+	count  int64
+	groups rollupUsageGroups
+}
+
+func newBreakdownSeriesCellAcc() *breakdownSeriesCellAcc {
+	return &breakdownSeriesCellAcc{groups: make(rollupUsageGroups)}
+}
+
+func (a *breakdownSeriesCellAcc) merge(other *breakdownSeriesCellAcc) {
+	if other == nil {
+		return
+	}
+	a.count += other.count
+	for semantics, src := range other.groups {
+		if src == nil || src.members == 0 {
+			continue
+		}
+		dst := a.groups[semantics]
+		if dst == nil {
+			dst = newRollupUsageAcc()
+			a.groups[semantics] = dst
+		}
+		dst.merge(src)
+	}
+}
+
+func (a *breakdownSeriesCellAcc) toBucket(key string) AnalyticsBreakdownSeriesBucket {
+	groups := a.groups.summarize()
+	if len(groups) == 0 {
+		groups = nil
+	}
+	return AnalyticsBreakdownSeriesBucket{
+		Key:    key,
+		Count:  a.count,
+		Groups: groups,
+	}
+}
+
 func formatOptionalID(id int64) string {
 	if id <= 0 {
 		return ""
@@ -431,6 +494,8 @@ func attemptRollupBreakdownKey(dim string, row *ent.ObservationAttemptRollup) st
 		return row.WireModel
 	case "caller":
 		return formatOptionalID(row.CallerID)
+	case "reasoning_effort":
+		return row.ReasoningEffort
 	default:
 		return ""
 	}
@@ -484,13 +549,21 @@ func (s *Store) queryObservationAnalyticsAt(ctx context.Context, input Observati
 	if breakdownDim == "" {
 		breakdownDim = "model"
 	}
+	hasReqOnlyFilter := input.RequestProfileID > 0 || input.Model != "" || input.Operation != ""
+	hasAttOnlyFilter := input.UpstreamID > 0 || input.CredentialID > 0 || input.WireModel != ""
+	isDualScopeDim := breakdownDim == "caller" || breakdownDim == "reasoning_effort"
+
 	breakdownScope := "request"
 	switch breakdownDim {
 	case "upstream", "credential", "wire_model":
 		breakdownScope = "attempt"
+	case "caller", "reasoning_effort":
+		if hasAttOnlyFilter && !hasReqOnlyFilter {
+			breakdownScope = "attempt"
+		}
 	}
 	collectReqBreakdown := breakdownScope == "request"
-	collectAttBreakdown := breakdownScope == "attempt" || breakdownDim == "caller"
+	collectAttBreakdown := breakdownScope == "attempt" || isDualScopeDim
 
 	bucketFrom := alignRollupBucket(since, resolution)
 	bucketTo := alignRollupBucket(until, resolution)
@@ -498,9 +571,10 @@ func (s *Store) queryObservationAnalyticsAt(ctx context.Context, input Observati
 	reqSummary := newAnalyticsRequestAcc()
 	attSummary := newAnalyticsAttemptAcc()
 	type seriesBucketAcc struct {
-		end time.Time
-		req *analyticsRequestAcc
-		att *analyticsAttemptAcc
+		end       time.Time
+		req       *analyticsRequestAcc
+		att       *analyticsAttemptAcc
+		breakdown map[string]*breakdownSeriesCellAcc
 	}
 	seriesMap := make(map[time.Time]*seriesBucketAcc)
 	getSeriesBucket := func(bucketStart time.Time) *seriesBucketAcc {
@@ -515,6 +589,18 @@ func (s *Store) queryObservationAnalyticsAt(ctx context.Context, input Observati
 			seriesMap[start] = slot
 		}
 		return slot
+	}
+	addBreakdownCell := func(slot *seriesBucketAcc, key string, count int64, semantics string, usageJSON json.RawMessage) error {
+		if slot.breakdown == nil {
+			slot.breakdown = make(map[string]*breakdownSeriesCellAcc)
+		}
+		cell := slot.breakdown[key]
+		if cell == nil {
+			cell = newBreakdownSeriesCellAcc()
+			slot.breakdown[key] = cell
+		}
+		cell.count += count
+		return cell.groups.mergeRaw(semantics, usageJSON)
 	}
 
 	reqBreakdown := make(map[string]*analyticsRequestAcc)
@@ -583,7 +669,8 @@ func (s *Store) queryObservationAnalyticsAt(ctx context.Context, input Observati
 				if err := reqSummary.addRow(row); err != nil {
 					return err
 				}
-				if err := getSeriesBucket(row.BucketStart).req.addRow(row); err != nil {
+				slot := getSeriesBucket(row.BucketStart)
+				if err := slot.req.addRow(row); err != nil {
 					return err
 				}
 				if collectReqBreakdown {
@@ -595,6 +682,11 @@ func (s *Store) queryObservationAnalyticsAt(ctx context.Context, input Observati
 					}
 					if err := acc.addRow(row); err != nil {
 						return err
+					}
+					if breakdownScope == "request" {
+						if err := addBreakdownCell(slot, key, row.RequestCount, row.Semantics, row.UsageJSON); err != nil {
+							return err
+						}
 					}
 				}
 			}
@@ -638,7 +730,8 @@ func (s *Store) queryObservationAnalyticsAt(ctx context.Context, input Observati
 				if err := attSummary.addRow(row); err != nil {
 					return err
 				}
-				if err := getSeriesBucket(row.BucketStart).att.addRow(row); err != nil {
+				slot := getSeriesBucket(row.BucketStart)
+				if err := slot.att.addRow(row); err != nil {
 					return err
 				}
 				if collectAttBreakdown {
@@ -650,6 +743,11 @@ func (s *Store) queryObservationAnalyticsAt(ctx context.Context, input Observati
 					}
 					if err := acc.addRow(row); err != nil {
 						return err
+					}
+					if breakdownScope == "attempt" {
+						if err := addBreakdownCell(slot, key, row.AttemptCount, row.Semantics, row.UsageJSON); err != nil {
+							return err
+						}
 					}
 				}
 			}
@@ -759,7 +857,7 @@ func (s *Store) queryObservationAnalyticsAt(ctx context.Context, input Observati
 
 	// Build breakdown ranking.
 	breakdownItems := make([]AnalyticsBreakdownItem, 0)
-	if breakdownDim == "caller" {
+	if isDualScopeDim && breakdownScope == "request" {
 		keys := make(map[string]struct{}, len(reqBreakdown)+len(attBreakdown))
 		for k := range reqBreakdown {
 			keys[k] = struct{}{}
@@ -776,6 +874,10 @@ func (s *Store) queryObservationAnalyticsAt(ctx context.Context, input Observati
 			count := rs.Total
 			if count == 0 {
 				count = as.Total
+			}
+			groups := rs.Groups
+			if len(groups) == 0 {
+				groups = as.Groups
 			}
 			breakdownItems = append(breakdownItems, AnalyticsBreakdownItem{
 				Key:                k,
@@ -794,7 +896,7 @@ func (s *Store) queryObservationAnalyticsAt(ctx context.Context, input Observati
 				TokensPerSec:       as.TokensPerSec,
 				StreamOutputTokens: as.StreamOutputTokens,
 				StreamGenMs:        as.StreamGenMs,
-				Groups:             rs.Groups,
+				Groups:             groups,
 				Unclassified:       rs.Unclassified,
 			})
 		}
@@ -843,6 +945,48 @@ func (s *Store) queryObservationAnalyticsAt(ctx context.Context, input Observati
 		breakdownItems = breakdownItems[:topN]
 	}
 
+	// Build breakdown time series (Top 5 + other, 1:1 aligned with series).
+	topKeyLimit := min(maxAnalyticsBreakdownSeriesKeys, len(breakdownItems))
+	topKeys := make([]string, 0, topKeyLimit)
+	topKeySet := make(map[string]struct{}, topKeyLimit)
+	for i := range topKeyLimit {
+		k := breakdownItems[i].Key
+		topKeys = append(topKeys, k)
+		topKeySet[k] = struct{}{}
+	}
+	breakdownSeriesPoints := make([]AnalyticsBreakdownSeriesPoint, 0, len(series))
+	hasOther := false
+	for _, sp := range series {
+		pt := AnalyticsBreakdownSeriesPoint{
+			Start: sp.Start,
+			End:   sp.End,
+			Items: make([]AnalyticsBreakdownSeriesBucket, 0, len(topKeys)),
+		}
+		if slot := seriesMap[sp.Start]; slot != nil && len(slot.breakdown) > 0 {
+			for _, k := range topKeys {
+				if cell := slot.breakdown[k]; cell != nil && cell.count > 0 {
+					pt.Items = append(pt.Items, cell.toBucket(k))
+				}
+			}
+			var otherAcc *breakdownSeriesCellAcc
+			for k, cell := range slot.breakdown {
+				if _, isTop := topKeySet[k]; isTop || cell == nil || cell.count <= 0 {
+					continue
+				}
+				if otherAcc == nil {
+					otherAcc = newBreakdownSeriesCellAcc()
+				}
+				otherAcc.merge(cell)
+			}
+			if otherAcc != nil && otherAcc.count > 0 {
+				hasOther = true
+				otherBucket := otherAcc.toBucket("__other__")
+				pt.Other = &otherBucket
+			}
+		}
+		breakdownSeriesPoints = append(breakdownSeriesPoints, pt)
+	}
+
 	// Build error items Top N.
 	errorItems := make([]AnalyticsErrorItem, 0, len(errMap))
 	for k, count := range errMap {
@@ -882,6 +1026,13 @@ func (s *Store) queryObservationAnalyticsAt(ctx context.Context, input Observati
 			Dimension: breakdownDim,
 			Scope:     breakdownScope,
 			Items:     breakdownItems,
+		},
+		BreakdownSeries: AnalyticsBreakdownSeries{
+			Dimension: breakdownDim,
+			Scope:     breakdownScope,
+			TopKeys:   topKeys,
+			HasOther:  hasOther,
+			Points:    breakdownSeriesPoints,
 		},
 		Errors: AnalyticsErrors{
 			Total:  errTotal,

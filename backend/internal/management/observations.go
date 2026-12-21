@@ -118,16 +118,17 @@ func (s *Server) serveObservations(w http.ResponseWriter, req *http.Request, pat
 				coverage = map[string]any{"state": "unverified", "known_gaps": gaps, "scope": "global"}
 			}
 			return readResult(map[string]any{
-				"resolution":    result.Resolution,
-				"series_step":   result.SeriesStep,
-				"tz_offset_min": result.TZOffsetMin,
-				"latency_mode":  result.LatencyMode,
-				"retention":     result.Retention,
-				"summary":       result.Summary,
-				"series":        result.Series,
-				"breakdown":     result.Breakdown,
-				"errors":        result.Errors,
-				"coverage":      coverage,
+				"resolution":       result.Resolution,
+				"series_step":      result.SeriesStep,
+				"tz_offset_min":    result.TZOffsetMin,
+				"latency_mode":     result.LatencyMode,
+				"retention":        result.Retention,
+				"summary":          result.Summary,
+				"series":           result.Series,
+				"breakdown":        result.Breakdown,
+				"breakdown_series": result.BreakdownSeries,
+				"errors":           result.Errors,
+				"coverage":         coverage,
 			}, nil)
 		}
 		if len(path) == 2 && path[1] == "stats" {
