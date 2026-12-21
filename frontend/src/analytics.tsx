@@ -2,8 +2,8 @@ import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useNavigate, useRouterState } from "@tanstack/react-router";
 import {
   Activity, ArrowUpRight, CalendarClock, ChevronDown, ChevronUp,
-  CircleAlert, Clock3, Filter, Gauge, Globe, Info, Layers, RotateCcw,
-  TrendingUp, X, ZoomOut,
+  CircleAlert, Clock3, Filter, Gauge, Globe, RotateCcw,
+  X, ZoomOut,
 } from "lucide-react";
 import {
   useCallback, useEffect, useMemo, useRef, useState,
@@ -31,7 +31,7 @@ import {
   FloatingPortalTooltip, computeStackedSegments, usePortalTooltip,
 } from "./runtime-visuals";
 import {
-  Badge, Button, DateTime, Empty, ErrorNotice, Field, IdPill, Loading,
+  Badge, Button, DateTime, Empty, ErrorNotice, Field, HelpTip, IdPill, Loading,
   PageHeader, Panel, RefreshButton,
 } from "./ui";
 
@@ -98,7 +98,7 @@ const seriesStepOptions: { value: AnalyticsSeriesStep; label: string }[] = [
 
 const breakdownDimensions: { key: AnalyticsBreakdownDimension; label: string; scope: "request" | "attempt" }[] = [
   { key: "model", label: "请求模型", scope: "request" },
-  { key: "caller", label: "调用方 Key", scope: "request" },
+  { key: "caller", label: "网关 Key", scope: "request" },
   { key: "upstream", label: "上游接入", scope: "attempt" },
   { key: "credential", label: "上游凭据", scope: "attempt" },
   { key: "wire_model", label: "出站模型", scope: "attempt" },
@@ -150,12 +150,13 @@ const BREAKDOWN_OTHER_COLOR = "var(--muted-fg)";
 
 const LATENCY_METRIC_META: Record<
   LatencySubMetric,
-  { key: LatencySubMetric; label: string; shortLabel: string; color: string; isAttemptMetric: boolean }
+  { key: LatencySubMetric; label: string; shortLabel: string; title: string; color: string; isAttemptMetric: boolean }
 > = {
   req_duration: {
     key: "req_duration",
     label: "请求总耗时",
     shortLabel: "请求总耗时",
+    title: "从收到请求到响应结束的总耗时",
     color: "var(--runtime-duration)",
     isAttemptMetric: false,
   },
@@ -163,6 +164,7 @@ const LATENCY_METRIC_META: Record<
     key: "ttfb",
     label: "TTFB",
     shortLabel: "TTFB",
+    title: "首响应头耗时（TTFB）",
     color: "var(--good-fg)",
     isAttemptMetric: true,
   },
@@ -170,6 +172,7 @@ const LATENCY_METRIC_META: Record<
     key: "ttft",
     label: "TTFT",
     shortLabel: "TTFT",
+    title: "首内容耗时（TTFT）",
     color: "var(--runtime-ttft)",
     isAttemptMetric: true,
   },
@@ -177,13 +180,15 @@ const LATENCY_METRIC_META: Record<
     key: "duration",
     label: "总耗时",
     shortLabel: "总耗时",
+    title: "单次上游尝试总耗时",
     color: "var(--runtime-duration)",
     isAttemptMetric: true,
   },
   tps: {
     key: "tps",
-    label: "流式速率 (tok/s)",
+    label: "流式速率（tok/s）",
     shortLabel: "流式速率",
+    title: "流式输出速率（Token/秒）",
     color: "#0ea5e9",
     isAttemptMetric: true,
   },
@@ -218,19 +223,19 @@ function resolveDimensionPlainLabel(
   if (!key) return dimension === "reasoning_effort" ? "未指定" : "未归类";
   if (dimension === "caller") {
     const k = maps.keyMap.get(key);
-    return k ? `${nameOf(k)} (#${key})` : `Key #${key}`;
+    return k ? `${nameOf(k)}（#${key}）` : `Key #${key}`;
   }
   if (dimension === "upstream") {
     const u = maps.upstreamMap.get(key);
-    return u ? `${nameOf(u)} (#${key})` : `上游 #${key}`;
+    return u ? `${nameOf(u)}（#${key}）` : `上游 #${key}`;
   }
   if (dimension === "credential") {
     const c = maps.credentialMap.get(key);
-    return c ? `${nameOf(c)} (#${key})` : `凭据 #${key}`;
+    return c ? `${nameOf(c)}（#${key}）` : `凭据 #${key}`;
   }
   if (dimension === "request_profile") {
     const p = maps.profileMap.get(key);
-    return p ? `${nameOf(p)} (#${key})` : `请求配置 #${key}`;
+    return p ? `${nameOf(p)}（#${key}）` : `请求配置 #${key}`;
   }
   if (dimension === "operation") {
     return formatOperationShort(key);
@@ -409,7 +414,7 @@ function formatBucketTick(iso: string, step: "5m" | "1h" | "day", tzMode: TzMode
 function formatBucketRange(startIso: string, endIso: string, tzMode: TzMode): string {
   const s = new Date(startIso);
   const e = new Date(endIso);
-  if (Number.isNaN(s.getTime()) || Number.isNaN(e.getTime())) return `${startIso} ~ ${endIso}`;
+  if (Number.isNaN(s.getTime()) || Number.isNaN(e.getTime())) return `${startIso} – ${endIso}`;
   const fmt = (d: Date) => {
     if (tzMode === "utc") {
       return `${d.getUTCFullYear()}-${pad2(d.getUTCMonth() + 1)}-${pad2(d.getUTCDate())} ${pad2(d.getUTCHours())}:${pad2(d.getUTCMinutes())} UTC`;
@@ -801,7 +806,7 @@ export function AnalyticsPage() {
     if (appliedFilters.caller_id.trim()) {
       entries.push({
         key: "caller_id",
-        label: "调用方",
+        label: "网关 Key",
         valueText: resolveDimensionPlainLabel("caller", appliedFilters.caller_id.trim(), dimensionMaps),
       });
     }
@@ -1000,17 +1005,19 @@ export function AnalyticsPage() {
     if (Number.isFinite(reqSince) && Number.isFinite(ret1h) && reqSince < ret1h) {
       return {
         tone: "warn" as const,
-        text: "所选起始时间早于 1 小时预聚合保留水位（",
+        text: "所选起始时间早于 1 小时数据保留上限（",
         watermark: data.retention.rollup_1h_retained_after,
-        suffix: "），更早时段的统计数据已按留存策略清理。",
+        suffix: "），更早数据已按留存策略清理。",
+        canSwitchTo1h: false,
       };
     }
     if (data.resolution === "5m" && Number.isFinite(reqSince) && Number.isFinite(ret5m) && reqSince < ret5m) {
       return {
         tone: "neutral" as const,
-        text: "所选起始时间早于 5 分钟预聚合保留水位（",
+        text: "所选起始时间早于 5 分钟细粒度数据保留上限（",
         watermark: data.retention.rollup_5m_retained_after,
-        suffix: "），早于该时刻的 5 分钟细粒度桶已裁切；切换为「1 小时」粒度可查看更长历史。",
+        suffix: "），切换为 1 小时粒度可查看更长历史。",
+        canSwitchTo1h: true,
       };
     }
     return null;
@@ -1026,14 +1033,14 @@ export function AnalyticsPage() {
   const avgAttemptsMeta = useMemo(() => {
     if (!activeReqSummary || !activeAttSummary) return { value: "—", title: undefined as string | undefined };
     if (effectiveScope === "attempt") {
-      return { value: "—", title: "仅筛选尝试侧时无请求分母" };
+      return { value: "—", title: "当前仅筛选了尝试维度，无请求分母" };
     }
     if (effectiveScope === "request") {
       return {
         value: activeReqSummary.total > 0
           ? (activeReqSummary.total_attempts / activeReqSummary.total).toFixed(2)
           : "—",
-        title: "按请求侧 total_attempts / total 计算（同表精确口径）",
+        title: "按总尝试次数 ÷ 总请求数计算",
       };
     }
     return {
@@ -1044,20 +1051,29 @@ export function AnalyticsPage() {
     };
   }, [activeReqSummary, activeAttSummary, effectiveScope]);
 
+  const analyticsHelpText = data
+    ? `展示步长：${data.series_step}（底层汇总：${data.resolution}）；时区：${formatOffsetLabel(data.tz_offset_min)}（服务端按 UTC 存储，前端按所选时区归组）；延迟 P50 / P95 由直方图估算，均值为精确计算。`
+    : "服务端按 UTC 存储汇总数据，前端按所选时区展示；延迟 P50 / P95 由直方图估算，均值为精确计算。";
+
   return (
     <>
       <PageHeader
-        title="统计分析"
-        description="基于预聚合统计桶查看多周期流量趋势、Token 消耗、估算延迟分位、多维排行与故障归因。"
+        title={
+          <span className="inline-flex items-center gap-1.5">
+            统计分析
+            <HelpTip text={analyticsHelpText} />
+          </span>
+        }
+        description="查看流量趋势、Token 消耗、延迟表现、多维排行与故障归因。"
         actions={
           <>
             <Button
               variant="quiet"
               className="!text-xs"
-              title="携带当前时间范围与生效筛选前往「明细观测」"
+              title="携带当前时间范围与生效筛选查看明细"
               onClick={() => drillDownToObservations({})}
             >
-              前往明细观测 <ArrowUpRight size={13} />
+              查看明细 <ArrowUpRight size={13} />
             </Button>
             <Button
               variant={autoRefresh ? "default" : "outline"}
@@ -1066,7 +1082,7 @@ export function AnalyticsPage() {
               onClick={() => setAutoRefresh((prev) => !prev)}
             >
               <Activity size={14} className={autoRefresh ? "animate-pulse" : undefined} />
-              {autoRefresh ? "自动刷新 30s" : "自动刷新"}
+              {autoRefresh ? "自动刷新 30 秒" : "自动刷新"}
             </Button>
             <RefreshButton
               busy={analyticsQuery.isFetching}
@@ -1141,7 +1157,7 @@ export function AnalyticsPage() {
                   className="view-switcher"
                   role="group"
                   aria-label="时区显示"
-                  title="服务端统一以 UTC 存储预聚合桶，前端按所选时区归组与展示坐标轴"
+                  title="服务端统一以 UTC 存储，前端按所选时区归组并展示坐标轴"
                 >
                   <button
                     type="button"
@@ -1149,7 +1165,7 @@ export function AnalyticsPage() {
                     aria-pressed={tzMode === "local"}
                     onClick={() => setTzMode("local")}
                   >
-                    <Globe size={12} />本地 ({formatOffsetLabel(localTzOffsetMin)})
+                    <Globe size={12} />本地（{formatOffsetLabel(localTzOffsetMin)}）
                   </button>
                   <button
                     type="button"
@@ -1194,6 +1210,12 @@ export function AnalyticsPage() {
                     onChange={(e) => setCustomUntil(e.target.value)}
                   />
                 </Field>
+                {tzMode === "utc" && (
+                  <div className="col-span-full flex items-center gap-1.5 text-[11.5px] text-muted-foreground">
+                    <Clock3 size={12} aria-hidden />
+                    <span>提示：图表当前按 UTC 展示，自定义起止时间仍按本地时区（{formatOffsetLabel(localTzOffsetMin)}）输入。</span>
+                  </div>
+                )}
               </div>
             )}
 
@@ -1208,13 +1230,13 @@ export function AnalyticsPage() {
               >
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
                   <ResourceIdFilter
-                    label="调用方 Key"
-                    allLabel="全部调用方"
-                    manualOptionLabel="手动输入历史调用方编号…"
-                    manualPlaceholder="输入历史调用方数字编号…"
+                    label="网关 Key"
+                    allLabel="全部网关 Key"
+                    manualOptionLabel="手动输入历史网关 Key 编号…"
+                    manualPlaceholder="输入历史网关 Key 数字编号…"
                     items={keysQuery.data}
                     isPending={keysQuery.isPending}
-                    formatOption={(k) => `${nameOf(k)} (#${k.id})`}
+                    formatOption={(k) => `${nameOf(k)}（#${k.id}）`}
                     value={draftFilters.caller_id}
                     onChange={(caller_id) => setDraftFilters((prev) => ({ ...prev, caller_id }))}
                   />
@@ -1226,7 +1248,7 @@ export function AnalyticsPage() {
                     manualPlaceholder="输入历史请求配置数字编号…"
                     items={profilesQuery.data}
                     isPending={profilesQuery.isPending}
-                    formatOption={(p) => `${nameOf(p)} (#${p.id})`}
+                    formatOption={(p) => `${nameOf(p)}（#${p.id}）`}
                     value={draftFilters.request_profile_id}
                     onChange={(request_profile_id) => setDraftFilters((prev) => ({ ...prev, request_profile_id }))}
                   />
@@ -1238,7 +1260,7 @@ export function AnalyticsPage() {
                     manualPlaceholder="输入历史上游数字编号…"
                     items={upstreamsQuery.data}
                     isPending={upstreamsQuery.isPending}
-                    formatOption={(u) => `${nameOf(u)} (#${u.id})`}
+                    formatOption={(u) => `${nameOf(u)}（#${u.id}）`}
                     value={draftFilters.upstream_id}
                     onChange={(upstream_id) => {
                       setDraftFilters((prev) => {
@@ -1261,7 +1283,7 @@ export function AnalyticsPage() {
                     manualPlaceholder="输入历史凭据数字编号…"
                     items={filteredCredentials}
                     isPending={credentialsQuery.isPending}
-                    formatOption={(c) => `${nameOf(c)} (#${c.id})`}
+                    formatOption={(c) => `${nameOf(c)}（#${c.id}）`}
                     value={draftFilters.credential_id}
                     onChange={(credential_id) => setDraftFilters((prev) => ({ ...prev, credential_id }))}
                   />
@@ -1318,7 +1340,7 @@ export function AnalyticsPage() {
 
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="text-xs text-muted-foreground">
-                    提示：上游 / 凭据 / 出站模型筛选作用于上游尝试统计与趋势；请求模型 / 请求配置 / 接口操作作用于请求统计。
+                    提示：上游 / 凭据 / 出站模型筛选按尝试统计；请求模型 / 请求配置 / 接口操作按请求统计。
                   </span>
                   <div className="form-actions">
                     <Button type="submit" disabled={!hasDraftFilterChanges && activeFilterCount === 0}>
@@ -1343,14 +1365,14 @@ export function AnalyticsPage() {
                 <span className="mr-0.5 text-[11.5px] font-medium text-muted-foreground">已筛选：</span>
                 {activeFilterChips.map((chip) => (
                   <span key={chip.key} className="analytics-filter-chip">
-                    <span className="text-muted-foreground">{chip.label}:</span>
+                    <span className="text-muted-foreground">{chip.label}：</span>
                     <span className="max-w-[15rem] truncate font-medium text-foreground" title={chip.valueText}>
                       {chip.valueText}
                     </span>
                     <button
                       type="button"
                       className="analytics-filter-chip-remove"
-                      aria-label={`移除筛选 ${chip.label}: ${chip.valueText}`}
+                      aria-label={`移除筛选 ${chip.label}：${chip.valueText}`}
                       title={`移除「${chip.label}」筛选`}
                       onClick={() => removeFilterKey(chip.key)}
                     >
@@ -1359,8 +1381,13 @@ export function AnalyticsPage() {
                   </span>
                 ))}
                 {effectiveScope !== "both" && (
-                  <Badge tone="neutral" dot={false} className="!px-2 !py-0 !text-[11px]">
-                    {effectiveScope === "request" ? "请求侧口径" : "尝试侧口径"}
+                  <Badge
+                    tone="neutral"
+                    dot={false}
+                    className="!px-2 !py-0 !text-[11px]"
+                    title={effectiveScope === "request" ? "当前筛选条件作用于请求维度" : "当前筛选条件作用于上游尝试维度"}
+                  >
+                    {effectiveScope === "request" ? "按请求统计" : "按尝试统计"}
                   </Badge>
                 )}
                 <button
@@ -1372,36 +1399,6 @@ export function AnalyticsPage() {
                 </button>
               </div>
             )}
-
-            {/* 当前分辨率与口径元信息条 */}
-            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-2.5 text-xs text-muted-foreground">
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                {data && (
-                  <>
-                    <span className="inline-flex items-center gap-1">
-                      <Layers size={12} aria-hidden />
-                      底层桶：<strong className="mono-num text-foreground">{data.resolution}</strong>
-                      {" · "}展示步长：<strong className="mono-num text-foreground">{data.series_step}</strong>
-                    </span>
-                    <span>
-                      时区：<strong className="mono-num text-foreground">{formatOffsetLabel(data.tz_offset_min)}</strong>（服务端 UTC 存储，前端按所选时区归组）
-                    </span>
-                  </>
-                )}
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
-                {gaps.length === 0 && data && (
-                  <span className="inline-flex items-center gap-1.5 rounded-full border border-border bg-muted/50 px-2 py-0.5 text-[11.5px]">
-                    <span className="size-1.5 rounded-full" style={{ background: "var(--good-fg)" }} />
-                    未发现写入缺失
-                  </span>
-                )}
-                <span className="inline-flex items-center gap-1 rounded-full border border-border bg-muted/40 px-2 py-0.5 text-[11.5px]">
-                  <Info size={11} aria-hidden />
-                  直方图估算分位 · 均值精确
-                </span>
-              </div>
-            </div>
           </div>
         </Panel>
 
@@ -1410,13 +1407,13 @@ export function AnalyticsPage() {
           <div role="alert" className="notice notice-warn px-3.5 py-3 text-xs">
             <CircleAlert size={16} />
             <div>
-              <strong>统计完整度待核实 · 发现 {gaps.length} 段观测写入缺失</strong>
-              <p>所选时段内存在全局观测写入缺失（不归因于单一调用方或上游），预聚合统计仅覆盖已落库样本：</p>
+              <strong>发现 {gaps.length} 段数据写入缺失</strong>
+              <p>以下时段存在观测记录写入缺失，该时段统计数值可能偏低：</p>
               <ul className="mt-2 grid gap-1.5">
                 {gaps.map((gap, i) => (
                   <li key={i} className="flex flex-wrap items-center gap-2 rounded-[6px] border border-current/20 bg-black/[0.03] px-2.5 py-1.5 dark:bg-white/[0.04]">
                     <DateTime value={gap.since} />
-                    <span>—</span>
+                    <span>–</span>
                     <DateTime value={gap.until} />
                     <Badge tone="warn">{gapReasonLabels[gap.reason] ?? gap.reason}</Badge>
                   </li>
@@ -1430,10 +1427,21 @@ export function AnalyticsPage() {
         {retentionNotice && (
           <div role="status" className={`notice ${retentionNotice.tone === "warn" ? "notice-warn" : ""} px-3.5 py-2.5 text-xs`}>
             <Clock3 size={15} />
-            <div className="flex flex-wrap items-center gap-1">
-              <span>{retentionNotice.text}</span>
-              <DateTime value={retentionNotice.watermark} />
-              <span>{retentionNotice.suffix}</span>
+            <div className="flex flex-1 flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-1">
+                <span>{retentionNotice.text}</span>
+                <DateTime value={retentionNotice.watermark} />
+                <span>{retentionNotice.suffix}</span>
+              </div>
+              {retentionNotice.canSwitchTo1h && (
+                <Button
+                  variant="outline"
+                  className="!min-h-6.5 shrink-0 !px-2 !py-0.5 !text-xs"
+                  onClick={() => setSeriesStep("1h")}
+                >
+                  切换为 1 小时粒度
+                </Button>
+              )}
             </div>
           </div>
         )}
@@ -1473,7 +1481,7 @@ export function AnalyticsPage() {
                   </div>
                 ) : (
                   <div className="flex min-w-0 items-center gap-1.5 truncate">
-                    <span className="truncate">统计概览 · 悬停下方趋势图可实时查看单时段快照</span>
+                    <span className="truncate">统计概览</span>
                   </div>
                 )}
               </div>
@@ -1488,9 +1496,9 @@ export function AnalyticsPage() {
                       {effectiveScope === "attempt" && (
                         <span
                           className="truncate text-[10.5px] font-normal text-muted-foreground"
-                          title="当前仅筛选了上游/凭据/出站模型，请求总量仍反映全局（含共享维度）请求"
+                          title="当前仅筛选了上游 / 凭据 / 出站模型，请求总量仍反映全局请求"
                         >
-                          全局请求 · 未按尝试筛选
+                          全局请求
                         </span>
                       )}
                     </span>
@@ -1517,8 +1525,8 @@ export function AnalyticsPage() {
                       <div className="mono-num tabular-nums flex h-[1.25rem] flex-nowrap items-center justify-between gap-1 overflow-hidden border-t border-border pt-2 whitespace-nowrap text-[11px] text-muted-foreground">
                         <span className="shrink-0">重试 {formatCount(activeReqSummary.retried_requests)}</span>
                         <span className="truncate">
-                          兜底 {activeReqSummary.retried_requests > 0
-                            ? `${formatCount(activeReqSummary.retry_recovered)} (${formatPct(activeReqSummary.retry_recovered, activeReqSummary.retried_requests)})`
+                          重试成功 {activeReqSummary.retried_requests > 0
+                            ? `${formatCount(activeReqSummary.retry_recovered)}（${formatPct(activeReqSummary.retry_recovered, activeReqSummary.retried_requests)}）`
                             : "—"}
                         </span>
                       </div>
@@ -1535,9 +1543,9 @@ export function AnalyticsPage() {
                       {effectiveScope === "request" && (
                         <span
                           className="truncate text-[10.5px] font-normal text-muted-foreground"
-                          title="当前仅筛选了请求模型/配置/操作，上游尝试统计仍反映全局（含共享维度）尝试"
+                          title="当前仅筛选了请求模型 / 配置 / 接口操作，上游尝试统计仍反映全局尝试"
                         >
-                          全局尝试 · 未按请求筛选
+                          全局尝试
                         </span>
                       )}
                     </span>
@@ -1563,8 +1571,8 @@ export function AnalyticsPage() {
                   sub={
                     <div className="grid gap-2">
                       <div
-                        className="mono-num tabular-nums flex h-[1.375rem] flex-nowrap items-center gap-1 overflow-hidden whitespace-nowrap text-[10.5px]"
-                        title={`2xx: ${formatCount(activeAttSummary.outcomes.success_2xx)} · 429: ${formatCount(activeAttSummary.outcomes.rate_limited_429)} · 其他 4xx: ${formatCount(activeAttSummary.outcomes.client_4xx)} · 5xx/传输: ${formatCount(activeAttSummary.outcomes.server_or_transport)} · 取消: ${formatCount(activeAttSummary.outcomes.canceled)}`}
+                        className="mono-num tabular-nums flex min-h-[1.375rem] flex-wrap items-center gap-1 text-[10.5px]"
+                        title={`2xx：${formatCount(activeAttSummary.outcomes.success_2xx)} · 429：${formatCount(activeAttSummary.outcomes.rate_limited_429)} · 其他 4xx：${formatCount(activeAttSummary.outcomes.client_4xx)} · 5xx/传输：${formatCount(activeAttSummary.outcomes.server_or_transport)} · 取消：${formatCount(activeAttSummary.outcomes.canceled)}`}
                       >
                         {activeAttSummary.total === 0 ? (
                           <span className="rounded bg-muted/70 px-1.5 py-0.5 text-muted-foreground">
@@ -1590,12 +1598,12 @@ export function AnalyticsPage() {
                                 className="shrink-0 rounded px-1 py-0.5"
                                 style={{ background: "var(--danger-bg)", color: "var(--danger-fg)" }}
                               >
-                                5xx {formatCount(activeAttSummary.outcomes.server_or_transport)}
+                                5xx/传输 {formatCount(activeAttSummary.outcomes.server_or_transport)}
                               </span>
                             )}
                             {activeAttSummary.outcomes.canceled > 0 && (
                               <span className="shrink-0 rounded bg-muted px-1 py-0.5 text-muted-foreground">
-                                取 {formatCount(activeAttSummary.outcomes.canceled)}
+                                取消 {formatCount(activeAttSummary.outcomes.canceled)}
                               </span>
                             )}
                             {activeAttSummary.outcomes.rate_limited_429 === 0 &&
@@ -1617,7 +1625,7 @@ export function AnalyticsPage() {
                   }
                 />
 
-                {/* 卡片 3：Token 用量摘要（按单语义分组，与 effectiveScope 对齐） */}
+                {/* 卡片 3：Token 用量摘要（按统计口径分组，与 effectiveScope 对齐） */}
                 <MetricCard
                   className={scrubCardClass}
                   label={
@@ -1625,16 +1633,16 @@ export function AnalyticsPage() {
                       <span className="whitespace-nowrap">Token 用量</span>
                       {effectiveScope === "attempt" && (
                         <span className="rounded border border-border bg-muted/70 px-1.5 py-px text-[10px] font-normal whitespace-nowrap text-muted-foreground">
-                          尝试口径
+                          按尝试统计
                         </span>
                       )}
                     </span>
                   }
-                  title={activeCardTokenMetrics ? `总计 ${formatCount(activeCardTokenMetrics.total)} Tokens` : undefined}
+                  title={activeCardTokenMetrics ? `总计 ${formatCount(activeCardTokenMetrics.total)} Token` : undefined}
                   action={
                     availableGroups.length > 1 ? (
                       <FilterSelect
-                        ariaLabel="选择计量语义分组"
+                        ariaLabel="选择统计口径"
                         compact
                         searchable={false}
                         minPopoverWidth={160}
@@ -1662,12 +1670,12 @@ export function AnalyticsPage() {
                             <span className="shrink-0">输出 <strong className="text-foreground">{formatCompactNumber(activeCardTokenMetrics.output)}</strong></span>
                             {activeCardTokenMetrics.reasoning > 0 && (
                               <span className="truncate" style={{ color: "var(--analytics-rose)" }}>
-                                思 {formatCompactNumber(activeCardTokenMetrics.reasoning)}
+                                思考 {formatCompactNumber(activeCardTokenMetrics.reasoning)}
                               </span>
                             )}
                           </>
                         ) : (
-                          <span className="truncate">暂无已归类 Token 用量</span>
+                          <span className="truncate">暂无 Token 用量</span>
                         )}
                       </div>
                       <div className="mono-num tabular-nums flex h-[1.25rem] flex-nowrap items-center justify-between gap-1 overflow-hidden border-t border-border pt-2 whitespace-nowrap text-[11px] text-muted-foreground">
@@ -1676,15 +1684,15 @@ export function AnalyticsPage() {
                           <strong style={{ color: activeCardTokenMetrics && activeCardTokenMetrics.cacheRead > 0 ? "var(--good-fg)" : undefined }}>
                             {activeCardTokenMetrics
                               ? activeCardTokenMetrics.cacheRead > 0
-                                ? `${formatCompactNumber(activeCardTokenMetrics.cacheRead)} (${activeCardTokenMetrics.cachePct.toFixed(1).replace(/\.0$/, "")}%)`
+                                ? `${formatCompactNumber(activeCardTokenMetrics.cacheRead)}（${activeCardTokenMetrics.cachePct.toFixed(1)}%）`
                                 : "0"
                               : "—"}
                           </strong>
                         </span>
                         {activeCardTokenMetrics?.hasSeparateCache && activeCardTokenMetrics.cacheCreate > 0 ? (
-                          <span className="shrink-0" title="Anthropic 缓存写入 Tokens">建 {formatCompactNumber(activeCardTokenMetrics.cacheCreate)}</span>
+                          <span className="shrink-0" title="Anthropic 缓存写入 Token">写缓存 {formatCompactNumber(activeCardTokenMetrics.cacheCreate)}</span>
                         ) : availableGroups.length > 1 ? (
-                          <span className="shrink-0">{availableGroups.length} 语义组</span>
+                          <span className="shrink-0">{availableGroups.length} 个统计口径</span>
                         ) : null}
                       </div>
                     </div>
@@ -1703,9 +1711,9 @@ export function AnalyticsPage() {
                     <span className="shrink-0 text-xs font-medium text-muted-foreground">延迟与流式速率</span>
                     <span
                       className="truncate rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground"
-                      title="P50/P95 由对数桶直方图估算，均值由精确累计和计算"
+                      title="P50 / P95 由直方图估算，均值为精确计算"
                     >
-                      P50/P95 · 均值
+                      P50 / P95 · 均值
                     </span>
                   </div>
                   <div className="mono-num tabular-nums grid gap-1 text-[11px]">
@@ -1720,31 +1728,31 @@ export function AnalyticsPage() {
                             <strong>{formatDurationMs(activeReqSummary.duration.p50_ms)}</strong>
                             /{formatDurationMs(activeReqSummary.duration.p95_ms)}
                             <span className="ml-1 text-[10.5px] text-muted-foreground">
-                              (均 {formatDurationMs(activeReqSummary.duration.avg_ms)})
+                              （均值 {formatDurationMs(activeReqSummary.duration.avg_ms)}）
                             </span>
                           </span>
                         </div>
                         <div className="flex h-[1.35rem] flex-nowrap items-center justify-between gap-1.5 overflow-hidden whitespace-nowrap">
-                          <span className="shrink-0 text-muted-foreground" title="全局尝试口径（未按请求筛选）">
+                          <span className="shrink-0 text-muted-foreground" title="首响应头耗时（TTFB）· 全局尝试数据">
                             TTFB <span className="text-[10px] opacity-75">全局</span>
                           </span>
                           <span className="shrink-0 text-foreground">
                             <strong>{formatDurationMs(activeAttSummary.latency.ttfb_p50_ms)}</strong>
                             /{formatDurationMs(activeAttSummary.latency.ttfb_p95_ms)}
                             <span className="ml-1 text-[10.5px] text-muted-foreground">
-                              (均 {formatDurationMs(activeAttSummary.latency.ttfb_avg_ms)})
+                              （均值 {formatDurationMs(activeAttSummary.latency.ttfb_avg_ms)}）
                             </span>
                           </span>
                         </div>
                         <div className="flex h-[1.35rem] flex-nowrap items-center justify-between gap-1.5 overflow-hidden whitespace-nowrap">
-                          <span className="shrink-0 text-muted-foreground" title="全局尝试口径（未按请求筛选）">
+                          <span className="shrink-0 text-muted-foreground" title="首内容耗时（TTFT）· 全局尝试数据">
                             TTFT <span className="text-[10px] opacity-75">全局</span>
                           </span>
                           <span className="shrink-0 text-foreground">
                             <strong>{formatDurationMs(activeAttSummary.latency.ttft_p50_ms)}</strong>
                             /{formatDurationMs(activeAttSummary.latency.ttft_p95_ms)}
                             <span className="ml-1 text-[10.5px] text-muted-foreground">
-                              (均 {formatDurationMs(activeAttSummary.latency.ttft_avg_ms)})
+                              （均值 {formatDurationMs(activeAttSummary.latency.ttft_avg_ms)}）
                             </span>
                           </span>
                         </div>
@@ -1752,22 +1760,22 @@ export function AnalyticsPage() {
                     ) : (
                       <>
                         <div className="flex h-[1.35rem] flex-nowrap items-center justify-between gap-1.5 overflow-hidden whitespace-nowrap">
-                          <span className="shrink-0 text-muted-foreground">TTFB</span>
+                          <span className="shrink-0 text-muted-foreground" title="首响应头耗时（TTFB）">TTFB</span>
                           <span className="shrink-0 text-foreground">
                             <strong>{formatDurationMs(activeAttSummary.latency.ttfb_p50_ms)}</strong>
                             /{formatDurationMs(activeAttSummary.latency.ttfb_p95_ms)}
                             <span className="ml-1 text-[10.5px] text-muted-foreground">
-                              (均 {formatDurationMs(activeAttSummary.latency.ttfb_avg_ms)})
+                              （均值 {formatDurationMs(activeAttSummary.latency.ttfb_avg_ms)}）
                             </span>
                           </span>
                         </div>
                         <div className="flex h-[1.35rem] flex-nowrap items-center justify-between gap-1.5 overflow-hidden whitespace-nowrap">
-                          <span className="shrink-0 text-muted-foreground">TTFT</span>
+                          <span className="shrink-0 text-muted-foreground" title="首内容耗时（TTFT）">TTFT</span>
                           <span className="shrink-0 text-foreground">
                             <strong>{formatDurationMs(activeAttSummary.latency.ttft_p50_ms)}</strong>
                             /{formatDurationMs(activeAttSummary.latency.ttft_p95_ms)}
                             <span className="ml-1 text-[10.5px] text-muted-foreground">
-                              (均 {formatDurationMs(activeAttSummary.latency.ttft_avg_ms)})
+                              （均值 {formatDurationMs(activeAttSummary.latency.ttft_avg_ms)}）
                             </span>
                           </span>
                         </div>
@@ -1777,7 +1785,7 @@ export function AnalyticsPage() {
                             <strong>{formatDurationMs(activeAttSummary.latency.duration_p50_ms)}</strong>
                             /{formatDurationMs(activeAttSummary.latency.duration_p95_ms)}
                             <span className="ml-1 text-[10.5px] text-muted-foreground">
-                              (均 {formatDurationMs(activeAttSummary.latency.duration_avg_ms)})
+                              （均值 {formatDurationMs(activeAttSummary.latency.duration_avg_ms)}）
                             </span>
                           </span>
                         </div>
@@ -1789,7 +1797,7 @@ export function AnalyticsPage() {
                       <Gauge size={12} aria-hidden />
                       有效流式速率
                       {effectiveScope === "request" && (
-                        <span className="text-[10px] opacity-75">(全局)</span>
+                        <span className="text-[10px] opacity-75">（全局）</span>
                       )}
                     </span>
                     <strong className="shrink-0 text-foreground">
@@ -1803,12 +1811,12 @@ export function AnalyticsPage() {
             {/* 板块 2：交互式趋势总览图表 */}
             <Panel
               title="趋势总览"
-              description="悬停联动上方快照卡，水平拖拽框选缩放时段，单击任意时间桶下钻「明细观测」。"
+              description="拖拽框选缩放，点击时间点查看明细。"
               actions={
                 <div className="flex flex-wrap items-center gap-2">
                   {chartMode === "tokens" && availableGroups.length > 1 && (
                     <FilterSelect
-                      ariaLabel="趋势图表语义分组"
+                      ariaLabel="趋势图表统计口径"
                       compact
                       searchable={false}
                       minPopoverWidth={160}
@@ -1901,13 +1909,19 @@ export function AnalyticsPage() {
                     view: preferredView,
                   });
                 }}
+                hasActiveFilters={activeFilterCount > 0}
+                onResetFilters={resetFilters}
               />
             </Panel>
 
             {/* 板块 3：多维用量与性能排行 */}
             <Panel
-              title="多维用量与性能排行"
-              description="按所选维度统计 Top 20 流量、成功率、缓存命中、延迟分位与流式速率；点击对象名称在本页聚焦筛选，点击「明细 ↗」查看原始观测。"
+              title={
+                <span className="inline-flex items-center gap-1.5">
+                  多维用量与性能排行
+                  <HelpTip text="按所选维度统计 Top 20；点击对象名称可在本页聚焦筛选，点击「查看明细」查看原始记录。" />
+                </span>
+              }
               actions={
                 <div className="view-switcher" role="tablist" aria-label="排行维度">
                   {breakdownDimensions.map((dim) => (
@@ -1935,6 +1949,8 @@ export function AnalyticsPage() {
                 upstreamMap={upstreamMap}
                 credentialMap={credentialMap}
                 profileMap={profileMap}
+                hasActiveFilters={activeFilterCount > 0}
+                onResetFilters={resetFilters}
                 onToggleFocus={(item) => toggleFocusDimensionItem(activeBreakdownDimension, item.key)}
                 onDrillDown={(item) => {
                   if (!item.key) return;
@@ -1965,7 +1981,7 @@ export function AnalyticsPage() {
             {/* 板块 4：故障与重试归因（不受悬停影响） */}
             <Panel
               title="故障与重试归因"
-              description="统计重试触发、重试兜底成功率及四类错误分布；点击错误原因下钻排查失败记录。"
+              description="统计重试效果与错误分布，点击错误项可查看失败明细。"
               actions={
                 <Badge tone={data.errors.total > 0 ? "danger" : "good"} dot={false} className="mono-num">
                   错误事件 {formatCount(data.errors.total)}
@@ -1978,18 +1994,18 @@ export function AnalyticsPage() {
                   <div className="grid grid-cols-3 gap-2">
                     <MetricCard
                       size="compact"
-                      label={effectiveScope === "attempt" ? "一次成功率 (全局)" : "一次成功率"}
+                      label={effectiveScope === "attempt" ? "一次成功率（全局）" : "一次成功率"}
                       tone="good"
                       value={formatPct(fullReqSummary.first_try_ok, fullReqSummary.total - fullReqSummary.canceled)}
                     />
                     <MetricCard
                       size="compact"
-                      label={effectiveScope === "attempt" ? "重试触发率 (全局)" : "重试触发率"}
+                      label={effectiveScope === "attempt" ? "重试触发率（全局）" : "重试触发率"}
                       value={formatPct(fullReqSummary.retried_requests, fullReqSummary.total)}
                     />
                     <MetricCard
                       size="compact"
-                      label={effectiveScope === "attempt" ? "重试兜底率 (全局)" : "重试兜底率"}
+                      label={effectiveScope === "attempt" ? "重试恢复率（全局）" : "重试恢复率"}
                       value={
                         fullReqSummary.retried_requests > 0
                           ? formatPct(fullReqSummary.retry_recovered, fullReqSummary.retried_requests)
@@ -2026,8 +2042,13 @@ export function AnalyticsPage() {
                 {/* 右侧 7 列：错误原因 Top N */}
                 <div className="min-w-0 lg:col-span-7">
                   {data.errors.items.length === 0 ? (
-                    <div className="flex h-full min-h-28 items-center justify-center rounded-[8px] border border-border bg-muted/20 px-4 py-6 text-center text-xs text-muted-foreground">
-                      当前筛选时段内暂无错误归因记录
+                    <div className="flex h-full min-h-28 flex-col items-center justify-center gap-2 rounded-[8px] border border-border bg-muted/20 px-4 py-6 text-center text-xs text-muted-foreground">
+                      <span>当前筛选时段内暂无错误归因记录</span>
+                      {activeFilterCount > 0 && (
+                        <Button variant="outline" className="!min-h-7 !px-2.5 !py-0.5 !text-xs" onClick={resetFilters}>
+                          <RotateCcw size={12} />清空筛选
+                        </Button>
+                      )}
                     </div>
                   ) : (
                     <div className="grid gap-1.5">
@@ -2044,7 +2065,7 @@ export function AnalyticsPage() {
                               key={`${err.kind}:${err.code}:${err.upstream_id ?? ""}:${err.model ?? ""}:${idx}`}
                               type="button"
                               className="group relative flex w-full items-center justify-between gap-2 overflow-hidden rounded-[7px] border border-border bg-card px-3 py-2 text-left text-xs transition-colors hover:border-[var(--border-strong)] hover:bg-muted/40"
-                              title="点击下钻「明细观测」查看对应失败记录"
+                              title="点击查看对应失败明细"
                               onClick={() => {
                                 if (err.upstream_id) {
                                   drillDownToObservations({
@@ -2178,6 +2199,8 @@ function TrendChart({
   onHoverChange,
   onZoomRange,
   onSelectBucket,
+  hasActiveFilters,
+  onResetFilters,
 }: {
   series: AnalyticsSeriesPoint[];
   seriesStep: "5m" | "1h" | "day";
@@ -2192,6 +2215,8 @@ function TrendChart({
   onHoverChange: (idx: number | null) => void;
   onZoomRange: (startIso: string, endIso: string) => void;
   onSelectBucket: (point: AnalyticsSeriesPoint, preferredView?: "request" | "attempt") => void;
+  hasActiveFilters: boolean;
+  onResetFilters: () => void;
 }) {
   const { anchor: tooltipAnchor, show: showTooltip, hide: hideTooltip } = usePortalTooltip();
   const svgRef = useRef<SVGSVGElement>(null);
@@ -2411,7 +2436,7 @@ function TrendChart({
         { key: "s2xx", label: "2xx 正常", color: "var(--good-fg)", kind: "swatch" },
         { key: "rl429", label: "429 限流", color: "var(--warn-fg)", kind: "swatch" },
         { key: "c4xx", label: "其他 4xx", color: "var(--runtime-4xx)", kind: "swatch" },
-        { key: "s5xx", label: "5xx / 传输", color: "var(--danger-fg)", kind: "swatch" },
+        { key: "s5xx", label: "5xx/传输", color: "var(--danger-fg)", kind: "swatch" },
         { key: "canceled", label: "取消", color: "var(--muted-fg)", kind: "swatch" },
       ];
     }
@@ -2428,7 +2453,7 @@ function TrendChart({
       return base;
     }
     if (activeLatencyMetric === "tps") {
-      return [{ key: "tps", label: "有效流式速率 (tok/s)", color: "#0ea5e9", kind: "line" }];
+      return [{ key: "tps", label: "有效流式速率（tok/s）", color: "#0ea5e9", kind: "line" }];
     }
     return [
       { key: "range", label: "P50–P95 区间", color: activeLatencyMeta.color, kind: "range" },
@@ -2700,9 +2725,6 @@ function TrendChart({
                 ))}
               </div>
             )}
-            <div className="mt-1.5 border-t border-border pt-1 text-[10.5px] font-medium" style={{ color: "var(--brand)" }}>
-              点击下钻明细 · 拖拽缩放时段 ↗
-            </div>
           </div>
         );
       }
@@ -2735,9 +2757,6 @@ function TrendChart({
                   <span style={{ color: "var(--good-fg)" }}>{formatPct(r.first_try_ok, r.total - r.canceled)}</span>
                 </div>
               </div>
-              <div className="mt-1.5 border-t border-border pt-1 text-[10.5px] font-medium" style={{ color: "var(--brand)" }}>
-                点击下钻明细 · 拖拽缩放时段 ↗
-              </div>
             </div>
           );
         }
@@ -2750,7 +2769,7 @@ function TrendChart({
               <span className="text-muted-foreground">上游尝试</span>
               <span className="text-foreground">
                 <strong>{formatCount(o.total)}</strong>
-                {rate ? <span className="ml-1 text-muted-foreground">({rate})</span> : null}
+                {rate ? <span className="ml-1 text-muted-foreground">（{rate}）</span> : null}
               </span>
             </div>
             <div className="grid gap-0.5">
@@ -2758,7 +2777,7 @@ function TrendChart({
                 { label: "2xx 正常", count: o.success_2xx, color: "var(--good-fg)" },
                 { label: "429 限流", count: o.rate_limited_429, color: "var(--warn-fg)" },
                 { label: "其他 4xx", count: o.client_4xx, color: "var(--runtime-4xx)" },
-                { label: "5xx / 传输", count: o.server_or_transport, color: "var(--danger-fg)" },
+                { label: "5xx/传输", count: o.server_or_transport, color: "var(--danger-fg)" },
                 { label: "取消", count: o.canceled, color: "var(--muted-fg)" },
               ].map((row) => (
                 <div
@@ -2779,9 +2798,6 @@ function TrendChart({
                   <span>{formatCount(row.count)}</span>
                 </div>
               ))}
-            </div>
-            <div className="mt-1.5 border-t border-border pt-1 text-[10.5px] font-medium" style={{ color: "var(--brand)" }}>
-              点击下钻明细 · 拖拽缩放时段 ↗
             </div>
           </div>
         );
@@ -2834,12 +2850,9 @@ function TrendChart({
                   缓存命中率
                 </span>
                 <strong style={{ color: row.cachePct != null && row.cachePct > 0 ? "var(--analytics-cache)" : undefined }}>
-                  {row.cachePct != null ? `${row.cachePct.toFixed(1).replace(/\.0$/, "")}%` : "—"}
+                  {row.cachePct != null ? `${row.cachePct.toFixed(1)}%` : "—"}
                 </strong>
               </div>
-            </div>
-            <div className="mt-1.5 border-t border-border pt-1 text-[10.5px] font-medium" style={{ color: "var(--brand)" }}>
-              点击下钻明细 · 拖拽缩放时段 ↗
             </div>
           </div>
         );
@@ -2859,16 +2872,13 @@ function TrendChart({
                 </strong>
               </div>
               <div className="flex justify-between gap-3">
-                <span className="text-muted-foreground">流式输出 Tokens</span>
+                <span className="text-muted-foreground">流式输出 Token</span>
                 <span className="text-foreground">{formatCount(pt.attempts.stream_output_tokens)}</span>
               </div>
               <div className="flex justify-between gap-3">
                 <span className="text-muted-foreground">流式生成耗时</span>
                 <span className="text-foreground">{formatDurationMs(pt.attempts.stream_gen_ms)}</span>
               </div>
-            </div>
-            <div className="mt-1.5 border-t border-border pt-1 text-[10.5px] font-medium" style={{ color: "var(--brand)" }}>
-              点击下钻明细 · 拖拽缩放时段 ↗
             </div>
           </div>
         );
@@ -2934,9 +2944,6 @@ function TrendChart({
                 </div>
               );
             })}
-          </div>
-          <div className="mt-1.5 border-t border-border pt-1 text-[10.5px] font-medium" style={{ color: "var(--brand)" }}>
-            点击下钻明细 · 拖拽缩放时段 ↗
           </div>
         </div>
       );
@@ -3052,7 +3059,16 @@ function TrendChart({
   }
 
   if (!series.length) {
-    return <Empty>当前筛选时段内暂无趋势序列数据</Empty>;
+    return (
+      <Empty>
+        <span>当前筛选时段内暂无趋势数据</span>
+        {hasActiveFilters && (
+          <Button variant="outline" className="ml-2 !min-h-7 !px-2.5 !py-0.5 !text-xs" onClick={onResetFilters}>
+            <RotateCcw size={12} />清空筛选
+          </Button>
+        )}
+      </Empty>
+    );
   }
 
   const brushLeftIdx = brush?.isDragging ? Math.min(brush.startIdx, brush.currentIdx) : -1;
@@ -3092,6 +3108,7 @@ function TrendChart({
                       role="tab"
                       aria-selected={isAct}
                       data-active={isAct}
+                      title={meta.title}
                       className="!px-2.5 !py-0.5 !text-xs"
                       onClick={() => {
                         setSelectedLatencyMetric(mKey);
@@ -3109,13 +3126,18 @@ function TrendChart({
                 })}
               </div>
               {effectiveScope === "request" && activeLatencyMeta.isAttemptMetric && (
-                <Badge tone="neutral" dot={false} className="!text-[11px]">
-                  全局尝试口径 · 未按请求筛选
+                <Badge
+                  tone="neutral"
+                  dot={false}
+                  className="!text-[11px]"
+                  title="当前仅筛选了请求模型 / 配置 / 接口操作，此处仍显示全局尝试统计"
+                >
+                  全局尝试
                 </Badge>
               )}
               {effectiveScope === "request" && !activeLatencyMeta.isAttemptMetric && (
                 <Badge tone="good" dot={false} className="!text-[11px]">
-                  请求口径
+                  按请求统计
                 </Badge>
               )}
             </>
@@ -3123,26 +3145,21 @@ function TrendChart({
             <>
               {isDimensionStacked && breakdownSeries ? (
                 <Badge tone="neutral" dot={false} className="!text-[11px]">
-                  {breakdownSeries.scope === "attempt" ? "尝试口径" : "请求口径"} · Top {breakdownSeries.top_keys.length}
+                  {breakdownSeries.scope === "attempt" ? "按尝试统计" : "按请求统计"} · Top {breakdownSeries.top_keys.length}
                   {breakdownSeries.has_other ? " + 其他" : ""}
                 </Badge>
               ) : mode === "requests" ? (
                 <Badge tone={useRequestScopeBars ? "good" : "neutral"} dot={false} className="!text-[11px]">
-                  {useRequestScopeBars ? "请求口径" : "尝试口径"}
+                  {useRequestScopeBars ? "按请求统计" : "按尝试统计"}
                 </Badge>
               ) : (
                 <Badge tone="neutral" dot={false} className="!text-[11px]">
-                  {effectiveScope === "attempt" ? "尝试口径" : effectiveScope === "request" ? "请求口径" : "Token 构成"}
+                  {effectiveScope === "attempt" ? "按尝试统计" : effectiveScope === "request" ? "按请求统计" : "Token 构成"}
                 </Badge>
               )}
             </>
           )}
         </div>
-
-        <span className="inline-flex items-center gap-1 text-[11.5px] text-muted-foreground">
-          <TrendingUp size={12} aria-hidden />
-          点击图例可显隐 · 水平拖拽缩放 · 单击下钻明细
-        </span>
       </div>
 
       {/* Clickable Legend Row */}
@@ -3319,7 +3336,7 @@ function TrendChart({
                 fontSize="12"
               >
                 {isDimensionStacked && mode === "tokens"
-                  ? "当前语义分组暂无按维度拆解的 Token 数据"
+                  ? "当前统计口径暂无按维度拆解的 Token 数据"
                   : "当前筛选条件下所选可见系列暂无数值"}
               </text>
             ) : (
@@ -4063,6 +4080,8 @@ function BreakdownTable({
   upstreamMap,
   credentialMap,
   profileMap,
+  hasActiveFilters,
+  onResetFilters,
   onToggleFocus,
   onDrillDown,
 }: {
@@ -4075,14 +4094,26 @@ function BreakdownTable({
   upstreamMap: Map<string, Upstream>;
   credentialMap: Map<string, Credential>;
   profileMap: Map<string, Item>;
+  hasActiveFilters: boolean;
+  onResetFilters: () => void;
   onToggleFocus: (item: AnalyticsBreakdownItem) => void;
   onDrillDown: (item: AnalyticsBreakdownItem) => void;
 }) {
   if (!items.length) {
-    return <Empty>当前筛选条件下暂无该维度的排行数据</Empty>;
+    return (
+      <Empty>
+        <span>当前筛选条件下暂无该维度的排行数据</span>
+        {hasActiveFilters && (
+          <Button variant="outline" className="ml-2 !min-h-7 !px-2.5 !py-0.5 !text-xs" onClick={onResetFilters}>
+            <RotateCcw size={12} />清空筛选
+          </Button>
+        )}
+      </Empty>
+    );
   }
 
   const maxCount = Math.max(1, ...items.map((x) => x.count));
+  const totalCount = items.reduce((sum, x) => sum + x.count, 0);
   const isAttemptScope = scope === "attempt";
   const hasAttemptTelemetry =
     isAttemptScope ||
@@ -4141,16 +4172,17 @@ function BreakdownTable({
           <tr>
             <th scope="col">维度对象</th>
             <th scope="col" className="min-w-[8.5rem]">{isAttemptScope ? "尝试次数 / 占比" : "请求次数 / 占比"}</th>
-            <th scope="col">{isAttemptScope ? "成功率 & 结果分布" : "成功率 / 一次成功 / 重试"}</th>
-            <th scope="col">Token 用量（含缓存与思考）</th>
-            <th scope="col">{hasAttemptTelemetry ? "TTFB · TTFT · 总耗时 (P50/P95/均)" : "总耗时 (P50 / P95 / 均)"}</th>
+            <th scope="col">{isAttemptScope ? "成功率 / 结果分布" : "成功率 / 一次成功 / 重试"}</th>
+            <th scope="col">Token 用量</th>
+            <th scope="col">{hasAttemptTelemetry ? "耗时（P50 / P95 / 均值）" : "总耗时（P50 / P95 / 均值）"}</th>
             {hasAttemptTelemetry && <th scope="col" className="text-right">流式速率</th>}
             <th scope="col" className="w-[1%] text-right">明细</th>
           </tr>
         </thead>
         <tbody>
           {items.map((item) => {
-            const pct = Math.max(2, Math.round((item.count / maxCount) * 100));
+            const barPct = Math.max(2, Math.round((item.count / maxCount) * 100));
+            const sharePct = formatPct(item.count, totalCount);
             const chosenGroup = activeSemantics
               ? item.groups.find((g) => g.semantics === activeSemantics) ?? item.groups[0]
               : item.groups[0];
@@ -4195,16 +4227,16 @@ function BreakdownTable({
                         {formatCount(item.count)}
                         {!isAttemptScope && item.attempt_count != null && item.attempt_count > 0 && item.attempt_count !== item.count && (
                           <span className="ml-1 text-[10.5px] font-normal text-muted-foreground" title="合并尝试总次数">
-                            ({formatCount(item.attempt_count)} 尝)
+                            （{formatCount(item.attempt_count)} 次尝试）
                           </span>
                         )}
                       </strong>
-                      <span className="text-[11px] text-muted-foreground">{pct}%</span>
+                      <span className="text-[11px] text-muted-foreground">{sharePct}</span>
                     </div>
                     <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
                       <div
                         className="h-full rounded-full"
-                        style={{ width: `${pct}%`, background: "var(--brand)" }}
+                        style={{ width: `${barPct}%`, background: "var(--brand)" }}
                       />
                     </div>
                   </div>
@@ -4214,11 +4246,11 @@ function BreakdownTable({
                     <div className="grid gap-0.5">
                       <strong className="text-foreground">{formatSuccessRate(item.outcomes) ?? "—"}</strong>
                       <span className="text-[11px] text-muted-foreground">
-                        2xx:{item.outcomes.success_2xx}
-                        {item.outcomes.rate_limited_429 > 0 ? ` · 429:${item.outcomes.rate_limited_429}` : ""}
-                        {item.outcomes.client_4xx > 0 ? ` · 4xx:${item.outcomes.client_4xx}` : ""}
-                        {item.outcomes.server_or_transport > 0 ? ` · 5xx:${item.outcomes.server_or_transport}` : ""}
-                        {item.outcomes.canceled > 0 ? ` · 取:${item.outcomes.canceled}` : ""}
+                        2xx {formatCount(item.outcomes.success_2xx)}
+                        {item.outcomes.rate_limited_429 > 0 ? ` · 429 ${formatCount(item.outcomes.rate_limited_429)}` : ""}
+                        {item.outcomes.client_4xx > 0 ? ` · 4xx ${formatCount(item.outcomes.client_4xx)}` : ""}
+                        {item.outcomes.server_or_transport > 0 ? ` · 5xx/传输 ${formatCount(item.outcomes.server_or_transport)}` : ""}
+                        {item.outcomes.canceled > 0 ? ` · 取消 ${formatCount(item.outcomes.canceled)}` : ""}
                       </span>
                     </div>
                   ) : (
@@ -4233,7 +4265,7 @@ function BreakdownTable({
                       </div>
                       <span className="text-[11px] text-muted-foreground">
                         失败 {formatCount(item.failed ?? 0)} · 重试 {formatCount(item.retried_requests ?? 0)}
-                        {(item.retried_requests ?? 0) > 0 ? ` (兜底 ${formatCount(item.retry_recovered ?? 0)})` : ""}
+                        {(item.retried_requests ?? 0) > 0 ? `（重试成功 ${formatCount(item.retry_recovered ?? 0)}）` : ""}
                       </span>
                     </div>
                   )}
@@ -4245,17 +4277,17 @@ function BreakdownTable({
                         <strong className="text-foreground">{formatCompactNumber(usage.total)}</strong>
                         {usage.cacheRead > 0 && (
                           <span className="text-[11px]" style={{ color: "var(--good-fg)" }}>
-                            缓 {usage.cachePct.toFixed(0)}%
+                            缓存 {usage.cachePct.toFixed(1)}%
                           </span>
                         )}
                         {usage.reasoning > 0 && (
                           <span className="text-[11px]" style={{ color: "var(--analytics-rose)" }}>
-                            思 {formatCompactNumber(usage.reasoning)}
+                            思考 {formatCompactNumber(usage.reasoning)}
                           </span>
                         )}
                       </div>
-                      <div className="text-[11px] text-muted-foreground">
-                        ↑{formatCompactNumber(usage.totalInput)} ↓{formatCompactNumber(usage.output)}
+                      <div className="text-[11px] text-muted-foreground" title="输入 / 输出 Token">
+                        入 {formatCompactNumber(usage.totalInput)} · 出 {formatCompactNumber(usage.output)}
                         {item.groups.length > 1 ? ` · ${usageSemanticsLabels[usage.semantics] ?? usage.semantics}` : ""}
                       </div>
                     </div>
@@ -4267,12 +4299,12 @@ function BreakdownTable({
                   {hasItemLatency && item.latency ? (
                     <div className="grid gap-0.5">
                       <div>
-                        B {formatDurationMs(item.latency.ttfb_p50_ms)}/{formatDurationMs(item.latency.ttfb_p95_ms)}
+                        <span title="首响应头耗时（TTFB）">TTFB</span> {formatDurationMs(item.latency.ttfb_p50_ms)}/{formatDurationMs(item.latency.ttfb_p95_ms)}
                         {" · "}
-                        T {formatDurationMs(item.latency.ttft_p50_ms)}/{formatDurationMs(item.latency.ttft_p95_ms)}
+                        <span title="首内容耗时（TTFT）">TTFT</span> {formatDurationMs(item.latency.ttft_p50_ms)}/{formatDurationMs(item.latency.ttft_p95_ms)}
                       </div>
                       <div>
-                        总{" "}
+                        总耗时{" "}
                         <strong className="text-foreground">
                           {formatDurationMs(
                             item.latency.duration_samples > 0 ? item.latency.duration_p50_ms : item.duration?.p50_ms,
@@ -4283,9 +4315,9 @@ function BreakdownTable({
                           item.latency.duration_samples > 0 ? item.latency.duration_p95_ms : item.duration?.p95_ms,
                         )}
                         <span className="ml-1 text-[11px]">
-                          (均 {formatDurationMs(
+                          （均值 {formatDurationMs(
                             item.latency.duration_samples > 0 ? item.latency.duration_avg_ms : item.duration?.avg_ms,
-                          )})
+                          )}）
                         </span>
                       </div>
                     </div>
@@ -4293,7 +4325,7 @@ function BreakdownTable({
                     <div>
                       <strong className="text-foreground">{formatDurationMs(item.duration.p50_ms)}</strong>
                       {" / "}{formatDurationMs(item.duration.p95_ms)}
-                      <span className="ml-1 text-[11px]">(均 {formatDurationMs(item.duration.avg_ms)})</span>
+                      <span className="ml-1 text-[11px]">（均值 {formatDurationMs(item.duration.avg_ms)}）</span>
                     </div>
                   ) : (
                     <span>—</span>
@@ -4309,10 +4341,10 @@ function BreakdownTable({
                     <button
                       type="button"
                       className="button button-quiet !min-h-7 !px-2 !py-0.5 !text-xs whitespace-nowrap"
-                      title="跳转「明细观测」查看该对象的原始记录"
+                      title="查看该对象的原始记录"
                       onClick={() => onDrillDown(item)}
                     >
-                      明细 <ArrowUpRight size={12} />
+                      查看明细 <ArrowUpRight size={12} />
                     </button>
                   ) : (
                     <span className="text-xs text-muted-foreground">—</span>

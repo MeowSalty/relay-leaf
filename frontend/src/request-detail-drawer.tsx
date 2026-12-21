@@ -15,7 +15,7 @@ import {
 } from "./api";
 import type { GatewayKey, Item } from "./configuration";
 import { toast } from "./toast";
-import { Badge, Button, DateTime, Empty, ErrorNotice, IdPill, ResourceReference } from "./ui";
+import { Badge, Button, DateTime, Empty, ErrorNotice, HelpTip, IdPill, ResourceReference } from "./ui";
 
 export type DrawerHelpers = {
   formatOperationLabel: (operation?: string) => string;
@@ -38,7 +38,7 @@ export type DrawerHelpers = {
   requestTotalMs: (item: Observation) => number | undefined;
   resolvePrimaryAttempt: (item: Observation) => Attempt | undefined;
   computeDerivedTokensPerSec: (attempt: Attempt) => number | undefined;
-  formatTokensPerSec: (tps?: number) => string | undefined;
+  formatTokensPerSec: (tps?: number) => string | null | undefined;
   computeDerivedCacheHitRate: (counts?: Record<string, UsageCounter>) => { pctText: string; formula: string } | undefined;
   countLabels: Record<string, string>;
   completenessLabels: Record<UsageCompleteness, string>;
@@ -58,15 +58,40 @@ const diagnosticScopeLabels: Record<DiagnosticScope, string> = {
   response: "响应阶段",
 };
 
-const diagnosticCategoryLabels: Partial<Record<DiagnosticCategory, string>> = {
+const diagnosticCategoryLabels: Record<DiagnosticCategory, string> = {
+  budget: "策略预算超限",
+  invalid_output: "策略返回无效",
+  invalid_input: "策略输入无效",
+  policy_error: "策略执行错误",
   upstream_error: "上游错误",
   upstream_sse_error: "上游流式错误",
 };
 
-const diagnosticWindowLabels: Partial<Record<DiagnosticWindow, string>> = {
+const diagnosticWindowLabels: Record<DiagnosticWindow, string> = {
+  prepare_request: "请求准备",
+  response_headers: "响应头",
+  response_body: "响应正文",
+  response_frame: "流式帧",
+  attempt_result: "尝试结果",
   response: "响应阶段",
-  failover: "故障切换时截取",
+  failover: "故障切换",
 };
+
+function diagnosticTextEmptyReason(textState?: DiagnosticTextState): string {
+  if (textState === "disabled") {
+    return "未开启错误文本采集（请求配置中默认关闭），仅保留结构化诊断。";
+  }
+  if (textState === "policy_excluded") {
+    return "诊断文本已超过保留期或已被清理。";
+  }
+  if (textState === "unavailable") {
+    return "未能提取可读错误文本（可能为空、二进制或读取超时）。";
+  }
+  if (textState === "omitted") {
+    return "超出单请求诊断文本上限，已省略保存。";
+  }
+  return "当前无可展示的诊断文本内容。";
+}
 
 const COUNTER_ORDER = [
   "input",
@@ -221,7 +246,7 @@ function CompactAttemptStatus({
       )}
       {canceled && <Badge tone="warn" dot={false}>客户端取消</Badge>}
       {upstreamErrorCode && (
-        <span title={`上游结构化错误码: ${upstreamErrorCode}`}>
+        <span title={`上游错误码：${upstreamErrorCode}`}>
           <Badge tone={errorCodeTone} dot={false} className="mono-num max-w-48 overflow-hidden">
             <span className="truncate">{upstreamErrorCode}</span>
           </Badge>
@@ -270,7 +295,7 @@ function BlurredTextGate({
       return (
         <div className="flex items-center gap-2 rounded-[7px] border border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
           <Loader2 size={13} className="animate-spin" />
-          <span>正在按需读取诊断文本…</span>
+          <span>正在加载诊断文本…</span>
         </div>
       );
     }
@@ -286,7 +311,7 @@ function BlurredTextGate({
         <div className="grid gap-1.5">
           <div className="flex flex-wrap items-center justify-between gap-2 text-[11.5px] text-muted-foreground">
             <span className="inline-flex items-center gap-1.5">
-              <span>诊断文本（已脱敏有界片段）</span>
+              <span>诊断文本（已隐藏敏感信息）</span>
               {truncated && <Badge tone="neutral" dot={false}>已截断</Badge>}
             </span>
             <div className="flex items-center gap-1">
@@ -302,9 +327,11 @@ function BlurredTextGate({
                         window.setTimeout(() => setCopied(false), 1500);
                       },
                       () => {
-                        toast.warn("浏览器禁止自动复制，请手动复制", { dedupeKey: "diag-text-copy" });
+                        toast.warn("当前环境不支持一键复制，请手动选中复制", { dedupeKey: "diag-text-copy" });
                       },
                     );
+                  } else {
+                    toast.warn("当前环境不支持一键复制，请手动选中复制", { dedupeKey: "diag-text-copy" });
                   }
                 }}
               >
@@ -325,30 +352,9 @@ function BlurredTextGate({
         </div>
       );
     }
-    if (textState === "policy_excluded") {
-      return (
-        <p className="rounded-[7px] border border-border/80 bg-muted/35 px-2.5 py-1.5 text-xs text-muted-foreground">
-          该诊断文本已超过保留期或已被清理策略移除。
-        </p>
-      );
-    }
-    if (textState === "unavailable") {
-      return (
-        <p className="rounded-[7px] border border-border/80 bg-muted/35 px-2.5 py-1.5 text-xs text-muted-foreground">
-          未能提取可读错误文本（可能为空、二进制或读取超时）。
-        </p>
-      );
-    }
-    if (textState === "omitted") {
-      return (
-        <p className="rounded-[7px] border border-border/80 bg-muted/35 px-2.5 py-1.5 text-xs text-muted-foreground">
-          超出单请求诊断文本上限，已省略保存。
-        </p>
-      );
-    }
     return (
       <p className="rounded-[7px] border border-border/80 bg-muted/35 px-2.5 py-1.5 text-xs text-muted-foreground">
-        当前无可展示的诊断文本内容。
+        {diagnosticTextEmptyReason(textState)}
       </p>
     );
   }
@@ -414,11 +420,11 @@ function InlineDiagnosticItem({
           <Badge tone={isUpstream ? sourceTone : "neutral"} dot={false}>
             {isUpstream ? "上游诊断" : "策略诊断"}
           </Badge>
-          <strong className="break-words text-foreground" title={item.category}>
+          <strong className="break-words text-foreground" title={`诊断类型：${categoryLabel}`}>
             {categoryLabel}
           </strong>
           {windowLabel && (
-            <span title={item.window}>
+            <span title={`触发阶段：${windowLabel}`}>
               <Badge dot={false}>{windowLabel}</Badge>
             </span>
           )}
@@ -438,7 +444,7 @@ function InlineDiagnosticItem({
       {!isUpstream && (isScoped ? (
         item.scope && (
           <div className="flex flex-wrap items-center gap-1.5 text-muted-foreground">
-            <span>作用域：</span>
+            <span>阶段：</span>
             <Badge tone="warn" dot={false}>
               {diagnosticScopeLabels[item.scope] ?? item.scope}
             </Badge>
@@ -446,19 +452,19 @@ function InlineDiagnosticItem({
         )
       ) : (
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-muted-foreground">
-          {(item.owner_kind || item.owner_id || (item.position != null && item.position > 0)) && (
+          {(item.owner_kind || item.owner_id) && (
             <span className="inline-flex flex-wrap items-center gap-1">
-              <span>挂接：</span>
+              <span>归属：</span>
               {item.owner_kind && <span className="text-foreground">{owner?.label ?? item.owner_kind}</span>}
               {item.owner_id && (owner ? (
                 <ResourceReference category={owner.category} id={item.owner_id} />
               ) : (
                 <IdPill id={item.owner_id} />
               ))}
-              {item.position != null && item.position > 0 && (
-                <span className="mono-num">· 第 {item.position} 项</span>
-              )}
             </span>
+          )}
+          {item.position != null && item.position > 0 && (
+            <span className="mono-num">策略顺序：第 {item.position} 项</span>
           )}
           {item.policy_id && (
             <span className="inline-flex flex-wrap items-center gap-1">
@@ -483,21 +489,14 @@ function InlineDiagnosticItem({
           onHide={onHide}
           onRetry={onRetry}
         />
-      ) : item.text_state === "disabled" ? (
+      ) : item.text_state && (
+        item.text_state === "disabled" ||
+        item.text_state === "policy_excluded" ||
+        item.text_state === "unavailable" ||
+        item.text_state === "omitted"
+      ) ? (
         <p className="text-[11.5px] text-muted-foreground">
-          未开启错误文本采集（请求配置中默认关闭），仅保留结构化诊断。
-        </p>
-      ) : item.text_state === "policy_excluded" ? (
-        <p className="text-[11.5px] text-muted-foreground">
-          诊断文本已超过保留期或已被清理策略移除。
-        </p>
-      ) : item.text_state === "unavailable" ? (
-        <p className="text-[11.5px] text-muted-foreground">
-          未能提取可读错误文本（可能为空、二进制或读取超时）。
-        </p>
-      ) : item.text_state === "omitted" ? (
-        <p className="text-[11.5px] text-muted-foreground">
-          超出单请求诊断文本上限，已省略保存。
+          {diagnosticTextEmptyReason(item.text_state)}
         </p>
       ) : null}
     </div>
@@ -559,16 +558,18 @@ function UnifiedUsageSection({
 
   if (!hasDelivery && !hasGroupCounters) {
     const emptyText = usageViews.delivery_state === "unknown"
-      ? "交付来源待核实，暂无可归属的用量报告。"
+      ? "交付来源待核实，暂无可归属的用量记录。"
       : deliveredObservation === "not_applicable"
-        ? "正文观测不适用（二进制媒体流或无标准 Token 报告，已直接透传）。"
-        : "本次请求暂无上游 Token 用量报告。";
+        ? "该接口无 Token 统计（二进制媒体流或无标准用量返回）。"
+        : "本次请求暂无上游 Token 用量记录。";
     return (
       <section aria-label="用量概览" className="rounded-[8px] border border-border bg-muted/25 px-3.5 py-2.5 text-xs text-muted-foreground">
         {emptyText}
       </section>
     );
   }
+
+  const isSingleSameAsDelivery = sameAsDelivery && attemptCount === 1;
 
   const allCounterKeys = sortCounterKeys(
     Array.from(new Set([
@@ -585,7 +586,10 @@ function UnifiedUsageSection({
     <section aria-label="用量概览" className="grid gap-2.5 rounded-[8px] border border-border bg-muted/20 p-3.5">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-1.5">
-          <h3 className="text-xs font-semibold text-foreground">Token 用量</h3>
+          <h3 className="inline-flex items-center gap-1 text-xs font-semibold text-foreground">
+            <span>Token 用量</span>
+            <HelpTip text="按统计口径记录 Token 用量；不同接口计费口径不同，不合并相加。" />
+          </h3>
           {delivery?.attempt != null && delivery.attempt > 0 && usageViews.delivery_state !== "unknown" && (
             <span className="id-pill">交付 #{delivery.attempt}</span>
           )}
@@ -593,20 +597,20 @@ function UnifiedUsageSection({
             <Badge
               tone={deliveryCompleteness === "complete" ? "good" : deliveryCompleteness === "unfinalized" ? "neutral" : "warn"}
               title={deliveryCompleteness === "unfinalized"
-                ? "传输与观测完整，但协议未提供显式终结帧，按最近有效用量快照记录"
+                ? "未收到协议结束标记，按最近一次有效用量记录"
                 : undefined}
             >
               {helpers.completenessLabels[deliveryCompleteness] ?? deliveryCompleteness}
             </Badge>
           )}
           {hasDifference && (
-            <Badge tone="warn" dot={false} title="前序尝试也产生了用量报告，实际交付与全部尝试小计数值不同">
+            <Badge tone="warn" dot={false} title="前序尝试也产生了用量，实际交付与全部尝试小计不同">
               含前序尝试用量
             </Badge>
           )}
           {!!usageViews.unclassified && (
             <Badge tone="warn" dot={false}>
-              {usageViews.unclassified} 次语义待核实
+              {usageViews.unclassified} 次口径待核实
             </Badge>
           )}
         </div>
@@ -617,13 +621,13 @@ function UnifiedUsageSection({
           aria-expanded={expanded}
           onClick={() => setExpanded((prev) => !prev)}
         >
-          <span>{expanded ? "收起明细" : (hasDifference ? "展开双视图对比" : "展开明细")}</span>
+          <span>{expanded ? "收起明细" : (hasDifference ? "展开对比明细" : "展开明细")}</span>
           {expanded ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
         </button>
       </div>
 
       {summaryCounters && (
-        <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+        <div className={isSingleSameAsDelivery ? "grid grid-cols-2 gap-2 sm:grid-cols-3" : "grid grid-cols-2 gap-2 sm:grid-cols-4"}>
           <div className="rounded-[7px] border border-border/80 bg-card px-2.5 py-2">
             <div className="text-[11px] text-muted-foreground">输入</div>
             <div className="mono-num mt-0.5 text-[13.5px] font-semibold text-foreground">
@@ -668,41 +672,41 @@ function UnifiedUsageSection({
             )}
           </div>
 
-          <div className="rounded-[7px] border border-border/80 bg-card px-2.5 py-2">
-            <div className="text-[11px] text-muted-foreground">
-              {sameAsDelivery ? "全部尝试小计" : (hasDifference ? "全部尝试总计" : "缓存命中")}
+          {!isSingleSameAsDelivery && (
+            <div className="rounded-[7px] border border-border/80 bg-card px-2.5 py-2">
+              <div className="text-[11px] text-muted-foreground">
+                {sameAsDelivery ? "全部尝试小计" : (hasDifference ? "全部尝试总计" : "缓存命中")}
+              </div>
+              {sameAsDelivery ? (
+                <>
+                  <div className="mt-0.5 text-[12.5px] font-medium text-foreground">与交付一致</div>
+                  <div className="mt-0.5 text-[11px] text-muted-foreground">
+                    {groupAllIncompleteNote ? `共 ${attemptCount} 次 · 其余无记录` : `共 ${attemptCount} 次尝试`}
+                  </div>
+                </>
+              ) : hasDifference && singleGroupCounters ? (
+                <>
+                  <div className="mono-num mt-0.5 text-[13.5px] font-semibold text-foreground">
+                    {formatNumberDisplay((singleGroupCounters.total ?? singleGroupCounters.total_count)?.value)}
+                  </div>
+                  <div className="mt-0.5 text-[11px] text-muted-foreground">
+                    共 {attemptCount} 次尝试汇总
+                  </div>
+                </>
+              ) : cacheHit ? (
+                <>
+                  <div className="mono-num mt-0.5 text-[13.5px] font-semibold" style={{ color: "var(--good-fg)" }}>
+                    {cacheHit.pctText}
+                  </div>
+                  <div className="mono-num mt-0.5 truncate text-[11px] text-muted-foreground" title={cacheHit.formula}>
+                    {cacheHit.formula}
+                  </div>
+                </>
+              ) : (
+                <div className="mt-0.5 text-[12.5px] text-muted-foreground">—</div>
+              )}
             </div>
-            {sameAsDelivery ? (
-              <>
-                <div className="mt-0.5 text-[12.5px] font-medium text-foreground">与交付一致</div>
-                <div className="mt-0.5 text-[11px] text-muted-foreground">
-                  {attemptCount > 1
-                    ? (groupAllIncompleteNote ? `共 ${attemptCount} 次 · 其余无报告` : `共 ${attemptCount} 次尝试`)
-                    : "仅此 1 次尝试"}
-                </div>
-              </>
-            ) : hasDifference && singleGroupCounters ? (
-              <>
-                <div className="mono-num mt-0.5 text-[13.5px] font-semibold text-foreground">
-                  {formatNumberDisplay((singleGroupCounters.total ?? singleGroupCounters.total_count)?.value)}
-                </div>
-                <div className="mt-0.5 text-[11px] text-muted-foreground">
-                  共 {attemptCount} 次尝试汇总
-                </div>
-              </>
-            ) : cacheHit ? (
-              <>
-                <div className="mono-num mt-0.5 text-[13.5px] font-semibold" style={{ color: "var(--good-fg)" }}>
-                  {cacheHit.pctText}
-                </div>
-                <div className="mono-num mt-0.5 truncate text-[11px] text-muted-foreground" title={cacheHit.formula}>
-                  {cacheHit.formula}
-                </div>
-              </>
-            ) : (
-              <div className="mt-0.5 text-[12.5px] text-muted-foreground">—</div>
-            )}
-          </div>
+          )}
         </div>
       )}
 
@@ -710,26 +714,28 @@ function UnifiedUsageSection({
         <div className="grid gap-2.5 border-t border-border/80 pt-2.5">
           {primaryGroup || hasDelivery ? (
             <div className="grid gap-2">
-              <div className="flex flex-wrap items-center justify-between gap-2 text-[11.5px] text-muted-foreground">
-                <span>
-                  {sameAsDelivery
-                    ? (attemptCount > 1
-                      ? `实际交付 (#${delivery?.attempt ?? "?"}) 与全部 ${attemptCount} 次尝试小计数值一致${groupAllIncompleteNote ? "（其余尝试无用量报告，总小计为部分覆盖）" : ""}。`
-                      : "单次尝试完成，实际交付与全部尝试小计为同一份报告。")
-                    : hasDifference
-                      ? "实际交付视图与全部尝试小计（按相容语义汇总，两者不相加）并列对比。"
-                      : "当前仅存在全部尝试已知小计（无已确认交付尝试）。"}
-                </span>
-                {hasDelivery && (
-                  <button
-                    type="button"
-                    className="shrink-0 text-primary hover:underline"
-                    onClick={() => setShowSources((prev) => !prev)}
-                  >
-                    {showSources ? "隐藏协议字段路径" : "显示协议字段路径"}
-                  </button>
-                )}
-              </div>
+              {(!isSingleSameAsDelivery || hasDelivery) && (
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11.5px] text-muted-foreground">
+                  {!isSingleSameAsDelivery ? (
+                    <span>
+                      {sameAsDelivery
+                        ? `实际交付（#${delivery?.attempt ?? "?"}）与全部 ${attemptCount} 次尝试小计一致${groupAllIncompleteNote ? "（其余尝试无用量记录）" : ""}。`
+                        : hasDifference
+                          ? "实际交付与全部尝试小计并列对比（不同尝试可能重复计费，不合并相加）。"
+                          : "当前仅存在全部尝试小计（无已确认交付尝试）。"}
+                    </span>
+                  ) : <span />}
+                  {hasDelivery && (
+                    <button
+                      type="button"
+                      className="shrink-0 text-primary hover:underline"
+                      onClick={() => setShowSources((prev) => !prev)}
+                    >
+                      {showSources ? "隐藏协议字段路径" : "显示协议字段路径"}
+                    </button>
+                  )}
+                </div>
+              )}
 
               <div className="table-scroll rounded-[7px] border border-border bg-card">
                 <table className="data-table">
@@ -738,7 +744,7 @@ function UnifiedUsageSection({
                       <th scope="col">统计项</th>
                       {hasDelivery && (
                         <th scope="col" className="text-right">
-                          {sameAsDelivery ? "报告值" : `实际交付 (#${delivery?.attempt ?? "?"})`}
+                          {sameAsDelivery ? "统计值" : `实际交付（#${delivery?.attempt ?? "?"}）`}
                         </th>
                       )}
                       {!sameAsDelivery && singleGroupCounters && (
@@ -794,7 +800,7 @@ function UnifiedUsageSection({
                         )}
                         {showSources && hasDelivery && (
                           <td className="mono-num text-[11.5px] text-muted-foreground">
-                            推算 ({cacheHit.formula})
+                            推算（{cacheHit.formula}）
                           </td>
                         )}
                         {!sameAsDelivery && singleGroupCounters && (
@@ -811,7 +817,7 @@ function UnifiedUsageSection({
           {groups.length > 1 && (
             <div className="grid gap-2">
               <p className="text-[11.5px] text-muted-foreground">
-                本次请求跨越 {groups.length} 组不同计量口径，以下按组分别列示（不跨组相加）：
+                本次请求涉及 {groups.length} 种统计口径（不同接口计费口径不同，不合并相加）：
               </p>
               {groups.map((group) => {
                 const keys = sortCounterKeys(Object.keys(group.counters ?? {}));
@@ -1085,7 +1091,7 @@ export function RequestDetailDrawer({
         onClick={onClose}
       />
       <aside
-        aria-label={isInFlight ? `在途请求 #${requestId} 详情` : `请求 #${requestId} 详情`}
+        aria-label={isInFlight ? `进行中请求 #${requestId} 详情` : `请求 #${requestId} 详情`}
         className="fixed inset-y-0 right-0 z-50 flex w-full max-w-2xl flex-col border-l border-border bg-card"
         style={{ boxShadow: "var(--shadow)" }}
       >
@@ -1142,12 +1148,12 @@ export function RequestDetailDrawer({
           <div className="mt-2.5 flex flex-wrap items-center gap-2 text-xs">
             {headerCallerId && (
               gatewayKeys?.some((k) => k.id === headerCallerId)
-                ? <ResourceReference category="gateway-keys" id={headerCallerId} prefix="调用方:" chip />
-                : <span className="id-pill">调用方: Key #{headerCallerId}</span>
+                ? <ResourceReference category="gateway-keys" id={headerCallerId} prefix="网关 Key：" chip />
+                : <span className="id-pill">网关 Key #{headerCallerId}</span>
             )}
             {headerProfileId && (
               !profiles || profiles.some((p) => p.id === headerProfileId)
-                ? <ResourceReference category="request-profiles" id={headerProfileId} prefix="请求配置:" chip />
+                ? <ResourceReference category="request-profiles" id={headerProfileId} prefix="请求配置：" chip />
                 : <span className="id-pill">请求配置 #{headerProfileId}</span>
             )}
           </div>
@@ -1181,16 +1187,15 @@ export function RequestDetailDrawer({
                 role="status"
                 className="flex flex-wrap items-center justify-between gap-2 rounded-[8px] border border-border bg-muted/30 px-3.5 py-2.5 text-xs"
               >
-                <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-muted-foreground">
-                  <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
-                    <span
-                      className="badge-dot animate-pulse"
-                      style={{ color: inFlight.stage === "waiting_capacity" ? "var(--warn-fg)" : "var(--good-fg)" }}
-                      aria-hidden="true"
-                    />
-                    进程内存实时快照
-                  </span>
-                  <span>·</span>
+                <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
+                  <span
+                    className="badge-dot animate-pulse"
+                    style={{ color: inFlight.stage === "waiting_capacity" ? "var(--warn-fg)" : "var(--good-fg)" }}
+                    aria-hidden="true"
+                  />
+                  实时状态 · 完成后计入统计
+                </span>
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-muted-foreground">
                   <span>阶段：<strong className="font-medium text-foreground">{helpers.inFlightStageLabels[inFlight.stage] || inFlight.stage}</strong></span>
                   <span>·</span>
                   <span className="mono-num">
@@ -1198,13 +1203,12 @@ export function RequestDetailDrawer({
                     {inFlight.current_attempt
                       ? ` · 正执行 #${inFlight.current_attempt.ordinal}`
                       : inFlight.stage === "waiting_capacity"
-                        ? " · 排队等待并发槽位"
+                        ? " · 排队等待名额"
                         : inFlight.stage === "waiting_retry"
-                          ? " · 等待退避重试"
+                          ? " · 等待重试"
                           : ""}
                   </span>
                 </div>
-                <span className="text-[11px] text-muted-foreground">不计入统计与记录完整度</span>
               </div>
             ) : saved ? (
               <UnifiedUsageSection
@@ -1220,7 +1224,7 @@ export function RequestDetailDrawer({
             {/* In-flight fallback notice if request finished while inspecting */}
             {(inFlightMetaQuery.data?.fellBackFromInFlight || textDiagQuery.data?.fellBackFromInFlight) && (
               <p className="rounded-[7px] border border-border bg-muted/35 px-3 py-2 text-xs text-muted-foreground">
-                该请求已结束并落库，诊断内容已无缝切换为持久化观测记录。
+                该请求已结束，当前显示完整记录。
               </p>
             )}
 
@@ -1229,7 +1233,7 @@ export function RequestDetailDrawer({
               <section aria-label="请求级诊断" className="grid gap-2 rounded-[8px] border border-border bg-muted/20 p-3.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <h3 className="text-xs font-semibold text-foreground">
-                    请求级诊断 ({diagnosticsByAttempt.requestLevel.length})
+                    请求级诊断（{diagnosticsByAttempt.requestLevel.length}）
                   </h3>
                 </div>
                 <div className="grid gap-2">
@@ -1260,7 +1264,7 @@ export function RequestDetailDrawer({
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-2">
                   <h3 className="text-xs font-semibold text-foreground">
-                    执行链路 ({timelineEntries.length})
+                    执行链路（{timelineEntries.length}）
                   </h3>
                   {timelineEntries.length > 1 && (
                     <span className="mono-num text-[11px] text-muted-foreground">
@@ -1275,7 +1279,7 @@ export function RequestDetailDrawer({
                     onClick={allRevealed ? hideAllText : revealAllText}
                   >
                     {allRevealed ? <EyeOff size={12} /> : <Eye size={12} />}
-                    <span>{allRevealed ? "全部重新遮盖" : `全部加载诊断文本 (${totalTextableCount})`}</span>
+                    <span>{allRevealed ? "全部重新遮盖" : `全部加载诊断文本（${totalTextableCount}）`}</span>
                   </button>
                 )}
               </div>
@@ -1284,11 +1288,11 @@ export function RequestDetailDrawer({
                 <Empty>
                   {isInFlight
                     ? (inFlight?.stage === "waiting_capacity"
-                      ? "当前目标并发已满，请求正在 FIFO 队列中等待可用槽位（尚未开始上游尝试）。"
+                      ? "当前并发已满，正在排队等待可用名额。"
                       : inFlight?.stage === "waiting_retry"
-                        ? "当前处于重试退避间隔，等待发起下一次上游尝试"
-                        : "该请求尚未发起上游尝试")
-                    : "本请求未发起上游尝试（可能在认证、配置、输入或路由阶段本地结束）"}
+                        ? "正在等待重试间隔，准备发起下一次上游尝试。"
+                        : "该请求尚未发起上游尝试。")
+                    : "本请求未发起上游尝试（可能在认证、配置、输入或路由阶段已结束）。"}
                 </Empty>
               ) : (
                 <div className="grid">
@@ -1385,9 +1389,9 @@ export function RequestDetailDrawer({
                               )}
                               {modeInfo && <Badge tone={modeInfo.tone} dot={false}>{modeInfo.label}</Badge>}
                               {entry.kind === "saved" && entry.attempt.report?.observation === "not_applicable" && (
-                                <span title="二进制媒体流或无标准用量报告的操作已跳过正文缓冲">
+                                <span title="二进制媒体流或无标准用量返回">
                                   <Badge tone="neutral" dot={false}>
-                                    观测：{helpers.observationStateLabels.not_applicable}
+                                    {helpers.observationStateLabels.not_applicable}
                                   </Badge>
                                 </span>
                               )}
@@ -1433,7 +1437,7 @@ export function RequestDetailDrawer({
                                 </span>
                               )}
                               {cardTps && (
-                                <span title="基于输出 Token 与 (总耗时 - TTFT) 推算，不写入原始报告">
+                                <span title="按输出 Token 除以（总耗时 - TTFT）估算">
                                   速率 <strong className="text-foreground">{cardTps}</strong>
                                 </span>
                               )}
@@ -1472,7 +1476,7 @@ export function RequestDetailDrawer({
                                 <code
                                   className="rounded px-1.5 py-0.5 text-[11.5px]"
                                   style={{ background: "var(--warn-bg)", color: "var(--warn-fg)" }}
-                                  title={`上游回报模型与出站模型 (${wireModel}) 不一致`}
+                                  title={`上游回报模型与出站模型（${wireModel}）不一致`}
                                 >
                                   {reportedModel}
                                 </code>
@@ -1534,7 +1538,7 @@ export function RequestDetailDrawer({
                           {/* Row 5: Raw Attempt Usage JSON */}
                           {entry.kind === "saved" && entry.attempt.usage != null && (
                             <details className="border-t border-border/70 pt-2">
-                              <summary className="text-xs font-medium text-primary">查看原始用量报告 (JSON)</summary>
+                              <summary className="text-xs font-medium text-primary">查看用量 JSON</summary>
                               <pre className="json-view mt-2">{JSON.stringify(entry.attempt.usage, null, 2)}</pre>
                             </details>
                           )}

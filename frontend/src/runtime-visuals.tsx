@@ -20,7 +20,7 @@ import {
 import { operationNames, protocols, type Protocol } from "./configuration";
 import { notifyError, toast } from "./feedback";
 import {
-  Badge, Button, Confirm, ErrorNotice, Panel, RefreshButton, ResourceReference,
+  Badge, Button, Confirm, ErrorNotice, HelpTip, Panel, RefreshButton, ResourceReference,
 } from "./ui";
 
 // ---------------------------------------------------------------------------
@@ -50,22 +50,22 @@ export const effectiveHealthMeta: Record<
   suspended: {
     label: "已隔离",
     tone: "danger",
-    title: "存在运行态隔离目标，当前已暂停路由至被隔离目标",
+    title: "存在隔离目标，当前已暂停路由至被隔离目标",
   },
   degraded: {
     label: "降级",
     tone: "warn",
-    title: "短窗错误率或延迟触发降级，调度将降低该通道优先级",
+    title: "近期错误率或延迟触发降级，调度将降低该上游优先级",
   },
   normal: {
     label: "正常",
     tone: "good",
-    title: "当前进程近 1 小时有真实请求信号且健康状态正常",
+    title: "近 1 小时有真实请求且健康状态正常",
   },
   idle: {
-    label: "待观测",
+    label: "空闲",
     tone: "neutral",
-    title: "当前进程近 1 小时无真实请求；系统不发送主动探测",
+    title: "近 1 小时暂无调用记录",
   },
 };
 
@@ -220,7 +220,7 @@ const transportErrorDetailLabels: Record<TransportErrorDetail, string> = {
   attempt_timeout: "单次尝试超时",
   transport_timeout: "传输超时",
   connection_reset: "连接被重置",
-  eof: "上游提前断开 (EOF)",
+  eof: "上游提前断开（EOF）",
 };
 
 function formatTransportLabel(coarse?: string, detail?: string): { text: string; title: string } | undefined {
@@ -232,7 +232,7 @@ function formatTransportLabel(coarse?: string, detail?: string): { text: string;
   const text = dLabel && cLabel
     ? (dLabel === cLabel || d === c ? dLabel : `${cLabel} · ${dLabel}`)
     : (dLabel || cLabel);
-  return { text, title: `传输错误: ${[c, d].filter(Boolean).join(" / ")}` };
+  return { text, title: `传输错误：${[c, d].filter(Boolean).join(" / ")}` };
 }
 
 type LatencyMetricKey = "ttfb" | "ttft" | "duration";
@@ -241,11 +241,11 @@ const latencyMetricOrder: LatencyMetricKey[] = ["ttfb", "ttft", "duration"];
 
 const latencyMetricMeta: Record<
   LatencyMetricKey,
-  { key: LatencyMetricKey; label: string; color: string }
+  { key: LatencyMetricKey; label: string; title: string; color: string }
 > = {
-  ttfb: { key: "ttfb", label: "TTFB", color: "var(--good-fg)" },
-  ttft: { key: "ttft", label: "TTFT", color: "var(--runtime-ttft)" },
-  duration: { key: "duration", label: "总耗时", color: "var(--runtime-duration)" },
+  ttfb: { key: "ttfb", label: "TTFB", title: "首响应头耗时（TTFB）", color: "var(--good-fg)" },
+  ttft: { key: "ttft", label: "TTFT", title: "首内容耗时（TTFT）", color: "var(--runtime-ttft)" },
+  duration: { key: "duration", label: "总耗时", title: "单次尝试总耗时", color: "var(--runtime-duration)" },
 };
 
 interface BucketLatencyStat {
@@ -499,7 +499,7 @@ function BucketTooltipContent({
     return (
       <div className="min-w-44 text-[11.5px] text-muted-foreground">
         <div className="font-medium text-foreground">近 1 小时时段</div>
-        <div className="mt-1">当前进程该时段无调用记录</div>
+        <div className="mt-1">该时段暂无调用记录</div>
       </div>
     );
   }
@@ -546,7 +546,7 @@ function BucketTooltipContent({
       </div>
 
       {bucket.total === 0 ? (
-        <div className="text-muted-foreground">该 5 分钟时段内无真实调用</div>
+        <div className="text-muted-foreground">该 5 分钟时段内暂无调用记录</div>
       ) : (
         <>
           <div className="grid gap-0.5">
@@ -629,7 +629,7 @@ function BucketTooltipContent({
                           <strong className="font-semibold text-foreground">
                             {formatDurationMs(stat.p50)}
                           </strong>
-                          <span className="ml-1 text-[10px] text-muted-foreground">(单样本)</span>
+                          <span className="ml-1 text-[10px] text-muted-foreground">（单样本）</span>
                         </span>
                       ) : (
                         <>
@@ -876,10 +876,10 @@ function ConcurrencyChip({
       <span
         className="mono-num inline-flex items-center gap-1 text-[11.5px]"
         style={toneColor ? { color: toneColor } : undefined}
-        title={limit > 0 ? `在途并发 ${inFlight} / 上限 ${limit}` : `当前在途并发 ${inFlight}`}
+        title={limit > 0 ? `进行中 ${inFlight} / 上限 ${limit}` : `当前进行中 ${inFlight}`}
       >
         <span className={inFlight > 0 ? "font-semibold" : "text-muted-foreground"}>
-          {limit > 0 ? `${inFlight}/${limit}` : `并发 ${inFlight}`}
+          {limit > 0 ? `${inFlight}/${limit}` : `进行中 ${inFlight}`}
         </span>
         {limit > 0 && (
           <span
@@ -903,7 +903,7 @@ function ConcurrencyChip({
           className="mono-num !px-1.5 !py-0 !text-[11px]"
           title="等待并发槽位的请求数（多候选同时监听时可能存在重叠计数）"
         >
-          +{waiting} 排队
+          排队 {waiting}
         </Badge>
       )}
     </span>
@@ -996,13 +996,13 @@ export function RuntimeSummaryCell({
       <div className="flex min-w-0 flex-wrap items-center gap-1.5">
         {state === "suspended" && (
           <Badge tone="danger" className="mono-num">
-            {suspensions > 1 ? `已隔离 (${suspensions})` : "已隔离"}
+            {suspensions > 1 ? `隔离 ${suspensions}` : "已隔离"}
           </Badge>
         )}
         {state === "degraded" && <Badge tone="warn">降级</Badge>}
         {entry.active_cooldowns > 0 && (
           <Badge tone="warn" dot={false} className="mono-num">
-            {entry.active_cooldowns} 冷却
+            冷却 {entry.active_cooldowns}
           </Badge>
         )}
         {showConcurrency && (
@@ -1018,12 +1018,12 @@ export function RuntimeSummaryCell({
               title={`近 ${windowLabel}：共 ${entry.window.total} 次，2xx ${entry.window.success_2xx}，429 ${entry.window.rate_limited_429}，4xx ${entry.window.client_4xx}，5xx/传输 ${entry.window.server_or_transport}，取消 ${entry.window.canceled}`}
             >
               <Badge tone={rateTone} dot={false} className="mono-num">
-                {rate} ({formatInteger(entry.window.total)})
+                {rate}（{formatInteger(entry.window.total)}）
               </Badge>
             </span>
           ) : (
             <span className="mono-num text-muted-foreground">
-              仅取消 ({formatInteger(entry.window.canceled)})
+              仅取消（{formatInteger(entry.window.canceled)}）
             </span>
           )
         ) : completelyQuiet ? (
@@ -1218,7 +1218,7 @@ function RuntimeBucketChart({
                 {windowLabel ? `近 ${windowLabel}结果分布` : "近 1 小时结果分布"}
               </span>
               <span className="text-[11px] text-muted-foreground">
-                {slots.length} × {bucketLabel || "5 分钟"} · 点击非空时段下钻
+                {slots.length} × {bucketLabel || "5 分钟"}
               </span>
             </div>
           </div>
@@ -1238,7 +1238,7 @@ function RuntimeBucketChart({
             </div>
             {visibleBuckets.length > 0 && (
               <span className="mono-num shrink-0">
-                {firstClock} — {lastClock}
+                {firstClock} – {lastClock}
               </span>
             )}
           </div>
@@ -1302,7 +1302,7 @@ function RuntimeBucketChart({
                   fill="var(--muted-fg)"
                   fontSize="11.5"
                 >
-                  当前进程窗口内暂无真实调用
+                  近 1 小时暂无调用记录
                 </text>
               ) : (
                 slots.map((bucket, idx) => {
@@ -1478,6 +1478,7 @@ function RuntimeBucketChart({
                     role="tab"
                     aria-selected={isActive}
                     data-active={isActive}
+                    title={meta.title}
                     className="!px-2 !py-0.5 !text-[11.5px]"
                     onClick={() => {
                       setSelectedMetric(key);
@@ -1529,7 +1530,7 @@ function RuntimeBucketChart({
             </div>
             {visibleBuckets.length > 0 && (
               <span className="mono-num shrink-0">
-                {firstClock} — {lastClock}
+                {firstClock} – {lastClock}
               </span>
             )}
           </div>
@@ -1594,8 +1595,8 @@ function RuntimeBucketChart({
                   fontSize="11.5"
                 >
                   {!hasAnyLatencyData
-                    ? "当前窗口内暂无延迟样本"
-                    : `当前窗口暂无 ${activeMetricMeta.label} 样本，可切换其他维度`}
+                    ? "近 1 小时暂无延迟数据"
+                    : `近 1 小时暂无 ${activeMetricMeta.label} 数据，可切换其他指标`}
                 </text>
               ) : (
                 <>
@@ -1928,7 +1929,7 @@ function FailureTags({
       {failure.upstream_error_code && (
         <code
           className="max-w-36 truncate rounded border border-border bg-muted px-1.5 py-0.5 text-[10.5px] text-foreground"
-          title={`上游错误码: ${failure.upstream_error_code}`}
+          title={`上游错误码：${failure.upstream_error_code}`}
         >
           {failure.upstream_error_code}
         </code>
@@ -1936,7 +1937,7 @@ function FailureTags({
       {failure.wire_model && (
         <code
           className="max-w-36 truncate rounded border border-border bg-card px-1.5 py-0.5 text-[10.5px] text-muted-foreground"
-          title={`出站模型: ${failure.wire_model}`}
+          title={`出站模型：${failure.wire_model}`}
         >
           {failure.wire_model}
         </code>
@@ -1983,7 +1984,7 @@ function ShortWindowTargetsTable({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
           <h3 className="text-xs font-semibold text-foreground">
-            短窗子目标状态 ({sorted.length})
+            子目标健康状态（{sorted.length}）
           </h3>
           {degradedCount > 0 && (
             <Badge tone="warn" className="mono-num">
@@ -1991,20 +1992,17 @@ function ShortWindowTargetsTable({
             </Badge>
           )}
         </div>
-        <span className="text-[11px] text-muted-foreground">
-          按降级状态与错误率置顶排序
-        </span>
       </div>
       <div className="table-scroll rounded-[7px] border border-border">
         <table className="data-table">
           <thead>
             <tr>
               {kind === "upstream" && <th scope="col">凭据</th>}
-              <th scope="col">原生接口</th>
+              <th scope="col">接口类型</th>
               <th scope="col">模型</th>
               <th scope="col">状态</th>
-              <th scope="col">短窗错误率</th>
-              <th scope="col" className="text-right">平滑 TTFB</th>
+              <th scope="col">错误率</th>
+              <th scope="col" className="text-right" title="首响应头耗时（TTFB）">平滑 TTFB</th>
               <th scope="col" className="text-right">流式速率</th>
               <th scope="col" className="text-right">操作</th>
             </tr>
@@ -2053,7 +2051,7 @@ function ShortWindowTargetsTable({
                       {formatErrorRatePct(t.error_rate)}
                     </strong>
                     <span className="ml-1 text-[11px] text-muted-foreground">
-                      ({formatInteger(t.sample_count)} 样本)
+                      （{formatInteger(t.sample_count)} 样本）
                     </span>
                   </td>
                   <td className="mono-num whitespace-nowrap text-right text-xs text-foreground">
@@ -2074,7 +2072,7 @@ function ShortWindowTargetsTable({
                         wire_model: t.wire_model,
                       }) as never}
                     >
-                      查明细 <ArrowUpRight size={12} />
+                      查看明细 <ArrowUpRight size={12} />
                     </Link>
                   </td>
                 </tr>
@@ -2113,7 +2111,7 @@ function useClearCooldowns() {
             : item.wire_model || opLabel || (kind === "credential" ? `凭据 #${item.credential_id}` : "该目标");
       toast.success(
         res.cleared > 0
-          ? `已解除 ${targetLabel} 的运行态${actionName}`
+          ? `已解除 ${targetLabel} 的${actionName}`
           : `该目标已不在${actionName}中`,
         { dedupeKey: "cooldown-clear" },
       );
@@ -2244,15 +2242,17 @@ function RuntimeDetailPanel({ kind, id }: { kind: "upstream" | "credential"; id:
     credential_id: credentialIdForLinks,
   });
 
-  const panelTitle = kind === "upstream" ? "运行态" : "凭据运行态";
-  const panelDesc =
+  const panelTitle = "运行态";
+  const panelHelpText =
     kind === "upstream"
-      ? windowLabel
-        ? `当前进程统计（近 ${windowLabel}，重启后重置）；仅反映真实请求。`
-        : "当前进程统计（重启后重置）；仅反映真实请求。"
-      : windowLabel
-        ? `当前进程统计（近 ${windowLabel}，重启后重置）；只读统计，不干扰下方草稿。`
-        : "当前进程统计（重启后重置）；只读统计，不干扰下方草稿。";
+      ? `统计当前进程近 ${windowLabel || "1 小时"}的真实请求表现，重启后重置，不发送主动探测。`
+      : `统计当前进程近 ${windowLabel || "1 小时"}的真实请求表现，重启后重置，只读展示不影响下方草稿。`;
+  const panelTitleNode = (
+    <span className="inline-flex items-center gap-1.5">
+      {panelTitle}
+      <HelpTip text={panelHelpText} />
+    </span>
+  );
 
   const actionControls = (
     <>
@@ -2262,7 +2262,7 @@ function RuntimeDetailPanel({ kind, id }: { kind: "upstream" | "credential"; id:
         params={{ category: "analytics" }}
         search={analyticsSearch as never}
       >
-        <BarChart3 size={13} />历史统计
+        <BarChart3 size={13} />查看统计
       </Link>
       <Link
         className="button button-quiet !min-h-7.5 !px-2 !py-1 !text-xs"
@@ -2270,7 +2270,7 @@ function RuntimeDetailPanel({ kind, id }: { kind: "upstream" | "credential"; id:
         params={{ category: "observations" }}
         search={observationsSearch as never}
       >
-        <ListTree size={13} />近期明细
+        <ListTree size={13} />查看明细
       </Link>
       <Button
         variant={autoRefresh ? "default" : "outline"}
@@ -2280,7 +2280,7 @@ function RuntimeDetailPanel({ kind, id }: { kind: "upstream" | "credential"; id:
         onClick={() => setAutoRefresh((prev) => !prev)}
       >
         <Activity size={13} className={autoRefresh ? "animate-pulse" : undefined} />
-        15s 自动
+        {autoRefresh ? "自动刷新 15 秒" : "自动刷新"}
       </Button>
       <Button
         variant="outline"
@@ -2328,7 +2328,7 @@ function RuntimeDetailPanel({ kind, id }: { kind: "upstream" | "credential"; id:
   // Error state
   if (query.error && !query.data) {
     return (
-      <Panel title={panelTitle} description={panelDesc} actions={actionControls}>
+      <Panel title={panelTitleNode} actions={actionControls}>
         <div className="p-4">
           <ErrorNotice error={query.error} reload={() => void query.refetch()} />
         </div>
@@ -2342,7 +2342,10 @@ function RuntimeDetailPanel({ kind, id }: { kind: "upstream" | "credential"; id:
       <section className="surface" aria-label={panelTitle}>
         <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2.5 px-4.5 py-2.5">
           <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5">
-            <h2 className="text-[14px] font-semibold text-foreground">{panelTitle}</h2>
+            <h2 className="inline-flex items-center gap-1.5 text-[14px] font-semibold text-foreground">
+              {panelTitle}
+              <HelpTip text={panelHelpText} />
+            </h2>
             <HealthStateBadge state="idle" />
             <RuntimeStatusPills
               buckets={entry?.buckets}
@@ -2351,7 +2354,7 @@ function RuntimeDetailPanel({ kind, id }: { kind: "upstream" | "credential"; id:
               interactive={false}
             />
             <span className="text-xs text-muted-foreground">
-              当前进程近 {windowLabel || "1 小时"}无真实调用，不发主动探测
+              近 {windowLabel || "1 小时"}暂无调用记录
             </span>
             {entry && entry.concurrency_limit > 0 && (
               <span className="mono-num text-xs text-muted-foreground">
@@ -2393,7 +2396,7 @@ function RuntimeDetailPanel({ kind, id }: { kind: "upstream" | "credential"; id:
         { label: "2xx", count: win.success_2xx, color: "var(--good-fg)" },
         { label: "429", count: win.rate_limited_429, color: "var(--warn-fg)" },
         { label: "4xx", count: win.client_4xx, color: "var(--runtime-4xx)" },
-        { label: "5xx/传", count: win.server_or_transport, color: "var(--danger-fg)" },
+        { label: "5xx/传输", count: win.server_or_transport, color: "var(--danger-fg)" },
         { label: "取消", count: win.canceled, color: "var(--muted-fg)" },
       ]
     : [];
@@ -2403,8 +2406,7 @@ function RuntimeDetailPanel({ kind, id }: { kind: "upstream" | "credential"; id:
 
   return (
     <Panel
-      title={panelTitle}
-      description={panelDesc}
+      title={panelTitleNode}
       actions={
         <>
           {/* Collapsed-active header shows compact summary badges; expanded header avoids duplication */}
@@ -2422,22 +2424,23 @@ function RuntimeDetailPanel({ kind, id }: { kind: "upstream" | "credential"; id:
                   dot={false}
                   className="mono-num"
                 >
-                  并发 {inFlight}{limit > 0 ? `/${limit}` : ""}
-                  {waiting > 0 ? ` (+${waiting}排队)` : ""}
+                  进行中 {inFlight}{limit > 0 ? `/${limit}` : ""}
+                  {waiting > 0 ? `（排队 ${waiting}）` : ""}
                 </Badge>
               )}
               {activeCooldownCount > 0 && (
-                <Badge tone="warn" className="mono-num">{activeCooldownCount} 项冷却</Badge>
+                <Badge tone="warn" className="mono-num">冷却 {activeCooldownCount}</Badge>
               )}
               {activeSuspensionCount > 0 && (
-                <Badge tone="danger" className="mono-num">{activeSuspensionCount} 项隔离</Badge>
+                <Badge tone="danger" className="mono-num">隔离 {activeSuspensionCount}</Badge>
               )}
               {cooldowns.length > 0 && (
                 <Confirm
                   dangerous={false}
-                  label={kind === "upstream" ? "解除全部冷却/隔离" : "解除本凭据冷却/隔离"}
+                  label={kind === "upstream" ? "解除全部" : "解除本凭据全部"}
+                  confirmLabel="解除全部"
                   title={kind === "upstream" ? "解除该上游全部冷却与隔离" : "解除本凭据全部冷却与隔离"}
-                  description={`将立即解除${kind === "upstream" ? `上游 #${id}` : `凭据 #${id}`}下全部 ${cooldowns.length} 条冷却与隔离记录，不修改持久配置，也不中断在途请求。`}
+                  description={`将立即解除${kind === "upstream" ? `上游 #${id}` : `凭据 #${id}`}下全部 ${cooldowns.length} 条冷却与隔离记录，不影响进行中的请求，也不会修改已保存配置。`}
                   disabled={clearAction.busy}
                   onConfirm={() => void clearAction.clearAll(kind, id)}
                 />
@@ -2471,7 +2474,7 @@ function RuntimeDetailPanel({ kind, id }: { kind: "upstream" | "credential"; id:
                       {inFlight}
                     </span>
                     <span className="text-xs text-muted-foreground">
-                      / {limit > 0 ? limit : "∞"} 在途
+                      / {limit > 0 ? limit : "∞"} 进行中
                     </span>
                   </div>
                   {waiting > 0 && (
@@ -2479,7 +2482,7 @@ function RuntimeDetailPanel({ kind, id }: { kind: "upstream" | "credential"; id:
                       tone="warn"
                       dot={false}
                       className="mono-num !px-1.5 !py-0 !text-[11px]"
-                      title="当前等待并发槽位的请求数；当单个请求同时监听多个候选通道的容量释放时，各通道排队数可能存在重叠计数。"
+                      title="当前等待并发槽位的请求数；当单个请求同时监听多个候选上游的容量释放时，各上游排队数可能存在重叠计数。"
                     >
                       排队 {waiting}
                     </Badge>
@@ -2488,7 +2491,7 @@ function RuntimeDetailPanel({ kind, id }: { kind: "upstream" | "credential"; id:
                 {limit > 0 && (
                   <div
                     className="runtime-pill-empty h-1.5 w-full overflow-hidden rounded-full"
-                    title={`并发占用 ${Math.round(satRatio * 100)}% (${inFlight}/${limit})`}
+                    title={`并发占用 ${Math.round(satRatio * 100)}%（${inFlight}/${limit}）`}
                   >
                     <div
                       className="h-full rounded-full transition-all"
@@ -2503,7 +2506,7 @@ function RuntimeDetailPanel({ kind, id }: { kind: "upstream" | "credential"; id:
 
               <div className="mono-num flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-t border-border/80 pt-2 text-[11.5px]">
                 <span className="text-muted-foreground">
-                  短窗错{" "}
+                  错误率{" "}
                   <strong
                     className="text-foreground"
                     style={
@@ -2574,7 +2577,7 @@ function RuntimeDetailPanel({ kind, id }: { kind: "upstream" | "credential"; id:
                     ))}
                   </div>
                 ) : (
-                  <span className="text-muted-foreground">当前进程窗口内尚无完成尝试</span>
+                  <span className="text-muted-foreground">近 {windowLabel || "1 小时"}暂无调用记录</span>
                 )}
               </div>
             </div>
@@ -2591,7 +2594,7 @@ function RuntimeDetailPanel({ kind, id }: { kind: "upstream" | "credential"; id:
 
               <div className="mono-num grid gap-1 text-xs">
                 <div className="grid grid-cols-[minmax(0,1fr)_3.6rem_3.6rem] items-baseline gap-1">
-                  <span className="truncate text-muted-foreground" title="首响应头耗时 (TTFB)">
+                  <span className="truncate text-muted-foreground" title="首响应头耗时（TTFB）">
                     TTFB 首响应头
                   </span>
                   <strong className="text-right font-semibold text-foreground">
@@ -2602,8 +2605,8 @@ function RuntimeDetailPanel({ kind, id }: { kind: "upstream" | "credential"; id:
                   </span>
                 </div>
                 <div className="grid grid-cols-[minmax(0,1fr)_3.6rem_3.6rem] items-baseline gap-1">
-                  <span className="truncate text-muted-foreground" title="首事件耗时 (TTFT)">
-                    TTFT 首事件
+                  <span className="truncate text-muted-foreground" title="首内容耗时（TTFT）">
+                    TTFT 首内容
                   </span>
                   <strong className="text-right font-semibold text-foreground">
                     {formatDurationMs(win?.ttft_p50_ms)}
@@ -2648,7 +2651,7 @@ function RuntimeDetailPanel({ kind, id }: { kind: "upstream" | "credential"; id:
 
               {!hasAnyRecentActivity ? (
                 <div className="flex flex-1 items-center text-xs text-muted-foreground">
-                  本进程尚无记录
+                  暂无记录
                 </div>
               ) : (
                 <div className="grid gap-2 text-xs">
@@ -2746,7 +2749,7 @@ function RuntimeDetailPanel({ kind, id }: { kind: "upstream" | "credential"; id:
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-2">
                   <h3 className="text-xs font-semibold text-foreground">
-                    {kind === "upstream" ? "当前冷却与隔离目标" : "当前冷却与隔离明细"} ({cooldowns.length})
+                    {kind === "upstream" ? "当前冷却与隔离目标" : "当前冷却与隔离明细"}（{cooldowns.length}）
                   </h3>
                   {activeSuspensionCount > 0 && (
                     <Badge tone="danger" dot={false} className="mono-num !text-[11px]">
@@ -2761,9 +2764,10 @@ function RuntimeDetailPanel({ kind, id }: { kind: "upstream" | "credential"; id:
                 </div>
                 <Confirm
                   dangerous={false}
-                  label={kind === "upstream" ? "解除该上游全部冷却/隔离" : "解除本凭据冷却/隔离"}
+                  label={kind === "upstream" ? "解除该上游全部" : "解除本凭据全部"}
+                  confirmLabel="解除全部"
                   title={kind === "upstream" ? "解除该上游全部冷却与隔离" : "解除本凭据全部冷却与隔离"}
-                  description={`将立即解除${kind === "upstream" ? `上游 #${id}` : `凭据 #${id}`}下全部 ${cooldowns.length} 条冷却与隔离记录，不修改持久配置，也不中断在途请求。`}
+                  description={`将立即解除${kind === "upstream" ? `上游 #${id}` : `凭据 #${id}`}下全部 ${cooldowns.length} 条冷却与隔离记录，不影响进行中的请求，也不会修改已保存配置。`}
                   disabled={clearAction.busy}
                   onConfirm={() => void clearAction.clearAll(kind, id)}
                 />
@@ -2833,7 +2837,7 @@ function RuntimeDetailPanel({ kind, id }: { kind: "upstream" | "credential"; id:
                                   className="text-xs text-muted-foreground"
                                   title={`${item.native_interface}/${item.version ?? ""}/${item.operation ?? ""}`}
                                 >
-                                  {ifaceLabel}{opLabel ? ` · ${opLabel}` : ""}{item.version ? ` (${item.version})` : ""}
+                                  {ifaceLabel}{opLabel ? ` · ${opLabel}` : ""}{item.version ? `（${item.version}）` : ""}
                                 </span>{" "}
                                 <code className="text-xs font-medium">{item.wire_model || "—"}</code>
                               </>
@@ -2872,13 +2876,14 @@ function RuntimeDetailPanel({ kind, id }: { kind: "upstream" | "credential"; id:
                                   outcome: "failed",
                                 }) as never}
                               >
-                                查失败 <ArrowUpRight size={12} />
+                                查看失败 <ArrowUpRight size={12} />
                               </Link>
                               <Confirm
                                 dangerous={false}
                                 label={isSuspend ? "解除隔离" : "解除冷却"}
-                                title={isSuspend ? "解除运行态隔离" : "解除被动冷却"}
-                                description={`将立即解除 ${targetDesc} 的运行态${isSuspend ? "隔离" : "冷却"}。`}
+                                confirmLabel="确认解除"
+                                title={isSuspend ? "解除隔离" : "解除冷却"}
+                                description={`将立即解除 ${targetDesc} 的${isSuspend ? "隔离" : "冷却"}，不影响进行中的请求，也不会修改已保存配置。`}
                                 disabled={clearAction.busy}
                                 onConfirm={() => void clearAction.clearOne(item, kind)}
                               />

@@ -39,7 +39,7 @@ export const ALL_OPERATION_OPTIONS: { value: string; label: string }[] = (
     const version = slash >= 0 ? verOp.slice(0, slash) : "";
     const op = slash >= 0 ? verOp.slice(slash + 1) : verOp;
     const value = `${proto}/${verOp}`;
-    const label = `${protocols[proto]} · ${operationNames[op] ?? op} (${version})`;
+    const label = `${protocols[proto]} · ${operationNames[op] ?? op}（${version}）`;
     return { value, label };
   }),
 );
@@ -150,18 +150,28 @@ export function formatPct(num: number, denom: number): string {
   return `${pct >= 99.95 ? "100" : pct.toFixed(1).replace(/\.0$/, "")}%`;
 }
 
-export function formatOperationShort(operation?: string): string {
-  if (!operation) return "—";
+export function formatCacheRate(pct: number): string {
+  if (!Number.isFinite(pct) || pct <= 0) return "0.0%";
+  return `${Math.min(100, pct).toFixed(1)}%`;
+}
+
+export function parseOperationParts(operation?: string): { protocolLabel?: string; shortOp: string; fullLabel: string } {
+  if (!operation) return { shortOp: "—", fullLabel: "—" };
   const parts = operation.split("/");
   if (parts.length >= 3) {
     const family = parts[0];
     const version = parts[1];
     const op = parts.slice(2).join("/");
-    const protoLabel = Object.hasOwn(protocols, family) ? protocols[family as Protocol] : family;
-    const opLabel = operationNames[op] ?? op;
-    return `${protoLabel} · ${opLabel} (${version})`;
+    const protocolLabel = Object.hasOwn(protocols, family) ? protocols[family as Protocol] : family;
+    const shortOp = operationNames[op] ?? op;
+    return { protocolLabel, shortOp, fullLabel: `${protocolLabel} · ${shortOp}（${version}）` };
   }
-  return operationNames[operation] ?? operation;
+  const shortOp = operationNames[operation] ?? operation;
+  return { shortOp, fullLabel: shortOp };
+}
+
+export function formatOperationShort(operation?: string): string {
+  return parseOperationParts(operation).fullLabel;
 }
 
 export function toLocalDateTimeInput(date: Date, withSeconds = false): string {
@@ -545,8 +555,8 @@ export function FilterCombobox({
   value,
   suggestions,
   placeholder,
-  emptyText = "无匹配候选，可直接按输入精确匹配",
-  noSuggestionsText = "暂无历史候选，可直接输入精确值",
+  emptyText = "无匹配项，可直接按输入筛选",
+  noSuggestionsText = "暂无候选项，可直接输入",
   mono = false,
   disabled = false,
   onChange,
@@ -934,7 +944,7 @@ export function RuntimeHealthComparisonTable({
     return (
       <Empty>
         <div className="inline-flex items-center gap-1.5">
-          <Sparkles size={14} />当前进程暂无活跃上游或凭据运行态记录
+          <Sparkles size={14} />暂无活跃的上游或凭据运行记录
         </div>
       </Empty>
     );
@@ -947,10 +957,10 @@ export function RuntimeHealthComparisonTable({
           <tr>
             <th scope="col">{mode === "upstream" ? "上游接入" : "上游凭据"}</th>
             <th scope="col">健康状态</th>
-            <th scope="col">近 1h 趋势</th>
+            <th scope="col">近 1 小时趋势</th>
             <th scope="col" className="text-right">并发 / 上限</th>
-            <th scope="col">短窗错误率 / TTFB / tok/s</th>
-            <th scope="col">近 1h 成功率 & P50/P95</th>
+            <th scope="col">短窗错误率 / TTFB / 速率</th>
+            <th scope="col">近 1 小时成功率与耗时</th>
             <th scope="col" className="text-right">操作</th>
           </tr>
         </thead>
@@ -972,12 +982,12 @@ export function RuntimeHealthComparisonTable({
                         <HealthStateBadge state={effectiveState} />
                         {u.active_cooldowns > 0 && (
                           <Badge tone="warn" dot={false} className="mono-num !text-[11px]">
-                            冷却 {u.active_cooldowns}
+                            冷却 {formatCount(u.active_cooldowns)}
                           </Badge>
                         )}
                         {(u.active_suspensions ?? 0) > 0 && (
                           <Badge tone="danger" dot={false} className="mono-num !text-[11px]">
-                            <AlertTriangle size={10} />隔离 {u.active_suspensions}
+                            <AlertTriangle size={10} />隔离 {formatCount(u.active_suspensions ?? 0)}
                           </Badge>
                         )}
                       </div>
@@ -986,31 +996,31 @@ export function RuntimeHealthComparisonTable({
                       <RuntimeStatusPills buckets={u.buckets} upstreamId={u.upstream_id} />
                     </td>
                     <td className="mono-num whitespace-nowrap text-right text-xs">
-                      <strong className="text-foreground">{u.in_flight}</strong>
-                      <span className="text-muted-foreground"> / {u.concurrency_limit > 0 ? u.concurrency_limit : "∞"}</span>
+                      <strong className="text-foreground">{formatCount(u.in_flight)}</strong>
+                      <span className="text-muted-foreground"> / {u.concurrency_limit > 0 ? formatCount(u.concurrency_limit) : "∞"}</span>
                       {waiting > 0 && (
-                        <div className="text-[11px]" style={{ color: "var(--warn-fg)" }} title="等待并发槽位的请求数（多候选同时监听时可重叠）">
-                          +{waiting} 排队
+                        <div className="text-[11px]" style={{ color: "var(--warn-fg)" }} title="当前正在等待并发名额的请求数">
+                          +{formatCount(waiting)} 排队
                         </div>
                       )}
                     </td>
                     <td className="mono-num whitespace-nowrap text-xs text-muted-foreground">
                       <div>
-                        错 <strong className={sw && sw.error_rate > 0 ? "text-foreground" : ""}>{errPct}</strong>
+                        错误率 <strong className={sw && sw.error_rate > 0 ? "text-foreground" : ""}>{errPct}</strong>
                         {" · "}TTFB {formatDurationMs(sw?.smoothed_ttfb_ms)}
                       </div>
                       <div className="text-[11px]">
                         {formatTokensPerSec(sw?.tokens_per_sec) ?? "速率 —"}
-                        {sw ? ` (${sw.sample_count} 样本)` : ""}
+                        {sw ? `（${formatCount(sw.sample_count)} 样本）` : ""}
                       </div>
                     </td>
                     <td className="mono-num whitespace-nowrap text-xs text-muted-foreground">
                       <div>
                         <strong className="text-foreground">{rate ?? "—"}</strong>
-                        <span className="ml-1 text-[11px]">({u.window.total} 次)</span>
+                        <span className="ml-1 text-[11px]">（{formatCount(u.window.total)} 次）</span>
                       </div>
-                      <div className="text-[11px]">
-                        B {formatDurationMs(u.window.ttfb_p50_ms)}/{formatDurationMs(u.window.ttfb_p95_ms)}
+                      <div className="text-[11px]" title="TTFB（P50 / P95）· 总耗时（P50）">
+                        TTFB {formatDurationMs(u.window.ttfb_p50_ms)}/{formatDurationMs(u.window.ttfb_p95_ms)}
                         {" · "}总 {formatDurationMs(u.window.duration_p50_ms)}
                       </div>
                     </td>
@@ -1022,7 +1032,7 @@ export function RuntimeHealthComparisonTable({
                           params={{ category: "analytics" }}
                           search={buildRouterSearchParams({ upstream_id: u.upstream_id, range: "24h" }) as never}
                         >
-                          <BarChart3 size={12} />统计分析
+                          <BarChart3 size={12} />查看统计
                         </Link>
                         <Link
                           className="button button-quiet !min-h-7 !px-2 !py-0.5 !text-xs whitespace-nowrap"
@@ -1030,7 +1040,7 @@ export function RuntimeHealthComparisonTable({
                           params={{ category: "observations" }}
                           search={buildRouterSearchParams({ view: "attempt", upstream_id: u.upstream_id, outcome: "failed" }) as never}
                         >
-                          查近期失败 <ArrowUpRight size={12} />
+                          查看失败 <ArrowUpRight size={12} />
                         </Link>
                       </div>
                     </td>
@@ -1059,12 +1069,12 @@ export function RuntimeHealthComparisonTable({
                         <HealthStateBadge state={effectiveState} />
                         {c.active_cooldowns > 0 && (
                           <Badge tone="warn" dot={false} className="mono-num !text-[11px]">
-                            冷却 {c.active_cooldowns}
+                            冷却 {formatCount(c.active_cooldowns)}
                           </Badge>
                         )}
                         {(c.active_suspensions ?? 0) > 0 && (
                           <Badge tone="danger" dot={false} className="mono-num !text-[11px]">
-                            <AlertTriangle size={10} />隔离 {c.active_suspensions}
+                            <AlertTriangle size={10} />隔离 {formatCount(c.active_suspensions ?? 0)}
                           </Badge>
                         )}
                       </div>
@@ -1077,31 +1087,31 @@ export function RuntimeHealthComparisonTable({
                       />
                     </td>
                     <td className="mono-num whitespace-nowrap text-right text-xs">
-                      <strong className="text-foreground">{c.in_flight}</strong>
-                      <span className="text-muted-foreground"> / {c.concurrency_limit > 0 ? c.concurrency_limit : "∞"}</span>
+                      <strong className="text-foreground">{formatCount(c.in_flight)}</strong>
+                      <span className="text-muted-foreground"> / {c.concurrency_limit > 0 ? formatCount(c.concurrency_limit) : "∞"}</span>
                       {waiting > 0 && (
-                        <div className="text-[11px]" style={{ color: "var(--warn-fg)" }} title="等待并发槽位的请求数（多候选同时监听时可重叠）">
-                          +{waiting} 排队
+                        <div className="text-[11px]" style={{ color: "var(--warn-fg)" }} title="当前正在等待并发名额的请求数">
+                          +{formatCount(waiting)} 排队
                         </div>
                       )}
                     </td>
                     <td className="mono-num whitespace-nowrap text-xs text-muted-foreground">
                       <div>
-                        错 <strong className={sw && sw.error_rate > 0 ? "text-foreground" : ""}>{errPct}</strong>
+                        错误率 <strong className={sw && sw.error_rate > 0 ? "text-foreground" : ""}>{errPct}</strong>
                         {" · "}TTFB {formatDurationMs(sw?.smoothed_ttfb_ms)}
                       </div>
                       <div className="text-[11px]">
                         {formatTokensPerSec(sw?.tokens_per_sec) ?? "速率 —"}
-                        {sw ? ` (${sw.sample_count} 样本)` : ""}
+                        {sw ? `（${formatCount(sw.sample_count)} 样本）` : ""}
                       </div>
                     </td>
                     <td className="mono-num whitespace-nowrap text-xs text-muted-foreground">
                       <div>
                         <strong className="text-foreground">{rate ?? "—"}</strong>
-                        <span className="ml-1 text-[11px]">({c.window.total} 次)</span>
+                        <span className="ml-1 text-[11px]">（{formatCount(c.window.total)} 次）</span>
                       </div>
-                      <div className="text-[11px]">
-                        B {formatDurationMs(c.window.ttfb_p50_ms)}/{formatDurationMs(c.window.ttfb_p95_ms)}
+                      <div className="text-[11px]" title="TTFB（P50 / P95）· 总耗时（P50）">
+                        TTFB {formatDurationMs(c.window.ttfb_p50_ms)}/{formatDurationMs(c.window.ttfb_p95_ms)}
                         {" · "}总 {formatDurationMs(c.window.duration_p50_ms)}
                       </div>
                     </td>
@@ -1117,7 +1127,7 @@ export function RuntimeHealthComparisonTable({
                             range: "24h",
                           }) as never}
                         >
-                          <BarChart3 size={12} />统计分析
+                          <BarChart3 size={12} />查看统计
                         </Link>
                         <Link
                           className="button button-quiet !min-h-7 !px-2 !py-0.5 !text-xs whitespace-nowrap"
@@ -1130,7 +1140,7 @@ export function RuntimeHealthComparisonTable({
                             outcome: "failed",
                           }) as never}
                         >
-                          查近期失败 <ArrowUpRight size={12} />
+                          查看失败 <ArrowUpRight size={12} />
                         </Link>
                       </div>
                     </td>

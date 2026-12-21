@@ -6,7 +6,7 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  api, formatDurationMs, formatSuccessRate, listQuery, runtimeInFlightQuery,
+  api, formatDurationMs, formatSuccessRate, formatTokensPerSec, listQuery, runtimeInFlightQuery,
   type Attempt, type AttemptBreakdown, type AttemptOutcomeFilter, type AttemptState,
   type CoverageGap, type CoverageGapReason, type GatewayErrorCode, type GroupByDimension,
   type InFlightAttempt, type InFlightCompletedAttempt, type InFlightPhase, type InFlightRequest,
@@ -17,19 +17,19 @@ import {
   type UsageSemantics,
 } from "./api";
 import {
-  nameOf, protocols, type Credential, type GatewayKey, type Item, type Protocol, type Upstream,
+  nameOf, type Credential, type GatewayKey, type Item, type Upstream,
 } from "./configuration";
 import { toast } from "./feedback";
 import {
   ALL_OPERATION_OPTIONS, DEFAULT_NUMERIC_ID_SEARCH_KEYS, FilterCombobox, FilterSelect, MetricCard,
   REASONING_EFFORT_OPTIONS, ResourceIdFilter, buildRouterSearchParams, buildSearchParams,
-  formatCompactNumber, formatCount, formatOperationShort, isCategoryPathname, parseSemanticGroup,
-  readQueryParam, toLocalDateTimeInput, usageSemanticsLabels, type FilterSelectOption,
-  type SemanticTokenMetrics,
+  formatCacheRate, formatCompactNumber, formatCount, formatOperationShort, isCategoryPathname,
+  parseOperationParts, parseSemanticGroup, readQueryParam, toLocalDateTimeInput,
+  usageSemanticsLabels, type FilterSelectOption, type SemanticTokenMetrics,
 } from "./observability-shared";
 import { RequestDetailDrawer, type DrawerHelpers } from "./request-detail-drawer";
 import {
-  Badge, Button, DateTime, Empty, ErrorNotice, Field, IdPill, Loading,
+  Badge, Button, DateTime, Empty, ErrorNotice, Field, HelpTip, IdPill, Loading,
   PageHeader, Panel, RefreshButton, ResourceReference,
 } from "./ui";
 
@@ -92,7 +92,7 @@ const requestOutcomeOptions: readonly { value: RequestOutcomeFilter; label: stri
   { value: "", label: "全部" },
   { value: "ok", label: "成功" },
   { value: "failed", label: "失败" },
-  { value: "canceled", label: "已取消" },
+  { value: "canceled", label: "取消" },
 ];
 
 const attemptOutcomeOptions: readonly { value: AttemptOutcomeFilter; label: string }[] = [
@@ -101,7 +101,7 @@ const attemptOutcomeOptions: readonly { value: AttemptOutcomeFilter; label: stri
   { value: "failed", label: "全部失败" },
   { value: "rate_limited", label: "429 限流" },
   { value: "client_error", label: "其他 4xx" },
-  { value: "server_or_transport_error", label: "5xx / 传输失败" },
+  { value: "server_or_transport_error", label: "5xx/传输" },
   { value: "canceled", label: "客户端取消" },
 ];
 
@@ -109,7 +109,7 @@ const attemptFailureSubOptions: readonly { value: AttemptOutcomeFilter; label: s
   { value: "failed", label: "全部失败" },
   { value: "rate_limited", label: "429 限流" },
   { value: "client_error", label: "其他 4xx" },
-  { value: "server_or_transport_error", label: "5xx / 传输" },
+  { value: "server_or_transport_error", label: "5xx/传输" },
 ];
 
 function isAttemptFailureOutcome(value: ObservationOutcomeFilter): boolean {
@@ -198,6 +198,17 @@ function hasActiveFilter(filters: Filters, timeMode: ActiveTimeMode, byAttempt: 
   return false;
 }
 
+const requestStageLabels: Record<RequestStage, string> = {
+  operation: "入口识别",
+  authentication: "认证",
+  configuration: "加载配置",
+  input: "请求输入",
+  routing: "路由选择",
+  attempt: "上游尝试",
+  delivery: "响应交付",
+  canceled: "客户端取消",
+};
+
 const stageFailureLabels: Partial<Record<RequestStage, string>> = {
   operation: "操作不支持",
   authentication: "认证拦截",
@@ -221,7 +232,7 @@ const inFlightStageLabels: Record<InFlightStage, string> = {
   input: "读取请求",
   routing: "路由选择",
   attempt: "上游调用",
-  waiting_capacity: "排队等待容量",
+  waiting_capacity: "排队等待名额",
   waiting_retry: "重试等待",
   delivery: "响应交付",
 };
@@ -327,25 +338,26 @@ function resolveRequestStage(item: Observation): { label: string; tone: "good" |
     const status = deliveredAttempt?.status;
     if (deliveryState === "partial") return { label: "部分交付", tone: "warn" };
     if (deliveryState === "unknown") return { label: "交付待核实", tone: "warn" };
-    if (status && status >= 500) return { label: `上游错误 (${status})`, tone: "danger" };
-    if (status && status >= 400) return { label: `上游错误 (${status})`, tone: "warn" };
+    if (status && status >= 500) return { label: `上游错误（${status}）`, tone: "danger" };
+    if (status && status >= 400) return { label: `上游错误（${status}）`, tone: "warn" };
     if (item.error_code?.trim()) {
       const errTone = item.error_status != null && item.error_status >= 400 && item.error_status < 500 ? "warn" : "danger";
-      return { label: item.error_status ? `交付错误 (${item.error_status})` : "交付错误", tone: errTone };
+      return { label: item.error_status ? `交付错误（${item.error_status}）` : "交付错误", tone: errTone };
     }
     return { label: "成功", tone: "good" };
   }
   if (item.stage === "canceled") {
-    return { label: "客户端已取消", tone: "warn" };
+    return { label: "客户端取消", tone: "warn" };
   }
   const failLabel = stageFailureLabels[item.stage];
   if (failLabel) {
     return { label: failLabel, tone: "danger" };
   }
-  return { label: item.stage || "未知阶段", tone: "neutral" };
+  return { label: requestStageLabels[item.stage] ?? item.stage ?? "未知阶段", tone: "neutral" };
 }
 
-const attemptStateLabels: Partial<Record<AttemptState, { label: string; tone: "good" | "warn" | "danger" | "neutral" }>> = {
+const attemptStateLabels: Record<AttemptState, { label: string; tone: "good" | "warn" | "danger" | "neutral" }> = {
+  started: { label: "进行中", tone: "good" },
   ended: { label: "已完成", tone: "good" },
   incomplete: { label: "响应未完整", tone: "warn" },
   transport_failure: { label: "传输失败", tone: "danger" },
@@ -370,7 +382,7 @@ const transportErrorDetailLabels: Record<TransportErrorDetail, string> = {
   attempt_timeout: "单次尝试超时",
   transport_timeout: "传输超时",
   connection_reset: "连接被重置",
-  eof: "上游提前断开 (EOF)",
+  eof: "上游提前断开（EOF）",
 };
 
 function formatTransportError(transportError?: TransportError, transportErrorDetail?: TransportErrorDetail): { text: string; title: string } | undefined {
@@ -382,8 +394,7 @@ function formatTransportError(transportError?: TransportError, transportErrorDet
   const text = coarseLabel && detailLabel
     ? (coarseLabel === detailLabel || coarse === detail ? detailLabel : `${coarseLabel} · ${detailLabel}`)
     : (detailLabel ?? coarseLabel ?? "");
-  const raw = [coarse, detail].filter(Boolean).join(" / ");
-  return { text, title: `传输错误: ${raw}` };
+  return { text, title: `传输错误：${text}` };
 }
 
 function summarizeInFlightCompletedAttempts(completed?: InFlightCompletedAttempt[]): {
@@ -397,8 +408,8 @@ function summarizeInFlightCompletedAttempts(completed?: InFlightCompletedAttempt
   let latestReason = "";
   let tone: "warn" | "danger" | "neutral" = "warn";
   if (latest.status != null && latest.status >= 400) {
-    latestReason = `HTTP ${latest.status}`;
-    if (latest.upstream_error_code) latestReason += ` · ${latest.upstream_error_code}`;
+    latestReason = `${latest.status}`;
+    if (latest.upstream_error_code) latestReason += ` ${latest.upstream_error_code}`;
     tone = latest.status >= 500 ? "danger" : "warn";
   } else if (latest.transport_error || latest.transport_error_detail) {
     const tf = formatTransportError(latest.transport_error, latest.transport_error_detail);
@@ -408,8 +419,8 @@ function summarizeInFlightCompletedAttempts(completed?: InFlightCompletedAttempt
     latestReason = attemptStateLabels[latest.state]?.label ?? latest.state;
     tone = latest.state === "transport_failure" ? "danger" : "warn";
   }
-  const prefix = count === 1 ? "前次失败" : `已重试 ${count} 次`;
-  const label = latestReason ? `${prefix}（最近：${latestReason}）` : prefix;
+  const prefix = count === 1 ? "上次失败" : `重试 ${count} 次`;
+  const label = latestReason ? `${prefix} · ${latestReason}` : prefix;
   const title = completed
     .map((a) => {
       const parts = [`#${a.ordinal}`];
@@ -498,11 +509,6 @@ function computeDerivedTokensPerSec(attempt: Attempt): number | undefined {
   return outputTokens / (genMs / 1000);
 }
 
-function formatTokensPerSec(tps?: number): string | undefined {
-  if (tps == null || !Number.isFinite(tps) || tps <= 0) return undefined;
-  return `~${tps >= 100 ? Math.round(tps) : tps.toFixed(1)} tok/s`;
-}
-
 function resolvePrimaryAttempt(item: Observation): Attempt | undefined {
   const attempts = item.attempts;
   if (!attempts?.length) return undefined;
@@ -550,7 +556,7 @@ function AttemptStatusBadges({ status, state, transportError, transportErrorDeta
       </Badge>
     )}
     {upstreamErrorCode && (
-      <span title={`上游结构化错误码: ${upstreamErrorCode}`}>
+      <span title={`上游错误码：${upstreamErrorCode}`}>
         <Badge tone={errorCodeTone} dot={false} className="mono-num max-w-52 overflow-hidden">
           <span className="truncate">{upstreamErrorCode}</span>
         </Badge>
@@ -565,42 +571,6 @@ function AttemptStatusBadges({ status, state, transportError, transportErrorDeta
       <span className="text-muted-foreground">—</span>
     )}
   </div>;
-}
-
-const shortOperationLabels: Record<string, string> = {
-  responses: "Responses 生成",
-  responses_compact: "Responses 压缩",
-  responses_input_tokens: "Responses 输入计数",
-  chat_completions: "Chat Completions 生成",
-  embeddings: "向量嵌入",
-  images_generations: "文本生图",
-  audio_speech: "语音合成",
-  moderations: "内容审核",
-  messages: "Messages 生成",
-  generate: "内容生成",
-  stream_generate_content: "流式生成",
-  count_tokens: "Token 计数",
-  embed_content: "单条嵌入",
-  batch_embed_contents: "批量嵌入",
-};
-
-function parseOperationParts(operation?: string): { protocolLabel?: string; shortOp: string; fullLabel: string } {
-  if (!operation) return { shortOp: "—", fullLabel: "—" };
-  const parts = operation.split("/");
-  if (parts.length >= 3) {
-    const family = parts[0];
-    const version = parts[1];
-    const op = parts.slice(2).join("/");
-    const protocolLabel = Object.hasOwn(protocols, family) ? protocols[family as Protocol] : family;
-    const shortOp = shortOperationLabels[op] ?? op;
-    return { protocolLabel, shortOp, fullLabel: `${protocolLabel} · ${shortOp} (${version})` };
-  }
-  const shortOp = shortOperationLabels[operation] ?? operation;
-  return { shortOp, fullLabel: shortOp };
-}
-
-function formatOperationLabel(operation?: string): string {
-  return parseOperationParts(operation).fullLabel;
 }
 
 function parseCounterNumber(counter?: UsageCounter): number {
@@ -644,7 +614,7 @@ function extractUsageSummary(counters?: Record<string, UsageCounter>): ParsedUsa
   if (total <= 0 && totalInputForRatio <= 0 && output <= 0) return undefined;
 
   const cachePct = cacheRead > 0 && totalInputForRatio > 0
-    ? Math.min(100, Math.round((cacheRead / totalInputForRatio) * 100))
+    ? Math.min(100, (cacheRead / totalInputForRatio) * 100)
     : 0;
 
   return {
@@ -669,7 +639,7 @@ function resolveRequestUsageSummary(item: Observation): ParsedUsageSummary | und
         output: metrics.output,
         total: metrics.total,
         cacheRead: metrics.cacheRead,
-        cachePct: Math.round(metrics.cachePct),
+        cachePct: metrics.cachePct,
         freshInput: metrics.freshInput,
         reasoning: metrics.reasoning,
       };
@@ -696,7 +666,7 @@ function UsageRingCell({ summary, observationState }: { summary?: ParsedUsageSum
       return (
         <span
           className="text-xs text-muted-foreground"
-          title="二进制媒体流或无标准 Token 报告的操作，正文观测不适用"
+          title="二进制媒体流或无标准用量返回"
         >
           {observationStateLabels.not_applicable}
         </span>
@@ -709,13 +679,14 @@ function UsageRingCell({ summary, observationState }: { summary?: ParsedUsageSum
   const cacheLen = (summary.cacheRead / denom) * circ;
   const freshInLen = (summary.freshInput / denom) * circ;
   const outLen = Math.max(0, circ - cacheLen - freshInLen);
+  const cachePctText = formatCacheRate(summary.cachePct);
 
   const tooltip = [
-    `总计 ${summary.total.toLocaleString("en-US")}`,
-    `输入 ${summary.input.toLocaleString("en-US")}`,
-    `输出 ${summary.output.toLocaleString("en-US")}`,
-    summary.cacheRead > 0 ? `缓存 ${summary.cacheRead.toLocaleString("en-US")} (${summary.cachePct}%)` : "",
-    summary.reasoning > 0 ? `思考 ${summary.reasoning.toLocaleString("en-US")}` : "",
+    `总计 ${formatCount(summary.total)}`,
+    `输入 ${formatCount(summary.input)}`,
+    `输出 ${formatCount(summary.output)}`,
+    summary.cacheRead > 0 ? `缓存 ${formatCount(summary.cacheRead)}（${cachePctText}）` : "",
+    summary.reasoning > 0 ? `思考 ${formatCount(summary.reasoning)}` : "",
   ].filter(Boolean).join(" · ");
 
   return (
@@ -746,17 +717,20 @@ function UsageRingCell({ summary, observationState }: { summary?: ParsedUsageSum
           <strong className="text-[13px] font-semibold text-foreground">{formatCompactNumber(summary.total)}</strong>
           {summary.cacheRead > 0 && (
             <span className="text-[11.5px] font-medium" style={{ color: "var(--good-fg)" }}>
-              缓 {summary.cachePct}%
+              缓存 {cachePctText}
             </span>
           )}
           {summary.reasoning > 0 && (
             <span className="text-[11.5px] font-medium text-violet-600 dark:text-violet-400">
-              思 {formatCompactNumber(summary.reasoning)}
+              思考 {formatCompactNumber(summary.reasoning)}
             </span>
           )}
         </div>
-        <div className="mt-0.5 text-[11.5px] text-muted-foreground">
-          ↑ {formatCompactNumber(summary.input)} · ↓ {formatCompactNumber(summary.output)}
+        <div
+          className="mt-0.5 text-[11.5px] text-muted-foreground"
+          title={`输入 ${formatCount(summary.input)} · 输出 ${formatCount(summary.output)}`}
+        >
+          入 {formatCompactNumber(summary.input)} · 出 {formatCompactNumber(summary.output)}
         </div>
       </div>
     </div>
@@ -889,12 +863,12 @@ function CallerIdentityCell({ callerId, keys }: { callerId?: string; keys?: Gate
     const displayName = matched.display_name?.trim();
     return <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
       <span className={displayName ? "font-medium text-foreground" : "text-muted-foreground"}>
-        {displayName || "Key"}
+        {displayName || "网关 Key"}
       </span>
       <IdPill id={callerId} />
     </span>;
   }
-  return <span className="mono-num whitespace-nowrap text-xs text-muted-foreground">Key #{callerId}</span>;
+  return <span className="mono-num whitespace-nowrap text-xs text-muted-foreground">网关 Key #{callerId}</span>;
 }
 
 const POSITIVE_INT_RE = /^[1-9]\d*$/;
@@ -973,7 +947,7 @@ function canonicalSearchKey(record: Record<string, string>): string {
 function formatReadableEntity(item: Item | undefined, id: string, fallbackPrefix: string): string {
   if (item) {
     const label = nameOf(item);
-    return label === `#${id}` ? `${fallbackPrefix} #${id}` : `${label} (#${id})`;
+    return label === `#${id}` ? `${fallbackPrefix} #${id}` : `${label}（#${id}）`;
   }
   return `${fallbackPrefix} #${id}`;
 }
@@ -1529,7 +1503,6 @@ export function ObservationsPage() {
     : undefined;
   const drawerOpen = Boolean(selected || selectedInFlight);
   const coverage = (statsQuery.data ?? (byAttempt ? attempts.data : query.data))?.coverage;
-  const knownGaps = parseKnownGaps(coverage);
   const timeRangeError = hasInvalidTimeOrder(draft.since, draft.until) ? "开始时间不能晚于结束时间。" : undefined;
 
   useEffect(() => {
@@ -1742,7 +1715,7 @@ export function ObservationsPage() {
   const hasActiveCounters = Boolean(activeGroup?.counters && Object.keys(activeGroup.counters).length > 0);
   const activeMetrics: SemanticTokenMetrics | undefined = hasActiveCounters ? parseSemanticGroup(activeGroup) : undefined;
   const activeCachePctText = activeMetrics && activeMetrics.cacheRead > 0
-    ? `${activeMetrics.cachePct >= 99.95 ? "100" : activeMetrics.cachePct.toFixed(1).replace(/\.0$/, "")}%`
+    ? formatCacheRate(activeMetrics.cachePct)
     : undefined;
 
   const activeDimensionFilterCount = byAttempt
@@ -1799,7 +1772,7 @@ export function ObservationsPage() {
     if (!byAttempt) {
       if (filters.caller_id.trim()) {
         const id = filters.caller_id.trim();
-        entries.push({ key: "caller_id", label: "调用方", valueText: formatReadableEntity(keyMap.get(id), id, "Key") });
+        entries.push({ key: "caller_id", label: "网关 Key", valueText: formatReadableEntity(keyMap.get(id), id, "网关 Key") });
       }
       if (filters.model.trim()) {
         entries.push({ key: "model", label: "请求模型", valueText: filters.model.trim() });
@@ -1840,7 +1813,7 @@ export function ObservationsPage() {
       }
       if (filters.caller_id.trim()) {
         const id = filters.caller_id.trim();
-        entries.push({ key: "caller_id", label: "调用方", valueText: formatReadableEntity(keyMap.get(id), id, "Key") });
+        entries.push({ key: "caller_id", label: "网关 Key", valueText: formatReadableEntity(keyMap.get(id), id, "网关 Key") });
       }
       if (filters.reasoning_effort.trim()) {
         entries.push({ key: "reasoning_effort", label: "推理等级", valueText: filters.reasoning_effort.trim() });
@@ -1848,7 +1821,7 @@ export function ObservationsPage() {
     }
 
     if (onlyInFlight) {
-      entries.push({ key: "onlyInFlight", valueText: "仅看在途" });
+      entries.push({ key: "onlyInFlight", valueText: "仅看进行中" });
     }
     return entries;
   }, [byAttempt, filters, onlyInFlight, keyMap, upstreamMap, credentialMap, profileMap]);
@@ -1871,7 +1844,7 @@ export function ObservationsPage() {
   return <>
     <PageHeader
       title="明细观测"
-      description="按请求或上游尝试排查原始明细、在途状态、精确耗时分位与错误诊断。"
+      description="按请求或上游尝试查看调用明细、进行中状态与错误诊断。"
       actions={<>
         <Link
           className="button button-quiet !text-xs"
@@ -1879,7 +1852,7 @@ export function ObservationsPage() {
           params={{ category: "analytics" }}
           search={analyticsSearch as never}
         >
-          查看宏观趋势 <ArrowUpRight size={13} />
+          查看统计 <ArrowUpRight size={13} />
         </Link>
         <Link
           className="button button-quiet !text-xs"
@@ -1892,11 +1865,11 @@ export function ObservationsPage() {
         <Button
           variant={autoRefresh ? "default" : "outline"}
           aria-pressed={autoRefresh}
-          title={autoRefresh ? "每 3 秒自动刷新在途与观测列表，点击暂停" : "开启后每 3 秒自动刷新在途与观测列表"}
+          title={autoRefresh ? "每 3 秒自动刷新列表与进行中状态，点击暂停" : "开启后每 3 秒自动刷新列表与进行中状态"}
           onClick={() => setAutoRefresh((prev) => !prev)}
         >
           <Activity size={14} className={autoRefresh ? "animate-pulse" : undefined} />
-          {autoRefresh ? "自动刷新 3s" : "自动刷新"}
+          {autoRefresh ? "自动刷新 3 秒" : "自动刷新"}
         </Button>
         <RefreshButton
           busy={(byAttempt ? attempts.isFetching : query.isFetching) || inFlightQuery.isFetching || statsQuery.isFetching}
@@ -2006,7 +1979,7 @@ export function ObservationsPage() {
                         { key: "", label: "全部", active: filters.outcome === "" },
                         { key: "ok", label: "2xx 正常", active: filters.outcome === "ok" },
                         { key: "failed", label: "失败", active: isAttemptFailureOutcome(filters.outcome) },
-                        { key: "canceled", label: "已取消", active: filters.outcome === "canceled" },
+                        { key: "canceled", label: "取消", active: filters.outcome === "canceled" },
                       ] as const
                     ).map((opt) => (
                       <button
@@ -2047,7 +2020,7 @@ export function ObservationsPage() {
 
             {(hasActiveFilter(draft, timeMode, byAttempt) || hasActiveFilter(filters, appliedTimeMode, byAttempt) || onlyInFlight) && (
               <Button variant="quiet" className="!min-h-7 !px-2 !py-0.5 !text-xs" onClick={resetAllFilters}>
-                <RotateCcw size={12} />重置
+                <RotateCcw size={12} />重置全部
               </Button>
             )}
           </div>
@@ -2106,13 +2079,13 @@ export function ObservationsPage() {
                 {!byAttempt && (
                   <>
                     <ResourceIdFilter
-                      label="调用方 Key"
-                      allLabel="全部调用方 Key"
-                      manualOptionLabel="手动输入历史调用方编号…"
-                      manualPlaceholder="输入历史调用方数字编号…"
+                      label="网关 Key"
+                      allLabel="全部网关 Key"
+                      manualOptionLabel="按编号输入…"
+                      manualPlaceholder="输入网关 Key 编号…"
                       items={gatewayKeysQuery.data}
                       isPending={gatewayKeysQuery.isPending}
-                      formatOption={(key) => `${nameOf(key)} (Key #${key.id})`}
+                      formatOption={(key) => `${nameOf(key)}（#${key.id}）`}
                       value={draft.caller_id}
                       onChange={(caller_id) => setDraft({ ...draft, caller_id })}
                     />
@@ -2122,7 +2095,7 @@ export function ObservationsPage() {
                       <FilterCombobox
                         ariaLabel="请求模型"
                         mono
-                        placeholder="选择或精确输入请求模型…"
+                        placeholder="选择或输入请求模型…"
                         suggestions={seenModels}
                         value={draft.model}
                         onChange={(model) => setDraft({ ...draft, model })}
@@ -2132,11 +2105,11 @@ export function ObservationsPage() {
                     <ResourceIdFilter
                       label="请求配置"
                       allLabel="全部请求配置"
-                      manualOptionLabel="手动输入历史请求配置编号…"
-                      manualPlaceholder="输入历史请求配置数字编号…"
+                      manualOptionLabel="按编号输入…"
+                      manualPlaceholder="输入请求配置编号…"
                       items={profilesQuery.data}
                       isPending={profilesQuery.isPending}
-                      formatOption={(profile) => `${nameOf(profile)} (#${profile.id})`}
+                      formatOption={(profile) => `${nameOf(profile)}（#${profile.id}）`}
                       value={draft.request_profile_id}
                       onChange={(request_profile_id) => setDraft({ ...draft, request_profile_id })}
                     />
@@ -2161,11 +2134,11 @@ export function ObservationsPage() {
                     <ResourceIdFilter
                       label="上游接入"
                       allLabel="全部上游接入"
-                      manualOptionLabel="手动输入历史上游编号…"
-                      manualPlaceholder="输入历史上游数字编号…"
+                      manualOptionLabel="按编号输入…"
+                      manualPlaceholder="输入上游编号…"
                       items={upstreamsQuery.data}
                       isPending={upstreamsQuery.isPending}
-                      formatOption={(upstream) => `${nameOf(upstream)} (#${upstream.id})`}
+                      formatOption={(upstream) => `${nameOf(upstream)}（#${upstream.id}）`}
                       value={draft.upstream_id}
                       onChange={(upstream_id) => {
                         setDraft((prev) => {
@@ -2184,11 +2157,11 @@ export function ObservationsPage() {
                     <ResourceIdFilter
                       label="上游凭据"
                       allLabel={draft.upstream_id.trim() ? "该上游全部凭据" : "全部上游凭据"}
-                      manualOptionLabel="手动输入历史凭据编号…"
-                      manualPlaceholder="输入历史凭据数字编号…"
+                      manualOptionLabel="按编号输入…"
+                      manualPlaceholder="输入凭据编号…"
                       items={filteredCredentials}
                       isPending={credentialsQuery.isPending}
-                      formatOption={(cred) => `${nameOf(cred)} (#${cred.id})`}
+                      formatOption={(cred) => `${nameOf(cred)}（#${cred.id}）`}
                       value={draft.credential_id}
                       onChange={(credential_id) => setDraft({ ...draft, credential_id })}
                     />
@@ -2198,7 +2171,7 @@ export function ObservationsPage() {
                       <FilterCombobox
                         ariaLabel="出站模型"
                         mono
-                        placeholder="选择或精确输入上游模型 ID…"
+                        placeholder="选择或输入上游模型 ID…"
                         suggestions={seenWireModels}
                         value={draft.wire_model}
                         onChange={(wire_model) => setDraft({ ...draft, wire_model })}
@@ -2206,13 +2179,13 @@ export function ObservationsPage() {
                     </div>
 
                     <ResourceIdFilter
-                      label="调用方 Key"
-                      allLabel="全部调用方 Key"
-                      manualOptionLabel="手动输入历史调用方编号…"
-                      manualPlaceholder="输入历史调用方数字编号…"
+                      label="网关 Key"
+                      allLabel="全部网关 Key"
+                      manualOptionLabel="按编号输入…"
+                      manualPlaceholder="输入网关 Key 编号…"
                       items={gatewayKeysQuery.data}
                       isPending={gatewayKeysQuery.isPending}
-                      formatOption={(key) => `${nameOf(key)} (Key #${key.id})`}
+                      formatOption={(key) => `${nameOf(key)}（#${key.id}）`}
                       value={draft.caller_id}
                       onChange={(caller_id) => setDraft({ ...draft, caller_id })}
                     />
@@ -2234,7 +2207,9 @@ export function ObservationsPage() {
 
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-xs text-muted-foreground">
-                  提示：也可直接点击下方列表中的模型、推理等级或上游标签快速筛选。
+                  {byAttempt
+                    ? "提示：也可直接点击下方列表中的上游、凭据、出站模型或推理等级快速筛选。"
+                    : "提示：也可直接点击下方列表中的请求模型或推理等级快速筛选。"}
                 </span>
                 <div className="form-actions">
                   <Button type="submit" disabled={!hasDraftDimensionChanges && activeDimensionFilterCount === 0}>
@@ -2242,7 +2217,7 @@ export function ObservationsPage() {
                   </Button>
                   {(activeDimensionFilterCount > 0 || hasAnyDraftDimension) && (
                     <Button variant="quiet" onClick={() => clearDimensionFilters(false)}>
-                      <RotateCcw size={13} />清空维度
+                      <RotateCcw size={13} />清空条件
                     </Button>
                   )}
                 </div>
@@ -2260,7 +2235,7 @@ export function ObservationsPage() {
               {activeFilterChips.map((chip) => (
                 <span key={chip.key} className="analytics-filter-chip">
                   {chip.label ? (
-                    <span className="text-muted-foreground">{chip.label}:</span>
+                    <span className="text-muted-foreground">{chip.label}：</span>
                   ) : (
                     <span
                       className="size-1.5 shrink-0 rounded-full"
@@ -2274,7 +2249,7 @@ export function ObservationsPage() {
                   <button
                     type="button"
                     className="analytics-filter-chip-remove"
-                    aria-label={chip.label ? `移除筛选 ${chip.label}: ${chip.valueText}` : `移除筛选 ${chip.valueText}`}
+                    aria-label={chip.label ? `移除筛选 ${chip.label}：${chip.valueText}` : `移除筛选 ${chip.valueText}`}
                     title={chip.label ? `移除「${chip.label}」筛选` : `取消「${chip.valueText}」`}
                     onClick={() => removeActiveFilter(chip.key)}
                   >
@@ -2287,34 +2262,24 @@ export function ObservationsPage() {
                 className="ml-auto inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
                 onClick={() => clearDimensionFilters(true)}
               >
-                <RotateCcw size={11} />清空筛选
+                <RotateCcw size={11} />清空条件
               </button>
             </div>
           )}
         </div>
       </Panel>
 
-      {/* 紧凑精确汇总条 */}
+      {/* 汇总条 */}
       <Panel>
         <div className="grid gap-3 p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-2 text-xs">
-              <span className="text-[13px] font-semibold text-foreground">
-                {byAttempt ? "尝试精确汇总" : "请求精确汇总"}
+              <span className="inline-flex items-center gap-1 text-[13px] font-semibold text-foreground">
+                <span>{byAttempt ? "尝试汇总" : "请求汇总"}</span>
+                <HelpTip text="基于当前筛选范围内的已保存明细精确计算；不同接口计费口径不同，不合并相加。" />
               </span>
-              {knownGaps.length === 0 && (
-                <span
-                  role="status"
-                  title="仅统计已落库样本；当前所选时段未发现写入缺失。"
-                  className="inline-flex items-center gap-1.5 rounded-full border border-border bg-muted/50 px-2 py-0.5 text-[11.5px] text-muted-foreground"
-                >
-                  <span className="h-1.5 w-1.5 rounded-full" style={{ background: "var(--good-fg)" }} />
-                  未发现写入缺失
-                </span>
-              )}
-              <Badge tone="neutral" dot={false}>明细精确分位</Badge>
               {!!activeStats?.unknown_start && (
-                <Badge tone="neutral" dot={false}>尝试开始时间未知 {activeStats.unknown_start} 项</Badge>
+                <Badge tone="neutral" dot={false}>开始时间未知 {formatCount(activeStats.unknown_start)} 项</Badge>
               )}
             </div>
 
@@ -2341,9 +2306,9 @@ export function ObservationsPage() {
               )}
 
               {availableGroups.length > 1 && (
-                <div title="不同协议的计量口径不同，严禁跨语义组相加；请切换查看单个分组的精确汇总。">
+                <div title="不同接口计费口径不同，不合并相加；可切换查看对应口径汇总。">
                   <FilterSelect
-                    ariaLabel="计量语义分组"
+                    ariaLabel="统计口径"
                     compact
                     searchable={false}
                     minPopoverWidth={160}
@@ -2359,7 +2324,7 @@ export function ObservationsPage() {
               )}
               {availableGroups.length === 1 && (
                 <span className="inline-flex items-center rounded-full border border-border bg-muted/40 px-2 py-0.5 text-[11.5px] text-foreground">
-                  计量分组：{usageSemanticsLabels[availableGroups[0].semantics] ?? availableGroups[0].semantics}
+                  统计口径：{usageSemanticsLabels[availableGroups[0].semantics] ?? availableGroups[0].semantics}
                 </span>
               )}
 
@@ -2370,7 +2335,7 @@ export function ObservationsPage() {
                   aria-expanded={showStatsDetail}
                   onClick={() => setShowStatsDetail((prev) => !prev)}
                 >
-                  {showStatsDetail ? <>收起明细 <ChevronUp size={13} /></> : <>计量明细 <ChevronDown size={13} /></>}
+                  {showStatsDetail ? <>收起明细 <ChevronUp size={13} /></> : <>查看明细 <ChevronDown size={13} /></>}
                 </Button>
               )}
             </div>
@@ -2390,23 +2355,23 @@ export function ObservationsPage() {
                 />
                 <MetricCard
                   size="compact"
-                  label="输入 Tokens"
+                  label="输入 Token"
                   value={activeMetrics ? formatCompactNumber(activeMetrics.totalInput) : "—"}
                   title={activeMetrics ? `输入 ${formatCount(activeMetrics.totalInput)} · 总计 ${formatCount(activeMetrics.total)}` : undefined}
                   sub={activeMetrics ? `总计 ${formatCompactNumber(activeMetrics.total)}` : undefined}
                 />
                 <MetricCard
                   size="compact"
-                  label="输出 Tokens"
+                  label="输出 Token"
                   value={activeMetrics ? formatCompactNumber(activeMetrics.output) : "—"}
                   title={activeMetrics ? `输出 ${formatCount(activeMetrics.output)}${activeMetrics.reasoning > 0 ? ` · 含思考 ${formatCount(activeMetrics.reasoning)}` : ""}` : undefined}
                   sub={activeMetrics && activeMetrics.reasoning > 0 ? `含思考 ${formatCompactNumber(activeMetrics.reasoning)}` : undefined}
                 />
                 <MetricCard
                   size="compact"
-                  label="缓存命中 Tokens"
+                  label="缓存命中 Token"
                   value={activeMetrics && activeMetrics.cacheRead > 0 ? formatCompactNumber(activeMetrics.cacheRead) : "—"}
-                  title={activeMetrics && activeMetrics.cacheRead > 0 ? `缓存命中 ${formatCount(activeMetrics.cacheRead)} (${activeCachePctText})` : undefined}
+                  title={activeMetrics && activeMetrics.cacheRead > 0 ? `缓存命中 ${formatCount(activeMetrics.cacheRead)}（${activeCachePctText}）` : undefined}
                   sub={activeCachePctText ? (
                     <span className="font-medium" style={{ color: "var(--good-fg)" }}>
                       命中率 {activeCachePctText}
@@ -2453,7 +2418,7 @@ export function ObservationsPage() {
                           {
                             outcome: "server_or_transport_error",
                             label: `5xx/传输 ${formatCount(o.server_or_transport)}`,
-                            filterLabel: "5xx / 传输失败",
+                            filterLabel: "5xx/传输",
                             tone: "danger",
                             show: o.server_or_transport > 0 || filters.outcome === "server_or_transport_error",
                           },
@@ -2502,7 +2467,7 @@ export function ObservationsPage() {
                   )}
                   {activeStats.latency && (
                     <div className="mono-num flex flex-wrap items-center gap-x-3 gap-y-1 text-muted-foreground">
-                      <span>明细精确分位</span>
+                      <span>耗时 P50 / P95</span>
                       <span>
                         TTFB <strong className="text-foreground">{formatDurationMs(activeStats.latency.ttfb_p50_ms)}</strong>
                         {" / "}{formatDurationMs(activeStats.latency.ttfb_p95_ms)}
@@ -2540,10 +2505,10 @@ export function ObservationsPage() {
       {/* 可折叠上游尝试分组对比（仅按上游尝试视角） */}
       {byAttempt && (
         <Panel
-          title="分组对比（明细精确分位）"
+          title="分组对比"
           description={showBreakdown
-            ? "点击任意分组行聚焦或取消筛选下方尝试列表；点击名称旁 ↗ 图标前往对应配置页。"
-            : "按上游、凭据、出站模型、调用方 Key 或推理等级精确分组统计；按需展开加载。"}
+            ? "点击分组行可快速筛选下方列表，点击名称旁图标可前往配置页。"
+            : "按上游、凭据、出站模型、网关 Key 或推理等级对比成功率、耗时与用量。"}
           className={showBreakdown ? undefined : "[&>.surface-heading]:border-b-0"}
           actions={
             <>
@@ -2554,7 +2519,7 @@ export function ObservationsPage() {
                       ["upstream", "按上游"],
                       ["credential", "按凭据"],
                       ["wire_model", "按出站模型"],
-                      ["caller", "按调用方 Key"],
+                      ["caller", "按网关 Key"],
                       ["reasoning_effort", "按推理等级"],
                     ] as const
                   ).map(([dim, label]) => (
@@ -2599,8 +2564,13 @@ export function ObservationsPage() {
                       <tr>
                         <th scope="col">分组对象</th>
                         <th scope="col" className="text-right">尝试次数</th>
-                        <th scope="col">成功率（排除取消）& 分布</th>
-                        <th scope="col">耗时 P50 / P95 (TTFB · TTFT · 总)</th>
+                        <th scope="col">
+                          <span className="inline-flex items-center gap-1">
+                            <span>成功率与分布</span>
+                            <HelpTip text="成功率 = 2xx 成功次数 ÷（总次数 - 客户端取消次数）。" />
+                          </span>
+                        </th>
+                        <th scope="col">耗时 P50 / P95（TTFB · TTFT · 总耗时）</th>
                         <th scope="col">用量小计</th>
                       </tr>
                     </thead>
@@ -2613,9 +2583,9 @@ export function ObservationsPage() {
                         const rowMetrics = hasRowCounters ? parseSemanticGroup(rowGroup) : undefined;
                         const extraGroupCount = Math.max(0, row.groups.length - 1);
                         const extraGroupTooltip = row.groups.length > 1
-                          ? `含 ${row.groups.length} 个计量语义分组：${row.groups.map((g) => usageSemanticsLabels[g.semantics] ?? g.semantics).join("、")}（仅展示单一语义组，不跨组相加）`
+                          ? `含 ${row.groups.length} 种统计口径：${row.groups.map((g) => usageSemanticsLabels[g.semantics] ?? g.semantics).join("、")}（仅展示当前口径，不同接口不合并相加）`
                           : rowGroup
-                            ? `计量分组：${usageSemanticsLabels[rowGroup.semantics] ?? rowGroup.semantics}`
+                            ? `统计口径：${usageSemanticsLabels[rowGroup.semantics] ?? rowGroup.semantics}`
                             : undefined;
                         const canDrillDown = Boolean(row.key);
                         const focusedValue =
@@ -2665,7 +2635,7 @@ export function ObservationsPage() {
                                   ? credentialMap.get(row.key)
                                   : keyMap.get(row.key);
                             const fallbackLabel =
-                              breakdownDim === "upstream" ? "上游" : breakdownDim === "credential" ? "凭据" : "Key";
+                              breakdownDim === "upstream" ? "上游" : breakdownDim === "credential" ? "凭据" : "网关 Key";
                             const displayName = entity?.display_name?.trim() || fallbackLabel;
                             const linkCategory =
                               breakdownDim === "upstream"
@@ -2683,8 +2653,8 @@ export function ObservationsPage() {
                                   to="/$category/$id"
                                   params={{ category: linkCategory, id: row.key }}
                                   className="inline-flex size-5 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-muted hover:text-primary"
-                                  title={`前往配置页查看 ${displayName} (#${row.key})`}
-                                  aria-label={`前往配置页查看 ${displayName} (#${row.key})`}
+                                  title={`前往配置页查看 ${displayName}（#${row.key}）`}
+                                  aria-label={`前往配置页查看 ${displayName}（#${row.key}）`}
                                   onClick={(event) => event.stopPropagation()}
                                 >
                                   <ArrowUpRight size={12} />
@@ -2723,11 +2693,11 @@ export function ObservationsPage() {
                               <div className="flex flex-wrap items-center gap-1.5 text-xs">
                                 <span className="mono-num font-semibold text-foreground">{rate ?? "—"}</span>
                                 <span className="mono-num text-muted-foreground">
-                                  2xx:{row.outcomes.success_2xx}
-                                  {row.outcomes.rate_limited_429 > 0 ? ` · 429:${row.outcomes.rate_limited_429}` : ""}
-                                  {row.outcomes.client_4xx > 0 ? ` · 4xx:${row.outcomes.client_4xx}` : ""}
-                                  {row.outcomes.server_or_transport > 0 ? ` · 5xx:${row.outcomes.server_or_transport}` : ""}
-                                  {row.outcomes.canceled > 0 ? ` · 取消:${row.outcomes.canceled}` : ""}
+                                  2xx：{formatCount(row.outcomes.success_2xx)}
+                                  {row.outcomes.rate_limited_429 > 0 ? ` · 429：${formatCount(row.outcomes.rate_limited_429)}` : ""}
+                                  {row.outcomes.client_4xx > 0 ? ` · 4xx：${formatCount(row.outcomes.client_4xx)}` : ""}
+                                  {row.outcomes.server_or_transport > 0 ? ` · 5xx/传输：${formatCount(row.outcomes.server_or_transport)}` : ""}
+                                  {row.outcomes.canceled > 0 ? ` · 取消：${formatCount(row.outcomes.canceled)}` : ""}
                                 </span>
                               </div>
                             </td>
@@ -2745,15 +2715,18 @@ export function ObservationsPage() {
                               {rowMetrics ? (
                                 <span className="inline-flex flex-wrap items-center gap-1">
                                   <strong className="text-foreground">{formatCompactNumber(rowMetrics.total)}</strong>
-                                  <span className="text-muted-foreground">
-                                    (↑{formatCompactNumber(rowMetrics.totalInput)} ↓{formatCompactNumber(rowMetrics.output)})
+                                  <span
+                                    className="text-muted-foreground"
+                                    title={`输入 ${formatCount(rowMetrics.totalInput)} · 输出 ${formatCount(rowMetrics.output)}`}
+                                  >
+                                    （入 {formatCompactNumber(rowMetrics.totalInput)} · 出 {formatCompactNumber(rowMetrics.output)}）
                                   </span>
                                   {extraGroupCount > 0 && (
                                     <span
                                       className="rounded bg-muted px-1 py-0.5 text-[10.5px] font-medium text-muted-foreground"
                                       title={extraGroupTooltip}
                                     >
-                                      +{extraGroupCount} 组
+                                      +{extraGroupCount} 种口径
                                     </span>
                                   )}
                                 </span>
@@ -2775,7 +2748,7 @@ export function ObservationsPage() {
 
       {!byAttempt && (
         <Panel
-          title={onlyInFlight ? "当前在途请求" : "请求列表"}
+          title={onlyInFlight ? "进行中请求" : "请求列表"}
           actions={
             (inFlightRequestCount > 0 || onlyInFlight) ? (
               <button
@@ -2786,10 +2759,10 @@ export function ObservationsPage() {
                 style={onlyInFlight
                   ? { background: "var(--brand)", color: "var(--brand-fg)", borderColor: "var(--brand)" }
                   : { background: "var(--good-bg)", color: "var(--good-fg)", borderColor: "var(--good-border)" }}
-                title={onlyInFlight ? "点击恢复显示全部（已保存 + 在途）" : "点击仅查看当前在途请求（不受时间范围与条数上限限制）"}
+                title={onlyInFlight ? "正在仅显示进行中请求，点击返回全部列表" : "点击仅查看进行中请求（不受时间范围与条数限制）"}
               >
                 <span className="badge-dot animate-pulse" aria-hidden="true" />
-                {onlyInFlight ? `仅看在途 ${inFlightRequestCount} · 返回全部` : `在途 ${inFlightRequestCount}`}
+                {onlyInFlight ? `仅看进行中 ${formatCount(inFlightRequestCount)}` : `进行中 ${formatCount(inFlightRequestCount)}`}
               </button>
             ) : undefined
           }
@@ -2811,15 +2784,15 @@ export function ObservationsPage() {
               <span className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
                 {visibleInFlightRequests > 0 && (
                   <span>
-                    含 <strong className="mono-num text-foreground">{visibleInFlightRequests}</strong> 条在途 · 来自进程内存，不计入上方统计与记录完整度
+                    含 <strong className="mono-num text-foreground">{formatCount(visibleInFlightRequests)}</strong> 条进行中请求，完成后计入统计
                     {inFlightQuery.data?.truncated
-                      ? `；在途快照已截断至 ${inFlightQuery.data.items.length} / ${inFlightQuery.data.total} 条`
+                      ? `；仅显示前 ${formatCount(inFlightQuery.data.items.length)} 条（共 ${formatCount(inFlightQuery.data.total)} 条）`
                       : ""}
                   </span>
                 )}
                 {!onlyInFlight && inFlightQuery.error && (
                   <span style={{ color: "var(--warn-fg)" }}>
-                    {visibleInFlightRequests > 0 ? "· " : ""}在途快照读取失败，仅展示已保存记录
+                    {visibleInFlightRequests > 0 ? "· " : ""}实时状态获取失败，仅展示已保存记录
                   </span>
                 )}
               </span>
@@ -2828,24 +2801,35 @@ export function ObservationsPage() {
           {onlyInFlight && inFlightQuery.data && !requestRows.length && (
             <Empty>
               <div className="grid justify-items-center gap-2.5">
-                <span>当前无符合筛选条件的在途请求</span>
+                <span>当前无符合条件的进行中请求</span>
                 <Button variant="outline" onClick={() => setOnlyInFlight(false)}>
-                  返回全部请求列表
+                  返回全部请求
                 </Button>
               </div>
             </Empty>
           )}
-          {!onlyInFlight && query.data && !requestRows.length && <Empty>暂无符合筛选条件的已保存或进行中请求</Empty>}
+          {!onlyInFlight && query.data && !requestRows.length && (
+            <Empty>
+              <div className="grid justify-items-center gap-2.5">
+                <span>暂无符合条件的请求记录</span>
+                {hasActiveFilter(filters, appliedTimeMode, false) && (
+                  <Button variant="outline" onClick={resetAllFilters}>
+                    <RotateCcw size={13} />重置筛选
+                  </Button>
+                )}
+              </div>
+            </Empty>
+          )}
           {!!requestRows.length && (
             <div className="table-scroll">
               <table className="data-table">
                 <thead>
                   <tr>
                     <th scope="col">时间 / 请求</th>
-                    <th scope="col">调用方 Key</th>
+                    <th scope="col">网关 Key</th>
                     <th scope="col">模型 / 操作</th>
-                    <th scope="col">用量 (Tokens)</th>
-                    <th scope="col">耗时 / 速度</th>
+                    <th scope="col">用量（Token）</th>
+                    <th scope="col">耗时 / 速率</th>
                     <th scope="col" className="text-right">状态与尝试</th>
                   </tr>
                 </thead>
@@ -2883,7 +2867,7 @@ export function ObservationsPage() {
                                 <button
                                   type="button"
                                   className="mono-num text-xs text-muted-foreground hover:text-foreground"
-                                  title={`点击复制完整请求 ID: #${live.id}`}
+                                  title={`点击复制完整请求 ID：#${live.id}`}
                                   onClick={(event) => {
                                     event.stopPropagation();
                                     copyRequestId(live.id);
@@ -2951,7 +2935,7 @@ export function ObservationsPage() {
                                   <span
                                     className="inline-flex items-center rounded px-1.5 py-0.5 text-[11px] font-medium"
                                     style={{ background: "var(--good-bg)", color: "var(--good-fg)" }}
-                                    title="流式响应 (SSE)"
+                                    title="流式响应（SSE）"
                                   >
                                     SSE
                                   </span>
@@ -2974,7 +2958,7 @@ export function ObservationsPage() {
                               return (
                                 <div className="inline-flex flex-col items-end gap-1">
                                   <div className="inline-flex flex-wrap items-center justify-end gap-2">
-                                    <span title={`进程内运行态 · 阶段: ${live.stage}`}>
+                                    <span title={`当前阶段：${inFlightStageLabels[live.stage] || live.stage}`}>
                                       <Badge tone={live.stage === "waiting_capacity" ? "warn" : "good"}>
                                         进行中 · {phaseLabel}
                                       </Badge>
@@ -3021,10 +3005,10 @@ export function ObservationsPage() {
                         ? `TTFB ${formatDurationMs(primaryAttempt.ttfb_ms)}`
                         : undefined;
                     const timingTooltip = [
-                      totalMs != null ? `总耗时: ${formatDurationMs(totalMs)}` : "",
-                      primaryAttempt?.ttfb_ms != null ? `TTFB: ${formatDurationMs(primaryAttempt.ttfb_ms)}` : "",
-                      primaryAttempt?.ttft_ms != null ? `TTFT: ${formatDurationMs(primaryAttempt.ttft_ms)}` : "",
-                      tpsLabel ? `估算输出速率: ${tpsLabel}（基于输出 Token 与 总耗时 - TTFT）` : "",
+                      totalMs != null ? `总耗时：${formatDurationMs(totalMs)}` : "",
+                      primaryAttempt?.ttfb_ms != null ? `TTFB：${formatDurationMs(primaryAttempt.ttfb_ms)}` : "",
+                      primaryAttempt?.ttft_ms != null ? `TTFT：${formatDurationMs(primaryAttempt.ttft_ms)}` : "",
+                      tpsLabel ? `估算输出速率：${tpsLabel}（按输出 Token ÷（总耗时 - TTFT））` : "",
                     ].filter(Boolean).join(" · ");
                     const shortId = item.id.slice(0, 8);
                     return (
@@ -3041,7 +3025,7 @@ export function ObservationsPage() {
                               <button
                                 type="button"
                                 className="mono-num text-xs text-muted-foreground hover:text-foreground"
-                                title={`点击复制完整请求 ID: #${item.id}`}
+                                title={`点击复制完整请求 ID：#${item.id}`}
                                 onClick={(event) => {
                                   event.stopPropagation();
                                   copyRequestId(item.id);
@@ -3108,7 +3092,7 @@ export function ObservationsPage() {
                                 <span
                                   className="inline-flex items-center rounded px-1.5 py-0.5 text-[11px] font-medium"
                                   style={{ background: "var(--good-bg)", color: "var(--good-fg)" }}
-                                  title="流式响应 (SSE)"
+                                  title="流式响应（SSE）"
                                 >
                                   SSE
                                 </span>
@@ -3140,18 +3124,29 @@ export function ObservationsPage() {
                         <td className="whitespace-nowrap text-right">
                           {(() => {
                             const gatewayError = resolveGatewayErrorInfo(item);
+                            const hideRedundantGatewayError = Boolean(
+                              gatewayError &&
+                              gatewayError.code === "upstream_error" &&
+                              item.stage === "delivery" &&
+                              stageInfo.label.startsWith("上游错误（"),
+                            );
+                            const showGatewayError = Boolean(gatewayError) && !hideRedundantGatewayError;
+                            const stageTooltip = [
+                              `阶段：${requestStageLabels[item.stage] ?? item.stage}`,
+                              gatewayError ? `错误：${gatewayError.label}（${gatewayError.code}）` : "",
+                            ].filter(Boolean).join(" · ");
                             return (
                               <div className="inline-flex flex-col items-end gap-1">
                                 <div className="inline-flex flex-wrap items-center justify-end gap-2">
-                                  <span title={"阶段: " + item.stage + (gatewayError ? ` · 错误码: ${gatewayError.code}` : "")}>
+                                  <span title={stageTooltip}>
                                     <Badge tone={stageInfo.tone}>{stageInfo.label}</Badge>
                                   </span>
                                   <span className="mono-num text-xs text-muted-foreground">{attemptCount} 次尝试</span>
                                 </div>
-                                {gatewayError && (
+                                {showGatewayError && gatewayError && (
                                   <div
                                     className="inline-flex max-w-64 items-center gap-1.5 text-[11.5px] text-muted-foreground"
-                                    title={`网关错误码: ${gatewayError.code}${gatewayError.status != null ? ` (HTTP ${gatewayError.status})` : ""}`}
+                                    title={`网关错误：${gatewayError.label}（${gatewayError.code}）${gatewayError.status != null ? ` · HTTP ${gatewayError.status}` : ""}`}
                                   >
                                     <span
                                       className="truncate font-medium"
@@ -3166,10 +3161,10 @@ export function ObservationsPage() {
                                     )}
                                   </div>
                                 )}
-                                {!gatewayError && primaryAttempt?.upstream_error_code && (
+                                {!showGatewayError && primaryAttempt?.upstream_error_code && (
                                   <div
                                     className="mono-num max-w-60 truncate text-[11px] text-muted-foreground"
-                                    title={`上游结构化错误码: ${primaryAttempt.upstream_error_code}`}
+                                    title={`上游错误码：${primaryAttempt.upstream_error_code}`}
                                   >
                                     {primaryAttempt.upstream_error_code}
                                   </div>
@@ -3229,7 +3224,7 @@ export function ObservationsPage() {
 
       {byAttempt && (
         <Panel
-          title={onlyInFlight ? "当前在途上游尝试" : "上游尝试列表"}
+          title={onlyInFlight ? "进行中上游尝试" : "上游尝试列表"}
           actions={
             (inFlightAttemptCount > 0 || onlyInFlight) ? (
               <button
@@ -3240,10 +3235,10 @@ export function ObservationsPage() {
                 style={onlyInFlight
                   ? { background: "var(--brand)", color: "var(--brand-fg)", borderColor: "var(--brand)" }
                   : { background: "var(--good-bg)", color: "var(--good-fg)", borderColor: "var(--good-border)" }}
-                title={onlyInFlight ? "点击恢复显示全部（已保存 + 在途）" : "点击仅查看当前在途上游尝试（不受时间范围与条数上限限制）"}
+                title={onlyInFlight ? "正在仅显示进行中上游尝试，点击返回全部列表" : "点击仅查看进行中上游尝试（不受时间范围与条数限制）"}
               >
                 <span className="badge-dot animate-pulse" aria-hidden="true" />
-                {onlyInFlight ? `仅看在途 ${inFlightAttemptCount} · 返回全部` : `在途 ${inFlightAttemptCount}`}
+                {onlyInFlight ? `仅看进行中 ${formatCount(inFlightAttemptCount)}` : `进行中 ${formatCount(inFlightAttemptCount)}`}
               </button>
             ) : undefined
           }
@@ -3265,12 +3260,12 @@ export function ObservationsPage() {
               <span className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
                 {visibleInFlightAttempts > 0 && (
                   <span>
-                    含 <strong className="mono-num text-foreground">{visibleInFlightAttempts}</strong> 条在途 · 来自进程内存，不计入上方统计与记录完整度
+                    含 <strong className="mono-num text-foreground">{formatCount(visibleInFlightAttempts)}</strong> 条进行中尝试，完成后计入统计
                   </span>
                 )}
                 {!onlyInFlight && inFlightQuery.error && (
                   <span style={{ color: "var(--warn-fg)" }}>
-                    {visibleInFlightAttempts > 0 ? "· " : ""}在途快照读取失败，仅展示已保存记录
+                    {visibleInFlightAttempts > 0 ? "· " : ""}实时状态获取失败，仅展示已保存记录
                   </span>
                 )}
               </span>
@@ -3279,14 +3274,25 @@ export function ObservationsPage() {
           {onlyInFlight && inFlightQuery.data && !attemptRows.length && (
             <Empty>
               <div className="grid justify-items-center gap-2.5">
-                <span>当前无符合筛选条件的在途上游尝试</span>
+                <span>当前无符合条件的进行中上游尝试</span>
                 <Button variant="outline" onClick={() => setOnlyInFlight(false)}>
                   返回全部上游尝试
                 </Button>
               </div>
             </Empty>
           )}
-          {!onlyInFlight && attempts.data && !attemptRows.length && <Empty>暂无符合筛选条件的已保存或进行中发送尝试</Empty>}
+          {!onlyInFlight && attempts.data && !attemptRows.length && (
+            <Empty>
+              <div className="grid justify-items-center gap-2.5">
+                <span>暂无符合条件的上游尝试记录</span>
+                {hasActiveFilter(filters, appliedTimeMode, true) && (
+                  <Button variant="outline" onClick={resetAllFilters}>
+                    <RotateCcw size={13} />重置筛选
+                  </Button>
+                )}
+              </div>
+            </Empty>
+          )}
           {!!attemptRows.length && (
             <div className="table-scroll">
               <table className="data-table">
@@ -3297,10 +3303,10 @@ export function ObservationsPage() {
                     <th scope="col">上游接入</th>
                     <th scope="col">上游凭据</th>
                     <th scope="col">出站 / 回报模型</th>
-                    <th scope="col">形态</th>
-                    <th scope="col">耗时 / 速度</th>
+                    <th scope="col">响应方式</th>
+                    <th scope="col">耗时 / 速率</th>
                     <th scope="col">状态</th>
-                    <th scope="col">原始报告</th>
+                    <th scope="col">用量 JSON</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -3320,7 +3326,7 @@ export function ObservationsPage() {
                               <button
                                 type="button"
                                 className="mono-num text-xs font-medium text-primary hover:underline"
-                                title={`点击切回请求视角并查看在途请求 #${req.id}`}
+                                title={`点击切回请求视角并查看进行中请求 #${req.id}`}
                                 onClick={() => jumpToRequest(req.id)}
                               >
                                 #{req.id.slice(0, 8)}
@@ -3380,9 +3386,9 @@ export function ObservationsPage() {
                               <span className="font-medium text-foreground">已耗时 {formatDurationMs(live.elapsed_ms)}</span>
                               {(live.ttfb_ms != null || live.ttft_ms != null) && (
                                 <div className="text-[11px]">
-                                  {live.ttfb_ms != null ? `B:${formatDurationMs(live.ttfb_ms)}` : ""}
-                                  {live.ttfb_ms != null && live.ttft_ms != null ? " " : ""}
-                                  {live.ttft_ms != null ? `T:${formatDurationMs(live.ttft_ms)}` : ""}
+                                  {live.ttfb_ms != null ? `TTFB ${formatDurationMs(live.ttfb_ms)}` : ""}
+                                  {live.ttfb_ms != null && live.ttft_ms != null ? " · " : ""}
+                                  {live.ttft_ms != null ? `TTFT ${formatDurationMs(live.ttft_ms)}` : ""}
                                 </div>
                               )}
                             </div>
@@ -3416,7 +3422,7 @@ export function ObservationsPage() {
                               <button
                                 type="button"
                                 className="mono-num text-xs font-medium text-primary hover:underline"
-                                title={`点击切回请求视角并查看在途请求 #${req.id}`}
+                                title={`点击切回请求视角并查看进行中请求 #${req.id}`}
                                 onClick={() => jumpToRequest(req.id)}
                               >
                                 #{req.id.slice(0, 8)}
@@ -3476,16 +3482,16 @@ export function ObservationsPage() {
                               <span className="font-medium text-foreground">{formatDurationMs(completed.elapsed_ms)}</span>
                               {(completed.ttfb_ms != null || completed.ttft_ms != null) && (
                                 <div className="text-[11px]">
-                                  {completed.ttfb_ms != null ? `B:${formatDurationMs(completed.ttfb_ms)}` : ""}
-                                  {completed.ttfb_ms != null && completed.ttft_ms != null ? " " : ""}
-                                  {completed.ttft_ms != null ? `T:${formatDurationMs(completed.ttft_ms)}` : ""}
+                                  {completed.ttfb_ms != null ? `TTFB ${formatDurationMs(completed.ttfb_ms)}` : ""}
+                                  {completed.ttfb_ms != null && completed.ttft_ms != null ? " · " : ""}
+                                  {completed.ttft_ms != null ? `TTFT ${formatDurationMs(completed.ttft_ms)}` : ""}
                                 </div>
                               )}
                             </div>
                           </td>
                           <td>
                             <div className="grid gap-1">
-                              <Badge tone="neutral" dot={false}>在途请求 · 已结束尝试</Badge>
+                              <Badge tone="neutral" dot={false}>进行中请求 · 已结束尝试</Badge>
                               <AttemptStatusBadges
                                 status={completed.status}
                                 state={completed.state}
@@ -3505,7 +3511,7 @@ export function ObservationsPage() {
                                 查看诊断
                               </Button>
                             ) : (
-                              <span>在途待落库</span>
+                              <span>进行中待保存</span>
                             )}
                           </td>
                         </tr>
@@ -3595,10 +3601,10 @@ export function ObservationsPage() {
                       <td className="mono-num whitespace-nowrap text-xs text-muted-foreground">
                         {item.ttfb_ms != null || item.ttft_ms != null || totalMs != null || tpsLabel ? (
                           <div title={[
-                            `TTFB: ${formatDurationMs(item.ttfb_ms)}`,
-                            `TTFT: ${formatDurationMs(item.ttft_ms)}`,
-                            `总耗时: ${formatDurationMs(totalMs)}`,
-                            tpsLabel ? `估算输出速率: ${tpsLabel}（基于输出 Token 与 总耗时 - TTFT）` : "",
+                            `TTFB：${formatDurationMs(item.ttfb_ms)}`,
+                            `TTFT：${formatDurationMs(item.ttft_ms)}`,
+                            `总耗时：${formatDurationMs(totalMs)}`,
+                            tpsLabel ? `估算输出速率：${tpsLabel}（按输出 Token ÷（总耗时 - TTFT））` : "",
                           ].filter(Boolean).join(" · ")}>
                             <div className="flex items-baseline gap-1.5">
                               <span className="font-medium text-foreground">{formatDurationMs(totalMs)}</span>
@@ -3606,9 +3612,9 @@ export function ObservationsPage() {
                             </div>
                             {(item.ttfb_ms != null || item.ttft_ms != null) && (
                               <div className="text-[11px]">
-                                {item.ttfb_ms != null ? `B:${formatDurationMs(item.ttfb_ms)}` : ""}
-                                {item.ttfb_ms != null && item.ttft_ms != null ? " " : ""}
-                                {item.ttft_ms != null ? `T:${formatDurationMs(item.ttft_ms)}` : ""}
+                                {item.ttfb_ms != null ? `TTFB ${formatDurationMs(item.ttfb_ms)}` : ""}
+                                {item.ttfb_ms != null && item.ttft_ms != null ? " · " : ""}
+                                {item.ttft_ms != null ? `TTFT ${formatDurationMs(item.ttft_ms)}` : ""}
                               </div>
                             )}
                           </div>
@@ -3628,11 +3634,11 @@ export function ObservationsPage() {
                       <td>
                         {item.usage != null ? (
                           <details>
-                            <summary className="text-xs font-medium text-primary">查看报告</summary>
+                            <summary className="text-xs font-medium text-primary">查看 JSON</summary>
                             <pre className="json-view mt-1.5">{JSON.stringify(item.usage, null, 2)}</pre>
                           </details>
                         ) : item.report?.observation === "not_applicable" ? (
-                          <span title="二进制媒体流或无标准用量报告的操作，正文观测不适用">
+                          <span title="二进制媒体流或无标准用量返回">
                             <Badge tone="neutral" dot={false}>{observationStateLabels.not_applicable}</Badge>
                           </span>
                         ) : (
@@ -3772,10 +3778,10 @@ const countLabels: Record<string, string> = {
 
 const completenessLabels: Record<UsageCompleteness, string> = {
   complete: "完整",
-  unfinalized: "未终结确认",
+  unfinalized: "未收到结束标记",
   partial: "部分",
   unknown: "未知",
-  null: "无报告",
+  null: "无记录",
 };
 
 const observationStateLabels: Record<ObservationState, string> = {
@@ -3783,7 +3789,7 @@ const observationStateLabels: Record<ObservationState, string> = {
   partial: "部分观测",
   unknown: "未知",
   missing: "无观测",
-  not_applicable: "不适用",
+  not_applicable: "无 Token 统计",
 };
 
 function computeDerivedCacheHitRate(counts?: Record<string, UsageCounter>): {
@@ -3804,8 +3810,8 @@ function computeDerivedCacheHitRate(counts?: Record<string, UsageCounter>): {
     if (denom <= 0) return undefined;
     const pct = Math.min(100, (cacheRead / denom) * 100);
     return {
-      pctText: `${pct >= 99.95 ? "100" : pct.toFixed(1).replace(/\.0$/, "")}%`,
-      formula: `${cacheRead.toLocaleString("en-US")} / ${denom.toLocaleString("en-US")}`,
+      pctText: formatCacheRate(pct),
+      formula: `${formatCount(cacheRead)} / ${formatCount(denom)}`,
     };
   }
 
@@ -3815,12 +3821,19 @@ function computeDerivedCacheHitRate(counts?: Record<string, UsageCounter>): {
     if (cacheRead <= 0 || denom <= 0) return undefined;
     const pct = Math.min(100, (cacheRead / denom) * 100);
     return {
-      pctText: `${pct >= 99.95 ? "100" : pct.toFixed(1).replace(/\.0$/, "")}%`,
-      formula: `${cacheRead.toLocaleString("en-US")} / ${denom.toLocaleString("en-US")}`,
+      pctText: formatCacheRate(pct),
+      formula: `${formatCount(cacheRead)} / ${formatCount(denom)}`,
     };
   }
 
   return undefined;
+}
+
+function formatCounterValue(raw?: string): string {
+  if (raw == null || raw === "") return "—";
+  const num = Number(raw);
+  if (Number.isSafeInteger(num)) return formatCount(num);
+  return raw;
 }
 
 function CountTable({ counts }: { counts?: Record<string, UsageCounter> }) {
@@ -3829,7 +3842,7 @@ function CountTable({ counts }: { counts?: Record<string, UsageCounter> }) {
   if (entries.length === 0) {
     return (
       <p className="rounded-[7px] border border-border bg-muted/35 px-3 py-2 text-xs text-muted-foreground">
-        无 Token 计量字段（此类操作不产生或未报告标准 Token 计数）。
+        该接口无 Token 统计。
       </p>
     );
   }
@@ -3838,7 +3851,7 @@ function CountTable({ counts }: { counts?: Record<string, UsageCounter> }) {
       <thead>
         <tr>
           <th scope="col">统计项</th>
-          <th scope="col" className="text-right">报告值</th>
+          <th scope="col" className="text-right">统计值</th>
           <th scope="col">来源或完整度</th>
         </tr>
       </thead>
@@ -3846,7 +3859,7 @@ function CountTable({ counts }: { counts?: Record<string, UsageCounter> }) {
         {entries.map(([key, item]) => (
           <tr key={key}>
             <td>{countLabels[key] ?? key}</td>
-            <td className="mono-num text-right font-semibold">{item.value ?? "—"}</td>
+            <td className="mono-num text-right font-semibold">{formatCounterValue(item.value)}</td>
             <td className="text-xs text-muted-foreground">
               {item.source ?? (item.completeness ? completenessLabels[item.completeness] ?? item.completeness : "—")}
             </td>
@@ -3858,7 +3871,7 @@ function CountTable({ counts }: { counts?: Record<string, UsageCounter> }) {
             <td className="mono-num text-right font-semibold" style={{ color: "var(--good-fg)" }} title={cacheHit.formula}>
               {cacheHit.pctText}
             </td>
-            <td className="mono-num text-xs text-muted-foreground">推算 ({cacheHit.formula})</td>
+            <td className="mono-num text-xs text-muted-foreground">推算（{cacheHit.formula}）</td>
           </tr>
         )}
       </tbody>
@@ -3867,7 +3880,7 @@ function CountTable({ counts }: { counts?: Record<string, UsageCounter> }) {
 }
 
 const drawerHelpers: DrawerHelpers = {
-  formatOperationLabel,
+  formatOperationLabel: formatOperationShort,
   resolveRequestStage,
   resolveGatewayErrorInfo,
   resolveInFlightRequestLabel,
@@ -3915,9 +3928,9 @@ function CoverageBanner({ value }: { value: unknown }) {
   return <div role="alert" className="notice notice-warn px-3.5 py-3 text-xs">
     <CircleAlert size={16} />
     <div>
-      <strong>记录完整度待核实 · 发现 {gaps.length} 段写入缺失</strong>
+      <strong>记录可能不完整 · 发现 {formatCount(gaps.length)} 段写入缺失</strong>
       <p>
-        仅统计已落库样本。所选时段内存在以下全局写入缺失（不归因于单一调用方或目标）：
+        仅统计已保存记录。所选时段内存在以下全局写入缺失（不归因于单一网关 Key 或上游）：
       </p>
       <ul className="mt-2 grid gap-1.5">
         {gaps.map((gap, index) => (
