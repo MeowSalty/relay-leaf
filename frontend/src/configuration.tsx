@@ -5,7 +5,7 @@ import { AlertCircle, ArrowDown, ArrowUp, Check, CircleAlert, Minus, Plus, Searc
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { api, change, detailQuery, listQuery, type Marks, type OutboundProxySummary, type Protocol, type TransportError } from "./api";
 import { InlineSecretField, SecretInput } from "./secret-field";
-import { Badge, Button, Checkbox, Confirm, Field, IdPill, StringRows, parseConflictDetails, translateErrorMessage } from "./ui";
+import { Badge, Button, Checkbox, Confirm, Field, HelpTip, IdPill, StringRows, parseConflictDetails, translateErrorMessage } from "./ui";
 import { CredentialCatalogFields } from "./credential-catalog";
 
 export const protocols: Record<Protocol, string> = {
@@ -499,22 +499,22 @@ const transportFailureDetails: Record<TransportFailure, { label: string; descrip
   timeout: {
     label: transportFailures.timeout,
     description: "建连超时，或首包/非流式等待超时",
-    duplicateNote: "仅发包后首包/非流式等待超时需勾选",
+    duplicateNote: "发出后等待响应超时，勾选后才允许重发",
   },
   write: {
     label: transportFailures.write,
     description: "写入请求体过程中断连",
-    duplicateNote: "写入时已建连，须勾选才会重试",
+    duplicateNote: "发送请求体时断连，勾选后才允许重发",
   },
   response: {
     label: transportFailures.response,
     description: "等待响应头或首包前断连 / EOF",
-    duplicateNote: "等待响应阶段失败，须勾选才会重试",
+    duplicateNote: "等待响应阶段断连，勾选后才允许重发",
   },
   other: {
     label: transportFailures.other,
     description: "TLS 握手失败等未归类异常",
-    duplicateNote: "未确认未发出，须勾选才会重试",
+    duplicateNote: "无法确认是否已发出，勾选后才允许重发",
   },
 };
 function isTransportFailure(value: string): value is TransportFailure {
@@ -533,10 +533,10 @@ export interface RetryRule {
 }
 const MAX_RETRY_RULES = 16;
 const retryModeOptions: { value: RetryRuleMode; label: string }[] = [
-  { value: "failover_only", label: "仅切换其他候选（不同渠道重试）" },
-  { value: "failover_first", label: "优先切换其他候选，无候选再同渠道重试" },
-  { value: "same_target_first", label: "优先同渠道重试，达上限再切换其他候选" },
-  { value: "same_target_only", label: "仅同渠道重试（不切换其他候选）" },
+  { value: "failover_only", label: "仅切换其他候选" },
+  { value: "failover_first", label: "优先切换其他候选，无候选时再同上游重试" },
+  { value: "same_target_first", label: "优先同上游重试，达上限再切换其他候选" },
+  { value: "same_target_only", label: "仅同上游重试（不切换其他候选）" },
 ];
 type Routing = {
   selection?: "weighted" | "priority";
@@ -982,7 +982,7 @@ function StatusCodeTagsInput({ label, hint, value, onChange }: {
     const leftover = [...invalidTokens, ...(trailing ? [trailing] : [])].join(" ");
     setDraftText(leftover);
     if (invalidTokens.length > 0) {
-      setInputValidity(`"${invalidTokens[0]}" 不是有效的 400–599 HTTP 错误状态码。`);
+      setInputValidity(`「${invalidTokens[0]}」不是有效的 400–599 HTTP 错误状态码。`);
     } else {
       setInputValidity(undefined);
     }
@@ -1214,7 +1214,7 @@ export function UpstreamFields({ value, onChange, interfaceCredentials, section,
           {proxyList.map((proxy) => (
             <option key={proxy.id} value={proxy.id}>
               {proxy.display_name?.trim()
-                ? `#${proxy.id} ${proxy.display_name.trim()} (${proxy.url})`
+                ? `#${proxy.id} ${proxy.display_name.trim()}（${proxy.url}）`
                 : `#${proxy.id} ${proxy.url}`}
             </option>
           ))}
@@ -1435,6 +1435,7 @@ export function UpstreamFields({ value, onChange, interfaceCredentials, section,
                 dangerous={false}
                 label="移除此接口"
                 title={"移除 " + protocols[family] + " 接口配置"}
+                confirmLabel="确认移除"
                 description="将从当前上游草稿中移除该接口的地址、默认认证与已选操作端点（保存上游后正式生效）。"
                 onConfirm={() => { update(family, undefined); setOpen(undefined); }}
               />
@@ -1469,7 +1470,7 @@ function EndpointPathField({ label, version, field, value, onChange, baseURL, st
   </div>;
 }
 
-function LimitInput({ label, value, onChange, max = 100000, hint = "留空或填 0 关闭此限制。", placeholder }: EditorProps<number | undefined> & { label: string; max?: number; hint?: string; placeholder?: string }) {
+function LimitInput({ label, value, onChange, max = 100000, hint = "留空或填 0 表示不限。", placeholder }: EditorProps<number | undefined> & { label: string; max?: number; hint?: string; placeholder?: string }) {
   return <Field label={label} hint={hint}>
     <input type="number" min="0" max={max} step="1" placeholder={placeholder} className="mono-num" value={value ?? ""} onChange={(event) =>
       onChange(event.target.value === "" || Number.isNaN(event.target.valueAsNumber) ? undefined : event.target.valueAsNumber)} />
@@ -1485,8 +1486,8 @@ function UpstreamRuntimeFields({ value, onChange }: EditorProps<UpstreamRuntime>
         value={value.priority} onChange={(priority) => onChange({ ...value, priority })} />
     </div>
     <div className="form-grid">
-      <LimitInput label="并发在途请求上限" value={value.concurrency_limit} onChange={(concurrency_limit) => onChange({ ...value, concurrency_limit })} />
-      <LimitInput label="冷却持续时长（毫秒）" max={86_400_000} value={value.cooldown_ms} onChange={(cooldown_ms) => onChange({ ...value, cooldown_ms })} />
+      <LimitInput label="并发请求上限" hint="限制同时进行中的请求数；留空或填 0 表示不限。" value={value.concurrency_limit} onChange={(concurrency_limit) => onChange({ ...value, concurrency_limit })} />
+      <LimitInput label="冷却持续时长（毫秒）" max={86_400_000} hint="留空或填 0 表示不启用自动冷却。" value={value.cooldown_ms} onChange={(cooldown_ms) => onChange({ ...value, cooldown_ms })} />
     </div>
     <StatusCodeTagsInput
       label="触发冷却的 HTTP 状态码"
@@ -1501,7 +1502,7 @@ function UpstreamRuntimeFields({ value, onChange }: EditorProps<UpstreamRuntime>
 
 export function ResourcePicker({ path, label, value, onChange }: EditorProps<string> & { path: string; label: string }) {
   const resource = useQuery(listQuery<Item>(path));
-  return <Field label={label} hint={resource.error?.message}>
+  return <Field label={label} error={resource.error ? translateErrorMessage(resource.error.message) || "列表读取失败，请稍后重试" : undefined}>
     <select required value={value} onChange={(event) => onChange(event.target.value)} disabled={resource.isPending}>
       <option value="">{resource.isPending ? "正在读取…" : "请选择…"}</option>
       {value && !resource.data?.some((item) => item.id === value) && <option value={value}>#{value}</option>}
@@ -1710,15 +1711,18 @@ export function PolicyBindingsEditor({
                       />
                       <span>启用</span>
                     </label>
-                    <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs text-foreground">
-                      <input
-                        type="checkbox"
-                        checked={binding.recovery_memory}
-                        aria-label={`第 ${index + 1} 项启用恢复记忆`}
-                        onChange={(event) => updateAt(index, { recovery_memory: event.target.checked })}
-                      />
-                      <span>恢复记忆</span>
-                    </label>
+                    <div className="inline-flex items-center gap-1">
+                      <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs text-foreground">
+                        <input
+                          type="checkbox"
+                          checked={binding.recovery_memory}
+                          aria-label={`第 ${index + 1} 项启用恢复记忆`}
+                          onChange={(event) => updateAt(index, { recovery_memory: event.target.checked })}
+                        />
+                        <span>恢复记忆</span>
+                      </label>
+                      <HelpTip text="开启后，策略可记住该上游的参数兼容情况，后续请求自动避开已知错误" />
+                    </div>
                   </div>
 
                   {hasItemError && (
@@ -1790,7 +1794,7 @@ export function PolicyBindingsEditor({
           </Button>
         </div>
 
-        {policies.error && <p role="alert" className="field-error">{policies.error.message}</p>}
+        {policies.error && <p role="alert" className="field-error">{translateErrorMessage(policies.error.message)}</p>}
         {listError && <p role="alert" className="field-error">{errorDetail}</p>}
       </div>
     </section>
@@ -1953,8 +1957,8 @@ export function CredentialFields({ value, saved, onChange, hideUpstream = false,
     {!hideUpstream && !value.id && !fixedUpstream && <ResourcePicker path="/upstreams" label="所属上游接入"
       value={value.upstream_id} onChange={(upstream_id) => onChange({ ...value, upstream_id })} />}
     <div className="form-grid">
-      <Field label="凭据显示名称">
-        <input data-field="display_name" placeholder="例如 axonhub-main" value={value.display_name ?? ""} onChange={(event) => onChange({ ...value, display_name: event.target.value })} />
+      <Field label="显示名称">
+        <input data-field="display_name" placeholder="例如 openai-主密钥" value={value.display_name ?? ""} onChange={(event) => onChange({ ...value, display_name: event.target.value })} />
       </Field>
       {value.id ? (
         <div className="field">
@@ -2023,7 +2027,7 @@ export function CredentialFields({ value, saved, onChange, hideUpstream = false,
           onChange={(policy_bindings) => onChange({ ...value, policy_bindings })}
           problem={problem}
         />
-        <LimitInput label="单凭据并发在途上限" value={value.concurrency_limit} onChange={(concurrency_limit) =>
+        <LimitInput label="单凭据并发上限" hint="限制此凭据同时进行中的请求数；留空或填 0 表示不限。" value={value.concurrency_limit} onChange={(concurrency_limit) =>
           onChange({ ...value, concurrency_limit: concurrency_limit ?? 0 })} />
       </div>
     </details>
@@ -2040,7 +2044,7 @@ export function CredentialFields({ value, saved, onChange, hideUpstream = false,
           <div className="credential-bind-head">
             <div>
               <strong className="text-xs font-semibold text-foreground">适用原生接口</strong>
-              <p className="text-xs text-muted-foreground">勾选即绑定该接口并默认继承上游接口默认认证，可在下方按需单独覆盖。</p>
+              <p className="text-xs text-muted-foreground">勾选要启用的原生接口，默认沿用上游认证方式。</p>
             </div>
             {available.length > 1 && unboundUpstreamConfigured.length > 0 && (
               <Button
@@ -2079,7 +2083,7 @@ export function CredentialFields({ value, saved, onChange, hideUpstream = false,
                   {bound ? (
                     <span className="text-xs text-muted-foreground">· {resolved.shortBadge}</span>
                   ) : dormant ? (
-                    <span className="text-xs text-muted-foreground">· 留存模型设置</span>
+                    <span className="text-xs text-muted-foreground">· 保留已配模型</span>
                   ) : !connectionSource?.connections?.[family] ? (
                     <span className="text-xs text-muted-foreground">· 上游未配</span>
                   ) : null}
@@ -2092,7 +2096,7 @@ export function CredentialFields({ value, saved, onChange, hideUpstream = false,
 
       {available.length > 0 && panelFamilies.length === 0 && (
         <div className="rounded-[8px] border border-dashed border-border px-3.5 py-4 text-xs text-muted-foreground">
-          当前凭据尚未绑定任何原生接口。请勾选上方适用接口开始配置；勾选后默认继承上游该接口的默认认证。
+          尚未绑定任何接口，请在上方勾选开始配置。
         </div>
       )}
 
@@ -2158,11 +2162,11 @@ export function CredentialFields({ value, saved, onChange, hideUpstream = false,
             <div className="credential-auth-empty">
               <p className="text-xs text-muted-foreground">
                 {dormant
-                  ? `此接口当前未绑定；已保留休眠的模型目录设置（手动 ${access?.models?.length ?? 0} 项${access?.catalog_filter ? " · 已设目录范围" : ""}）。重新绑定后将立即恢复。`
-                  : "此接口当前未绑定。绑定后将默认继承所属上游该接口的默认认证，并展开模型目录配置。"}
+                  ? `此接口已解绑，但保留了已配模型（手动 ${access?.models?.length ?? 0} 项${access?.catalog_filter ? " · 已设模型范围" : ""}）；重新绑定后自动恢复。`
+                  : "此接口尚未绑定，点击下方按钮即可启用并配置模型。"}
               </p>
               <Button variant="outline" onClick={() => bindFamily(family)}>
-                绑定此接口（继承上游默认）
+                绑定此接口
               </Button>
             </div>
           ) : (
@@ -2198,9 +2202,16 @@ export function CredentialFields({ value, saved, onChange, hideUpstream = false,
           )}
 
           {family === "openai" && auth && access && (
-            <Field label="Responses 续接共享作用域"
-              hint="仅对 OpenAI Responses 生成生效；同一上游中填写相同非空作用域的有效凭据可共享严格续接绑定，留空则按单凭据隔离。">
-              <input data-field={"model_access." + family + ".response_scope"} value={access.response_scope ?? ""} placeholder="可选作用域名称"
+            <Field
+              label={
+                <span className="inline-flex items-center gap-1">
+                  Responses 续接共享组
+                  <HelpTip text="仅对 OpenAI Responses 接口生效。同一上游下填写相同名称的多个凭据可互相接续同一对话；留空则仅限当前凭据自身续接。" />
+                </span>
+              }
+              hint="可选，同上游下填写相同名称的凭据可共享续接状态。"
+            >
+              <input data-field={"model_access." + family + ".response_scope"} value={access.response_scope ?? ""} placeholder="例如 team-a（留空按单凭据隔离）"
                 onChange={(event) => updateAccess({ ...access, response_scope: event.target.value || undefined })} />
             </Field>
           )}
@@ -2216,14 +2227,14 @@ export function CredentialFields({ value, saved, onChange, hideUpstream = false,
             {pendingUnbind ? `取消绑定 ${protocols[pendingUnbind]} 接口` : "取消绑定接口"}
           </AlertDialog.Title>
           <AlertDialog.Description className="mt-2 text-[13px] leading-relaxed text-muted-foreground">
-            取消绑定后，此凭据不再用于该原生接口；已配置的模型目录设置会保留为休眠状态。
+            取消绑定后，此凭据将不再用于该接口，已配置的模型名单仍会保留；保存凭据后生效。
           </AlertDialog.Description>
           <div className="dialog-actions">
             <AlertDialog.Cancel asChild>
               <Button variant="outline">取消</Button>
             </AlertDialog.Cancel>
             <AlertDialog.Action asChild>
-              <Button variant="danger" onClick={() => { if (pendingUnbind) performUnbind(pendingUnbind); }}>
+              <Button variant="default" onClick={() => { if (pendingUnbind) performUnbind(pendingUnbind); }}>
                 确认取消绑定
               </Button>
             </AlertDialog.Action>
@@ -2238,7 +2249,7 @@ function CredentialAuthenticationStatus({ resolved, dormant = false }: { resolve
   if (!resolved.bound) {
     return (
       <span className="credential-auth-status" data-auth-state="missing">
-        {dormant ? "未绑定（休眠名单）" : "未绑定"}
+        {dormant ? "已解绑（保留模型配置）" : "未绑定"}
       </span>
     );
   }
@@ -2320,8 +2331,7 @@ function CredentialInterfaceAuthentication({
         <div className="notice notice-ok">
           <Check size={16} />
           <div>
-            <strong>当前生效：继承上游默认（{concreteAuthFullLabel(resolved.concrete)}）</strong>
-            <p className="text-xs">将自动跟随所属上游 {protocols[family]} 接口的默认认证方式；如需此凭据使用不同方式，可切换为「单独覆盖」。</p>
+            <strong>当前生效：{concreteAuthFullLabel(resolved.concrete)}（继承自上游）</strong>
           </div>
         </div>
       ) : resolved.issue === "invalid_bearer_material" ? (
@@ -2480,7 +2490,7 @@ export function CredentialCoverageMatrix({
                   const cellTitle = res.bound
                     ? `${row.title} · ${protocols[family]}：${res.shortBadge}`
                     : dormant
-                      ? `${row.title} · ${protocols[family]}：未绑定（保留休眠模型名单）`
+                      ? `${row.title} · ${protocols[family]}：已解绑（保留模型配置）`
                       : `${row.title} · ${protocols[family]}：未绑定`;
                   return (
                     <td key={family} className="whitespace-nowrap">
@@ -2492,7 +2502,7 @@ export function CredentialCoverageMatrix({
                       >
                         {!res.bound ? (
                           dormant
-                            ? <Badge tone="neutral" dot={false}>未绑定（留存名单）</Badge>
+                            ? <Badge tone="neutral" dot={false}>已解绑（保留模型配置）</Badge>
                             : <span className="text-xs text-muted-foreground">—</span>
                         ) : res.resolved ? (
                           res.inherited
@@ -2731,8 +2741,8 @@ function ConditionFields({ value, onChange, dimension }: EditorProps<Condition> 
           ...value, object_mode: event.target.value as Condition["object_mode"], object_ids: [],
         })}>
           <option value="none">不限具体对象（仅按标签筛选）</option>
-          <option value="ids">按指定{dimensions[dimension]}对象</option>
-          {dimension === "credential" && <option value="by_upstream">按凭据所属的上游接入对象</option>}
+          <option value="ids">按指定{dimensions[dimension]}</option>
+          {dimension === "credential" && <option value="by_upstream">按凭据所属的上游接入</option>}
         </select>
       </Field>
       <Field label="标签匹配要求">
@@ -2741,8 +2751,8 @@ function ConditionFields({ value, onChange, dimension }: EditorProps<Condition> 
           onChange({ ...value, labels: mode ? { mode, values: value.labels?.values ?? [] } : null });
         }}>
           <option value="">不限标签</option>
-          <option value="any">包含任一指定标签 (OR)</option>
-          <option value="all">同时包含全部指定标签 (AND)</option>
+          <option value="any">包含任一指定标签（OR）</option>
+          <option value="all">同时包含全部指定标签（AND）</option>
         </select>
       </Field>
     </div>
@@ -2751,7 +2761,7 @@ function ConditionFields({ value, onChange, dimension }: EditorProps<Condition> 
       <ResourceMultiPicker
         key={value.object_mode}
         target={pickerTarget}
-        label={value.object_mode === "by_upstream" ? "允许所属的上游接入对象" : "指定的" + dimensions[dimension] + "对象"}
+        label={value.object_mode === "by_upstream" ? "凭据所属的上游接入" : "指定的" + dimensions[dimension]}
         value={value.object_ids ?? []}
         onChange={(object_ids) => onChange({ ...value, object_ids })}
       />
@@ -2892,7 +2902,7 @@ function ObjectNumberMapEditor({ target, label, kindLabel, min, max = 1_000_000,
       </div>
     ) : (
       <div className="rounded-[8px] border border-dashed border-border px-3 py-2.5 text-xs text-muted-foreground">
-        暂未配置单独的{label}（所有候选{noun}将按均等默认{kindLabel}参与调度）。
+        暂未单独覆盖，将按各{noun}自身的默认{kindLabel}参与调度。
       </div>
     )}
 
@@ -2974,7 +2984,7 @@ export function ProfileFields({ value, saved, onChange, problem }: EditorProps<P
 
   return <div ref={containerRef} className="grid gap-4">
     {/* Base Identity & Policy Bindings */}
-    <Field label="请求配置名称">
+    <Field label="显示名称">
       <input data-field="display_name" placeholder="例如 默认生产配置" value={value.display_name ?? ""}
         onChange={(event) => onChange({ ...value, display_name: event.target.value })} />
     </Field>
@@ -2988,8 +2998,12 @@ export function ProfileFields({ value, saved, onChange, problem }: EditorProps<P
     <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
       <div className="grid content-start gap-2.5 rounded-[8px] border border-border bg-card px-3.5 py-3">
         <Field
-          label="未登记模型原生直通"
-          hint="已登记公开模型始终优先且不回退直通；「仅凭据名单」仅路由至名单含该模型的目标，「任意模型」不查名单直发全部合法目标。"
+          label={
+            <span className="inline-flex items-center gap-1">
+              未登记模型直通
+              <HelpTip text="已登记的公开模型始终优先匹配，匹配失败时不会回退到直通。" />
+            </span>
+          }
           error={passthroughError}
         >
           <select
@@ -3001,11 +3015,21 @@ export function ProfileFields({ value, saved, onChange, problem }: EditorProps<P
               onChange({ ...value, native_passthrough_mode: event.target.value as NativePassthroughMode });
             }}
           >
-            <option value="disabled">关闭（仅允许已登记公开模型）</option>
-            <option value="credential_models">仅凭据已采纳名单（精准路由，推荐多上游）</option>
-            <option value="any">任意模型直通（不查凭据名单，建议单上游或同构池）</option>
+            <option value="disabled">关闭（仅允许公开模型）</option>
+            <option value="credential_models">仅凭据名单直通（推荐）</option>
+            <option value="any">任意模型直通</option>
           </select>
         </Field>
+        {passthroughMode === "disabled" && (
+          <p className="text-xs leading-relaxed text-muted-foreground">
+            仅放行「公开模型」中已登记的模型名称。
+          </p>
+        )}
+        {passthroughMode === "credential_models" && (
+          <p className="text-xs leading-relaxed text-muted-foreground">
+            未登记的模型按各凭据的模型名单精准路由，适合多上游场景。
+          </p>
+        )}
         {passthroughMode === "any" && (
           <p
             className="flex items-start gap-1.5 rounded-[7px] border px-2.5 py-2 text-xs leading-relaxed"
@@ -3017,7 +3041,7 @@ export function ProfileFields({ value, saved, onChange, problem }: EditorProps<P
           >
             <CircleAlert size={14} className="mt-0.5 shrink-0" />
             <span>
-              任意模型直通不检查凭据名单，异构多上游场景可能将请求发往不支持该模型的上游。
+              不检查凭据模型名单，直接发往全部合法候选；多上游场景可能路由到不支持该模型的上游，建议仅在单上游或所有上游支持相同模型时使用。
             </span>
           </p>
         )}
@@ -3025,8 +3049,8 @@ export function ProfileFields({ value, saved, onChange, problem }: EditorProps<P
 
       <div className="grid content-start gap-2.5 rounded-[8px] border border-border bg-card px-3.5 py-3">
         <Field
-          label="模型列表端点（/v1/models、/v1beta/models）"
-          hint="仅返回当前配置下合法目标支持的模型；开启直通后自动合并凭据名单中的上游模型 ID。"
+          label="模型列表接口（/v1/models、/v1beta/models）"
+          hint="仅返回当前配置有权访问的模型。"
           error={modelListError}
         >
           <select
@@ -3046,9 +3070,9 @@ export function ProfileFields({ value, saved, onChange, problem }: EditorProps<P
               }
             }}
           >
-            <option value="public_and_passthrough_models">可访问的公开模型 + 直通时凭据名单（默认）</option>
-            <option value="public_only">仅可访问的公开模型</option>
-            <option value="disabled">关闭模型列表端点（返回 404）</option>
+            <option value="public_and_passthrough_models">公开模型 + 直通凭据名单（默认）</option>
+            <option value="public_only">仅公开模型</option>
+            <option value="disabled">关闭（返回 404）</option>
           </select>
         </Field>
       </div>
@@ -3102,6 +3126,12 @@ export function ProfileFields({ value, saved, onChange, problem }: EditorProps<P
                 </select>
               </Field>
 
+              {selection.allow_mode === "matching" && allowCount === 0 && (
+                <p className="text-xs text-muted-foreground">
+                  若希望放行全部对象，可将上方切换为「允许全部」；否则请添加允许条件。
+                </p>
+              )}
+
               {effectKeys.map((effect) => {
                 if (effect === "allow" && selection.allow_mode === "all" && !(selection.allow?.length)) return null;
                 const list = selection[effect] ?? [];
@@ -3121,7 +3151,7 @@ export function ProfileFields({ value, saved, onChange, problem }: EditorProps<P
                       <div className="condition" key={condition.id ?? index}>
                         <div className="flex items-center justify-between text-xs">
                           <span className="font-semibold">
-                            {effects[effect]} {condition.id ? <IdPill id={condition.id} /> : `(新条件 #${index + 1})`}
+                            {effects[effect]} {condition.id ? <IdPill id={condition.id} /> : `（新条件 #${index + 1}）`}
                           </span>
                           <Button variant="quiet" className="min-h-6.5 px-1.5 py-0.5 text-xs" onClick={() => updateSelection(dimension, property(selection, effect,
                             conditions.filter((_, position) => position !== index)))}>
@@ -3162,10 +3192,10 @@ function RoutingFields({
     ? (translateErrorMessage(problem.message) || "并发满额等待模式无效，请重新选择。")
     : undefined;
   const capacityWaitTimeoutError = problem?.field === "routing.capacity_wait_timeout_ms"
-    ? (translateErrorMessage(problem.message) || "最长等待时长须为 1–300000 毫秒。")
+    ? (translateErrorMessage(problem.message) || "最长等待时长须为 1–300,000 毫秒。")
     : undefined;
   const capacityWaitMaxQueueError = problem?.field === "routing.capacity_wait_max_queue"
-    ? (translateErrorMessage(problem.message) || "单配置最大排队数须为 1–1000。")
+    ? (translateErrorMessage(problem.message) || "单配置最大排队数须为 1–1,000。")
     : undefined;
   const totalAttemptLimit =
     typeof value.max_attempts === "number" && !Number.isNaN(value.max_attempts) && value.max_attempts > 0
@@ -3246,9 +3276,9 @@ function RoutingFields({
         <div className="w-full sm:w-56">
           <select aria-label="多候选选择策略" value={value.selection ?? ""} onChange={(event) =>
             onChange({ ...value, selection: (event.target.value || undefined) as Routing["selection"] })}>
-            <option value="">未声明（仅单候选可用）</option>
-            <option value="weighted">分层加权随机分流</option>
-            <option value="priority">整数优先级主备切换</option>
+            <option value="">未设置（仅单候选可用）</option>
+            <option value="weighted">按权重随机分流</option>
+            <option value="priority">按优先级主备切换</option>
           </select>
         </div>
       </div>
@@ -3298,9 +3328,12 @@ function RoutingFields({
       <div className="grid gap-3 border-t border-border pt-3">
         <div className="grid gap-3 rounded-[8px] border border-border bg-card p-3.5">
           <div>
-            <strong className="text-[13px] font-semibold">并发满额等待（首次准入）</strong>
+            <div className="flex items-center gap-1.5">
+              <strong className="text-[13px] font-semibold">并发满额等待</strong>
+              <HelpTip text="仅在请求首次准入时生效，故障转移后的后续尝试不再排队。若所有候选均处于冷却、隔离或停用状态，直接返回 503；排队超时或队满返回 429。流式提前保活在拿到并发槽位后才开始计时。单配置排队上限另受进程全局总上限 4,096 保护。" />
+            </div>
             <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
-              仅作用于请求首次发送准入，故障转移后续尝试不排队；仅等待并发满额目标，全员冷却/隔离/停用直接返回 <code>503</code>，队满或超时返回 <code>429</code>；流式预提交保活在拿到并发槽位后才启动。
+              并发达到上限时，决定直接拒绝还是短暂排队。
             </p>
           </div>
 
@@ -3314,9 +3347,9 @@ function RoutingFields({
                 updateCapacityWaitMode(event.target.value as CapacityWaitMode);
               }}
             >
-              <option value="reject">立即拒绝 / 立即溢流（默认）</option>
-              <option value="wait_when_exhausted">全满时排队等待（先溢流低优，全满入队）</option>
-              <option value="wait_highest_priority">高优先级满额先等待（超时后溢流低优）</option>
+              <option value="reject">立即改派备用，全满则拒绝（默认）</option>
+              <option value="wait_when_exhausted">全满时排队（优先改派备用候选，全满后排队）</option>
+              <option value="wait_highest_priority">高优先级满额先等待（超时后改派备用）</option>
             </select>
           </Field>
 
@@ -3331,7 +3364,7 @@ function RoutingFields({
             >
               <CircleAlert size={14} className="mt-0.5 shrink-0" />
               <span>
-                当前多候选策略未设为「整数优先级主备切换」，所有候选不区分优先级层次，实际行为等效于「全满时排队等待」（仅在全员并发满额时执行单次等待）。
+                当前未启用「按优先级主备切换」，所有候选视为同一优先级，实际效果等同于「全满时排队」。
               </span>
             </p>
           )}
@@ -3340,7 +3373,7 @@ function RoutingFields({
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <Field
                 label="最长等待时长（毫秒）"
-                hint="1–300000 ms（单请求首次准入最长等待）"
+                hint="范围 1–300,000 毫秒"
                 error={capacityWaitTimeoutError}
               >
                 <input
@@ -3367,7 +3400,7 @@ function RoutingFields({
               </Field>
               <Field
                 label="单配置最大排队数"
-                hint="1–1000（另受进程全局总上限 4096 保护）"
+                hint="范围 1–1,000"
                 error={capacityWaitMaxQueueError}
               >
                 <input
@@ -3403,9 +3436,9 @@ function RoutingFields({
       <div className="profile-section-head">
         <div>
           <h3>3. 故障转移与重试</h3>
-          <p>开启后按「分流规则优先 → 默认兜底策略」执行受控故障转移或同渠道延迟重试。</p>
+          <p>请求失败时自动同上游重试或切换其他候选；优先匹配分流规则，未命中时走默认兜底。</p>
         </div>
-        <Checkbox label="开启后续尝试（重试 / 故障转移）" checked={!!value.allow_retries}
+        <Checkbox label="开启失败重试与故障转移" checked={!!value.allow_retries}
           onChange={(allow_retries) => onChange({ ...value, allow_retries })} />
       </div>
 
@@ -3416,11 +3449,11 @@ function RoutingFields({
             <div>
               <strong className="text-xs font-semibold">全局上限与重发许可</strong>
               <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
-                对下方按错误分流规则、默认兜底策略及 Starlark 策略统一生效。
+                对分流规则、默认兜底与策略均生效。
               </p>
             </div>
             <div className="form-grid">
-              <Field label="单次请求总尝试次数上限（含首次）" hint="有效范围 1–32 次；留空默认最多尝试 3 次。">
+              <Field label="单次请求总尝试次数上限（含首次）" hint="范围 1–32 次，留空默认 3 次。">
                 <input
                   data-field="routing.max_attempts"
                   type="number"
@@ -3434,17 +3467,23 @@ function RoutingFields({
                 />
               </Field>
               <div className="grid content-center gap-1.5">
-                <Checkbox label="允许 Starlark 策略在上游可能已收到请求时主动申请重发" checked={!!value.allow_possible_duplicate}
-                  onChange={(allow_possible_duplicate) => onChange({ ...value, allow_possible_duplicate })} />
+                <div className="inline-flex items-center gap-1">
+                  <Checkbox label="允许策略在请求可能已发出时申请重发" checked={!!value.allow_possible_duplicate}
+                    onChange={(allow_possible_duplicate) => onChange({ ...value, allow_possible_duplicate })} />
+                  <HelpTip text="开启后，Starlark 策略即使在上游可能已收到请求的情况下也可触发重发；请注意上游可能已开始计费。" />
+                </div>
               </div>
             </div>
 
             <div className="space-y-2 border-t border-border/80 pt-3">
               <div className="flex flex-wrap items-start justify-between gap-2">
                 <div>
-                  <strong className="text-xs font-semibold">可能已发出时的传输失败重发许可</strong>
+                  <div className="flex items-center gap-1.5">
+                    <strong className="text-xs font-semibold">连接中断后允许重发</strong>
+                    <HelpTip text="仅勾选后，对应阶段的传输失败才会重发；「连接建立失败（connect）」确认未发出，天然允许重发，无需勾选。" />
+                  </div>
                   <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
-                    请求可能已发往上游时，须勾选对应类别才允许重发；「连接建立失败（connect）」确认未发出，天然允许无需勾选。
+                    注意：上游可能已收到请求并开始计费，重发可能导致重复扣费。
                   </p>
                 </div>
                 <span className="inline-flex shrink-0 items-center gap-0.5 text-xs">
@@ -3524,9 +3563,9 @@ function RoutingFields({
           {/* Partition 3: Default Fallback Strategy */}
           <div className="rounded-[8px] border border-border bg-card p-3.5 space-y-3.5">
             <div>
-              <strong className="text-xs font-semibold">默认兜底策略（未命中上方分流规则时生效）</strong>
+              <strong className="text-xs font-semibold">默认兜底策略</strong>
               <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
-                未命中上方按错误分流规则时，按此默认调度模式与触发条件决定故障转移或同渠道重试。
+                未命中上方分流规则时，按此模式和触发条件重试或切换候选。
               </p>
             </div>
 
@@ -3546,57 +3585,60 @@ function RoutingFields({
             </Field>
 
             {defaultRetryMode !== "failover_only" && (
-              <div className="space-y-2.5">
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  <Field label="单候选尝试次数上限（含首次）" hint="范围 1–32；留空跟随总上限。">
-                    <input
-                      data-field="routing.same_target_max_attempts"
-                      type="number"
-                      min={1}
-                      max={32}
-                      step={1}
-                      placeholder={`跟随总上限（${totalAttemptLimit} 次）`}
-                      className="mono-num"
-                      value={value.same_target_max_attempts ?? ""}
-                      onChange={(event) => onChange({
-                        ...value,
-                        same_target_max_attempts: event.target.value === "" || Number.isNaN(event.target.valueAsNumber) ? undefined : event.target.valueAsNumber,
-                      })}
-                    />
-                  </Field>
-                  <Field label="同渠道重试固定间隔（ms）" hint="范围 0–30000，默认 0；切换其他候选始终 0ms。">
-                    <input
-                      data-field="routing.same_target_retry_delay_ms"
-                      type="number"
-                      min={0}
-                      max={30000}
-                      step={50}
-                      placeholder="0"
-                      className="mono-num"
-                      value={value.same_target_retry_delay_ms ?? ""}
-                      onChange={(event) => onChange({
-                        ...value,
-                        same_target_retry_delay_ms: event.target.value === "" || Number.isNaN(event.target.valueAsNumber) ? undefined : event.target.valueAsNumber,
-                      })}
-                    />
-                  </Field>
-                </div>
-                <p className="text-xs leading-relaxed text-muted-foreground">
-                  同渠道重试采用固定间隔，单请求累计纯等待上限 60 秒；若目标处于自动隔离或上游冷却剩余时长大于此间隔，将直接跳过同渠道重试。
-                </p>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <Field label="单候选尝试次数上限（含首次）" hint={`范围 1–32；留空跟随总尝试上限（${totalAttemptLimit} 次）。`}>
+                  <input
+                    data-field="routing.same_target_max_attempts"
+                    type="number"
+                    min={1}
+                    max={32}
+                    step={1}
+                    placeholder={String(totalAttemptLimit)}
+                    className="mono-num"
+                    value={value.same_target_max_attempts ?? ""}
+                    onChange={(event) => onChange({
+                      ...value,
+                      same_target_max_attempts: event.target.value === "" || Number.isNaN(event.target.valueAsNumber) ? undefined : event.target.valueAsNumber,
+                    })}
+                  />
+                </Field>
+                <Field
+                  label={
+                    <span className="inline-flex items-center gap-1">
+                      同上游重试间隔（毫秒）
+                      <HelpTip text="同上游重试使用固定等待间隔，单请求累计等待上限 60 秒；若目标正处于自动隔离或冷却且剩余时长大于此间隔，将跳过同上游重试。切换其他候选始终无等待。" />
+                    </span>
+                  }
+                  hint="范围 0–30,000，默认 0 毫秒。"
+                >
+                  <input
+                    data-field="routing.same_target_retry_delay_ms"
+                    type="number"
+                    min={0}
+                    max={30000}
+                    step={50}
+                    placeholder="0"
+                    className="mono-num"
+                    value={value.same_target_retry_delay_ms ?? ""}
+                    onChange={(event) => onChange({
+                      ...value,
+                      same_target_retry_delay_ms: event.target.value === "" || Number.isNaN(event.target.valueAsNumber) ? undefined : event.target.valueAsNumber,
+                    })}
+                  />
+                </Field>
               </div>
             )}
 
             <StatusCodeTagsInput
-              label="触发的 HTTP 状态码"
-              hint="收到这些 400–599 状态码且响应尚未提交时触发，并视为允许重发。"
+              label="触发重试的 HTTP 状态码"
+              hint="收到这些 400–599 状态码且响应尚未输出时触发。"
               value={value.failover_statuses}
               onChange={(failover_statuses) => onChange({ ...value, failover_statuses })}
             />
 
             <div className="space-y-2">
               <TransportFailureFields
-                label="触发的传输失败类别"
+                label="触发重试的传输失败类别"
                 value={defaultTriggerErrors}
                 showQuickActions
                 onChange={updateDefaultTransportErrors}
@@ -3616,12 +3658,23 @@ function RoutingFields({
     <section className="profile-section-card">
       <div className="profile-section-head">
         <div>
-          <h3>4. 上游单次尝试超时</h3>
-          <p>限制单次上游尝试的等待与读流超时（0–3600 秒，留空或填 0 表示不限）；如需首包或非流式响应头前超时后自动重试，请在上方开启重试并勾选「连接或响应超时」的触发与重发许可。</p>
+          <div className="flex items-center gap-1.5">
+            <h3>4. 上游单次尝试超时</h3>
+            <HelpTip text="如需首包超时或非流式超时后自动重试，请在上方开启失败重试，并勾选「连接或响应超时」的触发与重发许可。" />
+          </div>
+          <p>留空或填 0 表示不限（单位：秒，上限 3,600）。</p>
         </div>
       </div>
       <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
-        <Field label="流式首包超时（秒）" hint="等待流式响应头及 2xx SSE 首个非空原始数据块的上限；超时按「连接或响应超时（timeout）」参与冷却及获准换源/重试。">
+        <Field
+          label={
+            <span className="inline-flex items-center gap-1">
+              流式首包超时（秒）
+              <HelpTip text="等待流式响应头及首个非空 SSE 数据块的时间上限；超时归类为「连接或响应超时（timeout）」，可参与冷却及获准重试或故障转移。" />
+            </span>
+          }
+          hint="等待流式返回首个内容的最长时间"
+        >
           <input
             data-field="routing.stream_first_byte_timeout_sec"
             type="number"
@@ -3637,7 +3690,15 @@ function RoutingFields({
             })}
           />
         </Field>
-        <Field label="流式空闲超时（秒）" hint="SSE 响应读取阶段等待上游下次数据的最大静默间隔（不受保活注释与慢客户端背压影响）；超时中断并冷却，不重试。">
+        <Field
+          label={
+            <span className="inline-flex items-center gap-1">
+              流式空闲超时（秒）
+              <HelpTip text="读取 SSE 流式响应期间等待上游下次数据的最长静默间隔，不受保活注释和慢客户端背压影响；超时将中断连接并触发冷却，不会重试。" />
+            </span>
+          }
+          hint="流式输出中途卡顿的最长等待时间"
+        >
           <input
             data-field="routing.stream_idle_timeout_sec"
             type="number"
@@ -3653,7 +3714,15 @@ function RoutingFields({
             })}
           />
         </Field>
-        <Field label="非流式请求超时（秒）" hint="适用于非流式请求（含压缩、计数、嵌入、生图、审核及非 SSE 语音合成等二进制流），限制单次尝试从发起到响应读取完成的总上限；响应头前超时按「连接或响应超时（timeout）」处理。">
+        <Field
+          label={
+            <span className="inline-flex items-center gap-1">
+              非流式请求超时（秒）
+              <HelpTip text="适用于非流式生成及压缩、计数、向量嵌入、生图、审核、非 SSE 语音合成等请求；收到响应头前超时按「连接或响应超时（timeout）」处理。" />
+            </span>
+          }
+          hint="非流式请求从发起到完成的总超时"
+        >
           <input
             data-field="routing.non_stream_timeout_sec"
             type="number"
@@ -3676,8 +3745,8 @@ function RoutingFields({
     <section className="profile-section-card">
       <div className="profile-section-head">
         <div>
-          <h3>5. 会话粘性、Responses 续接与诊断文本</h3>
-          <p>管理多轮对话缓存亲和性、OpenAI Responses 续接绑定以及策略与上游诊断文本采集。</p>
+          <h3>5. 会话粘性、Responses 续接与诊断</h3>
+          <p>配置多轮对话路由粘性、OpenAI Responses 续接、流式保活与错误日志保留。</p>
         </div>
       </div>
 
@@ -3685,7 +3754,7 @@ function RoutingFields({
         <label className="profile-toggle-row cursor-pointer">
           <div>
             <strong className="text-[13px]">客户会话软粘性</strong>
-            <p className="text-xs text-muted-foreground">提取会话标识后，在有效期内优先命中最高优先层的同一目标（时长可在系统设置中调整）。</p>
+            <p className="text-xs text-muted-foreground">识别到同一会话后，优先路由到上次命中的上游与凭据，提升缓存命中率。</p>
           </div>
           <input type="checkbox" checked={!!value.soft_affinity} onChange={(e) => onChange({ ...value, soft_affinity: e.target.checked })} />
         </label>
@@ -3693,7 +3762,7 @@ function RoutingFields({
         <label className="profile-toggle-row cursor-pointer">
           <div>
             <strong className="text-[13px]">Responses 引用严格续接</strong>
-            <p className="text-xs text-muted-foreground">记录首个响应 ID 并持久化，确保后续引用路由至兼容凭据（窗口与条数可在系统设置中调整）。</p>
+            <p className="text-xs text-muted-foreground">记住前序响应 ID，确保后续引用同一响应的请求继续路由到兼容凭据。</p>
           </div>
           <input type="checkbox" checked={!!value.track_responses} onChange={(e) => onChange({ ...value, track_responses: e.target.checked })} />
         </label>
@@ -3701,7 +3770,7 @@ function RoutingFields({
         <label className="profile-toggle-row cursor-pointer">
           <div>
             <strong className="text-[13px]">保存策略错误文本</strong>
-            <p className="text-xs text-muted-foreground">排障时开启；在观测记录中额外保存策略错误片段（保留时长可在系统设置中调整）。</p>
+            <p className="text-xs text-muted-foreground">排障时开启，在观测明细中额外记录策略报错内容。</p>
           </div>
           <input type="checkbox" checked={!!value.save_policy_error_text} onChange={(e) => onChange({ ...value, save_policy_error_text: e.target.checked })} />
         </label>
@@ -3709,7 +3778,7 @@ function RoutingFields({
         <label className="profile-toggle-row cursor-pointer">
           <div>
             <strong className="text-[13px]">保存上游错误文本</strong>
-            <p className="text-xs text-muted-foreground">排障时开启；截取上游失败与故障切换时的脱敏错误片段，支持在途查看（保留时长可在系统设置中调整）。</p>
+            <p className="text-xs text-muted-foreground">排障时开启，记录上游失败与故障切换时的脱敏错误片段，支持进行中查看。</p>
           </div>
           <input type="checkbox" checked={!!value.save_upstream_error_text} onChange={(e) => onChange({ ...value, save_upstream_error_text: e.target.checked })} />
         </label>
@@ -3717,7 +3786,7 @@ function RoutingFields({
         <label className="profile-toggle-row cursor-pointer">
           <div>
             <strong className="text-[13px]">动态档位分层</strong>
-            <p className="text-xs text-muted-foreground">按短窗口健康过滤降级目标，同优先层内结合性能档位与权重分流（门槛可在系统设置中调整）。</p>
+            <p className="text-xs text-muted-foreground">自动避开近期异常或降级的候选，同优先层内结合健康状态与权重分流。</p>
           </div>
           <input type="checkbox" checked={!!value.dynamic_tiering} onChange={(e) => onChange({ ...value, dynamic_tiering: e.target.checked })} />
         </label>
@@ -3725,7 +3794,15 @@ function RoutingFields({
 
       <div className="grid gap-3 pt-1">
         <div className="grid gap-2.5 rounded-[8px] border border-border bg-card p-3.5">
-          <Field label="SSE 流内空闲保活间隔（秒）" hint="留空或 0 表示关闭；范围 1–300（建议 15）。上游已返回未压缩 text/event-stream 且在帧边界空闲时发送 : keep-alive 注释。">
+          <Field
+            label={
+              <span className="inline-flex items-center gap-1">
+                SSE 流式保活间隔（秒）
+                <HelpTip text="仅在上游返回未压缩的 text/event-stream 流式响应时生效；在事件帧边界空闲达到间隔后发送 : keep-alive 注释，防止反向代理或客户端断连。" />
+              </span>
+            }
+            hint="留空或填 0 关闭；范围 1–300（建议 15）。"
+          >
             <input type="number" min={0} max={300} step={1} placeholder="0（关闭）" className="mono-num max-w-44"
               value={value.sse_keepalive_interval_sec ?? ""}
               onChange={(event) => {
@@ -3742,20 +3819,31 @@ function RoutingFields({
           </Field>
           {!!value.sse_keepalive_interval_sec && value.sse_keepalive_interval_sec > 0 && (
             <>
-              <label className="profile-toggle-row cursor-pointer">
+              <div className="profile-toggle-row">
                 <div>
-                  <strong className="text-[13px]">允许首响应头前预提交保活（慢 TTFB 兼容模式）</strong>
-                  <p className="text-xs text-muted-foreground">仅流式请求生效：等待响应头达阈值时提前返回 200 SSE 保活并放弃上游响应头透传；未输出内容前仍可重试，全败时发送 SSE 错误帧。</p>
+                  <div className="flex items-center gap-1.5">
+                    <strong className="text-[13px]">首包过慢时提前发送保活</strong>
+                    <HelpTip text="仅流式请求生效：等待上游响应头达阈值时提前返回 200 SSE 保活，不再透传上游原始响应头；未输出正文前仍可故障转移或重试，全部失败时返回 SSE 错误帧。" />
+                  </div>
+                  <p className="text-xs text-muted-foreground">上游思考耗时较长时，提前保持连接不断开。</p>
                 </div>
-                <input type="checkbox" checked={!!value.sse_keepalive_precommit}
+                <input type="checkbox" aria-label="首包过慢时提前发送保活" className="cursor-pointer" checked={!!value.sse_keepalive_precommit}
                   onChange={(event) => onChange({
                     ...value,
                     sse_keepalive_precommit: event.target.checked,
                     ...(event.target.checked ? {} : { sse_keepalive_precommit_delay_sec: undefined }),
                   })} />
-              </label>
+              </div>
               {!!value.sse_keepalive_precommit && (
-                <Field label="预提交等待阈值（秒）" hint="留空或 0 沿用上方保活间隔；范围 0–600（常见 60s 反代/客户端建议 45，Cloudflare 100s 建议 80）。按整请求累计等待耗时计算，跨换源/重试不重置。">
+                <Field
+                  label={
+                    <span className="inline-flex items-center gap-1">
+                      提前保活等待阈值（秒）
+                      <HelpTip text="按整次请求累计等待耗时计算，跨故障转移或重试不重置。常见 60 秒超时的反向代理/客户端建议填 45，Cloudflare（100 秒）建议填 80。" />
+                    </span>
+                  }
+                  hint="留空或填 0 沿用保活间隔；范围 0–600。"
+                >
                   <input type="number" min={0} max={600} step={1} placeholder={`沿用保活间隔（${value.sse_keepalive_interval_sec} 秒）`} className="mono-num max-w-56"
                     value={value.sse_keepalive_precommit_delay_sec ?? ""}
                     onChange={(event) => onChange({
@@ -3769,7 +3857,7 @@ function RoutingFields({
         </div>
         <SessionSources value={value.session_sources ?? []} onChange={(session_sources) => onChange({ ...value, session_sources })} />
         {!value.session_sources?.length && (
-          <Field label="简写客户会话 Header（可选）" hint="仅在未配置上方「有序客户会话来源」时生效，例如 X-Session-Id。">
+          <Field label="会话标识 Header（可选）" hint="未配置上方「会话标识提取规则」时生效，例如 X-Session-Id。">
             <input className="max-w-sm font-mono" placeholder="例如 X-Session-Id" value={value.session_header ?? ""}
               onChange={(event) => onChange({ ...value, session_header: event.target.value || undefined })} />
           </Field>
@@ -3858,13 +3946,14 @@ function RetryRulesEditor({
       <div className="flex flex-wrap items-start justify-between gap-2.5">
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
-            <strong className="text-xs font-semibold">按错误分流规则（可选，优先匹配）</strong>
+            <strong className="text-xs font-semibold">按错误分流规则（可选）</strong>
+            <HelpTip text="规则内的状态码命中后自动触发并允许重发；传输失败仍受上方「连接中断后允许重发」约束。所有规则与默认兜底共享总尝试次数上限，以及单请求累计 60 秒的纯等待上限。" />
             <Badge tone={value.length > 0 ? "good" : "neutral"} dot={false} className="mono-num">
               {value.length} / {MAX_RETRY_RULES}
             </Badge>
           </div>
           <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
-            按顺序命中首条规则并覆盖下方默认策略；规则内状态码自动触发并允许重发，传输失败仍受上方「可能已发出时的传输失败重发许可」约束；与默认策略共享总尝试上限及 60 秒单请求累计纯等待上限。
+            按顺序命中首条规则，优先于下方默认兜底策略。
           </p>
         </div>
         <Button
@@ -3990,7 +4079,7 @@ function RetryRulesEditor({
                       hint={
                         defaultUsesSameTarget
                           ? `范围 1–32；留空继承默认（${effectiveDefaultMax} 次）。`
-                          : `范围 1–32；默认策略未启用同渠道重试，留空跟随总上限（${totalLimit} 次）。`
+                          : `范围 1–32；留空跟随总尝试上限（${totalLimit} 次）。`
                       }
                     >
                       <input
@@ -3998,11 +4087,7 @@ function RetryRulesEditor({
                         min={1}
                         max={32}
                         step={1}
-                        placeholder={
-                          defaultUsesSameTarget
-                            ? `继承默认（${effectiveDefaultMax} 次）`
-                            : `跟随总上限（${totalLimit} 次）`
-                        }
+                        placeholder={String(defaultUsesSameTarget ? effectiveDefaultMax : totalLimit)}
                         className="mono-num"
                         value={rule.same_target_max_attempts ?? ""}
                         onChange={(event) => {
@@ -4016,11 +4101,11 @@ function RetryRulesEditor({
                       />
                     </Field>
                     <Field
-                      label="同渠道重试固定间隔（ms）"
+                      label="同上游重试间隔（毫秒）"
                       hint={
                         defaultUsesSameTarget
-                          ? `范围 0–30000；留空继承默认（${effectiveDefaultDelay} ms），填 0 表示显式 0ms。`
-                          : "范围 0–30000；默认策略未启用同渠道重试，留空按 0ms 立即重试。"
+                          ? `范围 0–30,000；留空继承默认（${effectiveDefaultDelay} 毫秒），填 0 表示立即重试。`
+                          : "范围 0–30,000；留空按 0 毫秒立即重试。"
                       }
                     >
                       <input
@@ -4028,11 +4113,7 @@ function RetryRulesEditor({
                         min={0}
                         max={30000}
                         step={50}
-                        placeholder={
-                          defaultUsesSameTarget
-                            ? `继承默认（${effectiveDefaultDelay} ms）`
-                            : "0（无等待，立即重试）"
-                        }
+                        placeholder={String(defaultUsesSameTarget ? effectiveDefaultDelay : 0)}
                         className="mono-num"
                         value={rule.same_target_retry_delay_ms ?? ""}
                         onChange={(event) => {
@@ -4095,9 +4176,9 @@ function TransportDuplicatePermissionHint({
         <div className="flex min-w-0 flex-1 items-start gap-1.5">
           <CircleAlert size={14} className="mt-0.5 shrink-0" />
           <span>
-            {missingRequired.map(formatKind).join("、")} 未在上方授予重发许可时不会触发重试
+            {missingRequired.map(formatKind).join("、")} 需在上方「连接中断后允许重发」中勾选后才会触发重试
             {missingTimeout
-              ? `；${formatKind("timeout")} 发包后的首包或非流式等待超时同样需授予重发许可。`
+              ? `；${formatKind("timeout")} 发出后的等待超时同样需勾选允许重发。`
               : "。"}
           </span>
         </div>
@@ -4106,7 +4187,7 @@ function TransportDuplicatePermissionHint({
           className="min-h-7 shrink-0 px-2.5 text-xs"
           onClick={() => onGrantDuplicateErrors(missingAll)}
         >
-          一键授予重发许可
+          一键允许重发
         </Button>
       </div>
     );
@@ -4120,7 +4201,7 @@ function TransportDuplicatePermissionHint({
       <div className="flex min-w-0 flex-1 items-start gap-1.5">
         <AlertCircle size={14} className="mt-0.5 shrink-0" />
         <span>
-          「连接或响应超时（timeout）」当前仅建连前超时会重试；如需首包或非流式等待超时也重试，须在上方授予重发许可。
+          「连接或响应超时（timeout）」当前仅建连阶段超时会重试；如需等待响应超时也重试，请在上方勾选允许重发。
         </span>
       </div>
       <Button
@@ -4128,7 +4209,7 @@ function TransportDuplicatePermissionHint({
         className="min-h-7 shrink-0 px-2.5 text-xs"
         onClick={() => onGrantDuplicateErrors(["timeout"])}
       >
-        允许发包后超时重发
+        允许超时重发
       </Button>
     </div>
   );
@@ -4188,30 +4269,40 @@ function SessionSources({ value, onChange }: EditorProps<SessionSource[]>) {
     [ordered[index], ordered[next]] = [ordered[next], ordered[index]];
     onChange(ordered);
   }
-  return <ProtocolDetails name="有序客户会话来源提取" summary={value.length ? value.length + " 项来源" : "未配置（可使用下方简写 Header）"}>
-    <p className="text-xs text-muted-foreground">按顺序依次读取；首项有值但格式不可用时停止回退，仅在缺失时检查下一项。相同等价组共用会话命名空间。</p>
+  return <ProtocolDetails name="会话标识提取规则" summary={value.length ? `已配置 ${value.length} 条规则` : "未配置（使用下方简写 Header）"}>
+    <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+      <span>按顺序从请求中提取会话标识，用于驱动多轮对话粘性。</span>
+      <HelpTip text="按从上到下的顺序读取：某项缺失时继续检查下一项；若已读到值但格式无效，则停止回退。填写相同「共享组」的规则共用同一会话命名空间。" />
+    </div>
     {value.map((source, index) => <div className="condition bg-card" key={index}>
       <div className="form-grid">
-        <Field label="稳定来源标识"><input required className="font-mono" placeholder="例如 client-header" value={source.id} pattern="[A-Za-z0-9_.-]+" maxLength={100}
+        <Field label="规则标识"><input required className="font-mono" placeholder="例如 client-header" value={source.id} pattern="[A-Za-z0-9_.-]+" maxLength={100}
           onChange={(event) => edit(index, { ...source, id: event.target.value })} /></Field>
-        <Field label="提取位置类型"><select value={source.kind} onChange={(event) => edit(index, { ...source, kind: event.target.value as SessionSource["kind"] })}>
+        <Field label="提取位置"><select value={source.kind} onChange={(event) => edit(index, { ...source, kind: event.target.value as SessionSource["kind"] })}>
           <option value="header">HTTP Header</option><option value="query">URL Query 参数</option><option value="json">请求体 JSON 字段</option>
         </select></Field>
-        <Field label={source.kind === "json" ? "JSON 点分对象路径" : "参数名称"}>
+        <Field label={source.kind === "json" ? "JSON 字段路径" : "参数名称"}>
           <input required className="font-mono" value={source.name} placeholder={source.kind === "json" ? "metadata.session_id" : "X-Session-Id"}
             onChange={(event) => edit(index, { ...source, name: event.target.value })} /></Field>
-        <Field label="共享等价组（可选）" hint="留空时此来源命名空间独立。"><input className="font-mono" value={source.group ?? ""} pattern="[A-Za-z0-9_.-]+" maxLength={100}
+        <Field
+          label={
+            <span className="inline-flex items-center gap-1">
+              共享组（可选）
+              <HelpTip text="不同提取规则填写相同共享组名称时，会视为同一会话空间；留空则各自独立。" />
+            </span>
+          }
+        ><input className="font-mono" value={source.group ?? ""} placeholder="留空表示独立空间" pattern="[A-Za-z0-9_.-]+" maxLength={100}
           onChange={(event) => edit(index, { ...source, group: event.target.value || undefined })} /></Field>
       </div>
       <div className="form-actions">
         <Button variant="quiet" className="min-h-7 px-2 text-xs" disabled={index === 0} onClick={() => move(index, index - 1)}><ArrowUp size={13} />上移</Button>
         <Button variant="quiet" className="min-h-7 px-2 text-xs" disabled={index + 1 === value.length} onClick={() => move(index, index + 1)}><ArrowDown size={13} />下移</Button>
-        <Button variant="quiet" className="min-h-7 px-2 text-xs" onClick={() => onChange(value.filter((_, position) => position !== index))}><Minus size={13} />移除来源</Button>
+        <Button variant="quiet" className="min-h-7 px-2 text-xs" onClick={() => onChange(value.filter((_, position) => position !== index))}><Minus size={13} />移除规则</Button>
       </div>
     </div>)}
     <div>
       <Button variant="outline" disabled={value.length >= 16} onClick={() => onChange([...value, { id: "", kind: "header", name: "" }])}>
-        <Plus size={14} />添加会话提取来源
+        <Plus size={14} />添加提取规则
       </Button>
     </div>
   </ProtocolDetails>;

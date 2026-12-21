@@ -33,15 +33,15 @@ export const resourceNames: Record<ResourceCategory, { title: string; noun: stri
   upstreams: { title: "上游接入", noun: "上游接入", description: "按原生接口管理出站连接地址、运行限制及所属凭据。" },
   proxies: { title: "出站代理", noun: "出站代理", description: "维护可复用的 HTTP/HTTPS/SOCKS5 出站代理，供上游接入按需选用。" },
   credentials: { title: "上游凭据", noun: "凭据", description: "维护所属上游的 API 密钥、模型目录范围和标签。" },
-  "request-profiles": { title: "请求配置", noun: "请求配置", description: "为调用方配置上游与凭据准入范围、调度分流、重试与超时策略。" },
+  "request-profiles": { title: "请求配置", noun: "请求配置", description: "为网关 Key 配置可用的上游与凭据范围、调度分流、重试与超时规则。" },
   "gateway-keys": {
     title: "网关 Key",
     noun: "网关 Key",
-    description: "发放客户端调用网关 Key 并绑定请求配置；Key 编号即观测中的调用方 ID。",
+    description: "创建客户端调用所需的网关 Key 并绑定请求配置；编号即观测中的调用方 ID。",
     idColumnTitle: "编号（调用方 ID）",
   },
   models: { title: "公开模型", noun: "公开模型", description: "维护客户端请求名、Models.dev 基准关联与上游模型匹配规则。" },
-  policies: { title: "策略源码", noun: "策略", description: "维护可挂接到请求配置、上游与凭据的 Starlark 请求/响应策略脚本。" },
+  policies: { title: "策略脚本", noun: "策略", description: "维护可挂接到请求配置、上游与凭据的 Starlark 请求/响应策略脚本。" },
 };
 
 type Editor<T> = (props: {
@@ -206,7 +206,7 @@ function CredentialInterfacesCell({ item }: { item: Credential }) {
   const hasDormant = protocolOrder.some((family) => !item.authentication?.[family] && hasNonEmptyModelConfig(item.model_access?.[family]));
   if (!bound.length) {
     return hasDormant
-      ? <Badge tone="neutral" dot={false}>未绑定（留存名单）</Badge>
+      ? <Badge tone="neutral" dot={false}>已解绑（保留模型配置）</Badge>
       : <span className="text-xs text-muted-foreground">未绑定</span>;
   }
   return <div className="flex flex-wrap gap-1">
@@ -283,9 +283,9 @@ const profiles: Resource<typeof newProfile> = {
       title: "模型列表",
       display: (item) => {
         const mode = item.routing?.model_list_mode || "public_and_passthrough_models";
-        if (mode === "disabled") return <Badge tone="neutral" dot={false}>已关闭 (404)</Badge>;
+        if (mode === "disabled") return <Badge tone="neutral" dot={false}>已关闭（404）</Badge>;
         if (mode === "public_only") return <Badge tone="neutral" dot={false}>仅公开模型</Badge>;
-        return <Badge tone="good">公开 + 直通时名单</Badge>;
+        return <Badge tone="good">公开 + 直通名单</Badge>;
       },
     },
   ],
@@ -354,7 +354,7 @@ function CredentialDetail({ id }: { id: string }) {
   });
   if (!query.data) return query.error ? <ErrorNotice error={query.error} reload={() => void query.refetch()} /> : <Loading />;
   const item = query.data.item;
-  const upstreamLabel = upstreamQuery.data?.item ? nameOf(upstreamQuery.data.item) + " (#" + item.upstream_id + ")" : "所属上游 #" + item.upstream_id;
+  const upstreamLabel = upstreamQuery.data?.item ? nameOf(upstreamQuery.data.item) + "（#" + item.upstream_id + "）" : "所属上游 #" + item.upstream_id;
   return <>
     <PageHeader title="凭据与模型" parent={<Link to="/$category/$id"
       params={{ category: "upstreams", id: item.upstream_id }}>{upstreamLabel}</Link>} />
@@ -418,7 +418,7 @@ function CredentialWorkspace({ upstreamId, initial, active: workspaceActive = tr
           <br />
           <span className="mono-num">#{item.id}</span> · {item.enabled === true ? "启用" : item.enabled === false ? "停用" : "状态未知"}
           {item.material_hint && <> · <code className="text-[11px]">{item.material_hint}</code></>}
-          {entry?.dirty && <span style={{ color: "var(--warn-fg)" }}> · 未保存草稿</span>}
+          {entry?.dirty && <span style={{ color: "var(--warn-fg)" }}> · 未保存</span>}
         </>,
       };
     })} active={active} onSelect={(key) => select(key)}
@@ -452,8 +452,8 @@ function InterfaceCredentials({ family, upstream, items, onOpenCredentials }: {
   return <div className="interface-credentials">
     <div className="flex flex-wrap items-center justify-between gap-2">
       <div>
-        <h3>覆盖此接口的凭据（反查）</h3>
-        <p className="text-xs text-muted-foreground">凭据归属于整个上游，可同时绑定多个原生接口；此处仅反查此接口的绑定与覆盖状态。</p>
+        <h3>使用此接口的凭据</h3>
+        <p className="text-xs text-muted-foreground">查看所属上游下已绑定此接口的凭据与生效认证方式。</p>
       </div>
       {onOpenCredentials && (
         <Button variant="quiet" className="!min-h-7.5 !px-2 !py-1 !text-xs" onClick={onOpenCredentials}>
@@ -501,7 +501,7 @@ function InterfaceCredentials({ family, upstream, items, onOpenCredentials }: {
 
         {dormant && dormant.length > 0 && (
           <div className="grid gap-1.5 rounded-[7px] border border-dashed border-border bg-muted/35 px-3 py-2">
-            <span className="text-xs font-medium text-muted-foreground">未绑定（仅留存休眠模型设置）</span>
+            <span className="text-xs font-medium text-muted-foreground">已解绑（保留已配模型）</span>
             <ul className="interface-credential-list grid gap-1.5 opacity-85">
               {dormant.map((item) => (
                 <li key={item.id} className="flex flex-wrap items-center gap-2">
@@ -509,7 +509,7 @@ function InterfaceCredentials({ family, upstream, items, onOpenCredentials }: {
                     params={{ category: "credentials", id: item.id }} hash={"interface-" + family}>{nameOf(item)}</Link>
                   <IdPill id={item.id} />
                   <Enabled enabled={item.enabled} />
-                  <Badge tone="neutral" dot={false}>未绑定 · 留存名单</Badge>
+                  <Badge tone="neutral" dot={false}>已解绑 · 保留已配模型</Badge>
                 </li>
               ))}
             </ul>
@@ -626,7 +626,7 @@ function ResourceList<T extends Item, R = PolicyReference>({ resource }: { resou
           onClick={() => setAutoRefresh((prev) => !prev)}
         >
           <Activity size={14} className={autoRefresh ? "animate-pulse" : undefined} />
-          {autoRefresh ? "自动刷新 15s" : "自动刷新"}
+          {autoRefresh ? "自动刷新 15 秒" : "自动刷新"}
         </Button>
       )}
       <RefreshButton busy={query.isFetching || (isRuntimeCategory && runtimeQuery.isFetching)} onClick={handleRefresh} />
@@ -692,7 +692,7 @@ function ResourceList<T extends Item, R = PolicyReference>({ resource }: { resou
       {items?.length === 0 && <Empty>
         {hasFilterActive ? (
           <div className="flex flex-wrap items-center justify-center gap-2">
-            <span>没有匹配筛选条件的对象</span>
+            <span>没有匹配的{names.noun}</span>
             <Button
               variant="outline"
               className="!min-h-7 !px-2.5 !py-0.5 !text-xs"
@@ -952,7 +952,7 @@ function ResourceForm<T extends Item, R = PolicyReference>({ resource, original,
       () => api<MutationResult>(path + "/state", { method: "POST", body: { enabled: value, abort, baseline: baseline.marks?.enabled } }),
       async (result) => {
         notifyMutation(result, {
-          title: value ? "已启用" + names.noun : abort ? "已停用并强中止" + names.noun : "已停用" + names.noun,
+          title: value ? "已启用" + names.noun : abort ? "已停用并中止" + names.noun : "已停用" + names.noun,
           dedupeKey: `state-${category}-${id}`,
         });
         await updateBaseline(true);
@@ -966,13 +966,14 @@ function ResourceForm<T extends Item, R = PolicyReference>({ resource, original,
     onClick={() => void refreshConfiguration()} /> : undefined;
   const formID = credential ? "save-credential-" + (id || "new") : "save-resource-" + category + "-" + (id || "new");
   const saveResult = operation.data?.result;
+  const saveAppLabel = saveResult ? applicationLabels[saveResult.application] : "";
   const saveStatus = operation.busy ? "正在提交…"
-    : problem?.code === "commit_unknown" ? "提交结果未知，请核实当前状态"
-    : saveResult && operation.error ? "已保存 · " + applicationLabels[saveResult.application] + " · 当前配置读取失败"
-    : saveResult ? "已保存 · " + applicationLabels[saveResult.application] + (dirty ? " · 有后续未保存修改" : "")
-    : problem?.code === "edit_baseline" ? "编辑基线已失效"
+    : problem?.code === "commit_unknown" ? "无法确认是否保存成功，请刷新核实"
+    : saveResult && operation.error ? ["已保存", saveAppLabel, "当前配置读取失败"].filter(Boolean).join(" · ")
+    : saveResult ? ["已保存", saveAppLabel, dirty ? "有未保存修改" : ""].filter(Boolean).join(" · ")
+    : problem?.code === "edit_baseline" ? "配置已被更新"
     : operation.error ? (showInlineError ? "操作未完成，请查看下方错误" : "操作未完成，请查看提示")
-    : dirty ? "有未保存的修改" : id ? "已与保存版本同步" : "填写认证及模型配置";
+    : dirty ? "有未保存修改" : id ? "已保存" : "填写密钥与模型配置";
 
   const headerTitle = id
     ? <span className="inline-flex flex-wrap items-center gap-2.5">
@@ -983,7 +984,7 @@ function ResourceForm<T extends Item, R = PolicyReference>({ resource, original,
     : "新建" + names.noun;
 
   const headerDescription = id
-    ? (category === "gateway-keys" ? "此网关 Key 的编号 #" + id + " 即观测记录中的调用方编号（caller_id）。" : names.description)
+    ? (category === "gateway-keys" ? "编号 #" + id + " 可在「统计分析」与「明细观测」中按此网关 Key 筛选。" : names.description)
     : names.description;
 
   return <>
@@ -994,7 +995,7 @@ function ResourceForm<T extends Item, R = PolicyReference>({ resource, original,
       parent={owningUpstream ? <Link to="/$category/$id" params={{ category: "upstreams", id: owningUpstream }}>所属上游 #{owningUpstream}</Link>
         : <Link to="/$category" params={{ category }}>{names.title}</Link>}
       actions={id && !deleted && <>
-        {dirty && <Badge tone="warn">有未保存草稿</Badge>}
+        {dirty && <Badge tone="warn">有未保存修改</Badge>}
         {reloadAction}
       </>} />}
     {splitUpstream && !deleted && <div className="setup-tabs mb-5" aria-label="上游配置分区">
@@ -1038,10 +1039,10 @@ function ResourceForm<T extends Item, R = PolicyReference>({ resource, original,
       />
       {observed && <div className="notice notice-warn">
         <div>
-          <strong>已读取服务端最新配置，当前页面仍保留您的未保存草稿</strong>
-          <p>如需采用服务端最新内容，请确认放弃本地未保存草稿。</p>
+          <strong>已读取服务端最新配置，当前页面仍保留您的未保存修改</strong>
+          <p>如需采用服务端最新内容，请确认放弃本地未保存修改。</p>
           <div className="mt-2.5">
-            <Confirm label="放弃草稿并载入最新配置" title="放弃当前未保存草稿"
+            <Confirm label="放弃修改并载入最新配置" title="放弃当前未保存修改" confirmLabel="放弃并载入"
               description="当前表单中的未保存修改将被丢弃，并替换为服务端最新保存的配置。" dangerous={false} onConfirm={() => installCurrent(observed)} />
           </div>
         </div>
@@ -1118,20 +1119,22 @@ function ResourceForm<T extends Item, R = PolicyReference>({ resource, original,
             {enabled !== true && <Button variant="outline" disabled={!maySubmit} onClick={() => setEnabled(true)}>启用</Button>}
             {enabled !== false && <Confirm
               dangerous={false}
-              label="常规停用"
+              label="停用"
               title={"停用" + names.noun}
-              description="停用后将禁止使用此对象发起新的调用，不影响已在途的请求；后续可随时重新启用。"
+              confirmLabel="确认停用"
+              description="停用后不再接收新请求，不影响进行中的请求；后续可随时重新启用。"
               disabled={!maySubmit}
               onConfirm={() => setEnabled(false)}
             />}
             {category === "credentials" && <Link className="button button-outline" to="/$category/$id" params={{ category: "replace-credential", id }}>新建凭据并替换引用</Link>}
-          </div> : <p className="text-xs text-muted-foreground">删除操作不可撤销；若当前对象仍被引用，系统将拒绝删除并列出关联项。</p>}
+          </div> : <p className="text-xs text-muted-foreground">删除后无法恢复；若仍被其他配置引用，系统会阻止删除并列出关联项。</p>}
           <div className="danger-group">
             {resource.getEnabled && enabled !== false && <Confirm
               dangerous
               label="停用并强中止"
               title={"停用并强中止" + names.noun}
-              description="立即停用并向当前仍在途的适用请求发出中止指令。本地停止核实状态将在操作结果中显示。"
+              confirmLabel="停用并中止"
+              description="立即停用并中止当前进行中的请求，正在生成的回复会被立即中断报错。"
               disabled={!maySubmit}
               onConfirm={() => setEnabled(false, true)}
             />}
@@ -1139,7 +1142,8 @@ function ResourceForm<T extends Item, R = PolicyReference>({ resource, original,
               dangerous
               label={<><Trash2 size={14} />删除{names.noun}</>}
               title={"永久删除" + names.noun}
-              description="删除将从数据库永久移除此对象，并按关联规则清理或校验引用关系。"
+              confirmLabel="永久删除"
+              description="删除后无法恢复；若仍被其他配置引用，系统会阻止删除并列出关联项。"
               disabled={!maySubmit}
               onConfirm={() => void operation.run(
                 () => api(path, { method: "DELETE" }),

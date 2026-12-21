@@ -130,8 +130,8 @@ function ProxyFields({
     <div ref={containerRef} className="grid min-w-0 gap-4">
       <div className="form-grid">
         <Field
-          label="管理显示名（可选）"
-          hint="便于在列表与上游出口选择框中辨识，留空时显示代理地址。"
+          label="显示名称"
+          hint="可选，留空时直接显示代理地址。"
           error={displayNameError}
         >
           <input
@@ -181,13 +181,13 @@ function ProxyFields({
       </div>
 
       <fieldset className="form-fieldset">
-        <legend>可选认证凭据</legend>
+        <legend>代理认证（可选）</legend>
         <div className="form-grid">
           <Field
-            label="用户名（可选）"
+            label="用户名"
             hint={isSocks5
-              ? "SOCKS5 设置密码时须同时填写用户名，且字节长度均不超过 255。"
-              : "留空表示无用户名；HTTP/HTTPS 用户名不可含冒号 (:)。"}
+              ? "SOCKS5 设置密码时须同时填写用户名，且长度均不超过 255 字节。"
+              : "HTTP/HTTPS 用户名不可含冒号（:）。"}
             error={usernameError}
           >
             <input
@@ -198,7 +198,7 @@ function ProxyFields({
               spellCheck={false}
               className="font-mono"
               aria-invalid={!!usernameError || undefined}
-              placeholder="留空表示无用户名"
+              placeholder="可选，留空表示无需认证"
               value={value.username ?? ""}
               onChange={(event) => {
                 clearError();
@@ -210,18 +210,18 @@ function ProxyFields({
           {!isEdit || !hasSavedPassword ? (
             <div className="field">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <label htmlFor={passwordId}>密码（可选）</label>
+                <label htmlFor={passwordId}>密码</label>
                 {isEdit && (
                   value.password
                     ? <Badge tone="warn" dot={false}>待保存设置</Badge>
-                    : <Badge tone="neutral" dot={false}>未设置密码</Badge>
+                    : <Badge tone="neutral" dot={false}>未设置</Badge>
                 )}
               </div>
               <SecretInput
                 id={passwordId}
                 data-field="password"
                 aria-invalid={!!passwordError || undefined}
-                placeholder={isEdit ? "输入代理密码" : "留空表示不设置密码"}
+                placeholder="可选，输入代理密码"
                 value={value.password ?? ""}
                 onChange={(event) => {
                   clearError();
@@ -231,21 +231,21 @@ function ProxyFields({
               {passwordError ? (
                 <span role="alert" className="field-error">{passwordError}</span>
               ) : isEdit ? (
-                <small>当前未设置密码；留空保持无密码状态，输入并保存后启用密码认证。</small>
+                <small>留空保持无密码状态，输入并保存后启用。</small>
               ) : (
-                <small>留空表示不设置密码；密码仅提交服务端保存，不写入浏览器本地存储。</small>
+                <small>可选，留空表示不设置密码。</small>
               )}
             </div>
           ) : (
             <div className="field">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <label htmlFor={passwordId}>密码（可选）</label>
+                <label htmlFor={passwordId}>密码</label>
                 {value.clear_password ? (
-                  <Badge tone="warn" dot={false}>待保存清除</Badge>
+                  <Badge tone="warn" dot={false}>待清除</Badge>
                 ) : value.password ? (
-                  <Badge tone="warn" dot={false}>待保存更换</Badge>
+                  <Badge tone="warn" dot={false}>待更换</Badge>
                 ) : (
-                  <Badge tone="good" dot={false}>已设置密码</Badge>
+                  <Badge tone="good" dot={false}>已设置</Badge>
                 )}
               </div>
 
@@ -270,13 +270,13 @@ function ProxyFields({
                   clearError();
                   onChange(withPasswordState(value, undefined, clear || undefined));
                 }}
-                clearNoticeText="保存修改后将清除已保存的代理密码。"
+                clearNoticeText="点击保存后将清除当前代理密码"
               />
 
               {passwordError ? (
                 <span role="alert" className="field-error">{passwordError}</span>
               ) : (
-                <small>默认不回显原文；可按需原位查看、点击「更换」输入新密码，或点击「清除」并在保存后移除密码。</small>
+                <small>点击「查看」可按需查看明文，或点击「更换」「清除」后保存生效。</small>
               )}
             </div>
           )}

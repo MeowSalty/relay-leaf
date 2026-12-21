@@ -12,7 +12,7 @@ import { classifyBlockingProblem, notifyError, notifyMutation, ProblemModal, toa
 import { buildPolicyFixPrompt, POLICY_TEMPLATES, STARLARK_LLM_SPEC, type PolicyTemplate } from "./policy-assist";
 import { refreshResources, type Resource, useOperation } from "./resources";
 import {
-  Badge, Button, Checkbox, Confirm, CreationActions, DateTime, Empty, ErrorNotice, Field, IdPill, Loading,
+  Badge, Button, Checkbox, Confirm, CreationActions, DateTime, Empty, ErrorNotice, Field, HelpTip, IdPill, Loading,
   MutationNotice, PageHeader, Panel, ResourceReference, UnsavedChangesGuard,
 } from "./ui";
 
@@ -38,7 +38,7 @@ type Policy = Item & {
 const initialRule: Rule = { mode: "exact", pattern: "", ignore_case: false, enabled: true };
 const matchLabels: Record<Match["mode"], string> = {
   exact: "精确匹配",
-  contains: "包含子串",
+  contains: "包含",
   regex: "正则表达式",
 };
 
@@ -49,7 +49,7 @@ function modelPatch(before: Model, after: Model, marks: Marks) {
   const pickedFollow = after.next_follow ?? after.follow_catalog;
   let follow_catalog = change(before.follow_catalog, pickedFollow, marks.follow_catalog);
   if (before.follow_catalog && catalog_id?.value) {
-    if (after.next_follow == null) throw new Error("请选择是否继续跟随新的目录 ID。");
+    if (after.next_follow == null) throw new Error("请选择是否自动跟随新目录的候选模型");
     if (!follow_catalog && typeof marks.follow_catalog === "string") {
       follow_catalog = { baseline: marks.follow_catalog, value: pickedFollow };
     }
@@ -62,7 +62,7 @@ function modelPatch(before: Model, after: Model, marks: Marks) {
 type CatalogEntry = { id: string; name: string };
 type CatalogStatus = { fetched_at?: string; unavailable?: boolean };
 type CatalogSearchResponse = CatalogStatus & { items: CatalogEntry[] };
-const catalogRefreshDescription = "下载最新 Models.dev 目录到本地；开启自动跟随的公开模型将按新目录更新候选。";
+const catalogRefreshDescription = "下载最新 Models.dev 目录到本地；开启自动跟随的公开模型将同步更新目录候选模型。";
 
 function defaultRequestNameFromCatalog(catalogID: string) {
   const split = catalogID.indexOf("/");
@@ -103,31 +103,32 @@ function CatalogRefreshHint() {
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs text-muted-foreground">
         <span className="inline-flex flex-wrap items-center gap-1.5">
           {statusQuery.isLoading ? (
-            "正在读取本地目录快照状态…"
+            "正在读取 Models.dev 目录状态…"
           ) : statusQuery.isError ? (
-            "暂时无法读取本地目录快照状态"
+            "暂时无法读取 Models.dev 目录状态"
           ) : statusQuery.data?.unavailable ? (
-            "本地目录文件不可用，已采纳的候选仍保留。请更新目录。"
+            "Models.dev 目录暂不可用，已保存的配置不受影响，请更新目录"
           ) : fetchedAt ? (
             <>
-              <span>本地目录快照更新于</span>
+              <span>Models.dev 目录更新于</span>
               <DateTime value={fetchedAt} />
             </>
           ) : (
-            "本地尚未拉取 Models.dev 目录快照，可直接手填或先更新目录"
+            "尚未拉取 Models.dev 目录，可直接手填或先更新目录"
           )}
         </span>
         <Confirm
           label={<><RefreshCw size={12} className={operation.busy ? "animate-spin" : ""} />更新目录</>}
-          title="更新 Models.dev 基准目录"
+          title="更新 Models.dev 目录"
           description={catalogRefreshDescription}
+          confirmLabel="更新目录"
           dangerous={false}
           disabled={operation.busy || operation.blocked}
           onConfirm={() =>
             void operation.run(
               () => api<MutationResult>("/catalog/refresh", { method: "POST", body: {} }),
               async (result) => {
-                notifyMutation(result, { title: "Models.dev 基准目录已更新", dedupeKey: "catalog-refresh" });
+                notifyMutation(result, { title: "Models.dev 目录已更新", dedupeKey: "catalog-refresh" });
                 await invalidateCatalogQueries(client);
               },
               (err) => {
@@ -313,20 +314,20 @@ function CatalogCombobox({
           }}
         >
           {query.isFetching && !items.length && (
-            <div className="catalog-combobox-empty">正在检索本地目录快照…</div>
+            <div className="catalog-combobox-empty">正在检索 Models.dev 目录…</div>
           )}
           {query.isError && (
             <div className="catalog-combobox-empty text-destructive">
-              目录查询失败，仍可直接手填目录 ID。
+              目录查询失败，仍可直接手填目录 ID
             </div>
           )}
           {!query.isFetching && !query.isError && items.length === 0 && (
             <div className="catalog-combobox-empty">
               {query.data?.unavailable
-                ? "本地目录文件不可用，可直接手填或更新目录。"
+                ? "Models.dev 目录暂不可用，可直接手填或先更新目录"
                 : query.data?.fetched_at
-                ? "本地快照中无匹配条目，可直接保留手填值。"
-                : "本地尚未拉取目录快照，可直接手填或点击下方「更新目录」。"}
+                ? "Models.dev 目录中无匹配条目，可直接保留手填值"
+                : "尚未拉取 Models.dev 目录，可直接手填或先更新目录"}
             </div>
           )}
           {items.length > 0 && (
@@ -394,7 +395,7 @@ function ModelFields({ value, onChange }: { value: Model; onChange: (value: Mode
           <label className="text-[13px] font-medium text-foreground">Models.dev 目录 ID</label>
           {value.catalog_id ? (
             <Badge tone={followEffective ? "good" : "neutral"}>
-              {followEffective ? "自动跟随" : "仅关联基准"}
+              {followEffective ? "自动跟随" : "仅关联"}
             </Badge>
           ) : (
             <Badge tone="neutral" dot={false}>未关联</Badge>
@@ -423,7 +424,7 @@ function ModelFields({ value, onChange }: { value: Model; onChange: (value: Mode
         <CatalogRefreshHint />
 
         {requireFollowChoice ? (
-          <Field label="新目录的跟随方式">
+          <Field label="新目录的跟随方式" hint="目录已变更，请确认是否自动跟随新目录的候选模型">
             <select
               required
               value={value.next_follow == null ? "" : String(value.next_follow)}
@@ -432,20 +433,20 @@ function ModelFields({ value, onChange }: { value: Model; onChange: (value: Mode
               }
             >
               <option value="">请选择…</option>
-              <option value="true">跟随该目录 ID</option>
-              <option value="false">仅关联目录 ID</option>
+              <option value="true">自动跟随新目录候选</option>
+              <option value="false">仅关联，不自动跟随</option>
             </select>
           </Field>
         ) : (
           value.catalog_id && (
             <div className="profile-toggle-row">
               <div>
-                <div className="text-[13px] font-medium">自动跟随基准候选</div>
-                <div className="text-xs text-muted-foreground">自动启用该基准下的全部上游模型候选并随目录刷新同步，不影响手工规则。</div>
+                <div className="text-[13px] font-medium">自动跟随目录候选模型</div>
+                <div className="text-xs text-muted-foreground">启用该目录项下的全部候选模型并随目录更新同步，不影响手工规则。</div>
               </div>
               <input
                 type="checkbox"
-                aria-label="自动跟随基准候选"
+                aria-label="自动跟随目录候选模型"
                 checked={followEffective}
                 onChange={(event) => onChange({ ...value, follow_catalog: event.target.checked, next_follow: undefined })}
               />
@@ -497,7 +498,7 @@ function isRowTouched(row: ModelDraftRow) {
 function errorMessageOf(error: unknown) {
   if (error instanceof APIError) return error.problem.message || error.message;
   if (error instanceof Error) return error.message;
-  return "提交失败，请重试。";
+  return "提交失败，请重试";
 }
 
 function BatchCatalogPicker({
@@ -526,7 +527,7 @@ function BatchCatalogPicker({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h3 className="text-[13.5px] font-semibold text-foreground">从 Models.dev 目录快速多选</h3>
-          <p className="text-xs text-muted-foreground">点击模型即可加入或移出下方待创建队列，不遮挡下方表单。</p>
+          <p className="text-xs text-muted-foreground">点击模型即可加入或移出下方待创建列表</p>
         </div>
         <Button variant="quiet" onClick={onClose}>
           <X size={14} />收起
@@ -550,14 +551,14 @@ function BatchCatalogPicker({
       {!query.isFetching && !query.error && items.length === 0 && (
         <Empty>
           {query.data?.unavailable
-            ? "本地目录文件不可用，请更新目录。"
+            ? "Models.dev 目录暂不可用，请先更新目录"
             : query.data?.fetched_at
-            ? "当前本地快照中无匹配条目"
-            : "本地尚未拉取 Models.dev 快照，可点击上方「更新目录」获取"}
+            ? "Models.dev 目录中无匹配条目"
+            : "尚未拉取 Models.dev 目录，请先更新目录"}
         </Empty>
       )}
       {items.length > 0 && (
-        <div className="catalog-picker-chips" role="group" aria-label="Models.dev 目录候选">
+        <div className="catalog-picker-chips" role="group" aria-label="Models.dev 目录候选模型">
           {items.map((entry) => {
             const active = selectedCatalogIDs.has(entry.id);
             return (
@@ -679,11 +680,11 @@ export function NewModelsPage() {
       const req = row.request_name.trim();
       if (!req) {
         validationFailed = true;
-        return { ...row, status: { kind: "error" as const, message: "请填写公开请求名。" } };
+        return { ...row, status: { kind: "error" as const, message: "请填写公开请求名" } };
       }
       if (seenNames.has(req)) {
         validationFailed = true;
-        return { ...row, status: { kind: "error" as const, message: "与本批其他条目的公开请求名重复。" } };
+        return { ...row, status: { kind: "error" as const, message: "与本批其他条目的公开请求名重复" } };
       }
       seenNames.add(req);
       return row;
@@ -692,7 +693,7 @@ export function NewModelsPage() {
     if (validationFailed) {
       setRows(validated);
       if (!isMulti) {
-        setSingleError(new Error("请先填写公开请求名。"));
+        setSingleError(new Error("请先填写公开请求名"));
       }
       return;
     }
@@ -734,7 +735,7 @@ export function NewModelsPage() {
           setRows((current) =>
             current.map((item) =>
               item.uid === row.uid
-                ? { ...item, status: { kind: "unknown", message: "提交结果未知，请前往公开模型列表核实后再决定是否重试。" } }
+                ? { ...item, status: { kind: "unknown", message: "状态待核实，请前往公开模型列表核实后再决定是否重试。" } }
                 : item,
             ),
           );
@@ -769,7 +770,7 @@ export function NewModelsPage() {
       <UnsavedChangesGuard dirty={hasPendingDirty} />
       <PageHeader
         title="新建公开模型"
-        description="维护客户端请求名、Models.dev 基准关联与上游模型匹配规则，支持单条或批量创建。"
+        description="填写客户端请求名，可关联 Models.dev 目录，支持单条或批量创建。"
         parent={<Link to="/$category" params={{ category: "models" }}>公开模型</Link>}
       />
 
@@ -848,11 +849,11 @@ export function NewModelsPage() {
                     <strong>
                       批量提交完成：成功 {batchSummary.created} 条
                       {batchSummary.failed > 0 ? `，失败 ${batchSummary.failed} 条` : ""}
-                      {batchSummary.unknown > 0 ? `，结果未知 ${batchSummary.unknown} 条` : ""}
+                      {batchSummary.unknown > 0 ? `，状态待核实 ${batchSummary.unknown} 条` : ""}
                     </strong>
                     <p>
                       {batchSummary.failed > 0 || batchSummary.unknown > 0
-                        ? "已成功的条目已锁定；可修正失败条目后继续提交，结果未知的条目请先在列表中核实。"
+                        ? "已成功的条目无需重复提交；可修正失败条目后继续提交，状态待核实的条目请先在列表中核实。"
                         : "所有公开模型均已创建，可点击对应条目进入详情配置匹配规则，或返回列表查看。"}
                     </p>
                   </div>
@@ -866,7 +867,7 @@ export function NewModelsPage() {
                       <label className="text-[13px] font-medium text-foreground">Models.dev 目录 ID</label>
                       {singleRow.catalog_id.trim() ? (
                         <Badge tone={singleRow.follow_catalog ? "good" : "neutral"}>
-                          {singleRow.follow_catalog ? "自动跟随" : "仅关联基准"}
+                          {singleRow.follow_catalog ? "自动跟随" : "仅关联"}
                         </Badge>
                       ) : (
                         <Badge tone="neutral" dot={false}>未关联</Badge>
@@ -896,14 +897,14 @@ export function NewModelsPage() {
                     {singleRow.catalog_id.trim() && (
                       <div className="profile-toggle-row">
                         <div>
-                          <div className="text-[13px] font-medium">自动跟随基准候选</div>
+                          <div className="text-[13px] font-medium">自动跟随目录候选模型</div>
                           <div className="text-xs text-muted-foreground">
-                            自动启用该基准下的全部上游模型候选并随目录刷新同步，不影响手工规则。
+                            启用该目录项下的全部候选模型并随目录更新同步，不影响手工规则。
                           </div>
                         </div>
                         <input
                           type="checkbox"
-                          aria-label="自动跟随基准候选"
+                          aria-label="自动跟随目录候选模型"
                           checked={singleRow.follow_catalog}
                           onChange={(event) => updateRow(singleRow.uid, { follow_catalog: event.target.checked })}
                         />
@@ -957,10 +958,10 @@ export function NewModelsPage() {
                               </>
                             )}
                             {row.status.kind === "unknown" && (
-                              <Badge tone="warn">结果未知</Badge>
+                              <Badge tone="warn">状态待核实</Badge>
                             )}
                             {row.status.kind === "error" && (
-                              <Badge tone="danger">未创建</Badge>
+                              <Badge tone="danger">创建失败</Badge>
                             )}
                           </div>
                           <div className="flex flex-wrap items-center gap-3">
@@ -1023,7 +1024,7 @@ export function NewModelsPage() {
                               required
                               disabled={locked}
                               className="font-mono"
-                              placeholder="例如 glm-5.3-flash"
+                              placeholder="例如 gpt-4.1 或 claude-sonnet-4-5"
                               value={row.request_name}
                               onChange={(event) => updateRow(row.uid, { request_name: event.target.value })}
                             />
@@ -1063,7 +1064,7 @@ export function NewModelsPage() {
                     {submitting
                       ? "正在提交…"
                       : isMulti
-                        ? `批量创建 (${pendingRows.length})`
+                        ? `批量创建（${pendingRows.length}）`
                         : "创建公开模型"}
                   </Button>
                 ) : (
@@ -1116,12 +1117,12 @@ function CatalogStatusStrip() {
 
   return (
     <div className="mb-4 grid gap-3">
-      <section aria-label="Models.dev 基准目录状态" className="surface px-4.5 py-2.5">
+      <section aria-label="Models.dev 目录状态" className="surface px-4.5 py-2.5">
         <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
           <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-xs">
-            <span className="font-semibold text-foreground">Models.dev 基准目录</span>
+            <span className="font-semibold text-foreground">Models.dev 目录</span>
             {query.isLoading ? (
-              <span className="text-muted-foreground">正在读取快照状态…</span>
+              <span className="text-muted-foreground">正在读取目录状态…</span>
             ) : query.isError ? (
               <Badge tone="danger">读取失败</Badge>
             ) : fetchedAt ? (
@@ -1133,20 +1134,21 @@ function CatalogStatusStrip() {
                 </span>
               </>
             ) : (
-              <Badge tone="warn">{query.data?.unavailable ? "本地文件不可用，请更新目录" : "尚未拉取"}</Badge>
+              <Badge tone="warn">{query.data?.unavailable ? "目录暂不可用，请更新目录" : "尚未拉取"}</Badge>
             )}
           </div>
           <Confirm
             label={<><RefreshCw size={14} className={operation.busy ? "animate-spin" : ""} />更新目录</>}
-            title="更新 Models.dev 基准目录"
+            title="更新 Models.dev 目录"
             description={catalogRefreshDescription}
+            confirmLabel="更新目录"
             dangerous={false}
             disabled={operation.busy || operation.blocked}
             onConfirm={() =>
               void operation.run(
                 () => api<MutationResult>("/catalog/refresh", { method: "POST", body: {} }),
                 async (result) => {
-                  notifyMutation(result, { title: "Models.dev 基准目录已更新", dedupeKey: "catalog-refresh" });
+                  notifyMutation(result, { title: "Models.dev 目录已更新", dedupeKey: "catalog-refresh" });
                   await invalidateCatalogQueries(client);
                 },
                 (err) => {
@@ -1166,7 +1168,7 @@ function CatalogStatusStrip() {
         onReload={reloadStatus}
       />
       {query.error && (
-        <ErrorNotice error={query.error} message="暂时无法读取本地目录快照状态。" reload={() => void query.refetch()} />
+        <ErrorNotice error={query.error} message="暂时无法读取 Models.dev 目录状态" reload={() => void query.refetch()} />
       )}
       {showBlockingFallback && operation.error && (
         <ErrorNotice error={operation.error} reload={reloadStatus} />
@@ -1179,7 +1181,7 @@ function RuleFields({ value, onChange }: { value: Rule; onChange: (value: Rule) 
   return (
     <>
       <div className="form-grid">
-        <Field label="匹配方式" hint={value.mode === "regex" ? "使用 Go RE2 语法。" : undefined}>
+        <Field label="匹配方式" hint={value.mode === "regex" ? "使用 RE2 正则语法（不支持前瞻/回溯）" : undefined}>
           <select
             value={value.mode}
             onChange={(event) => onChange({ ...value, mode: event.target.value as Match["mode"] })}
@@ -1189,7 +1191,7 @@ function RuleFields({ value, onChange }: { value: Rule; onChange: (value: Rule) 
             ))}
           </select>
         </Field>
-        <Field label="上游模型匹配模式">
+        <Field label="匹配内容">
           <input
             required
             className="font-mono"
@@ -1323,33 +1325,35 @@ function ModelRules({ item, marks, reload }: { item: Model; marks: Marks; reload
   function toggleEnabled(rule: Rule) {
     if (!rule.id || operation.blocked || operation.busy) return;
     const ruleMarks = ruleMarkRecord(rule.id);
+    const nextEnabled = !rule.enabled;
     setErrorSource("action");
     void operation.run(
       async () => {
-        const enabled = change(rule.enabled, !rule.enabled, ruleMarks.enabled);
+        const enabled = change(rule.enabled, nextEnabled, ruleMarks.enabled);
         return api<MutationResult>(path + "/" + rule.id, { method: "PATCH", body: { enabled } });
       },
       async (result) => {
-        notifyMutation(result, { title: "已切换规则状态" });
+        notifyMutation(result, { title: nextEnabled ? "已启用匹配规则" : "已停用匹配规则" });
         await afterSave();
       },
-      (err) => handleOperationError(err, "切换规则状态失败", false),
+      (err) => handleOperationError(err, nextEnabled ? "启用匹配规则失败" : "停用匹配规则失败", false),
     );
   }
 
   function toggleFollowCatalog() {
     if (!item.catalog_id || operation.blocked || operation.busy) return;
+    const nextFollow = !item.follow_catalog;
     setErrorSource("action");
     void operation.run(
       async () => {
-        const follow_catalog = change(item.follow_catalog, !item.follow_catalog, marks.follow_catalog);
+        const follow_catalog = change(item.follow_catalog, nextFollow, marks.follow_catalog);
         return api<MutationResult>("/models/" + item.id, { method: "PATCH", body: { follow_catalog } });
       },
       async (result) => {
-        notifyMutation(result, { title: "已更新自动跟随设置" });
+        notifyMutation(result, { title: nextFollow ? "已开启自动跟随" : "已关闭自动跟随" });
         await afterSave();
       },
-      (err) => handleOperationError(err, "更新自动跟随设置失败", false),
+      (err) => handleOperationError(err, nextFollow ? "开启自动跟随失败" : "关闭自动跟随失败", false),
     );
   }
 
@@ -1421,7 +1425,7 @@ function ModelRules({ item, marks, reload }: { item: Model; marks: Marks; reload
             >
               <div className="profile-section-head">
                 <h3 className="inline-flex flex-wrap items-center gap-2">
-                  <span>{editBase ? "编辑匹配规则" : "新建匹配规则"}</span>
+                  <span>{editBase ? "编辑匹配规则" : "添加匹配规则"}</span>
                   {editBase && draft.id && <IdPill id={draft.id} />}
                 </h3>
               </div>
@@ -1429,7 +1433,7 @@ function ModelRules({ item, marks, reload }: { item: Model; marks: Marks; reload
               <RuleFields value={draft} onChange={setDraft} />
               <div className="form-actions">
                 <Button type="submit" disabled={operation.busy || operation.blocked || ruleUnchanged}>
-                  <Save size={14} />{editBase ? "保存规则" : "创建规则"}
+                  <Save size={14} />{editBase ? "保存规则" : "添加规则"}
                 </Button>
                 <Button
                   variant="outline"
@@ -1450,7 +1454,7 @@ function ModelRules({ item, marks, reload }: { item: Model; marks: Marks; reload
       {!rules.length && (
         <Empty>
           {item.follow_catalog && item.catalog_id
-            ? "暂无额外手工规则（当前已开启基准跟随，目录候选会自动参与匹配）"
+            ? "暂无手工规则（已开启自动跟随，目录候选模型会自动参与匹配）"
             : "暂无手工匹配规则"}
         </Empty>
       )}
@@ -1461,7 +1465,7 @@ function ModelRules({ item, marks, reload }: { item: Model; marks: Marks; reload
               <tr>
                 <th scope="col">规则编号</th>
                 <th scope="col">匹配方式</th>
-                <th scope="col">上游模型匹配值</th>
+                <th scope="col">匹配内容</th>
                 <th scope="col">状态</th>
                 <th scope="col" className="text-right">操作</th>
               </tr>
@@ -1506,7 +1510,8 @@ function ModelRules({ item, marks, reload }: { item: Model; marks: Marks; reload
                         <Confirm
                           label={<><Trash2 size={13} />删除</>}
                           title="删除匹配规则"
-                          description="删除将永久移除此匹配规则；实际路由目标仍按剩余启用规则及调用方请求配置准入条件判定。"
+                          description="删除后无法恢复，该模型将按剩余启用规则继续匹配上游模型。"
+                          confirmLabel="确认删除"
                           disabled={operation.busy || operation.blocked}
                           onConfirm={() => {
                             setErrorSource("action");
@@ -1563,7 +1568,7 @@ export const modelResource: Resource<Model> = {
         item.display_name?.trim() ? item.display_name : <span className="text-muted-foreground">—</span>,
     },
     {
-      title: "Models.dev 基准",
+      title: "Models.dev 目录",
       display: (item) =>
         item.catalog_id ? (
           <code className="text-xs">{item.catalog_id}</code>
@@ -1572,12 +1577,15 @@ export const modelResource: Resource<Model> = {
         ),
     },
     {
-      title: "基准跟随",
-      display: (item) => (
-        <Badge tone={item.follow_catalog ? "good" : "neutral"}>
-          {item.follow_catalog ? "自动跟随" : "未跟随"}
-        </Badge>
-      ),
+      title: "自动跟随",
+      display: (item) =>
+        item.catalog_id ? (
+          <Badge tone={item.follow_catalog ? "good" : "neutral"}>
+            {item.follow_catalog ? "自动跟随" : "仅关联"}
+          </Badge>
+        ) : (
+          <Badge tone="neutral" dot={false}>未关联</Badge>
+        ),
     },
     {
       title: "匹配规则",
@@ -1586,7 +1594,7 @@ export const modelResource: Resource<Model> = {
         if (!rules.length) {
           return (
             <span className="text-muted-foreground">
-              {item.follow_catalog && item.catalog_id ? "仅基准跟随" : "暂无规则"}
+              {item.follow_catalog && item.catalog_id ? "仅自动跟随" : "暂无规则"}
             </span>
           );
         }
@@ -1711,14 +1719,14 @@ function PolicyFields({ value, onChange, error }: {
 
   async function copyToClipboard(text: string): Promise<boolean> {
     if (!navigator.clipboard?.writeText) {
-      toast.warn("浏览器禁止自动复制，请手动复制", { duration: 4000, dedupeKey: "clipboard-copy" });
+      toast.warn("复制失败，请检查浏览器剪贴板权限（需在 HTTPS 或本地环境下使用）", { duration: 4000, dedupeKey: "clipboard-copy" });
       return false;
     }
     try {
       await navigator.clipboard.writeText(text);
       return true;
     } catch {
-      toast.warn("浏览器禁止自动复制，请手动复制", { duration: 4000, dedupeKey: "clipboard-copy" });
+      toast.warn("复制失败，请检查浏览器剪贴板权限（需在 HTTPS 或本地环境下使用）", { duration: 4000, dedupeKey: "clipboard-copy" });
       return false;
     }
   }
@@ -1728,7 +1736,7 @@ function PolicyFields({ value, onChange, error }: {
     const ok = await copyToClipboard(STARLARK_LLM_SPEC);
     if (!ok) return;
     setCopiedSpec(true);
-    toast.success("已复制 AI 编写规范，可直接粘贴给大模型", { dedupeKey: "clipboard-copy" });
+    toast.success("已复制 AI 编写规范，可直接粘贴给 AI", { dedupeKey: "clipboard-copy" });
     specTimerRef.current = window.setTimeout(() => setCopiedSpec(false), 2000);
   }
 
@@ -1738,7 +1746,7 @@ function PolicyFields({ value, onChange, error }: {
     const ok = await copyToClipboard(buildPolicyFixPrompt(sourceText, sourceProblem));
     if (!ok) return;
     setCopiedFix(true);
-    toast.success("已复制当前脚本、报错与 AI 规范", { dedupeKey: "clipboard-copy" });
+    toast.success("已复制当前源码、报错与 AI 编写规范", { dedupeKey: "clipboard-copy" });
     fixTimerRef.current = window.setTimeout(() => setCopiedFix(false), 2000);
   }
 
@@ -1772,7 +1780,7 @@ function PolicyFields({ value, onChange, error }: {
             {sourceProblem && (
               <Button variant="outline" type="button" onClick={() => void handleCopyFixPrompt()}>
                 {copiedFix ? <Check size={13} /> : <Sparkles size={13} />}
-                {copiedFix ? "已复制修复提示" : "复制脚本与报错给 AI 修复"}
+                {copiedFix ? "已复制修复提示" : "复制给 AI 修复"}
               </Button>
             )}
           </div>
@@ -1782,7 +1790,7 @@ function PolicyFields({ value, onChange, error }: {
             ref={templatePopoverRef}
             id={templateMenuId}
             role="menu"
-            aria-label="Starlark 策略模板"
+            aria-label="策略模板"
             className="filter-popover"
             style={{
               left: popoverStyle.left,
@@ -1865,7 +1873,7 @@ function PolicyFields({ value, onChange, error }: {
           />
         </Suspense>
         <p className="text-xs text-muted-foreground">
-          保存时由服务端校验语法与钩子签名并高亮定位错误行列；可通过上方插入官方模板、复制 AI 编写规范，或在本地运行{" "}
+          保存时自动校验语法与钩子签名并定位报错行；也可在本地运行{" "}
           <code>relay-leaf policy check</code> / <code>policy test</code> 离线验证。
         </p>
       </section>
@@ -1885,8 +1893,8 @@ function PolicyReferencesPanel({ references }: { references?: PolicyReference[] 
 
   return (
     <Panel
-      title="挂接引用"
-      description="已保存引用含停用项；「当前生效」表示已进入运行配置。"
+      title="使用此策略的配置"
+      description="已保存的挂接含停用项；仅当所属对象与挂接均启用时才会生效"
       actions={
         items.length > 0 ? (
           <>
@@ -1901,7 +1909,7 @@ function PolicyReferencesPanel({ references }: { references?: PolicyReference[] 
       }
     >
       {items.length === 0 ? (
-        <Empty>暂无已保存引用</Empty>
+        <Empty>暂无已挂接的配置</Empty>
       ) : (
         <div className="table-scroll">
           <table className="data-table">
@@ -1911,7 +1919,12 @@ function PolicyReferencesPanel({ references }: { references?: PolicyReference[] 
                 <th scope="col">所属对象</th>
                 <th scope="col">顺序</th>
                 <th scope="col">挂接状态</th>
-                <th scope="col">恢复记忆</th>
+                <th scope="col">
+                  <span className="inline-flex items-center gap-1">
+                    恢复记忆
+                    <HelpTip text="开启后，策略可记住该上游的参数兼容情况，后续请求自动避开已知错误" />
+                  </span>
+                </th>
                 <th scope="col">当前生效</th>
               </tr>
             </thead>
@@ -1989,7 +2002,7 @@ export const policyResource: Resource<Policy> = {
       ),
     },
     {
-      title: "当前挂接引用",
+      title: "已挂接配置",
       display: (item) => {
         const refs = [
           { key: "request-profiles", label: "请求配置", count: item.request_profile_count ?? 0 },
@@ -2064,22 +2077,22 @@ function CatalogCandidates({
     : sortedCandidates;
 
   return (
-    <section aria-label="目录实际调用 ID" className="profile-section-card">
+    <section aria-label="目录候选模型" className="profile-section-card">
       <div className="profile-section-head">
         <div className="min-w-0 grid gap-1">
           <h3 className="inline-flex flex-wrap items-center gap-2">
-            <span>Models.dev 基准候选对照</span>
+            <span>Models.dev 目录候选模型</span>
             <code className="rounded bg-card px-1.5 py-0.5 text-xs font-normal">{baseID}</code>
             {followCatalog ? (
-              <Badge tone="good">已自动跟随生效</Badge>
+              <Badge tone="good">自动跟随</Badge>
             ) : (
-              <Badge tone="neutral">仅关联，未跟随</Badge>
+              <Badge tone="neutral">仅关联</Badge>
             )}
           </h3>
           <p className="text-xs text-muted-foreground">
             {followCatalog
-              ? "已开启基准自动跟随，以下候选会自动参与匹配；如需脱离目录刷新可转为手工规则，或在右侧关闭跟随。"
-              : "当前未开启自动跟随，以下候选不会自动生效；可在右侧一键开启，或按需采纳为手工规则。"}
+              ? "以下目录候选模型会自动参与匹配并随目录更新；如需固定某条，可转为手工规则。"
+              : "以下目录候选模型不会自动生效；可开启自动跟随，或按需采纳为手工规则。"}
           </p>
         </div>
         {onToggleFollow && (
@@ -2123,20 +2136,21 @@ function CatalogCandidates({
         <div role="status" className="notice notice-warn">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <strong>{query.data.unavailable ? "本地目录文件不可用，暂时无法核查" : "当前本地目录快照中未找到关联基准"} <code>{baseID}</code></strong>
-              <p>原有基准关联、已采纳的候选和手工规则均保留。可更新 Models.dev 目录后重新核查。</p>
+              <strong>{query.data.unavailable ? "Models.dev 目录暂不可用，暂时无法核查" : "Models.dev 目录中未找到"} <code>{baseID}</code></strong>
+              <p>原有目录关联和手工规则均不受影响，可更新 Models.dev 目录后重新核查。</p>
             </div>
             <Confirm
               label={<><RefreshCw size={14} className={refreshOperation.busy ? "animate-spin" : ""} />更新目录</>}
-              title="更新 Models.dev 基准目录"
+              title="更新 Models.dev 目录"
               description={catalogRefreshDescription}
+              confirmLabel="更新目录"
               dangerous={false}
               disabled={refreshOperation.busy || refreshOperation.blocked}
               onConfirm={() =>
                 void refreshOperation.run(
                   () => api<MutationResult>("/catalog/refresh", { method: "POST", body: {} }),
                   async (result) => {
-                    notifyMutation(result, { title: "Models.dev 基准目录已更新", dedupeKey: "catalog-refresh" });
+                    notifyMutation(result, { title: "Models.dev 目录已更新", dedupeKey: "catalog-refresh" });
                     await invalidateCatalogQueries(client);
                   },
                   (err) => {
@@ -2151,13 +2165,13 @@ function CatalogCandidates({
         </div>
       )}
       {query.data?.base_found && rawCandidates.length === 0 && (
-        <Empty>该基准下暂无候选调用 ID</Empty>
+        <Empty>该目录项下暂无候选模型</Empty>
       )}
       {!!rawCandidates.length && (
         <div className="grid gap-2.5">
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
             <span className="mono-num">
-              共 {rawCandidates.length} 条基准候选，其中 {matchedCount} 条已命中当前凭据名单（已置顶）
+              共 {rawCandidates.length} 条目录候选模型，其中 {matchedCount} 条已命中当前凭据名单（已置顶）
             </span>
             <label className="inline-flex cursor-pointer items-center gap-1.5 text-foreground">
               <input
@@ -2169,14 +2183,14 @@ function CatalogCandidates({
             </label>
           </div>
           {visibleCandidates.length === 0 ? (
-            <Empty>当前无基准候选命中上游凭据名单，可取消勾选「仅看命中凭据」查看全部候选。</Empty>
+            <Empty>暂无目录候选模型命中上游凭据名单，可取消勾选「仅看命中凭据」查看全部</Empty>
           ) : (
             <div className="table-scroll rounded-[7px] border border-border bg-card">
               <table className="data-table">
                 <thead>
                   <tr>
-                    <th scope="col">候选实际调用 ID</th>
-                    <th scope="col">凭据名单精确命中</th>
+                    <th scope="col">目录候选模型</th>
+                    <th scope="col">命中凭据名单</th>
                     <th scope="col" className="text-right">操作</th>
                   </tr>
                 </thead>

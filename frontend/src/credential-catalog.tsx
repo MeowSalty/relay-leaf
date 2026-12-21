@@ -61,7 +61,7 @@ const catalogInputMessages = new Map([
   ["missing_authentication", "该接口尚未获得有效认证：请绑定此接口并在上游设置默认认证，或在此凭据中单独覆盖认证方式后保存。"],
   ["upstream_disabled", "所属上游已停用。请启用后再获取模型列表。"],
   ["credential_disabled", "此凭据已停用。请启用后再获取模型列表。"],
-  ["missing_catalog_filter", "请先选择目录采纳方式并保存，再更新持久目录快照。"],
+  ["missing_catalog_filter", "请先选择模型范围并保存，再刷新已保存目录。"],
 ]);
 
 function catalogDetails(error: APIError) {
@@ -96,9 +96,9 @@ function catalogError(error: Error, fallback: string, filter = false) {
       case "invalid_input": {
         const reason = details?.reason;
         return (typeof reason === "string" ? catalogInputMessages.get(reason) : undefined)
-          ?? (filter ? "请检查目录筛选声明、正则语法和排除项。" : fallback);
+          ?? (filter ? "请检查模型范围、正则语法和排除项。" : fallback);
       }
-      case "conflict": return "目录快照已更新，请重新读取后预览。";
+      case "conflict": return "已保存目录已更新，请重新读取后再预览。";
       case "not_found": return "找不到所属凭据。";
       case "network": return "无法连接管理服务。";
     }
@@ -334,9 +334,9 @@ export function CredentialCatalogFields({ id, family, access, savedAccess, onCha
     const inCandidate = candidateIDs.has(model);
     const hand = manualIDs.has(model);
     if ((inSaved || inCandidate) && hand) {
-      return inSaved ? "目录快照 + 手动" : "在线预览 + 手动";
+      return inSaved ? "已保存目录 + 手动" : "在线预览 + 手动";
     }
-    if (inSaved) return candidateList && !inCandidate ? "已存快照（新预览未见）" : "目录快照";
+    if (inSaved) return candidateList && !inCandidate ? "已保存目录（新预览未见）" : "已保存目录";
     if (inCandidate) return "在线预览";
     if (hand) return "手动添加";
     return directory ? "已勾选（当前目录暂缺）" : "已勾选（待核实目录）";
@@ -404,7 +404,7 @@ export function CredentialCatalogFields({ id, family, access, savedAccess, onCha
     <div className="credential-catalog-heading">
       <div>
         <h3>模型目录</h3>
-        <p>用于公开模型匹配，并在请求配置设为「仅凭据已采纳名单」直通时作为允许直通的模型范围。</p>
+        <p>用于公开模型匹配；开启「仅凭据名单直通」时，也决定此凭据允许直通的模型范围。</p>
       </div>
     </div>
 
@@ -414,15 +414,15 @@ export function CredentialCatalogFields({ id, family, access, savedAccess, onCha
         <div className="flex flex-wrap items-center gap-2">
           <strong className="text-[13px]">
             {saved
-              ? `已存目录快照 · ${saved.models.length} 项`
+              ? `已保存目录 · ${saved.models.length} 项`
               : candidateList
                 ? `在线预览 · ${candidateList.length} 项`
                 : snapshot.isLoading
-                  ? "正在读取已存目录…"
-                  : "尚无目录快照"}
+                  ? "正在读取已保存目录…"
+                  : "尚未保存目录"}
           </strong>
           {candidateList && saved && <Badge tone="warn" dot={false}>当前展示在线预览 {candidateList.length} 项</Badge>}
-          {snapshot.data?.refresh.state === "refresh_failed" && <Badge tone="warn">上次刷新失败（保留既有快照）</Badge>}
+          {snapshot.data?.refresh.state === "refresh_failed" && <Badge tone="warn">上次刷新失败（继续使用已保存目录）</Badge>}
         </div>
         <p role="status" className="text-xs text-muted-foreground">
           手动添加 <strong className="mono-num text-foreground">{manual.length}</strong> 项
@@ -432,7 +432,7 @@ export function CredentialCatalogFields({ id, family, access, savedAccess, onCha
       </div>
 
       <div className="flex flex-wrap items-center gap-2.5">
-        <label className="checkbox text-xs" title={!filter ? "选择目录范围后可开启自动更新" : undefined}>
+        <label className="checkbox text-xs" title={!filter ? "选择模型范围后可开启自动更新" : undefined}>
           <input type="checkbox" checked={!!access.auto_update} disabled={!filter}
             onChange={(event) => onChange({ ...access, auto_update: event.target.checked })} />
           自动更新
@@ -466,36 +466,19 @@ export function CredentialCatalogFields({ id, family, access, savedAccess, onCha
       </div>
     </div>
 
-    {!ready && usesDraft && (
+    {(!ready && usesDraft) || (!usesDraft && authIssue) ? (
       <p className="text-xs text-muted-foreground">
-        {authIssue === "missing_upstream_default"
-          ? "提示：所属上游该接口尚未设置默认认证；请先在上游设置默认认证或在此切换为单独覆盖，再点击「获取目录预览」。"
-          : authIssue === "missing_upstream_connection"
-            ? "提示：所属上游尚未配置此接口连接地址，暂无法获取目录预览。"
-            : authIssue === "invalid_bearer_material"
-              ? "提示：当前 API 密钥含空白字符，与 Bearer 认证不兼容；请修正密钥或切换为自定义 Header 后再获取预览。"
-              : authIssue === "incomplete_header"
-                ? "提示：请先补全有效的自定义 Header 名称与前缀，再点击「获取目录预览」。"
-                : "提示：填写有效接口 Base URL、认证方式及 API 密钥后，可点击「获取目录预览」拉取模型列表。"}
+        {authIssue
+          ? "请先处理上方认证配置问题，再获取或刷新在线目录。"
+          : "填写接口地址与 API 密钥后，可获取目录预览。"}
       </p>
-    )}
-    {!usesDraft && authIssue && (
-      <p className="text-xs text-muted-foreground">
-        {authIssue === "missing_upstream_default"
-          ? "提示：所属上游该接口尚未设置默认认证，在线获取或刷新目录前请先在上游补充默认认证或切换为单独覆盖。"
-          : authIssue === "invalid_bearer_material"
-            ? "提示：当前 API 密钥与 Bearer 认证不兼容，在线获取或刷新目录前请先修正密钥或切换为自定义 Header。"
-            : authIssue === "missing_upstream_connection"
-              ? "提示：所属上游尚未配置此接口连接地址，暂无法在线获取或刷新目录。"
-              : "提示：当前接口认证尚未填写完整，补全并保存后可在线刷新目录。"}
-      </p>
-    )}
+    ) : null}
     {id && !canUpdate && filter && (
-      <p className="text-xs text-muted-foreground">提示：保存当前凭据的目录范围后，即可持久刷新并采用完整目录快照。</p>
+      <p className="text-xs text-muted-foreground">保存模型范围后，即可刷新并保存完整目录。</p>
     )}
     {!id && filter && (
       <p className="text-xs text-muted-foreground">
-        提示：目录范围（{ranges.find(([k]) => k === range)?.[1]}）将随新凭据一并保存{access.auto_update ? "并在后台自动拉取首份快照" : "，保存后可在凭据详情刷新完整快照"}；保存前也可将下方预览条目直接加入手动保留。
+        模型范围（{ranges.find(([k]) => k === range)?.[1]}）将随新凭据一并保存{access.auto_update ? "，并自动拉取目录" : "，保存后可刷新完整目录"}。
       </p>
     )}
 
@@ -503,12 +486,12 @@ export function CredentialCatalogFields({ id, family, access, savedAccess, onCha
       error={updateUnknown ? updateError : undefined}
       open={problemModal.open}
       onDismiss={problemModal.dismiss}
-      titleOverride="目录刷新提交结果未知"
+      titleOverride="无法确认目录是否刷新成功"
       descriptionOverride={snapshotChecked
-        ? "已重新读取当前目录快照，原次刷新结果仍保持未知。"
-        : "请先核实当前已存目录快照及配置生效状态。"}
+        ? "已重新读取当前目录，但仍无法确认刚才那次刷新是否生效。"
+        : "与服务端连接中断，请先刷新核实当前已保存的目录内容。"}
       onReload={() => void verify()}
-      verifyLabel="核实当前目录"
+      verifyLabel="重新读取目录"
       extraAction={
         <Link
           to="/$category"
@@ -524,10 +507,10 @@ export function CredentialCatalogFields({ id, family, access, savedAccess, onCha
 
     {updateError && (updateUnknown ? (!problemModal.open && <div role="alert" className="notice notice-warn">
       <div className="grid min-w-0 gap-2">
-        <strong>目录刷新提交结果未知</strong>
-        <p>{snapshotChecked ? "已重新读取当前目录快照，原次刷新结果仍保持未知。" : "请先核实当前已存目录快照及配置生效状态。"}</p>
+        <strong>无法确认目录是否刷新成功</strong>
+        <p>{snapshotChecked ? "已重新读取当前目录，但仍无法确认刚才那次刷新是否生效。" : "与服务端连接中断，请先刷新核实当前已保存的目录内容。"}</p>
         <div className="form-actions">
-          <Button variant="outline" disabled={snapshot.isFetching} onClick={() => void verify()}>核实当前目录</Button>
+          <Button variant="outline" disabled={snapshot.isFetching} onClick={() => void verify()}>重新读取目录</Button>
           <Link to="/$category" params={{ category: "publication" }} className="button button-quiet"
             target="_blank" rel="noopener">查看运行概览（新标签页）</Link>
         </div>
@@ -535,7 +518,7 @@ export function CredentialCatalogFields({ id, family, access, savedAccess, onCha
     </div>) : <ErrorNotice error={updateError} message={catalogError(updateError, "未能刷新完整目录。")}
       showDetails={showCatalogErrorDetails(updateError)} />)}
 
-    {snapshot.error && <ErrorNotice error={snapshot.error} message={catalogError(snapshot.error, "暂时无法核实已存目录。")}
+    {snapshot.error && <ErrorNotice error={snapshot.error} message={catalogError(snapshot.error, "暂时无法读取已保存目录。")}
       reload={() => void snapshot.refetch()} />}
 
     {candidates.canceled && <p role="status" className="text-xs text-muted-foreground">已取消本次在线获取，可随时重新发起。</p>}
@@ -544,13 +527,13 @@ export function CredentialCatalogFields({ id, family, access, savedAccess, onCha
 
     {/* 2. Single Segmented Range Picker + Quick Exclusion & Manual Add Strip */}
     <div className="flex flex-wrap items-center justify-between gap-2.5" data-field={field + ".catalog_filter"} tabIndex={-1}>
-      <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="目录范围">
-        <span className="text-xs font-medium text-muted-foreground">目录范围：</span>
+      <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="模型范围">
+        <span className="text-xs font-medium text-muted-foreground">模型范围：</span>
         {ranges.map(([key, label]) => {
           const active = range === key;
           const disabled = key === "none" && !canStopCatalog;
-          const suffix = key === "all" && directory ? ` (${directory.length})`
-            : key === "selected" && selected.length > 0 ? ` (${selected.length})`
+          const suffix = key === "all" && directory ? `（${directory.length}）`
+            : key === "selected" && selected.length > 0 ? `（${selected.length}）`
             : "";
           return <Button
             key={key}
@@ -558,7 +541,7 @@ export function CredentialCatalogFields({ id, family, access, savedAccess, onCha
             className="min-h-7.5 px-2.5 py-1 text-xs"
             aria-pressed={active}
             disabled={disabled}
-            title={disabled ? "切回不使用目录前，请先关闭自动更新并清除排除项" : undefined}
+            title={disabled ? "切回「不使用目录」前，请先关闭自动更新并清空排除项" : undefined}
             onClick={() => changeRange(key)}
           >
             {label}{suffix}
@@ -587,8 +570,8 @@ export function CredentialCatalogFields({ id, family, access, savedAccess, onCha
     {/* Expandable Exclusion Pills Strip */}
     <section id={uid + "-exclusions"} className="catalog-exclusions" aria-label="目录排除项" hidden={!showExclusions || !excluded.length}>
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="text-xs font-semibold">已设定的目录排除项（仅扣除目录贡献，不影响手动添加项）：</span>
-        <Button variant="quiet" className="min-h-7 px-2 py-0.5 text-xs" onClick={() => removeExclusion()}>清除全部排除项</Button>
+        <span className="text-xs font-semibold">已排除的目录模型（不影响手动添加的模型）：</span>
+        <Button variant="quiet" className="min-h-7 px-2 py-0.5 text-xs" onClick={() => removeExclusion()}>清空排除项</Button>
       </div>
       <div className="flex flex-wrap gap-1.5">
         {excluded.map((model) => (
@@ -620,7 +603,7 @@ export function CredentialCatalogFields({ id, family, access, savedAccess, onCha
           <input
             id={uid + "-manual-id"}
             autoFocus
-            placeholder="例如 deepseek-reasoner, claude-opus-4-6（支持逗号、空格或换行分隔多个）"
+            placeholder="例如 deepseek-reasoner, claude-opus-4-6"
             value={manualID}
             onChange={(event) => setManualID(event.target.value)}
             onPaste={(event) => pasteMultilineIDs(event, manualID, setManualID)}
@@ -628,12 +611,12 @@ export function CredentialCatalogFields({ id, family, access, savedAccess, onCha
           />
           <div className="flex items-center gap-1.5">
             <Button variant="default" disabled={!newManualIDs.length} onClick={addManual}>
-              {newManualIDs.length > 1 ? `添加 (${newManualIDs.length})` : "添加"}
+              {newManualIDs.length > 1 ? `添加（${newManualIDs.length}）` : "添加"}
             </Button>
             <Button variant="quiet" onClick={() => setShowManual(false)}>收起</Button>
           </div>
         </div>
-        <small>手动添加的模型始终参与公开映射发现，不受目录缺失或目录排除影响。</small>
+        <small>支持逗号、空格或换行批量输入；手动添加的模型始终生效，不受目录缺失或排除项影响。</small>
       </div>
     )}
 
@@ -641,11 +624,11 @@ export function CredentialCatalogFields({ id, family, access, savedAccess, onCha
     {filter?.mode === "regex" && (
       <div className="grid min-w-0 gap-2.5 rounded-[8px] border border-border p-3" style={{ background: "var(--subtle)" }}>
         <div className="form-grid">
-          <Field label="保留匹配正则 (Include)" hint="Go 正则局部匹配，默认区分大小写，可加 (?i)。留空保留全部。">
+          <Field label="保留匹配正则（Include）" hint="Go 正则局部匹配，默认区分大小写，可加 (?i)；留空保留全部。">
             <input className="font-mono" placeholder="例如 ^(claude|deepseek|gemini)-" data-field={field + ".catalog_filter.include"} value={filter.include ?? ""}
               onChange={(event) => onChange({ ...access, catalog_filter: { ...filter, include: event.target.value } })} />
           </Field>
-          <Field label="排除匹配正则 (Exclude)" hint="命中此正则的目录模型将被剔除；留空跳过。">
+          <Field label="排除匹配正则（Exclude）" hint="命中此正则的目录模型会被剔除；留空跳过。">
             <input className="font-mono" placeholder="例如 preview|legacy" data-field={field + ".catalog_filter.exclude"} value={filter.exclude ?? ""}
               onChange={(event) => onChange({ ...access, catalog_filter: { ...filter, exclude: event.target.value } })} />
           </Field>
@@ -656,7 +639,7 @@ export function CredentialCatalogFields({ id, family, access, savedAccess, onCha
           </Button>
           {preview.data?.state === "available" && (
             <span className="text-muted-foreground">
-              目录命中 <strong className="mono-num text-foreground">{preview.data.matched_total}</strong> 项 · 合并手动后生效 <strong className="mono-num text-foreground">{preview.data.effective_total}</strong> 项
+              目录匹配 <strong className="mono-num text-foreground">{preview.data.matched_total}</strong> 项 · 合并手动后生效 <strong className="mono-num text-foreground">{preview.data.effective_total}</strong> 项
             </span>
           )}
         </div>
@@ -686,10 +669,10 @@ export function CredentialCatalogFields({ id, family, access, savedAccess, onCha
               value={effectiveSubset}
               onChange={(event) => { setSubsetView(event.target.value as WorkbenchSubset); setPage(0); }}
             >
-              <option value="all">全部条目 ({rows.length})</option>
-              {filter?.mode === "selected" && <option value="selected">已勾选 ({selected.length})</option>}
-              {excluded.length > 0 && <option value="excluded">已排除 ({excluded.length})</option>}
-              {manual.length > 0 && <option value="manual">手动添加 ({manual.length})</option>}
+              <option value="all">全部条目（{rows.length}）</option>
+              {filter?.mode === "selected" && <option value="selected">已勾选（{selected.length}）</option>}
+              {excluded.length > 0 && <option value="excluded">已排除（{excluded.length}）</option>}
+              {manual.length > 0 && <option value="manual">手动添加（{manual.length}）</option>}
             </select>
           )}
         </div>
@@ -704,10 +687,10 @@ export function CredentialCatalogFields({ id, family, access, savedAccess, onCha
           <table className="data-table">
             <thead>
               <tr>
-                <th scope="col">模型调用 ID</th>
+                <th scope="col">模型 ID</th>
                 <th scope="col">来源</th>
-                <th scope="col">当前生效状态</th>
-                <th scope="col" className="text-right">行内操作</th>
+                <th scope="col">生效状态</th>
+                <th scope="col" className="text-right">操作</th>
               </tr>
             </thead>
             <tbody>
@@ -811,15 +794,15 @@ export function CredentialCatalogFields({ id, family, access, savedAccess, onCha
     <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs">
       <div className="flex flex-wrap items-center gap-2">
         <Button variant="quiet" className="min-h-7.5 px-2 py-1 text-xs" aria-expanded={advancedVisible} onClick={() => setShowAdvanced(!showAdvanced)}>
-          <SlidersHorizontal size={13} />{advancedVisible ? "收起目录高级设置" : "目录高级设置"}
+          <SlidersHorizontal size={13} />{advancedVisible ? "收起高级设置" : "高级设置"}
         </Button>
         {filter && preview.data?.state === "available" && (
           <span role="status" className="text-muted-foreground">
-            {saved || previewInput.credential_id ? "生效预览" : "候选预览"}：目录贡献 <strong className="mono-num text-foreground">{preview.data.matched_total}</strong> 项 · 合并生效 <strong className="mono-num text-foreground">{preview.data.effective_total}</strong> 项
+            {saved || previewInput.credential_id ? "生效预览" : "候选预览"}：目录匹配 <strong className="mono-num text-foreground">{preview.data.matched_total}</strong> 项 · 合并生效 <strong className="mono-num text-foreground">{preview.data.effective_total}</strong> 项
           </span>
         )}
         {filter && preview.data?.state === "absent" && (
-          <span role="status" className="text-muted-foreground">尚无目录快照，当前仅手动添加 {manual.length} 项参与映射。</span>
+          <span role="status" className="text-muted-foreground">尚未保存目录，当前仅手动添加的 {manual.length} 项生效。</span>
         )}
       </div>
     </div>
@@ -827,26 +810,26 @@ export function CredentialCatalogFields({ id, family, access, savedAccess, onCha
     {advancedVisible && (
       <div className="grid min-w-0 gap-3 rounded-[8px] border border-border p-3.5" style={{ background: "var(--subtle)" }}>
         <div className="form-grid">
-          <Field label="自定义模型列举路径" hint="留空时自动采用该原生协议的标准模型列举路径（如 /v1/models）。">
+          <Field label="自定义模型列表路径" hint="留空自动使用协议默认路径（如 /v1/models）。">
             <input data-field={field + ".catalog_path"} placeholder="留空使用默认路径" value={access.catalog_path ?? ""}
               onChange={(event) => onChange({ ...access, catalog_path: event.target.value || undefined })} />
           </Field>
           <div className="field">
-            <label htmlFor={uid + "-exclude-id"}>预置目录排除项</label>
+            <label htmlFor={uid + "-exclude-id"}>提前排除</label>
             <div className="catalog-input-line">
               <input
                 id={uid + "-exclude-id"}
-                placeholder="输入要排除的模型 ID（支持逗号、空格或换行分隔多个）"
+                placeholder="例如 gpt-4-0314, text-davinci-003"
                 value={excludeID}
                 onChange={(event) => setExcludeID(event.target.value)}
                 onPaste={(event) => pasteMultilineIDs(event, excludeID, setExcludeID)}
                 onKeyDown={(event) => { if (event.key === "Enter" && !event.nativeEvent.isComposing) { event.preventDefault(); addExclusion(); } }}
               />
               <Button variant="outline" disabled={!filter || !newExcludeIDs.length} onClick={addExclusion}>
-                {newExcludeIDs.length > 1 ? `添加排除 (${newExcludeIDs.length})` : "添加排除"}
+                {newExcludeIDs.length > 1 ? `添加排除（${newExcludeIDs.length}）` : "添加排除"}
               </Button>
             </div>
-            <small>可在目录拉取前预先登记需排除的目录模型 ID。</small>
+            <small>支持逗号、空格或换行批量输入，可在拉取目录前提前排除指定模型。</small>
           </div>
         </div>
         {filter && (

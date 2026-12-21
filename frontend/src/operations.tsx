@@ -40,23 +40,23 @@ function AccessQualification({ upstreamId, credentialId, initial }: {
     enabled: false,
   });
   const current = query.data;
-  return <Panel title={"凭据 #" + credentialId + " 的请求配置覆盖核实"}>
+  return <Panel title={"凭据 #" + credentialId + " 的可用性检查"}>
     <div className="form">
       {query.error && <ErrorNotice error={query.error} />}
-      {query.error || current?.state !== "known" ? <p className="text-muted-foreground">当前请求配置覆盖和接口缺项待核实。</p> : <>
+      {query.error || current?.state !== "known" ? <p className="text-muted-foreground">当前关联请求配置与缺项待核实。</p> : <>
         {!!current.request_profiles?.length ? <>
-          <p>以下请求配置的上游与凭据准入条件均已覆盖该凭据：</p>
+          <p>以下请求配置已包含此凭据：</p>
           <div className="flex flex-wrap gap-2">
             {current.request_profiles.map((profile) =>
               <ResourceReference key={profile.id} category="request-profiles" id={profile.id} chip />)}
           </div>
         </> : <div className="grid gap-2">
-          <p className="text-muted-foreground">当前暂无请求配置同时覆盖此上游和凭据，需创建或编辑请求配置后方可被网关 Key 调用。</p>
+          <p className="text-muted-foreground">当前没有请求配置覆盖此上游和凭据，需配置后才能通过网关 Key 调用。</p>
           <div className="form-actions">
             <Link className="button button-outline" to="/$category/$id" params={{ category: "request-profiles", id: "new" }}>
               <Plus size={14} />新建请求配置
             </Link>
-            <Link className="button button-quiet" to="/$category" params={{ category: "request-profiles" }}>查看现有请求配置</Link>
+            <Link className="button button-quiet" to="/$category" params={{ category: "request-profiles" }}>查看请求配置</Link>
           </div>
         </div>}
         {!!current.gaps?.length && <ul className="grid gap-2 text-xs">
@@ -65,43 +65,44 @@ function AccessQualification({ upstreamId, credentialId, initial }: {
             const ifaceHash = "interface-" + native_interface;
             if (kind === "endpoint") {
               return <li key={`${native_interface}-${kind}`} className="flex flex-wrap items-center gap-2">
-                <Badge tone="warn">{proto} · 缺少操作端点</Badge>
-                <Link className="font-medium" to="/$category/$id" params={{ category: "upstreams", id: upstreamId }}>
-                  前往补充上游端点 ↗
+                <Badge tone="warn">{proto} · 缺少端点</Badge>
+                <Link className="inline-flex items-center gap-0.5 font-medium" to="/$category/$id" params={{ category: "upstreams", id: upstreamId }}>
+                  补充端点 <ArrowUpRight size={12} />
                 </Link>
               </li>;
             }
             if (reason === "missing_upstream_default") {
               return <li key={`${native_interface}-${kind}-${reason}`} className="flex flex-wrap items-center gap-2">
-                <Badge tone="warn">{proto} · 上游接口未设默认认证</Badge>
-                <Link className="font-medium" to="/$category/$id" params={{ category: "upstreams", id: upstreamId }}>
-                  前往设置上游默认认证 ↗
+                <Badge tone="warn">{proto} · 未设默认认证</Badge>
+                <Link className="inline-flex items-center gap-0.5 font-medium" to="/$category/$id" params={{ category: "upstreams", id: upstreamId }}>
+                  设置上游默认认证 <ArrowUpRight size={12} />
                 </Link>
-                <Link className="text-muted-foreground hover:text-foreground" to="/$category/$id"
+                <Link className="inline-flex items-center gap-0.5 text-muted-foreground hover:text-foreground" to="/$category/$id"
                   params={{ category: "credentials", id: credentialId }} hash={ifaceHash}>
-                  或前往凭据单独覆盖 ↗
+                  或在凭据中单独指定 <ArrowUpRight size={12} />
                 </Link>
               </li>;
             }
             if (reason === "invalid_bearer_material") {
               return <li key={`${native_interface}-${kind}-${reason}`} className="flex flex-wrap items-center gap-2">
-                <Badge tone="danger">{proto} · 密钥含空白，与继承的 Bearer 认证不兼容</Badge>
-                <Link className="font-medium" to="/$category/$id" params={{ category: "credentials", id: credentialId }} hash={ifaceHash}>
-                  前往修正凭据密钥或认证 ↗
+                <Badge tone="danger">{proto} · 密钥格式不兼容</Badge>
+                <span className="text-muted-foreground">密钥含空格，与 Bearer 认证不兼容</span>
+                <Link className="inline-flex items-center gap-0.5 font-medium" to="/$category/$id" params={{ category: "credentials", id: credentialId }} hash={ifaceHash}>
+                  前往修正 <ArrowUpRight size={12} />
                 </Link>
               </li>;
             }
             return <li key={`${native_interface}-${kind}-${reason ?? "unbound"}`} className="flex flex-wrap items-center gap-2">
-              <Badge tone="warn">{proto} · 未绑定接口认证</Badge>
-              <Link className="font-medium" to="/$category/$id" params={{ category: "credentials", id: credentialId }} hash={ifaceHash}>
-                前往绑定凭据接口 ↗
+              <Badge tone="warn">{proto} · 未绑定接口</Badge>
+              <Link className="inline-flex items-center gap-0.5 font-medium" to="/$category/$id" params={{ category: "credentials", id: credentialId }} hash={ifaceHash}>
+                前往绑定 <ArrowUpRight size={12} />
               </Link>
             </li>;
           })}
         </ul>}
       </>}
       <div className="form-actions">
-        <Button variant="outline" disabled={query.isFetching} onClick={() => void query.refetch()}>重新核实覆盖与缺项</Button>
+        <Button variant="outline" disabled={query.isFetching} onClick={() => void query.refetch()}>重新检查</Button>
         <Link className="button button-quiet" to="/$category" params={{ category: "publication" }}>查看运行概览</Link>
       </div>
     </div>
@@ -254,7 +255,7 @@ export function UpstreamAccessPage() {
 
   return <>
     <UnsavedChangesGuard dirty={setupDirty} />
-    <PageHeader title="新建上游接入" description="一并配置协议接口连接与所属凭据，也可先建上游再补充凭据。"
+    <PageHeader title="新建上游接入" description="配置上游连接与所属凭据，也可以先建上游、之后再补充凭据。"
       parent={<Link to="/$category" params={{ category: "upstreams" }}>上游接入</Link>} />
     <div className="section-stack">
       <ProblemModal
@@ -262,7 +263,7 @@ export function UpstreamAccessPage() {
         open={problemModal.open}
         onDismiss={problemModal.dismiss}
         verifyHref={{ category: "upstreams" }}
-        verifyLabel="核实当前上游列表"
+        verifyLabel="查看上游列表核实"
       />
       <MutationNotice data={operation.data} />
       {showInlineError && operation.error && (
@@ -272,14 +273,14 @@ export function UpstreamAccessPage() {
         />
       )}
       {showInlineError && operation.blocked && !operation.data && <div className="form-actions">
-        <Link className="button button-outline" to="/$category" params={{ category: "upstreams" }}>核实当前上游列表</Link>
+        <Link className="button button-outline" to="/$category" params={{ category: "upstreams" }}>查看上游列表核实</Link>
       </div>}
       {result && <CreationActions
         openCategory="upstreams"
         openId={result.upstream_id}
         openLabel={"打开上游 #" + result.upstream_id}
         onCreateAnother={resetForNextCreate}
-        createAnotherLabel="继续新建下一个上游接入"
+        createAnotherLabel="继续新建"
         listCategory="upstreams"
         listLabel="返回上游列表"
         extra={result.credential_ids.map((credId) => <Link key={credId} className="button button-outline" to="/$category/$id"
@@ -314,11 +315,15 @@ export function UpstreamAccessPage() {
       <fieldset className="section-stack min-w-0" disabled={operation.busy}>
         <div className="credential-savebar">
           <div className="flex flex-wrap items-center gap-2">
-            <strong>组合创建草稿</strong>
-            <span className="text-xs text-muted-foreground">将一并保存上游连接及 {credentials.length} 份所属凭据</span>
-            {setupDirty && <Badge tone="warn">有未保存草稿</Badge>}
+            <strong>新建草稿</strong>
+            <span className="text-xs text-muted-foreground">
+              {credentials.length > 0 ? `将一并保存上游连接与 ${credentials.length} 份凭据` : "仅保存上游连接（可随时补充凭据）"}
+            </span>
+            {setupDirty && <Badge tone="warn">未保存</Badge>}
           </div>
-          <Button type="submit" disabled={operation.blocked}><Save size={14} />创建上游接入</Button>
+          <Button type="submit" disabled={operation.blocked}>
+            <Save size={14} />{operation.busy ? "正在创建…" : "创建上游接入"}
+          </Button>
         </div>
         <div className="setup-tabs" role="tablist" aria-label="上游配置分区">
           {Object.entries(setupTabs).map(([key, label], index, entries) => <button key={key} type="button" role="tab"
@@ -333,7 +338,7 @@ export function UpstreamAccessPage() {
               setTab(nextKey);
               setProblem(undefined);
               document.getElementById("upstream-setup-tab-" + nextKey)?.focus();
-            }}>{label}{key === "credentials" && credentials.length > 0 ? ` (${credentials.length})` : ""}</button>)}
+            }}>{label}{key === "credentials" && credentials.length > 0 ? `（${credentials.length}）` : ""}</button>)}
         </div>
         {problem?.message && problem.credential === undefined &&
           <p role="alert" tabIndex={-1} data-setup-error className="notice notice-error">
@@ -394,7 +399,7 @@ export function UpstreamAccessPage() {
             setEditor(Number(key));
             setProblem(undefined);
           }} actions={<Button variant="outline" onClick={addCredential}><Plus size={14} />添加凭据</Button>}>
-            {credentials.length === 0 && <Panel><Empty>当前未添加凭据；可点击左侧「添加凭据」一并创建，也可在创建上游后单独补充。</Empty></Panel>}
+            {credentials.length === 0 && <Panel><Empty>暂未添加凭据，可点击「添加凭据」一并创建，或创建上游后再补充。</Empty></Panel>}
             {credentials.map(({ key, value }, index) => <section key={key} className="credential-card" data-credential-editor data-credential-container
               hidden={editor !== key} aria-label={value.display_name?.trim() || "凭据 " + (index + 1)}>
               <Panel>
@@ -465,7 +470,7 @@ export function LabelRenamePage() {
     });
   }
   return <>
-    <PageHeader title="标签改名" description="先预览对象标签与请求配置条件的命中范围，确认后统一更新。" />
+    <PageHeader title="标签改名" description="批量修改上游或凭据的标签，并同步更新请求配置中的标签筛选条件。" />
     <div className="section-stack">
       <ProblemModal
         error={rename.error}
@@ -483,11 +488,11 @@ export function LabelRenamePage() {
       <Panel title="设定改名范围与标签">
         <form className="form" onSubmit={(event) => { event.preventDefault(); loadPreview(); }}>
           {previewOperation.error && <ErrorNotice error={previewOperation.error} />}
-          <Field label="改名作用维度" hint="将同步检查该维度下的对象自身标签与请求配置中的标签筛选条件。">
+          <Field label="改名范围">
             <select value={input.dimension} onChange={(event) => update({ ...input, dimension: event.target.value as RenameInput["dimension"] })}>
-              <option value="both">上游接入 + 上游凭据（两维同步）</option>
-              <option value="upstream">仅上游接入维度</option>
-              <option value="credential">仅上游凭据维度</option>
+              <option value="both">上游接入与上游凭据（同时修改）</option>
+              <option value="upstream">仅上游接入</option>
+              <option value="credential">仅上游凭据</option>
             </select>
           </Field>
           <div className="form-grid">
@@ -501,25 +506,25 @@ export function LabelRenamePage() {
           </div>
           <div className="form-actions">
             <Button type="submit" variant={preview ? "outline" : "default"} disabled={previewOperation.busy || rename.busy || sameLabel}>
-              <Search size={14} />{previewOperation.busy ? "正在检索引用范围…" : "预览影响范围"}
+              <Search size={14} />{previewOperation.busy ? "正在预览…" : "预览影响范围"}
             </Button>
           </div>
         </form>
       </Panel>
       {preview && <Panel
-        title="命中位置预览"
+        title="影响范围预览"
         description={<span className="inline-flex items-center gap-1.5 font-mono text-xs">
           <code>{preview.from}</code> <ArrowRight size={13} /> <code>{preview.to}</code>
         </span>}
-        actions={<Badge tone={hasMatches ? "warn" : "neutral"} dot={false}>{preview.locations.length} 处命中</Badge>}
+        actions={<Badge tone={hasMatches ? "warn" : "neutral"} dot={false}>{preview.locations.length} 处匹配</Badge>}
       >
         {hasMatches ? <>
           <div className="table-scroll"><table className="data-table">
             <thead>
               <tr>
-                <th scope="col">所属维度</th>
-                <th scope="col">命中类型</th>
-                <th scope="col">关联对象（点击可前往核实）</th>
+                <th scope="col">对象类型</th>
+                <th scope="col">来源位置</th>
+                <th scope="col">关联对象</th>
               </tr>
             </thead>
             <tbody>{preview.locations.map((item) => <tr key={[item.dimension, item.id, item.condition].join("-")}>
@@ -542,9 +547,10 @@ export function LabelRenamePage() {
           <div className="form"><div className="form-actions">
             <Confirm
               dangerous={false}
-              label="确认统一改名"
-              title="确认提交标签改名"
-              description={`将在以上 ${preview.locations.length} 处把标签「${preview.from}」统一更新为「${preview.to}」；若预览后引用范围已变动，提交将自动取消。`}
+              label="应用改名"
+              title="批量更新标签？"
+              confirmLabel="确认改名"
+              description={`将在以上 ${preview.locations.length} 处把标签「${preview.from}」统一更新为「${preview.to}」；若相关配置在此期间有变动，本次提交会自动取消。`}
               disabled={rename.busy || rename.blocked || preview.dimension !== input.dimension || preview.from !== input.from || preview.to !== input.to}
               onConfirm={() => void rename.run(
                 () => api("/labels/rename", { method: "POST", body: {
@@ -563,7 +569,7 @@ export function LabelRenamePage() {
               )}
             />
           </div></div>
-        </> : <Empty>在所选维度内未找到使用标签 <code>{preview.from}</code> 的对象或筛选条件。</Empty>}
+        </> : <Empty>在所选范围内未找到使用标签 <code>{preview.from}</code> 的对象或筛选条件。</Empty>}
       </Panel>}
     </div>
   </>;
@@ -573,7 +579,7 @@ function objectMark(marks: Marks, id: string) {
   const conditions = marks.conditions;
   const condition = typeof conditions === "object" ? conditions[id] : undefined;
   const mark = typeof condition === "object" ? condition.objects : undefined;
-  if (typeof mark !== "string") throw new Error("所选条件的当前引用标记不可用，请核实请求配置。");
+  if (typeof mark !== "string") throw new Error("所选请求配置内容已更新，请刷新页面后重试。");
   return mark;
 }
 
@@ -614,7 +620,7 @@ export function ReplaceCredentialPage({ id }: { id: string }) {
     if (!references || !selected.length || operation.busy || operation.blocked) return;
     void operation.run(async () => {
       const chosen = references.filter((entry) => selected.includes(entry.key));
-      if (chosen.length !== selected.length) throw new Error("所选引用已变化，请重新核实并选择。");
+      if (chosen.length !== selected.length) throw new Error("所选引用已变化，请刷新后重新选择。");
       const details = await Promise.all([...new Set(chosen.map((reference) => reference.profile.id))]
         .map((profileId) => client.fetchQuery(detailQuery<Profile>("/request-profiles/" + profileId))));
       return api("/credentials/" + encodeURIComponent(id) + "/replace", { method: "POST", body: {
@@ -623,14 +629,14 @@ export function ReplaceCredentialPage({ id }: { id: string }) {
           const current = details.find((detail) => detail.item.id === profile.id);
           const currentCondition = current && profileConditions(current.item).find(({ dimension, input }) =>
             dimension === "credential" && input.id === condition && input.object_mode === "ids" && input.object_ids?.includes(id));
-          if (!current || !currentCondition) throw new Error("所选引用已变化，请重新核实并选择。");
+          if (!current || !currentCondition) throw new Error("所选引用已变化，请刷新后重新选择。");
           return { request_profile_id: profile.id, condition_id: condition, objects_baseline: objectMark(current.marks, condition) };
         }),
       } });
     }, async () => { await refreshResources(client); }, (err) => {
       if (classifyBlockingProblem(err)) return;
       if (err instanceof APIError && (err.problem.field || err.problem.line || err.problem.code === "invalid_input")) return;
-      notifyError(err);
+      notifyError(err, { action: { label: "刷新列表", onClick: () => void refresh() } });
     });
   }
   return <>
@@ -672,9 +678,27 @@ export function ReplaceCredentialPage({ id }: { id: string }) {
             <CredentialFields value={{ ...credential, upstream_id: old.data.item.upstream_id }} onChange={setCredential} hideUpstream problem={credentialProblem} />
           </div>
         </Panel>
-        <Panel title="选择要一并替换的显式引用">
+        <Panel
+          title="选择要同步切换的请求配置"
+          description="仅列出直接指定此凭据的请求配置。"
+        >
           <div className="form">
-            {references.length === 0 && <Empty>当前没有任何请求配置按编号显式引用此凭据。</Empty>}
+            {references.length === 0 && (
+              <Empty>
+                <div className="grid gap-2">
+                  <span>暂无请求配置直接指定此凭据。</span>
+                  <div>
+                    <Link
+                      className="button button-outline"
+                      to="/upstreams/$upstreamId/credentials/new"
+                      params={{ upstreamId: old.data.item.upstream_id }}
+                    >
+                      直接为所属上游新建凭据 <ArrowUpRight size={13} />
+                    </Link>
+                  </div>
+                </div>
+              </Empty>
+            )}
             {references.map((entry) => <Checkbox key={entry.key} checked={selected.includes(entry.key)}
               label={<span className="inline-flex flex-wrap items-center gap-1.5">
                 <span>{nameOf(entry.profile)}</span>
@@ -682,9 +706,13 @@ export function ReplaceCredentialPage({ id }: { id: string }) {
                 <span className="text-muted-foreground">· {entry.effect === "allow" ? "允许" : "排除"}条件 #{entry.condition}</span>
               </span>}
               onChange={(checked) => setSelected((keys) => checked ? [...keys, entry.key] : keys.filter((key) => key !== entry.key))} />)}
-            <div className="form-actions">
-              <Button type="submit" disabled={!selected.length || operation.busy || operation.blocked}>创建新凭据并替换所选引用</Button>
-            </div>
+            {references.length > 0 && (
+              <div className="form-actions">
+                <Button type="submit" disabled={!selected.length || operation.busy || operation.blocked}>
+                  {operation.busy ? "正在提交…" : "创建并替换引用"}
+                </Button>
+              </div>
+            )}
           </div>
         </Panel>
       </form>}

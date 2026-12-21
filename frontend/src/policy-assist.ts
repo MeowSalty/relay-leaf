@@ -46,8 +46,8 @@ export function buildPolicyFixPrompt(source: string, problem: Problem): string {
 export const POLICY_TEMPLATES: readonly PolicyTemplate[] = [
   {
     id: "json-cleanup",
-    label: "请求 JSON 清理与无损兜底",
-    summary: "在目标尝试阶段按健康档位附加请求头，并安全移除上游不支持的请求体字段。",
+    label: "移除上游不支持的请求参数",
+    summary: "在转发前移除指定请求体字段，并按当前健康状态附加自定义请求头。",
     hooks: ["prepare_request"],
     source: `DROP_KEYS = ("unsupported_vendor_flag", "client_debug_tag")
 
@@ -78,8 +78,8 @@ def prepare_request(ctx):
   },
   {
     id: "error-repair-retry",
-    label: "429 / 400 缓冲修复与退避重试",
-    summary: "预提交缓冲 400/429/503 响应，按 Retry-After 退避重试或移除非法参数后重试。",
+    label: "429 限流或 400 / 503 报错自动修复重试",
+    summary: "遇到 429 限流按 Retry-After 等待后重试；遇到 400 参数报错时移除不兼容字段并重试。",
     hooks: ["response_headers", "response_body"],
     source: `def response_headers(ctx):
     status = ctx.facts.get("status", 0)
@@ -127,8 +127,8 @@ def response_body(ctx):
   },
   {
     id: "sse-frame-filter",
-    label: "SSE 流式帧过滤与改写",
-    summary: "丢弃上游多余的调试心跳 SSE 帧，并剥离响应块中的私有调试字段。",
+    label: "过滤流式调试消息与多余字段",
+    summary: "丢弃上游返回的多余调试心跳消息，并移除流式响应中的私有调试字段。",
     hooks: ["response_frame"],
     source: `def response_frame(ctx):
     data, err = ctx.json()
@@ -148,8 +148,8 @@ def response_body(ctx):
   },
   {
     id: "health-isolate",
-    label: "动态健康隔离与传输失败转移",
-    summary: "高 5xx 失败率时对凭据短期冷却隔离，遇到传输层失败时冷却上游并切换候选。",
+    label: "高错误率自动冷却并切换候选",
+    summary: "连续出现高 5xx 错误率时临时冷却凭据，遇到网络传输失败时冷却上游并切换其他候选。",
     hooks: ["response_headers", "attempt_result"],
     source: `def response_headers(ctx):
     status = ctx.facts.get("status", 0)
@@ -188,8 +188,8 @@ def attempt_result(ctx):
   },
   {
     id: "recovery-memory",
-    label: "会话恢复记忆两阶段确认",
-    summary: "遇 400 修复参数并写入待确认目标记忆，后续 2xx 确认提交、失效时主动遗忘。",
+    label: "记住上游不兼容参数并自动跳过",
+    summary: "遇到 400 移除不兼容参数并记录；后续请求成功时生效，若失效则自动清除记忆。",
     hooks: ["prepare_request", "response_headers", "response_body", "attempt_result"],
     source: `def prepare_request(ctx):
     if ctx.facts["scope"] != "target" or not hasattr(ctx, "target_memory"):
