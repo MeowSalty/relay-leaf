@@ -3,7 +3,10 @@
 .codex/
 .zcode/
 design/
-docs/
+docs/*
+!docs/public/
+docs/public/*
+!docs/public/llms-starlark.txt
 api/
 dist/
 *.md

@@ -9,6 +9,7 @@ COPY frontend/package.json frontend/pnpm-lock.yaml ./
 RUN pnpm install --frozen-lockfile
 
 COPY frontend/ ./
+COPY docs/public/llms-starlark.txt /src/docs/public/llms-starlark.txt
 RUN pnpm run build
 
 # 后端构建阶段（始终在原生 BUILDPLATFORM 上交叉编译，避免 QEMU 慢编译）

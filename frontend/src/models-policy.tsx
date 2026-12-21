@@ -1,11 +1,15 @@
+import * as AlertDialog from "@radix-ui/react-alert-dialog";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { ArrowUpRight, Check, ListPlus, Plus, RefreshCw, Save, Search, Trash2, X } from "lucide-react";
+import {
+  ArrowUpRight, Check, ChevronDown, Copy, FileCode2, ListPlus, Plus, RefreshCw, Save, Search, Sparkles, Trash2, X,
+} from "lucide-react";
 import { lazy, Suspense, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { api, APIError, change, type Marks, type MutationResult, type PolicyReference } from "./api";
 import { Identity, protocols, type Item, type Protocol } from "./configuration";
-import { classifyBlockingProblem, notifyError, notifyMutation, ProblemModal, useProblemModal } from "./feedback";
+import { classifyBlockingProblem, notifyError, notifyMutation, ProblemModal, toast, useProblemModal } from "./feedback";
+import { buildPolicyFixPrompt, POLICY_TEMPLATES, STARLARK_LLM_SPEC, type PolicyTemplate } from "./policy-assist";
 import { refreshResources, type Resource, useOperation } from "./resources";
 import {
   Badge, Button, Checkbox, Confirm, CreationActions, DateTime, Empty, ErrorNotice, Field, IdPill, Loading,
@@ -1604,14 +1608,255 @@ function PolicyFields({ value, onChange, error }: {
 }) {
   const sourceText = value.source ?? "";
   const liveLineCount = sourceText.length === 0 ? 0 : sourceText.split(/\r?\n/).length;
+  const sourceProblem =
+    error instanceof APIError &&
+    (error.problem.line != null || error.problem.field === "source" || error.problem.code === "invalid_input")
+      ? error.problem
+      : undefined;
+
+  const templateMenuId = useId();
+  const [templateMenuOpen, setTemplateMenuOpen] = useState(false);
+  const [pendingTemplate, setPendingTemplate] = useState<PolicyTemplate | null>(null);
+  const [popoverStyle, setPopoverStyle] = useState<{
+    left: number;
+    width: number;
+    top?: number;
+    bottom?: number;
+    maxHeight: number;
+  }>();
+  const templateTriggerRef = useRef<HTMLButtonElement>(null);
+  const templatePopoverRef = useRef<HTMLDivElement>(null);
+
+  const [copiedSpec, setCopiedSpec] = useState(false);
+  const [copiedFix, setCopiedFix] = useState(false);
+  const specTimerRef = useRef<number | undefined>(undefined);
+  const fixTimerRef = useRef<number | undefined>(undefined);
+
+  useEffect(
+    () => () => {
+      if (specTimerRef.current !== undefined) window.clearTimeout(specTimerRef.current);
+      if (fixTimerRef.current !== undefined) window.clearTimeout(fixTimerRef.current);
+    },
+    [],
+  );
+
+  useLayoutEffect(() => {
+    if (!templateMenuOpen) {
+      setPopoverStyle(undefined);
+      return;
+    }
+    function updatePosition() {
+      const box = templateTriggerRef.current?.getBoundingClientRect();
+      if (!box) return;
+      const gap = 4;
+      const margin = 12;
+      const viewportLimit = Math.max(200, window.innerWidth - margin * 2);
+      const width = Math.min(Math.max(box.width, 360), viewportLimit);
+      const maxLeft = Math.max(margin, window.innerWidth - width - margin);
+      const left = Math.min(Math.max(margin, box.left), maxLeft);
+      const spaceBelow = window.innerHeight - box.bottom - gap - margin;
+      const spaceAbove = box.top - gap - margin;
+      const flipUp = spaceBelow < 220 && spaceAbove > spaceBelow;
+      const maxHeight = Math.max(140, Math.min(380, flipUp ? spaceAbove : spaceBelow));
+      setPopoverStyle(
+        flipUp
+          ? { left, width, bottom: window.innerHeight - box.top + gap, maxHeight }
+          : { left, width, top: box.bottom + gap, maxHeight },
+      );
+    }
+    updatePosition();
+    window.addEventListener("scroll", updatePosition, true);
+    window.addEventListener("resize", updatePosition);
+    return () => {
+      window.removeEventListener("scroll", updatePosition, true);
+      window.removeEventListener("resize", updatePosition);
+    };
+  }, [templateMenuOpen]);
+
+  useEffect(() => {
+    if (!templateMenuOpen) return;
+    function handlePointerDown(event: PointerEvent) {
+      const target = event.target as Node | null;
+      if (!target) return;
+      if (templateTriggerRef.current?.contains(target) || templatePopoverRef.current?.contains(target)) return;
+      setTemplateMenuOpen(false);
+    }
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") {
+        setTemplateMenuOpen(false);
+        templateTriggerRef.current?.focus();
+      }
+    }
+    document.addEventListener("pointerdown", handlePointerDown);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", handlePointerDown);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [templateMenuOpen]);
+
+  function applyTemplate(template: PolicyTemplate) {
+    onChange({ ...value, source: template.source });
+    toast.success(`已插入模板「${template.label}」`, { dedupeKey: "policy-template" });
+  }
+
+  function handleSelectTemplate(template: PolicyTemplate) {
+    setTemplateMenuOpen(false);
+    if (sourceText.trim() === "") {
+      applyTemplate(template);
+    } else {
+      setPendingTemplate(template);
+    }
+  }
+
+  async function copyToClipboard(text: string): Promise<boolean> {
+    if (!navigator.clipboard?.writeText) {
+      toast.warn("浏览器禁止自动复制，请手动复制", { duration: 4000, dedupeKey: "clipboard-copy" });
+      return false;
+    }
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      toast.warn("浏览器禁止自动复制，请手动复制", { duration: 4000, dedupeKey: "clipboard-copy" });
+      return false;
+    }
+  }
+
+  async function handleCopySpec() {
+    if (specTimerRef.current !== undefined) window.clearTimeout(specTimerRef.current);
+    const ok = await copyToClipboard(STARLARK_LLM_SPEC);
+    if (!ok) return;
+    setCopiedSpec(true);
+    toast.success("已复制 AI 编写规范，可直接粘贴给大模型", { dedupeKey: "clipboard-copy" });
+    specTimerRef.current = window.setTimeout(() => setCopiedSpec(false), 2000);
+  }
+
+  async function handleCopyFixPrompt() {
+    if (!sourceProblem) return;
+    if (fixTimerRef.current !== undefined) window.clearTimeout(fixTimerRef.current);
+    const ok = await copyToClipboard(buildPolicyFixPrompt(sourceText, sourceProblem));
+    if (!ok) return;
+    setCopiedFix(true);
+    toast.success("已复制当前脚本、报错与 AI 规范", { dedupeKey: "clipboard-copy" });
+    fixTimerRef.current = window.setTimeout(() => setCopiedFix(false), 2000);
+  }
+
   return (
     <>
       <Identity value={value} onChange={(next) => onChange({ ...value, ...next })} />
       <section aria-label="策略编辑器" className="grid gap-2">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-[13.5px] font-semibold">Starlark 源码</h2>
-          <Badge tone="neutral" dot={false} className="mono-num">{liveLineCount} 行</Badge>
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="text-[13.5px] font-semibold">Starlark 源码</h2>
+            <Badge tone="neutral" dot={false} className="mono-num">{liveLineCount} 行</Badge>
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Button
+              ref={templateTriggerRef}
+              variant="outline"
+              type="button"
+              aria-haspopup="menu"
+              aria-expanded={templateMenuOpen}
+              aria-controls={templateMenuOpen ? templateMenuId : undefined}
+              onClick={() => setTemplateMenuOpen((prev) => !prev)}
+            >
+              <FileCode2 size={13} />
+              插入模板
+              <ChevronDown size={13} data-open={templateMenuOpen || undefined} className="filter-chevron" />
+            </Button>
+            <Button variant="outline" type="button" onClick={() => void handleCopySpec()}>
+              {copiedSpec ? <Check size={13} /> : <Copy size={13} />}
+              {copiedSpec ? "已复制规范" : "复制 AI 编写规范"}
+            </Button>
+            {sourceProblem && (
+              <Button variant="outline" type="button" onClick={() => void handleCopyFixPrompt()}>
+                {copiedFix ? <Check size={13} /> : <Sparkles size={13} />}
+                {copiedFix ? "已复制修复提示" : "复制脚本与报错给 AI 修复"}
+              </Button>
+            )}
+          </div>
         </div>
+        {templateMenuOpen && popoverStyle && createPortal(
+          <div
+            ref={templatePopoverRef}
+            id={templateMenuId}
+            role="menu"
+            aria-label="Starlark 策略模板"
+            className="filter-popover"
+            style={{
+              left: popoverStyle.left,
+              width: popoverStyle.width,
+              top: popoverStyle.top,
+              bottom: popoverStyle.bottom,
+            }}
+          >
+            <div className="filter-popover-list" style={{ maxHeight: popoverStyle.maxHeight }}>
+              {POLICY_TEMPLATES.map((template) => (
+                <button
+                  key={template.id}
+                  type="button"
+                  role="menuitem"
+                  className="filter-popover-option !items-start"
+                  onClick={() => handleSelectTemplate(template)}
+                >
+                  <div className="grid min-w-0 flex-1 gap-1 py-0.5">
+                    <span className="font-medium text-foreground">{template.label}</span>
+                    <div className="flex flex-wrap items-center gap-1">
+                      {template.hooks.map((hook) => (
+                        <code
+                          key={hook}
+                          className="rounded bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground"
+                        >
+                          {hook}
+                        </code>
+                      ))}
+                    </div>
+                    <span className="text-xs leading-snug text-muted-foreground">{template.summary}</span>
+                  </div>
+                </button>
+              ))}
+            </div>
+          </div>,
+          document.body,
+        )}
+        <AlertDialog.Root
+          open={pendingTemplate != null}
+          onOpenChange={(open) => {
+            if (!open) setPendingTemplate(null);
+          }}
+        >
+          <AlertDialog.Portal>
+            <AlertDialog.Overlay className="dialog-overlay" />
+            <AlertDialog.Content className="dialog-content">
+              <AlertDialog.Title className="text-base font-semibold">覆盖当前 Starlark 源码？</AlertDialog.Title>
+              <AlertDialog.Description className="mt-2 text-[13px] leading-relaxed text-muted-foreground">
+                {pendingTemplate
+                  ? `插入模板「${pendingTemplate.label}」将替换编辑器中当前的全部源码内容。`
+                  : "插入模板将替换编辑器中当前的全部源码内容。"}
+              </AlertDialog.Description>
+              <div className="dialog-actions">
+                <AlertDialog.Cancel asChild>
+                  <Button variant="outline" type="button">取消</Button>
+                </AlertDialog.Cancel>
+                <AlertDialog.Action asChild>
+                  <Button
+                    variant="danger"
+                    type="button"
+                    onClick={() => {
+                      if (pendingTemplate) {
+                        applyTemplate(pendingTemplate);
+                        setPendingTemplate(null);
+                      }
+                    }}
+                  >
+                    确认覆盖
+                  </Button>
+                </AlertDialog.Action>
+              </div>
+            </AlertDialog.Content>
+          </AlertDialog.Portal>
+        </AlertDialog.Root>
         <Suspense fallback={<Loading />}>
           <SourceEditor
             value={sourceText}
@@ -1620,7 +1865,8 @@ function PolicyFields({ value, onChange, error }: {
           />
         </Suspense>
         <p className="text-xs text-muted-foreground">
-          保存时由服务端编译校验 Starlark 语法与钩子签名；若存在语法错误将在上方编辑器中高亮定位到具体行列。
+          保存时由服务端校验语法与钩子签名并高亮定位错误行列；可通过上方插入官方模板、复制 AI 编写规范，或在本地运行{" "}
+          <code>relay-leaf policy check</code> / <code>policy test</code> 离线验证。
         </p>
       </section>
     </>
