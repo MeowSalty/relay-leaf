@@ -3,15 +3,18 @@ import { Link } from "@tanstack/react-router";
 import { Activity, ArrowUpRight, ChevronRight, Plus, RotateCcw, Save, Search, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import {
-  APIError, api, detailQuery, listQuery, runtimeHealthQuery,
-  type Detail, type Marks, type MutationResult, type OutboundProxySummary, type PolicyReference, type Problem,
+  APIError, asMarks, createResource, credentialDetailQuery, deleteResource, isRestrictableCategory,
+  patchResource, proxiesQuery, resourceDetailPath, resourceDetailQuery, resourceListQuery,
+  runtimeHealthQuery, setResourceState, upstreamCredentialsQuery, upstreamDetailQuery,
+  type Detail, type Marks, type MutationResult, type Problem, type ResourceCategory,
+  type ResourceCreateBodyMap, type ResourcePatchBodyMap, type ResourceReferenceMap,
 } from "./api";
 import {
   CredentialCoverageMatrix, CredentialFields, GatewayKeyFields, ProfileFields, UpstreamFields, concreteAuthFullLabel,
   credentialBindingSummary, credentialPayload, effectiveAuthentication, hasNonEmptyModelConfig, keyPayload, nameOf, newCredential, newKey,
   newProfile, newUpstream, patchCredential, patchKey, patchProfile, patchUpstream, profilePayload,
   protocols, upstreamPayload,
-  type Credential, type Item, type Protocol, type Upstream,
+  type Credential, type GatewayKey, type Item, type Profile, type Protocol, type Upstream,
 } from "./configuration";
 import {
   FloatingSaveBar, ProblemModal, classifyBlockingProblem, notifyError, notifyMutation, toast,
@@ -28,7 +31,7 @@ import {
 import { modelResource, NewModelsPage, policyResource } from "./models-policy";
 import { proxyResource } from "./proxies";
 
-export type ResourceCategory = "upstreams" | "proxies" | "credentials" | "request-profiles" | "gateway-keys" | "models" | "policies";
+export type { ResourceCategory };
 export const resourceNames: Record<ResourceCategory, { title: string; noun: string; description: string; idColumnTitle?: string }> = {
   upstreams: { title: "上游接入", noun: "上游接入", description: "按原生接口管理出站连接地址、运行限制及所属凭据。" },
   proxies: { title: "出站代理", noun: "出站代理", description: "维护可复用的 HTTP/HTTPS/SOCKS5 出站代理，供上游接入按需选用。" },
@@ -55,13 +58,17 @@ type Editor<T> = (props: {
   onOpenCredentials?: () => void;
   active?: boolean;
 }) => ReactNode;
-export interface Resource<T extends Item, R = PolicyReference> {
-  category: ResourceCategory;
+export interface Resource<
+  C extends ResourceCategory = ResourceCategory,
+  T extends Item = Item,
+  R = ResourceReferenceMap[C],
+> {
+  category: C;
   initial: T;
   Columns: { title: string; display: (item: T) => ReactNode }[];
   Editor: Editor<T>;
-  create: (value: T) => unknown;
-  patch: (before: T, after: T, marks: Marks) => object;
+  create: (value: T) => ResourceCreateBodyMap[C];
+  patch: (before: T, after: T, marks: Marks) => ResourcePatchBodyMap[C];
   getEnabled?: (item: T) => boolean | undefined;
   canDelete?: boolean;
   BeforeForm?: (props: { id: string }) => ReactNode;
@@ -69,6 +76,14 @@ export interface Resource<T extends Item, R = PolicyReference> {
   BeforeList?: () => ReactNode;
   label?: (item: T) => string;
   searchText?: (item: T) => string[];
+}
+
+function toDetail<T extends Item, R>(raw: { item: unknown; marks: Marks; references?: unknown }): Detail<T, R> {
+  return {
+    item: raw.item as T,
+    marks: asMarks(raw.marks),
+    references: Array.isArray(raw.references) ? (raw.references as R[]) : undefined,
+  };
 }
 
 let activeOperations = 0;
@@ -153,7 +168,7 @@ function Enabled({ enabled }: { enabled?: boolean }) {
 
 function UpstreamEgressCell({ proxyId }: { proxyId?: string | null }) {
   const query = useQuery({
-    ...listQuery<OutboundProxySummary>("/proxies"),
+    ...proxiesQuery(),
     enabled: !!proxyId,
   });
   if (!proxyId) return <Badge tone="neutral" dot={false}>直连</Badge>;
@@ -167,7 +182,7 @@ function UpstreamEgressCell({ proxyId }: { proxyId?: string | null }) {
   );
 }
 
-const upstreams: Resource<typeof newUpstream> = {
+const upstreams: Resource<"upstreams", Upstream> = {
   category: "upstreams", initial: newUpstream, Editor: UpstreamEditor, create: upstreamPayload, patch: patchUpstream,
   getEnabled: (item) => item.enabled,
   searchText: (item) => [
@@ -239,7 +254,7 @@ function CredentialInterfacesCell({ item }: { item: Credential }) {
   </div>;
 }
 
-const credentials: Resource<typeof newCredential> = {
+const credentials: Resource<"credentials", Credential> = {
   category: "credentials", initial: newCredential, Editor: CredentialFields, create: credentialPayload, patch: patchCredential,
   getEnabled: (item) => item.enabled,
   searchText: (item) => [item.material_hint ?? "", ...(item.labels ?? [])],
@@ -267,7 +282,7 @@ const credentials: Resource<typeof newCredential> = {
     { title: "状态", display: (item) => <Enabled enabled={item.enabled} /> },
   ],
 };
-const profiles: Resource<typeof newProfile> = {
+const profiles: Resource<"request-profiles", Profile> = {
   category: "request-profiles", initial: newProfile, Editor: ProfileFields, create: profilePayload, patch: patchProfile,
   Columns: [
     {
@@ -290,7 +305,7 @@ const profiles: Resource<typeof newProfile> = {
     },
   ],
 };
-const keys: Resource<typeof newKey> = {
+const keys: Resource<"gateway-keys", GatewayKey> = {
   category: "gateway-keys", initial: newKey, Editor: GatewayKeyFields, create: keyPayload, patch: patchKey,
   getEnabled: (item) => item.enabled,
   searchText: (item) => [item.material_hint ?? ""],
@@ -324,7 +339,7 @@ export function ResourcePage({ category, id }: { category: ResourceCategory; id?
 }
 
 export function NewUpstreamCredentialPage({ upstreamId }: { upstreamId: string }) {
-  const query = useQuery(detailQuery<Upstream>("/upstreams/" + encodeURIComponent(upstreamId)));
+  const query = useQuery(upstreamDetailQuery(upstreamId));
   if (query.isLoading) return <Loading />;
   if (query.error) return <ErrorNotice error={query.error} reload={() => void query.refetch()} />;
   if (!query.data) return null;
@@ -336,7 +351,7 @@ function UpstreamEditor({ value, onChange, problem, onOpenCredentials }: {
   value: Upstream; onChange: (value: Upstream) => void; problem?: Problem; onOpenCredentials?: () => void;
 }) {
   const query = useQuery({
-    ...listQuery<Credential>("/upstreams/" + encodeURIComponent(value.id) + "/credentials"),
+    ...upstreamCredentialsQuery(value.id),
     enabled: !!value.id,
   });
   return <>
@@ -347,9 +362,9 @@ function UpstreamEditor({ value, onChange, problem, onOpenCredentials }: {
 }
 
 function CredentialDetail({ id }: { id: string }) {
-  const query = useQuery(detailQuery<Credential>("/credentials/" + encodeURIComponent(id)));
+  const query = useQuery(credentialDetailQuery(id));
   const upstreamQuery = useQuery({
-    ...detailQuery<Upstream>("/upstreams/" + encodeURIComponent(query.data?.item.upstream_id ?? "")),
+    ...upstreamDetailQuery(query.data?.item.upstream_id ?? ""),
     enabled: !!query.data?.item.upstream_id,
   });
   if (!query.data) return query.error ? <ErrorNotice error={query.error} reload={() => void query.refetch()} /> : <Loading />;
@@ -363,10 +378,10 @@ function CredentialDetail({ id }: { id: string }) {
 }
 
 function CredentialWorkspace({ upstreamId, initial, active: workspaceActive = true }: { upstreamId: string; initial?: Credential; active?: boolean }) {
-  const query = useQuery(listQuery<Credential>("/upstreams/" + encodeURIComponent(upstreamId) + "/credentials"));
-  const upstreamQuery = useQuery(detailQuery<Upstream>("/upstreams/" + encodeURIComponent(upstreamId)));
+  const query = useQuery(upstreamCredentialsQuery(upstreamId));
+  const upstreamQuery = useQuery(upstreamDetailQuery(upstreamId));
   const upstream = upstreamQuery.data?.item;
-  const items = query.data ?? (initial ? [initial] : []);
+  const items: Credential[] = query.data ?? (initial ? [initial] : []);
   const [selection, setSelection] = useState(initial?.id);
   const [opened, setOpened] = useState<string[]>(initial ? [initial.id] : []);
   const [drafts, setDrafts] = useState<Record<string, { credential: Credential; dirty: boolean }>>({});
@@ -520,7 +535,10 @@ function InterfaceCredentials({ family, upstream, items, onOpenCredentials }: {
   </div>;
 }
 
-function ResourceView<T extends Item, R = PolicyReference>({ resource, id }: { resource: Resource<T, R>; id?: string }) {
+function ResourceView<C extends ResourceCategory, T extends Item, R = ResourceReferenceMap[C]>({ resource, id }: {
+  resource: Resource<C, T, R>;
+  id?: string;
+}) {
   if (!id) return <ResourceList resource={resource} />;
   if (id === "new") {
     return <ResourceForm key={id} resource={resource} original={resource.initial} />;
@@ -543,7 +561,9 @@ const runtimeFilterOptions: { key: RuntimeHealthFilter; label: string }[] = [
   { key: "idle", label: "空闲" },
 ];
 
-function ResourceList<T extends Item, R = PolicyReference>({ resource }: { resource: Resource<T, R> }) {
+function ResourceList<C extends ResourceCategory, T extends Item, R = ResourceReferenceMap[C]>({ resource }: {
+  resource: Resource<C, T, R>;
+}) {
   const category = resource.category;
   const names = resourceNames[category];
   const isRuntimeCategory = category === "upstreams" || category === "credentials";
@@ -551,7 +571,8 @@ function ResourceList<T extends Item, R = PolicyReference>({ resource }: { resou
   const [healthFilter, setHealthFilter] = useState<RuntimeHealthFilter>("all");
   const [filter, setFilter] = useState("");
 
-  const query = useQuery(listQuery<T>("/" + category));
+  const query = useQuery(resourceListQuery(category));
+  const listItems = query.data as unknown as T[] | undefined;
   const runtimeQuery = useQuery({
     ...runtimeHealthQuery({ includeBuckets: true }),
     enabled: isRuntimeCategory,
@@ -573,12 +594,12 @@ function ResourceList<T extends Item, R = PolicyReference>({ resource }: { resou
   const label = resource.label ?? nameOf;
   const textMatchedItems = useMemo(
     () =>
-      query.data?.filter((item) =>
+      listItems?.filter((item) =>
         [item.id, label(item), ...(resource.searchText?.(item) ?? [])].some((value) =>
           value.toLocaleLowerCase().includes(needle),
         ),
       ),
-    [query.data, label, resource, needle],
+    [listItems, label, resource, needle],
   );
 
   const healthCounts = useMemo(() => {
@@ -725,17 +746,19 @@ function ResourceList<T extends Item, R = PolicyReference>({ resource }: { resou
   </>;
 }
 
-function ResourceDetail<T extends Item, R = PolicyReference>({ resource, id, embeddedCredential = false, active = true, focusInterface, onDraftChange }: {
-  resource: Resource<T, R>; id: string; embeddedCredential?: boolean; active?: boolean;
+function ResourceDetail<C extends ResourceCategory, T extends Item, R = ResourceReferenceMap[C]>({
+  resource, id, embeddedCredential = false, active = true, focusInterface, onDraftChange,
+}: {
+  resource: Resource<C, T, R>; id: string; embeddedCredential?: boolean; active?: boolean;
   focusInterface?: { family: Protocol; seq: number };
   onDraftChange?: (draft: T, dirty: boolean) => void;
 }) {
   const client = useQueryClient();
-  const detailPath = "/" + resource.category + "/" + encodeURIComponent(id);
+  const detailPath = resourceDetailPath(resource.category, id);
   const [deleted, setDeleted] = useState(false);
   const deletedRef = useRef(false);
   const query = useQuery({
-    ...detailQuery<T, R>(detailPath),
+    ...resourceDetailQuery(resource.category, id),
     enabled: !deleted,
   });
   useEffect(() => () => {
@@ -745,22 +768,25 @@ function ResourceDetail<T extends Item, R = PolicyReference>({ resource, id, emb
   }, [client, detailPath]);
   if (query.isLoading && !deleted) return <Loading />;
   if (!query.data) return !deleted && query.error ? <ErrorNotice error={query.error} reload={() => void query.refetch()} /> : null;
-  async function reload() {
+  const detail = toDetail<T, R>(query.data);
+  async function reload(): Promise<Detail<T, R> | undefined> {
     const current = await query.refetch();
-    if (current.isSuccess) return current.data;
+    if (current.isSuccess) return current.data ? toDetail<T, R>(current.data) : undefined;
     throw current.error;
   }
   return <>
     {!deleted && query.error && <div className="mb-4"><ErrorNotice error={query.error} reload={() => void query.refetch()} /></div>}
-    <ResourceForm resource={resource} original={query.data.item} marks={query.data.marks}
-      references={query.data.references} reload={reload} embeddedCredential={embeddedCredential}
+    <ResourceForm resource={resource} original={detail.item} marks={detail.marks}
+      references={detail.references} reload={reload} embeddedCredential={embeddedCredential}
       active={active} focusInterface={focusInterface} onDraftChange={onDraftChange}
       onDeleted={() => { deletedRef.current = true; setDeleted(true); }} />
   </>;
 }
 
-function ResourceForm<T extends Item, R = PolicyReference>({ resource, original, marks, references, reload, fixedUpstream, embeddedCredential = false, active = true, focusInterface, onDraftChange, onDeleted }: {
-  resource: Resource<T, R>;
+function ResourceForm<C extends ResourceCategory, T extends Item, R = ResourceReferenceMap[C]>({
+  resource, original, marks, references, reload, fixedUpstream, embeddedCredential = false, active = true, focusInterface, onDraftChange, onDeleted,
+}: {
+  resource: Resource<C, T, R>;
   original: T;
   marks?: Marks;
   references?: R[];
@@ -789,7 +815,7 @@ function ResourceForm<T extends Item, R = PolicyReference>({ resource, original,
   const id = baseline.item.id;
   const owningUpstream = fixedUpstream ?? ("upstream_id" in baseline.item && typeof baseline.item.upstream_id === "string" && baseline.item.upstream_id
     ? baseline.item.upstream_id : undefined);
-  const path = "/" + category + (id ? "/" + id : "");
+  const detailPath = id ? resourceDetailPath(category, id) : undefined;
   const createdId = !id ? operation.data?.id : undefined;
   const enabled = resource.getEnabled?.(baseline.item);
   const maySubmit = !operation.busy && !operation.blocked && !deleted;
@@ -872,7 +898,7 @@ function ResourceForm<T extends Item, R = PolicyReference>({ resource, original,
 
   function save() {
     if (id && !dirty) return;
-    let patchBody: object | undefined;
+    let patchBody: ResourcePatchBodyMap[C] | undefined;
     if (id) {
       try {
         patchBody = resource.patch(baseline.item, draft, baseline.marks ?? {});
@@ -891,8 +917,8 @@ function ResourceForm<T extends Item, R = PolicyReference>({ resource, original,
     }
     void operation.run(
       async () => {
-        if (!id) return api<MutationResult>(path, { method: "POST", body: resource.create(draft) });
-        return api<MutationResult>(path, { method: "PATCH", body: patchBody });
+        if (!id) return createResource(category, resource.create(draft));
+        return patchResource(category, id, patchBody!);
       },
       async (result) => {
         if (id) {
@@ -909,7 +935,7 @@ function ResourceForm<T extends Item, R = PolicyReference>({ resource, original,
   }
 
   async function updateBaseline(keepDraft: boolean) {
-    const current = await client.fetchQuery(detailQuery<T, R>(path));
+    const current = toDetail<T, R>(await client.fetchQuery(resourceDetailQuery(category, id)));
     if (keepDraft && dirty) {
       const enabledMark = current.marks.enabled;
       const currentEnabled = resource.getEnabled?.(current.item);
@@ -948,8 +974,15 @@ function ResourceForm<T extends Item, R = PolicyReference>({ resource, original,
   }
 
   function setEnabled(value: boolean, abort = false) {
+    if (!isRestrictableCategory(category)) return;
     void operation.run(
-      () => api<MutationResult>(path + "/state", { method: "POST", body: { enabled: value, abort, baseline: baseline.marks?.enabled } }),
+      () => {
+        const mark = baseline.marks?.enabled;
+        if (typeof mark !== "string") {
+          return Promise.reject(new APIError(0, { code: "edit_baseline", message: "此字段缺少当前编辑标记。请重新读取该对象。" }));
+        }
+        return setResourceState(category, id, { enabled: value, abort, baseline: mark });
+      },
       async (result) => {
         notifyMutation(result, {
           title: value ? "已启用" + names.noun : abort ? "已停用并中止" + names.noun : "已停用" + names.noun,
@@ -1146,12 +1179,12 @@ function ResourceForm<T extends Item, R = PolicyReference>({ resource, original,
               description="删除后无法恢复；若仍被其他配置引用，系统会阻止删除并列出关联项。"
               disabled={!maySubmit}
               onConfirm={() => void operation.run(
-                () => api(path, { method: "DELETE" }),
+                () => deleteResource(category, id),
                 async () => {
                   setDeleted(true);
                   onDeleted?.();
                   toast.success("已删除" + names.noun, { dedupeKey: `delete-${category}-${id}` });
-                  await refreshResources(client, path);
+                  await refreshResources(client, detailPath);
                 },
                 (err, meta) => handleOperationError(err, meta, "删除" + names.noun + "失败"),
               )}

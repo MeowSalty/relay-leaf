@@ -11,8 +11,9 @@ import {
   systemOverviewQuery, systemSettingsQuery,
   type ClearObservationsResult, type ClearObservationsScope,
   type LogLevel, type MaintenanceCleanupAction, type MaintenanceCleanupResult,
-  type RuntimeLogging, type SystemSettings, type SystemSettingsGroupKey,
-  type SystemSettingsPatch, type SystemSettingsResponse,
+  type RuntimeLogging, type SetRuntimeLogLevelResponse, type SystemSettings,
+  type SystemSettingsGroupKey, type SystemSettingsPatch,
+  type SystemSettingsPatchResponse, type SystemSettingsResponse,
 } from "./api";
 import {
   FloatingSaveBar, ProblemModal, classifyBlockingProblem, notifyError, notifyMutation,
@@ -72,6 +73,14 @@ const LOG_DURATION_PRESETS: { label: string; sec: number }[] = [
   { label: "1 小时", sec: 3600 },
   { label: "重启前保持", sec: 0 },
 ];
+
+function normalizeLogLevel(level?: string): LogLevel {
+  const normalized = (level ?? "").toLowerCase();
+  if (normalized === "debug" || normalized === "info" || normalized === "warn" || normalized === "error") {
+    return normalized;
+  }
+  return "info";
+}
 
 function logLevelBadgeMeta(level?: string): { label: string; tone: "neutral" | "good" | "warn" | "danger" } {
   const normalized = (level ?? "").toLowerCase();
@@ -627,16 +636,16 @@ function RuntimeLoggingPanel({
   logging: RuntimeLogging;
   onUpdated: (next: RuntimeLogging) => void;
 }) {
-  const logOp = useOperation<{ logging: RuntimeLogging }>();
+  const logOp = useOperation<SetRuntimeLogLevelResponse>();
   const problemModal = useProblemModal(logOp.error);
-  const [level, setLevel] = useState<LogLevel>(logging.current_level);
+  const [level, setLevel] = useState<LogLevel>(() => normalizeLogLevel(logging.current_level));
   const [durationSec, setDurationSec] = useState<number>(1800);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const revertTriggeredRef = useRef<string | undefined>(undefined);
   const queryClient = useQueryClient();
 
   useEffect(() => {
-    setLevel(logging.current_level);
+    setLevel(normalizeLogLevel(logging.current_level));
   }, [logging.current_level]);
 
   const revertMs = logging.revert_at ? Date.parse(logging.revert_at) : Number.NaN;
@@ -673,7 +682,7 @@ function RuntimeLoggingPanel({
       () => setRuntimeLogLevel({ level: targetLevel, duration_sec: targetLevel === logging.startup_level ? 0 : targetDuration }),
       async (res) => {
         onUpdated(res.logging);
-        setLevel(res.logging.current_level);
+        setLevel(normalizeLogLevel(res.logging.current_level));
         toast.success(
           isReset
             ? `已恢复启动默认日志级别（${res.logging.current_level.toUpperCase()}）`
@@ -738,7 +747,7 @@ function RuntimeLoggingPanel({
               aria-label="目标日志级别"
               disabled={logOp.busy}
               value={level}
-              onChange={(event) => setLevel(event.target.value as LogLevel)}
+              onChange={(event) => setLevel(normalizeLogLevel(event.target.value))}
             >
               {LOG_LEVEL_OPTIONS.map((opt) => (
                 <option key={opt.value} value={opt.value}>
@@ -790,7 +799,7 @@ function RuntimeLoggingPanel({
           <Button
             variant="outline"
             disabled={logOp.busy || isDefault}
-            onClick={() => applyLevel(logging.startup_level, 0, true)}
+            onClick={() => applyLevel(normalizeLogLevel(logging.startup_level), 0, true)}
           >
             <RotateCcw size={13} />恢复默认
           </Button>
@@ -822,7 +831,7 @@ export function SystemSettingsPage() {
   const [clearUntil, setClearUntil] = useState("");
   const [includeRollups, setIncludeRollups] = useState(false);
 
-  const saveOp = useOperation<SystemSettingsResponse & { result: { persistence: "saved"; application: "applied" | "pending" | "failed" | "not_applicable" } }>();
+  const saveOp = useOperation<SystemSettingsPatchResponse>();
   const cleanupOp = useOperation<MaintenanceCleanupResult>();
   const clearOp = useOperation<ClearObservationsResult>();
 

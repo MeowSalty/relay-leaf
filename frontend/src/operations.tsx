@@ -2,12 +2,17 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { ArrowRight, ArrowUpRight, Plus, RotateCcw, Save, Search } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { api, APIError, detailQuery, listQuery, type Marks, type MutationResult } from "./api";
+import {
+  APIError, createUpstreamAccess, credentialDetailQuery, credentialQualificationQuery, previewLabelRename,
+  renameLabels, replaceCredential, requestProfileDetailQuery, requestProfilesQuery,
+  type CreatedIDBody, type LabelRenameLocation, type LabelRenamePreview, type LabelRenameRequest,
+  type MutationResult, type ProblemDetails, type ProfileEditMarks, type Protocol, type Qualification,
+  type UpstreamAccessResult,
+} from "./api";
 import {
   CredentialCoverageMatrix, CredentialFields, UpstreamFields, concreteAuthError, credentialBindingSummary,
   credentialPayload, dimensions, endpointPaths, hasBearerMaterialWhitespace, nameOf, newCredential, newUpstream,
   profileConditions, protocols, upstreamPayload,
-  type Credential, type Dimension, type Item, type Profile, type Protocol, type Upstream,
 } from "./configuration";
 import { ProblemModal, classifyBlockingProblem, notifyError, notifyMutation, useProblemModal } from "./feedback";
 import { refreshResources, useOperation } from "./resources";
@@ -17,25 +22,11 @@ import {
   translateProblem,
 } from "./ui";
 
-type QualificationGapReason = "unbound" | "missing_upstream_default" | "invalid_bearer_material";
-type Qualification = {
-  state: "known" | "unknown";
-  request_profiles?: Item[];
-  gaps?: { native_interface: Protocol; kind: "endpoint" | "authentication"; reason?: QualificationGapReason }[];
-};
-
-type UpstreamAccessResult = MutationResult & {
-  upstream_id: string;
-  credential_ids: string[];
-  qualifications?: Record<string, Qualification>;
-};
-
 function AccessQualification({ upstreamId, credentialId, initial }: {
   upstreamId: string; credentialId: string; initial?: Qualification;
 }) {
   const query = useQuery({
-    queryKey: ["resources", "/credentials/" + credentialId + "/qualification"],
-    queryFn: ({ signal }) => api<Qualification>("/credentials/" + credentialId + "/qualification", { signal }),
+    ...credentialQualificationQuery(credentialId),
     initialData: initial,
     enabled: false,
   });
@@ -111,9 +102,9 @@ function AccessQualification({ upstreamId, credentialId, initial }: {
 
 const setupTabs = { basics: "基本信息", connections: "接口连接", credentials: "凭据与模型" };
 type SetupTab = keyof typeof setupTabs;
-type SetupProblem = { tab: SetupTab; field?: string; credential?: number; message?: string; line?: number; column?: number; code?: string; details?: unknown };
+type SetupProblem = { tab: SetupTab; field?: string; credential?: number; message?: string; line?: number; column?: number; code?: string; details?: ProblemDetails };
 
-function validateSetup(upstream: Upstream, credentials: Credential[]): SetupProblem | undefined {
+function validateSetup(upstream: typeof newUpstream, credentials: (typeof newCredential)[]): SetupProblem | undefined {
   function validBase(raw: string) {
     try {
       const url = new URL(raw);
@@ -132,8 +123,12 @@ function validateSetup(upstream: Upstream, credentials: Credential[]): SetupProb
       return inherited ? { tab: "basics", field: "upstream.default_base_url", message: "继承默认地址的接口需要填写有效的公共默认 Base URL。" }
         : { tab: "connections", field: "upstream.connections." + family + ".base_url", message: "请为该原生接口填写有效的覆盖 Base URL。" };
     }
-    if (item.default_authentication) {
-      const authErr = concreteAuthError(item.default_authentication);
+    if (item.default_authentication?.mode === "header") {
+      const authErr = concreteAuthError({
+        mode: "header",
+        header_name: item.default_authentication.header_name,
+        prefix: item.default_authentication.prefix,
+      });
       if (authErr) {
         const proto = Object.hasOwn(protocols, family) ? protocols[family as Protocol] : family;
         return {
@@ -156,7 +151,11 @@ function validateSetup(upstream: Upstream, credentials: Credential[]): SetupProb
     for (const [family, auth] of Object.entries(credential.authentication)) {
       if (!auth || auth.mode === "inherit") continue;
       if (auth.mode === "header") {
-        const authErr = concreteAuthError(auth);
+        const authErr = concreteAuthError({
+          mode: "header",
+          header_name: auth.header_name,
+          prefix: auth.prefix,
+        });
         if (authErr) {
           return {
             tab: "credentials",
@@ -182,7 +181,7 @@ export function UpstreamAccessPage() {
   const operation = useOperation<UpstreamAccessResult>();
   const result = operation.data;
   const [upstream, setUpstream] = useState(newUpstream);
-  const [credentials, setCredentials] = useState<{ key: number; value: Credential }[]>([]);
+  const [credentials, setCredentials] = useState<{ key: number; value: typeof newCredential }[]>([]);
   const nextKey = useRef(1);
   const [editor, setEditor] = useState<number>();
   const [focusInterface, setFocusInterface] = useState<{ key: number; family: Protocol; seq: number }>();
@@ -298,9 +297,10 @@ export function UpstreamAccessPage() {
       if (invalid) { reveal(invalid); return; }
       setProblem(undefined);
       void operation.run(
-        () => api("/upstream-access", { method: "POST", body: {
-          upstream: upstreamPayload(upstream), credentials: draft.map((credential) => credentialPayload(credential, false)),
-        } }),
+        () => createUpstreamAccess({
+          upstream: upstreamPayload(upstream),
+          credentials: draft.map((credential) => credentialPayload(credential, false)),
+        }),
         async () => {
           setCredentials([]);
           await refreshResources(client);
@@ -430,23 +430,13 @@ export function UpstreamAccessPage() {
   </>;
 }
 
-type RenameInput = { dimension: Dimension | "both"; from: string; to: string };
-interface RenameLocation {
-  dimension: Dimension;
-  id: string;
-  condition: boolean;
-  request_profile_id?: string;
-}
-interface RenamePreview extends RenameInput {
-  locations: RenameLocation[];
-  scope_baseline: string;
-}
+type LabelRenameForm = Required<Pick<LabelRenameRequest, "dimension" | "from" | "to">>;
 
 export function LabelRenamePage() {
   const client = useQueryClient();
-  const [input, setInput] = useState<RenameInput>({ dimension: "both", from: "", to: "" });
-  const [preview, setPreview] = useState<RenamePreview>();
-  const previewOperation = useOperation<Omit<RenamePreview, keyof RenameInput>>();
+  const [input, setInput] = useState<LabelRenameForm>({ dimension: "both", from: "", to: "" });
+  const [preview, setPreview] = useState<LabelRenameForm & LabelRenamePreview>();
+  const previewOperation = useOperation<LabelRenamePreview>();
   const rename = useOperation<MutationResult>();
   const hasMatches = !!preview?.locations?.length;
   const sameLabel = input.from.trim() !== "" && input.from.trim() === input.to.trim();
@@ -457,14 +447,14 @@ export function LabelRenamePage() {
   );
   const showInlineRenameError = !!rename.error && (isInlineRenameError || (!!problemModal.kind && !problemModal.open));
 
-  function update(next: RenameInput) {
+  function update(next: LabelRenameForm) {
     setInput(next);
     setPreview(undefined);
   }
   function loadPreview() {
     if (sameLabel) return;
     setPreview(undefined);
-    void previewOperation.run(() => api("/labels/rename-preview", { method: "POST", body: input, readOnly: true }), (value) => {
+    void previewOperation.run(() => previewLabelRename(input), (value) => {
       setPreview({ ...input, ...value });
       rename.clearError();
     });
@@ -489,7 +479,7 @@ export function LabelRenamePage() {
         <form className="form" onSubmit={(event) => { event.preventDefault(); loadPreview(); }}>
           {previewOperation.error && <ErrorNotice error={previewOperation.error} />}
           <Field label="改名范围">
-            <select value={input.dimension} onChange={(event) => update({ ...input, dimension: event.target.value as RenameInput["dimension"] })}>
+            <select value={input.dimension} onChange={(event) => update({ ...input, dimension: event.target.value as LabelRenameForm["dimension"] })}>
               <option value="both">上游接入与上游凭据（同时修改）</option>
               <option value="upstream">仅上游接入</option>
               <option value="credential">仅上游凭据</option>
@@ -527,7 +517,7 @@ export function LabelRenamePage() {
                 <th scope="col">关联对象</th>
               </tr>
             </thead>
-            <tbody>{preview.locations.map((item) => <tr key={[item.dimension, item.id, item.condition].join("-")}>
+            <tbody>{preview.locations.map((item: LabelRenameLocation) => <tr key={[item.dimension, item.id, item.condition].join("-")}>
               <td><Badge tone="neutral" dot={false}>{dimensions[item.dimension]}</Badge></td>
               <td>{item.condition ? "请求配置筛选条件" : "对象自身标签"}</td>
               <td>
@@ -553,9 +543,7 @@ export function LabelRenamePage() {
               description={`将在以上 ${preview.locations.length} 处把标签「${preview.from}」统一更新为「${preview.to}」；若相关配置在此期间有变动，本次提交会自动取消。`}
               disabled={rename.busy || rename.blocked || preview.dimension !== input.dimension || preview.from !== input.from || preview.to !== input.to}
               onConfirm={() => void rename.run(
-                () => api("/labels/rename", { method: "POST", body: {
-                  ...input, scope_baseline: preview.scope_baseline,
-                } }),
+                () => renameLabels({ ...input, scope_baseline: preview.scope_baseline }),
                 async (result) => {
                   notifyMutation(result, { title: "已完成标签改名", dedupeKey: "label-rename" });
                   setPreview(undefined);
@@ -575,20 +563,18 @@ export function LabelRenamePage() {
   </>;
 }
 
-function objectMark(marks: Marks, id: string) {
-  const conditions = marks.conditions;
-  const condition = typeof conditions === "object" ? conditions[id] : undefined;
-  const mark = typeof condition === "object" ? condition.objects : undefined;
+function objectMark(marks: ProfileEditMarks, id: string) {
+  const mark = marks.conditions?.[id]?.objects;
   if (typeof mark !== "string") throw new Error("所选请求配置内容已更新，请刷新页面后重试。");
   return mark;
 }
 
 export function ReplaceCredentialPage({ id }: { id: string }) {
   const client = useQueryClient();
-  const old = useQuery(detailQuery<Credential>("/credentials/" + encodeURIComponent(id)));
-  const profiles = useQuery(listQuery<Profile>("/request-profiles"));
-  const operation = useOperation<MutationResult>();
-  const [credential, setCredential] = useState<Credential>(() => ({ ...newCredential, policy_bindings: [] }));
+  const old = useQuery(credentialDetailQuery(id));
+  const profiles = useQuery(requestProfilesQuery());
+  const operation = useOperation<CreatedIDBody>();
+  const [credential, setCredential] = useState<typeof newCredential>(() => ({ ...newCredential, policy_bindings: [] }));
   const [selected, setSelected] = useState<string[]>([]);
 
   const replaceDirty = !operation.data && (JSON.stringify(credential) !== JSON.stringify(newCredential) || selected.length > 0);
@@ -622,8 +608,8 @@ export function ReplaceCredentialPage({ id }: { id: string }) {
       const chosen = references.filter((entry) => selected.includes(entry.key));
       if (chosen.length !== selected.length) throw new Error("所选引用已变化，请刷新后重新选择。");
       const details = await Promise.all([...new Set(chosen.map((reference) => reference.profile.id))]
-        .map((profileId) => client.fetchQuery(detailQuery<Profile>("/request-profiles/" + profileId))));
-      return api("/credentials/" + encodeURIComponent(id) + "/replace", { method: "POST", body: {
+        .map((profileId) => client.fetchQuery(requestProfileDetailQuery(profileId))));
+      return replaceCredential(id, {
         credential: credentialPayload(credential, false),
         references: chosen.map(({ profile, condition }) => {
           const current = details.find((detail) => detail.item.id === profile.id);
@@ -632,7 +618,7 @@ export function ReplaceCredentialPage({ id }: { id: string }) {
           if (!current || !currentCondition) throw new Error("所选引用已变化，请刷新后重新选择。");
           return { request_profile_id: profile.id, condition_id: condition, objects_baseline: objectMark(current.marks, condition) };
         }),
-      } });
+      });
     }, async () => { await refreshResources(client); }, (err) => {
       if (classifyBlockingProblem(err)) return;
       if (err instanceof APIError && (err.problem.field || err.problem.line || err.problem.code === "invalid_input")) return;

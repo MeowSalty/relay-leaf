@@ -3,11 +3,13 @@ import { Link } from "@tanstack/react-router";
 import { Activity, AlertTriangle, ArrowUpRight, Check, ChevronDown, ChevronUp, Clock3, Plus } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import {
-  blockScopeLabel, clearBodyForCooldown, clearCooldowns, cooldownTriggerLabel, formatDurationMs, listQuery,
-  observationAnalyticsQuery, runtimeHealthQuery, statusQuery, type ActiveCooldown, type Application,
-  type RuntimeCredential, type RuntimeUpstream,
+  blockScopeLabel, clearBodyForCooldown, clearCooldowns, cooldownTriggerLabel, credentialsQuery,
+  formatDurationMs, gatewayKeysQuery, observationAnalyticsQuery, publicationQuery,
+  requestProfilesQuery, runtimeHealthQuery, statusQuery, upstreamsQuery,
+  type ActiveCooldown, type Application, type Credential, type GatewayKey, type Profile,
+  type Protocol, type Publication, type RuntimeCredential, type RuntimeUpstream, type Upstream,
 } from "./api";
-import { nameOf, operationNames, protocols, type Credential, type GatewayKey, type Profile, type Upstream } from "./configuration";
+import { nameOf, operationNames, protocols } from "./configuration";
 import { notifyError, toast } from "./feedback";
 import {
   formatCount, formatPct, MetricCard, RuntimeHealthComparisonTable,
@@ -20,11 +22,8 @@ import {
   RefreshButton, ResourceReference,
 } from "./ui";
 
-interface Publication {
-  request_profile_id: string;
-  application: Application;
-  active: boolean;
-  message?: string;
+function isApplication(value: string): value is Application {
+  return value === "applied" || value === "pending" || value === "failed" || value === "not_applicable";
 }
 
 type OverviewRuntimeFilter = "all" | "attention" | "active" | "idle";
@@ -155,10 +154,9 @@ export function PublicationPage() {
     refetchInterval: autoRefresh ? 15_000 : false,
   });
   const publication = useQuery({
-    ...listQuery<Publication>("/publication"),
-    queryKey: ["publication"],
+    ...publicationQuery(),
     refetchInterval: (query) => {
-      if (query.state.data?.items.some((entry) => entry.application === "pending")) return 5000;
+      if (query.state.data?.items?.some((entry) => entry.application === "pending")) return 5000;
       return autoRefresh ? 15_000 : false;
     },
   });
@@ -177,19 +175,19 @@ export function PublicationPage() {
     placeholderData: keepPreviousData,
   });
   const clearOp = useOperation<{ cleared: number }>();
-  const upstreams = useQuery(listQuery<Upstream>("/upstreams"));
-  const credentials = useQuery(listQuery<Credential>("/credentials"));
-  const profiles = useQuery(listQuery<Profile>("/request-profiles"));
-  const keys = useQuery(listQuery<GatewayKey>("/gateway-keys"));
+  const upstreams = useQuery(upstreamsQuery());
+  const credentials = useQuery(credentialsQuery());
+  const profiles = useQuery(requestProfilesQuery());
+  const keys = useQuery(gatewayKeysQuery());
 
   const publicationState = status.data?.publication;
   const state = publicationState && publicationStates[publicationState];
 
-  const upstreamList = upstreams.data;
-  const credentialList = credentials.data;
-  const profileList = profiles.data;
-  const keyList = keys.data;
-  const publicationList = publication.data;
+  const upstreamList: Upstream[] | undefined = upstreams.data;
+  const credentialList: Credential[] | undefined = credentials.data;
+  const profileList: Profile[] | undefined = profiles.data;
+  const keyList: GatewayKey[] | undefined = keys.data;
+  const publicationList: Publication[] | undefined = publication.data;
 
   const upstreamMap = useMemo(
     () => new Map((upstreamList ?? []).map((item) => [item.id, item])),
@@ -713,7 +711,9 @@ export function PublicationPage() {
                       const scope = item.scope ?? "target";
                       const rowKey = `${item.kind ?? "cooldown"}|${scope}|${item.upstream_id}|${item.credential_id ?? ""}|${item.native_interface ?? ""}|${item.version ?? ""}|${item.operation ?? ""}|${item.wire_model ?? ""}`;
                       const ifaceLabel = item.native_interface
-                        ? (protocols[item.native_interface] ?? item.native_interface)
+                        ? (Object.hasOwn(protocols, item.native_interface)
+                            ? protocols[item.native_interface as Protocol]
+                            : item.native_interface)
                         : "";
                       const opLabel = item.operation ? (operationNames[item.operation] ?? item.operation) : "";
                       const triggerTone = isSuspend
@@ -1008,7 +1008,13 @@ export function PublicationPage() {
                       <IdPill id={item.request_profile_id} />
                     </Link>
                   </td>
-                  <td><ApplicationBadge application={item.application} /></td>
+                  <td>
+                    {isApplication(item.application)
+                      ? <ApplicationBadge application={item.application} />
+                      : item.application
+                        ? <Badge tone="neutral">{item.application}</Badge>
+                        : null}
+                  </td>
                   <td><Badge tone={item.active ? "good" : "neutral"}>{item.active ? "服务中" : "未服务"}</Badge></td>
                   <td className="text-xs text-muted-foreground">
                     {keyList === undefined ? "—"

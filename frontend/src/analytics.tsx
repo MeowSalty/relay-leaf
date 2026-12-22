@@ -10,17 +10,16 @@ import {
   type PointerEvent as ReactPointerEvent, type ReactNode,
 } from "react";
 import {
-  formatDurationMs, formatSuccessRate, formatTokensPerSec, listQuery,
-  observationAnalyticsQuery,
+  credentialsQuery, formatDurationMs, formatSuccessRate, formatTokensPerSec,
+  gatewayKeysQuery, observationAnalyticsQuery, requestProfilesQuery, upstreamsQuery,
   type AnalyticsBreakdownDimension, type AnalyticsBreakdownItem,
   type AnalyticsBreakdownSeries, type AnalyticsBreakdownSeriesBucket,
   type AnalyticsErrorKind, type AnalyticsSeriesPoint, type AnalyticsSeriesStep,
-  type CoverageGap, type CoverageGapReason, type ObservationAnalyticsParams,
-  type ObservationCoverage, type UsageGroup, type UsageSemantics,
+  type CoverageGap, type CoverageGapReason, type Credential, type GatewayKey,
+  type ObservationAnalyticsParams, type ObservationCoverage, type Profile,
+  type Upstream, type UsageGroup,
 } from "./api";
-import {
-  nameOf, type Credential, type GatewayKey, type Item, type Upstream,
-} from "./configuration";
+import { nameOf } from "./configuration";
 import {
   ALL_OPERATION_OPTIONS, FilterCombobox, FilterSelect, MetricCard, REASONING_EFFORT_OPTIONS,
   ResourceIdFilter, buildSearchParams, computeLatencyAxis, formatCompactNumber, formatCount,
@@ -73,7 +72,7 @@ interface DimensionMaps {
   keyMap: Map<string, GatewayKey>;
   upstreamMap: Map<string, Upstream>;
   credentialMap: Map<string, Credential>;
-  profileMap: Map<string, Item>;
+  profileMap: Map<string, Profile>;
 }
 
 interface ZoomSnapshot {
@@ -148,11 +147,17 @@ const errorKindMeta: Record<AnalyticsErrorKind, { label: string; tone: "danger" 
   policy: { label: "策略", tone: "warn" },
 };
 
-const gapReasonLabels: Record<CoverageGapReason, string> = {
+function resolveErrorKindMeta(kind: string): { label: string; tone: "danger" | "warn" | "neutral" } {
+  return Object.hasOwn(errorKindMeta, kind)
+    ? errorKindMeta[kind as AnalyticsErrorKind]
+    : { label: kind, tone: "neutral" };
+}
+
+const gapReasonLabels: Partial<Record<string, string>> = {
   queue_full: "保存队列已满",
   save_failed: "保存失败",
   encoding_failed: "记录编码失败",
-};
+} satisfies Record<CoverageGapReason, string>;
 
 const BREAKDOWN_TOP_COLORS = [
   "var(--brand)",
@@ -405,7 +410,7 @@ function formatOffsetLabel(offsetMin: number): string {
   return m > 0 ? `UTC${sign}${h}:${pad2(m)}` : `UTC${sign}${h}`;
 }
 
-function formatBucketTick(iso: string, step: "5m" | "1h" | "day", tzMode: TzMode): string {
+function formatBucketTick(iso: string, step: string, tzMode: TzMode): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return iso;
   if (tzMode === "utc") {
@@ -471,8 +476,7 @@ function formatBucketRangeShort(startIso: string, endIso: string, tzMode: TzMode
 }
 
 function parseCoverageGaps(coverage?: ObservationCoverage): CoverageGap[] {
-  if (!coverage || typeof coverage === "string") return [];
-  return Array.isArray(coverage.known_gaps) ? coverage.known_gaps : [];
+  return coverage?.known_gaps ?? [];
 }
 
 function niceAxisMax(maxVal: number, minFloor = 4): number {
@@ -547,7 +551,7 @@ export function AnalyticsPage() {
   const [appliedFilters, setAppliedFilters] = useState<AnalyticsFilters>(initialStateRef.current.filters);
   const [autoRefresh, setAutoRefresh] = useState(false);
 
-  const [selectedSemantics, setSelectedSemantics] = useState<UsageSemantics | "">("");
+  const [selectedSemantics, setSelectedSemantics] = useState<string>("");
   const [chartMode, setChartMode] = useState<ChartMode>("requests");
   const [chartBreakdownView, setChartBreakdownView] = useState<ChartBreakdownView>("standard");
   const [breakdownBy, setBreakdownBy] = useState<AnalyticsBreakdownDimension>(initialStateRef.current.breakdownBy);
@@ -584,15 +588,15 @@ export function AnalyticsPage() {
   }, [isCurrentPage, searchStr]);
 
   // Catalog lookups for readable names
-  const keysQuery = useQuery(listQuery<GatewayKey>("/gateway-keys"));
-  const upstreamsQuery = useQuery(listQuery<Upstream>("/upstreams"));
-  const credentialsQuery = useQuery(listQuery<Credential>("/credentials"));
-  const profilesQuery = useQuery(listQuery<Item>("/request-profiles"));
+  const keysResult = useQuery(gatewayKeysQuery());
+  const upstreamsResult = useQuery(upstreamsQuery());
+  const credentialsResult = useQuery(credentialsQuery());
+  const profilesResult = useQuery(requestProfilesQuery());
 
-  const keyMap = useMemo(() => new Map((keysQuery.data ?? []).map((k) => [k.id, k])), [keysQuery.data]);
-  const upstreamMap = useMemo(() => new Map((upstreamsQuery.data ?? []).map((u) => [u.id, u])), [upstreamsQuery.data]);
-  const credentialMap = useMemo(() => new Map((credentialsQuery.data ?? []).map((c) => [c.id, c])), [credentialsQuery.data]);
-  const profileMap = useMemo(() => new Map((profilesQuery.data ?? []).map((p) => [p.id, p])), [profilesQuery.data]);
+  const keyMap = useMemo(() => new Map((keysResult.data ?? []).map((k) => [k.id, k])), [keysResult.data]);
+  const upstreamMap = useMemo(() => new Map((upstreamsResult.data ?? []).map((u) => [u.id, u])), [upstreamsResult.data]);
+  const credentialMap = useMemo(() => new Map((credentialsResult.data ?? []).map((c) => [c.id, c])), [credentialsResult.data]);
+  const profileMap = useMemo(() => new Map((profilesResult.data ?? []).map((p) => [p.id, p])), [profilesResult.data]);
 
   const dimensionMaps = useMemo<DimensionMaps>(
     () => ({ keyMap, upstreamMap, credentialMap, profileMap }),
@@ -601,11 +605,11 @@ export function AnalyticsPage() {
 
   // Upstream -> Credential cascading dropdown options
   const filteredCredentials = useMemo(() => {
-    const all = credentialsQuery.data ?? [];
+    const all = credentialsResult.data ?? [];
     const uid = draftFilters.upstream_id.trim();
     if (!uid) return all;
     return all.filter((c) => c.upstream_id === uid);
-  }, [credentialsQuery.data, draftFilters.upstream_id]);
+  }, [credentialsResult.data, draftFilters.upstream_id]);
 
   // Auto-refresh anchor every 30s when enabled and in preset mode
   useEffect(() => {
@@ -789,7 +793,7 @@ export function AnalyticsPage() {
     [data, effectiveScope],
   );
 
-  const activeSemantics: UsageSemantics | "" = useMemo(() => {
+  const activeSemantics: string = useMemo(() => {
     if (!availableGroups.length) return "";
     if (selectedSemantics && availableGroups.some((g) => g.semantics === selectedSemantics)) {
       return selectedSemantics;
@@ -1253,8 +1257,8 @@ export function AnalyticsPage() {
                     allLabel="全部网关 Key"
                     manualOptionLabel="手动输入历史网关 Key 编号…"
                     manualPlaceholder="输入历史网关 Key 数字编号…"
-                    items={keysQuery.data}
-                    isPending={keysQuery.isPending}
+                    items={keysResult.data}
+                    isPending={keysResult.isPending}
                     formatOption={(k) => `${nameOf(k)}（#${k.id}）`}
                     value={draftFilters.caller_id}
                     onChange={(caller_id) => setDraftFilters((prev) => ({ ...prev, caller_id }))}
@@ -1265,8 +1269,8 @@ export function AnalyticsPage() {
                     allLabel="全部请求配置"
                     manualOptionLabel="手动输入历史请求配置编号…"
                     manualPlaceholder="输入历史请求配置数字编号…"
-                    items={profilesQuery.data}
-                    isPending={profilesQuery.isPending}
+                    items={profilesResult.data}
+                    isPending={profilesResult.isPending}
                     formatOption={(p) => `${nameOf(p)}（#${p.id}）`}
                     value={draftFilters.request_profile_id}
                     onChange={(request_profile_id) => setDraftFilters((prev) => ({ ...prev, request_profile_id }))}
@@ -1277,8 +1281,8 @@ export function AnalyticsPage() {
                     allLabel="全部上游接入"
                     manualOptionLabel="手动输入历史上游编号…"
                     manualPlaceholder="输入历史上游数字编号…"
-                    items={upstreamsQuery.data}
-                    isPending={upstreamsQuery.isPending}
+                    items={upstreamsResult.data}
+                    isPending={upstreamsResult.isPending}
                     formatOption={(u) => `${nameOf(u)}（#${u.id}）`}
                     value={draftFilters.upstream_id}
                     onChange={(upstream_id) => {
@@ -1301,7 +1305,7 @@ export function AnalyticsPage() {
                     manualOptionLabel="手动输入历史凭据编号…"
                     manualPlaceholder="输入历史凭据数字编号…"
                     items={filteredCredentials}
-                    isPending={credentialsQuery.isPending}
+                    isPending={credentialsResult.isPending}
                     formatOption={(c) => `${nameOf(c)}（#${c.id}）`}
                     value={draftFilters.credential_id}
                     onChange={(credential_id) => setDraftFilters((prev) => ({ ...prev, credential_id }))}
@@ -1671,7 +1675,7 @@ export function AnalyticsPage() {
                           value: g.semantics,
                           label: usageSemanticsLabels[g.semantics] ?? g.semantics,
                         }))}
-                        onChange={(next) => setSelectedSemantics(next as UsageSemantics)}
+                        onChange={setSelectedSemantics}
                       />
                     ) : activeSemantics ? (
                       <Badge tone="neutral" dot={false} className="!text-[11px] whitespace-nowrap">
@@ -1884,7 +1888,7 @@ export function AnalyticsPage() {
                         value: g.semantics,
                         label: usageSemanticsLabels[g.semantics] ?? g.semantics,
                       }))}
-                      onChange={(next) => setSelectedSemantics(next as UsageSemantics)}
+                      onChange={setSelectedSemantics}
                     />
                   )}
 
@@ -2115,7 +2119,7 @@ export function AnalyticsPage() {
                       {(() => {
                         const maxErr = Math.max(1, ...data.errors.items.map((x) => x.count));
                         return data.errors.items.slice(0, 12).map((err, idx) => {
-                          const meta = errorKindMeta[err.kind] ?? { label: err.kind, tone: "neutral" as const };
+                          const meta = resolveErrorKindMeta(err.kind);
                           const pct = Math.max(3, Math.round((err.count / maxErr) * 100));
                           const upName = err.upstream_id
                             ? (upstreamMap.get(err.upstream_id) ? nameOf(upstreamMap.get(err.upstream_id)!) : `上游 #${err.upstream_id}`)
@@ -2264,14 +2268,14 @@ function TrendChart({
   onResetFilters,
 }: {
   series: AnalyticsSeriesPoint[];
-  seriesStep: "5m" | "1h" | "day";
+  seriesStep: string;
   latencyCapMs?: number;
   tzMode: TzMode;
   mode: ChartMode;
   breakdownView: ChartBreakdownView;
   breakdownSeries?: AnalyticsBreakdownSeries;
   effectiveScope: EffectiveScope;
-  semantics: UsageSemantics | "";
+  semantics: string;
   dimensionMaps: DimensionMaps;
   hoveredIdx: number | null;
   onHoverChange: (idx: number | null) => void;
@@ -2760,7 +2764,11 @@ function TrendChart({
       return activeLatencyMetric === "req_duration" ? "request" : "attempt";
     }
     if (isDimensionStacked && breakdownSeries) {
-      return breakdownSeries.scope;
+      return breakdownSeries.scope === "attempt"
+        ? "attempt"
+        : breakdownSeries.scope === "request"
+          ? "request"
+          : undefined;
     }
     if (effectiveScope === "request") return "request";
     if (effectiveScope === "attempt") return "attempt";
@@ -4445,15 +4453,15 @@ function BreakdownTable({
   onDrillDown,
 }: {
   dimension: AnalyticsBreakdownDimension;
-  scope: "request" | "attempt";
+  scope: string;
   items: AnalyticsBreakdownItem[];
   latencyCapMs?: number;
-  activeSemantics: UsageSemantics | "";
+  activeSemantics: string;
   focusedKey: string;
   keyMap: Map<string, GatewayKey>;
   upstreamMap: Map<string, Upstream>;
   credentialMap: Map<string, Credential>;
-  profileMap: Map<string, Item>;
+  profileMap: Map<string, Profile>;
   hasActiveFilters: boolean;
   onResetFilters: () => void;
   onToggleFocus: (item: AnalyticsBreakdownItem) => void;

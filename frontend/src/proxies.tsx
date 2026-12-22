@@ -1,12 +1,16 @@
 import { useEffect, useId, useRef, useState } from "react";
 import {
-  api, change, type Change, type Marks, type OutboundProxy, type OutboundProxyReference, type Problem,
+  change, getProxySecret,
+  type Change, type Marks, type OutboundProxy, type OutboundProxyEdit, type OutboundProxyInput,
+  type OutboundProxyReference, type Problem,
 } from "./api";
 import type { Resource } from "./resources";
 import { InlineSecretField, SecretInput } from "./secret-field";
 import { Badge, Empty, Field, Panel, ResourceReference, translateErrorMessage } from "./ui";
 
-export type ProxyDraft = OutboundProxy & {
+export type ProxyDraft = Omit<OutboundProxy, "display_name" | "username"> & {
+  display_name?: string | null;
+  username?: string | null;
   upstream_count?: number;
   password?: string;
   clear_password?: boolean;
@@ -56,7 +60,7 @@ function withPasswordState(
   return copy;
 }
 
-export function proxyPayload(value: ProxyDraft) {
+export function proxyPayload(value: ProxyDraft): OutboundProxyInput {
   return {
     display_name: value.display_name || null,
     url: value.url.trim(),
@@ -65,19 +69,22 @@ export function proxyPayload(value: ProxyDraft) {
   };
 }
 
-export function patchProxy(before: ProxyDraft, after: ProxyDraft, marks: Marks) {
-  const display_name = change(before.display_name || null, after.display_name || null, marks.display_name);
+export function patchProxy(before: ProxyDraft, after: ProxyDraft, marks: Marks): OutboundProxyEdit {
+  const display_name = change<string | null>(before.display_name || null, after.display_name || null, marks.display_name);
   const url = change(before.url, after.url.trim(), marks.url);
-  const username = change(before.username || null, after.username || null, marks.username);
+  const username = change<string | null>(before.username || null, after.username || null, marks.username);
   let password: Change<string | null> | undefined;
   if (after.clear_password && before.password_set) {
     password = change<string | null>("__set__", null, marks.password);
   } else if (after.password) {
     password = change<string | null>(null, after.password, marks.password);
   }
-  return Object.fromEntries(
-    Object.entries({ display_name, url, username, password }).filter(([, value]) => value !== undefined),
-  );
+  const patch: OutboundProxyEdit = {};
+  if (display_name) patch.display_name = display_name;
+  if (url) patch.url = url;
+  if (username) patch.username = username;
+  if (password) patch.password = password;
+  return patch;
 }
 
 function ProxyFields({
@@ -254,7 +261,7 @@ function ProxyFields({
                 active={active}
                 emptyHintBadge="已设置"
                 subjectLabel="代理密码"
-                fetchSecret={() => api<{ password: string }>("/proxies/" + encodeURIComponent(value.id) + "/secret").then((data) => data.password)}
+                fetchSecret={() => getProxySecret(value.id).then((data) => data.password)}
                 draftValue={value.password}
                 onChangeDraft={(nextPassword) => {
                   clearError();
@@ -337,7 +344,7 @@ function ProxyReferencesPanel({ references }: { references?: OutboundProxyRefere
   );
 }
 
-export const proxyResource: Resource<ProxyDraft, OutboundProxyReference> = {
+export const proxyResource: Resource<"proxies", ProxyDraft, OutboundProxyReference> = {
   category: "proxies",
   initial: newProxy,
   Editor: ProxyFields,

@@ -6,8 +6,14 @@ import {
 } from "lucide-react";
 import { lazy, Suspense, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { api, APIError, change, type Marks, type MutationResult, type PolicyReference } from "./api";
-import { Identity, protocols, type Item, type Protocol } from "./configuration";
+import {
+  APIError, catalogCandidatesQuery, catalogStatusQuery, change, createModel, createModelRule, deleteModelRule,
+  getCatalog, patchModel, patchModelRule, refreshCatalog,
+  type CatalogCandidate, type CatalogEntry, type Marks, type ModelEdit, type ModelRule, type ModelRuleEdit,
+  type ModelRuleMatch, type MutationResult, type NewPublicModel, type PolicyEdit, type PolicyInput,
+  type PolicyOwnerKind, type PolicyReference, type PolicySource, type PolicySummary, type PublicModel,
+} from "./api";
+import { Identity, protocols } from "./configuration";
 import { classifyBlockingProblem, notifyError, notifyMutation, ProblemModal, toast, useProblemModal } from "./feedback";
 import { buildPolicyFixPrompt, POLICY_TEMPLATES, STARLARK_LLM_SPEC, type PolicyTemplate } from "./policy-assist";
 import { refreshResources, type Resource, useOperation } from "./resources";
@@ -18,31 +24,22 @@ import {
 
 const SourceEditor = lazy(() => import("./source-editor"));
 
-type Match = { mode: "exact" | "contains" | "regex"; pattern: string; ignore_case: boolean };
-type Rule = Match & { id?: string; enabled: boolean };
-type Model = Item & {
-  request_name: string;
-  catalog_id: string | null;
-  follow_catalog: boolean;
-  rules: Rule[];
-  next_follow?: boolean | null;
-};
-type Policy = Item & {
-  source: string;
-  line_count?: number;
-  upstream_count?: number;
-  credential_count?: number;
-  request_profile_count?: number;
-};
+type ModelDraft = PublicModel & { next_follow?: boolean | null };
+type PolicyDraft = PolicySource & Partial<Pick<PolicySummary, "line_count" | "upstream_count" | "credential_count" | "request_profile_count">>;
+type MatchMode = "exact" | "contains" | "regex";
 
-const initialRule: Rule = { mode: "exact", pattern: "", ignore_case: false, enabled: true };
-const matchLabels: Record<Match["mode"], string> = {
+const initialRule: ModelRule = { mode: "exact", pattern: "", ignore_case: false, enabled: true };
+const matchLabels: Record<MatchMode, string> = {
   exact: "精确匹配",
   contains: "包含",
   regex: "正则表达式",
 };
 
-function modelPatch(before: Model, after: Model, marks: Marks) {
+function matchModeLabel(mode: string): string {
+  return Object.hasOwn(matchLabels, mode) ? matchLabels[mode as MatchMode] : mode;
+}
+
+function modelPatch(before: ModelDraft, after: ModelDraft, marks: Marks): ModelEdit {
   const request_name = change(before.request_name, after.request_name, marks.request_name);
   const display_name = change(before.display_name, after.display_name, marks.display_name);
   const catalog_id = change(before.catalog_id ?? null, after.catalog_id ?? null, marks.catalog_id);
@@ -54,14 +51,14 @@ function modelPatch(before: Model, after: Model, marks: Marks) {
       follow_catalog = { baseline: marks.follow_catalog, value: pickedFollow };
     }
   }
-  return Object.fromEntries(
-    Object.entries({ request_name, display_name, catalog_id, follow_catalog }).filter(([, value]) => value),
-  );
+  const patch: ModelEdit = {};
+  if (request_name) patch.request_name = request_name;
+  if (display_name) patch.display_name = display_name;
+  if (catalog_id) patch.catalog_id = catalog_id;
+  if (follow_catalog) patch.follow_catalog = follow_catalog;
+  return patch;
 }
 
-type CatalogEntry = { id: string; name: string };
-type CatalogStatus = { fetched_at?: string; unavailable?: boolean };
-type CatalogSearchResponse = CatalogStatus & { items: CatalogEntry[] };
 const catalogRefreshDescription = "下载最新 Models.dev 目录到本地；开启自动跟随的公开模型将同步更新目录候选模型。";
 
 function defaultRequestNameFromCatalog(catalogID: string) {
@@ -82,10 +79,7 @@ function CatalogRefreshHint() {
   const client = useQueryClient();
   const operation = useOperation<MutationResult>();
   const problemModal = useProblemModal(operation.error);
-  const statusQuery = useQuery({
-    queryKey: ["catalog-status"],
-    queryFn: ({ signal }) => api<CatalogStatus>("/catalog?limit=1", { signal }),
-  });
+  const statusQuery = useQuery(catalogStatusQuery());
   const fetchedAt = statusQuery.data?.fetched_at;
 
   function reloadStatus() {
@@ -126,7 +120,7 @@ function CatalogRefreshHint() {
           disabled={operation.busy || operation.blocked}
           onConfirm={() =>
             void operation.run(
-              () => api<MutationResult>("/catalog/refresh", { method: "POST", body: {} }),
+              () => refreshCatalog(),
               async (result) => {
                 notifyMutation(result, { title: "Models.dev 目录已更新", dedupeKey: "catalog-refresh" });
                 await invalidateCatalogQueries(client);
@@ -187,11 +181,7 @@ function CatalogCombobox({
   const query = useQuery({
     queryKey: ["catalog", "combobox", debounced],
     enabled: open,
-    queryFn: ({ signal }) =>
-      api<CatalogSearchResponse>(
-        "/catalog?" + new URLSearchParams({ q: debounced, limit: "20" }),
-        { signal },
-      ),
+    queryFn: ({ signal }) => getCatalog({ q: debounced, limit: 20 }, signal),
   });
 
   const items = query.data?.items ?? [];
@@ -377,14 +367,14 @@ function nextFollowOnCatalogChange(prevCatalog: string | null | undefined, nextC
   return hadPrev ? currentFollow : true;
 }
 
-function nextFollowForEdit(value: Model, nextCatalog: string | null): boolean | null {
+function nextFollowForEdit(value: ModelDraft, nextCatalog: string | null): boolean | null {
   const hasNext = !!nextCatalog?.trim();
   if (!hasNext) return false;
   if (value.id && value.follow_catalog) return null;
   return nextFollowOnCatalogChange(value.catalog_id, nextCatalog, value.next_follow ?? value.follow_catalog);
 }
 
-function ModelFields({ value, onChange }: { value: Model; onChange: (value: Model) => void }) {
+function ModelFields({ value, onChange }: { value: ModelDraft; onChange: (value: ModelDraft) => void }) {
   const followEffective = value.next_follow ?? value.follow_catalog;
   const requireFollowChoice = !!(value.catalog_id && value.id && value.follow_catalog && value.next_follow !== undefined);
 
@@ -465,7 +455,7 @@ function ModelFields({ value, onChange }: { value: Model; onChange: (value: Mode
             onChange={(event) => onChange({ ...value, request_name: event.target.value })}
           />
         </Field>
-        <Identity value={value} onChange={(next) => onChange({ ...value, ...next })} />
+        <Identity value={value} onChange={(next) => onChange({ ...value, display_name: next.display_name ?? null })} />
       </div>
     </>
   );
@@ -514,11 +504,7 @@ function BatchCatalogPicker({
   const debounced = useDebouncedValue(search.trim(), 180);
   const query = useQuery({
     queryKey: ["catalog", "batch-picker", debounced],
-    queryFn: ({ signal }) =>
-      api<CatalogSearchResponse>(
-        "/catalog?" + new URLSearchParams({ q: debounced, limit: "30" }),
-        { signal },
-      ),
+    queryFn: ({ signal }) => getCatalog({ q: debounced, limit: 30 }, signal),
   });
   const items = query.data?.items ?? [];
 
@@ -714,14 +700,14 @@ export function NewModelsPage() {
         current.map((item) => (item.uid === row.uid ? { ...item, status: { kind: "submitting" } } : item)),
       );
       const catalogID = row.catalog_id.trim() || null;
-      const body = {
+      const body: NewPublicModel = {
         request_name: row.request_name.trim(),
         display_name: row.display_name.trim(),
         catalog_id: catalogID,
         follow_catalog: !!catalogID && row.follow_catalog,
       };
       try {
-        const result = await api<MutationResult>("/models", { method: "POST", body });
+        const result = await createModel(body);
         created++;
         const id = result.id ?? "";
         setRows((current) =>
@@ -1099,10 +1085,7 @@ function CatalogStatusStrip() {
   const client = useQueryClient();
   const operation = useOperation<MutationResult>();
   const problemModal = useProblemModal(operation.error);
-  const query = useQuery({
-    queryKey: ["catalog-status"],
-    queryFn: ({ signal }) => api<CatalogStatus>("/catalog?limit=1", { signal }),
-  });
+  const query = useQuery(catalogStatusQuery());
   const fetchedAt = query.data?.fetched_at;
 
   function reloadStatus() {
@@ -1146,7 +1129,7 @@ function CatalogStatusStrip() {
             disabled={operation.busy || operation.blocked}
             onConfirm={() =>
               void operation.run(
-                () => api<MutationResult>("/catalog/refresh", { method: "POST", body: {} }),
+                () => refreshCatalog(),
                 async (result) => {
                   notifyMutation(result, { title: "Models.dev 目录已更新", dedupeKey: "catalog-refresh" });
                   await invalidateCatalogQueries(client);
@@ -1177,14 +1160,14 @@ function CatalogStatusStrip() {
   );
 }
 
-function RuleFields({ value, onChange }: { value: Rule; onChange: (value: Rule) => void }) {
+function RuleFields({ value, onChange }: { value: ModelRule; onChange: (value: ModelRule) => void }) {
   return (
     <>
       <div className="form-grid">
         <Field label="匹配方式" hint={value.mode === "regex" ? "使用 RE2 正则语法（不支持前瞻/回溯）" : undefined}>
           <select
             value={value.mode}
-            onChange={(event) => onChange({ ...value, mode: event.target.value as Match["mode"] })}
+            onChange={(event) => onChange({ ...value, mode: event.target.value })}
           >
             {Object.entries(matchLabels).map(([key, label]) => (
               <option key={key} value={key}>{label}</option>
@@ -1217,14 +1200,13 @@ function RuleFields({ value, onChange }: { value: Rule; onChange: (value: Rule) 
   );
 }
 
-function ModelRules({ item, marks, reload }: { item: Model; marks: Marks; reload: () => Promise<void> }) {
+function ModelRules({ item, marks, reload }: { item: ModelDraft; marks: Marks; reload: () => Promise<void> }) {
   const client = useQueryClient();
   const operation = useOperation<MutationResult>();
   const problemModal = useProblemModal(operation.error);
   const [errorSource, setErrorSource] = useState<"form" | "action">();
-  const [draft, setDraft] = useState<Rule>();
-  const [editBase, setEditBase] = useState<{ value: Rule; marks: Marks }>();
-  const path = "/models/" + item.id + "/rules";
+  const [draft, setDraft] = useState<ModelRule>();
+  const [editBase, setEditBase] = useState<{ value: ModelRule; marks: Marks }>();
   const rules = item.rules ?? [];
   const enabledCount = rules.filter((rule) => rule.enabled).length;
 
@@ -1257,7 +1239,7 @@ function ModelRules({ item, marks, reload }: { item: Model; marks: Marks; reload
     }
   }
 
-  function select(rule?: Rule) {
+  function select(rule?: ModelRule) {
     clearFormErrorIfIdle();
     if (!rule) {
       setDraft(initialRule);
@@ -1306,13 +1288,22 @@ function ModelRules({ item, marks, reload }: { item: Model; marks: Marks; reload
     setErrorSource("form");
     void operation.run(
       async () => {
-        if (!editBase) return api<MutationResult>(path, { method: "POST", body: draft });
-        const match = ({ mode, pattern, ignore_case }: Rule): Match => ({ mode, pattern, ignore_case });
-        const body = {
-          match: change(match(editBase.value), match(draft), editBase.marks.match),
-          enabled: change(editBase.value.enabled, draft.enabled, editBase.marks.enabled),
-        };
-        return api<MutationResult>(path + "/" + draft.id, { method: "PATCH", body });
+        if (!editBase) {
+          return createModelRule(item.id, {
+            mode: draft.mode,
+            pattern: draft.pattern,
+            ignore_case: draft.ignore_case,
+            enabled: draft.enabled,
+          });
+        }
+        if (!draft.id) throw new Error("缺少规则编号，请重新读取规则后再试。");
+        const match = ({ mode, pattern, ignore_case }: ModelRule): ModelRuleMatch => ({ mode, pattern, ignore_case });
+        const matchChange = change(match(editBase.value), match(draft), editBase.marks.match);
+        const enabledChange = change(editBase.value.enabled, draft.enabled, editBase.marks.enabled);
+        const body: ModelRuleEdit = {};
+        if (matchChange) body.match = matchChange;
+        if (enabledChange) body.enabled = enabledChange;
+        return patchModelRule(item.id, draft.id, body);
       },
       async (result) => {
         notifyMutation(result, { title: isEdit ? "已保存匹配规则" : "已添加匹配规则" });
@@ -1322,15 +1313,16 @@ function ModelRules({ item, marks, reload }: { item: Model; marks: Marks; reload
     );
   }
 
-  function toggleEnabled(rule: Rule) {
-    if (!rule.id || operation.blocked || operation.busy) return;
-    const ruleMarks = ruleMarkRecord(rule.id);
+  function toggleEnabled(rule: ModelRule) {
+    const ruleId = rule.id;
+    if (!ruleId || operation.blocked || operation.busy) return;
+    const ruleMarks = ruleMarkRecord(ruleId);
     const nextEnabled = !rule.enabled;
     setErrorSource("action");
     void operation.run(
       async () => {
         const enabled = change(rule.enabled, nextEnabled, ruleMarks.enabled);
-        return api<MutationResult>(path + "/" + rule.id, { method: "PATCH", body: { enabled } });
+        return patchModelRule(item.id, ruleId, enabled ? { enabled } : {});
       },
       async (result) => {
         notifyMutation(result, { title: nextEnabled ? "已启用匹配规则" : "已停用匹配规则" });
@@ -1347,7 +1339,7 @@ function ModelRules({ item, marks, reload }: { item: Model; marks: Marks; reload
     void operation.run(
       async () => {
         const follow_catalog = change(item.follow_catalog, nextFollow, marks.follow_catalog);
-        return api<MutationResult>("/models/" + item.id, { method: "PATCH", body: { follow_catalog } });
+        return patchModel(item.id, follow_catalog ? { follow_catalog } : {});
       },
       async (result) => {
         notifyMutation(result, { title: nextFollow ? "已开启自动跟随" : "已关闭自动跟随" });
@@ -1481,7 +1473,7 @@ function ModelRules({ item, marks, reload }: { item: Model; marks: Marks; reload
                     <td className="table-id">{rule.id ? <IdPill id={rule.id} /> : "—"}</td>
                     <td>
                       <div className="flex flex-wrap items-center gap-1.5">
-                        <Badge tone="neutral" dot={false}>{matchLabels[rule.mode]}</Badge>
+                        <Badge tone="neutral" dot={false}>{matchModeLabel(rule.mode)}</Badge>
                         {rule.ignore_case && <Badge tone="neutral" dot={false}>忽略大小写</Badge>}
                       </div>
                     </td>
@@ -1512,11 +1504,13 @@ function ModelRules({ item, marks, reload }: { item: Model; marks: Marks; reload
                           title="删除匹配规则"
                           description="删除后无法恢复，该模型将按剩余启用规则继续匹配上游模型。"
                           confirmLabel="确认删除"
-                          disabled={operation.busy || operation.blocked}
+                          disabled={operation.busy || operation.blocked || !rule.id}
                           onConfirm={() => {
+                            const ruleId = rule.id;
+                            if (!ruleId) return;
                             setErrorSource("action");
                             void operation.run(
-                              () => api<MutationResult>(path + "/" + rule.id, { method: "DELETE" }),
+                              () => deleteModelRule(item.id, ruleId),
                               async (result) => {
                                 notifyMutation(result, { title: "已删除匹配规则" });
                                 await afterSave();
@@ -1538,7 +1532,7 @@ function ModelRules({ item, marks, reload }: { item: Model; marks: Marks; reload
   );
 }
 
-const initialModel: Model = {
+const initialModel: ModelDraft = {
   id: "",
   display_name: "",
   request_name: "",
@@ -1547,7 +1541,7 @@ const initialModel: Model = {
   rules: [],
 };
 
-export const modelResource: Resource<Model> = {
+export const modelResource: Resource<"models", ModelDraft> = {
   category: "models",
   initial: initialModel,
   Editor: ModelFields,
@@ -1555,7 +1549,7 @@ export const modelResource: Resource<Model> = {
   Additional: ModelRules,
   BeforeList: CatalogStatusStrip,
   label: (item) => item.request_name,
-  create: ({ request_name, display_name, catalog_id, follow_catalog }) => ({
+  create: ({ request_name, display_name, catalog_id, follow_catalog }): NewPublicModel => ({
     request_name,
     display_name,
     catalog_id,
@@ -1610,8 +1604,8 @@ export const modelResource: Resource<Model> = {
 };
 
 function PolicyFields({ value, onChange, error }: {
-  value: Policy;
-  onChange: (value: Policy) => void;
+  value: PolicyDraft;
+  onChange: (value: PolicyDraft) => void;
   error?: Error;
 }) {
   const sourceText = value.source ?? "";
@@ -1752,7 +1746,7 @@ function PolicyFields({ value, onChange, error }: {
 
   return (
     <>
-      <Identity value={value} onChange={(next) => onChange({ ...value, ...next })} />
+      <Identity value={value} onChange={(next) => onChange({ ...value, display_name: next.display_name ?? null })} />
       <section aria-label="策略编辑器" className="grid gap-2">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-2">
@@ -1881,7 +1875,7 @@ function PolicyFields({ value, onChange, error }: {
   );
 }
 
-const referenceOwnerLabels: Record<PolicyReference["owner_kind"], { label: string; category: "request-profiles" | "upstreams" | "credentials" }> = {
+const referenceOwnerLabels: Record<PolicyOwnerKind, { label: string; category: "request-profiles" | "upstreams" | "credentials" }> = {
   request_profile: { label: "请求配置", category: "request-profiles" },
   upstream: { label: "上游", category: "upstreams" },
   credential: { label: "凭据", category: "credentials" },
@@ -1930,7 +1924,9 @@ function PolicyReferencesPanel({ references }: { references?: PolicyReference[] 
             </thead>
             <tbody>
               {items.map((ref) => {
-                const owner = referenceOwnerLabels[ref.owner_kind];
+                const owner = Object.hasOwn(referenceOwnerLabels, ref.owner_kind)
+                  ? referenceOwnerLabels[ref.owner_kind as PolicyOwnerKind]
+                  : undefined;
                 return (
                   <tr key={`${ref.owner_kind}-${ref.owner_id}-${ref.position}`}>
                     <td>
@@ -1978,20 +1974,21 @@ function PolicyReferencesPanel({ references }: { references?: PolicyReference[] 
   );
 }
 
-const initialPolicy: Policy = { id: "", display_name: "", source: "" };
-export const policyResource: Resource<Policy> = {
+const initialPolicy: PolicyDraft = { id: "", display_name: "", source: "" };
+export const policyResource: Resource<"policies", PolicyDraft, PolicyReference> = {
   category: "policies",
   initial: initialPolicy,
   Editor: PolicyFields,
   Additional: PolicyReferencesPanel,
-  create: ({ display_name, source }) => ({ display_name, source }),
-  patch: (before, after, marks) =>
-    Object.fromEntries(
-      Object.entries({
-        display_name: change(before.display_name, after.display_name, marks.display_name),
-        source: change(before.source, after.source, marks.source),
-      }).filter(([, value]) => value),
-    ),
+  create: ({ display_name, source }): PolicyInput => ({ display_name, source }),
+  patch: (before, after, marks): PolicyEdit => {
+    const display_name = change(before.display_name, after.display_name, marks.display_name);
+    const source = change(before.source ?? "", after.source ?? "", marks.source);
+    const result: PolicyEdit = {};
+    if (display_name) result.display_name = display_name;
+    if (source) result.source = source;
+    return result;
+  },
   Columns: [
     {
       title: "源码规模",
@@ -2046,16 +2043,8 @@ function CatalogCandidates({
   const refreshProblemModal = useProblemModal(refreshOperation.error);
   const [onlyMatched, setOnlyMatched] = useState(false);
   const query = useQuery({
-    queryKey: ["catalog-candidates", baseID],
+    ...catalogCandidatesQuery(baseID ?? ""),
     enabled: !!baseID,
-    queryFn: ({ signal }) =>
-      api<CatalogStatus & {
-        base_found: boolean;
-        candidates: {
-          wire_id: string;
-          matches: { credential_id: string; upstream_id: string; native_interface: Protocol }[];
-        }[];
-      }>("/catalog?" + new URLSearchParams({ base_id: baseID ?? "" }), { signal }),
   });
 
   useEffect(() => {
@@ -2064,7 +2053,7 @@ function CatalogCandidates({
 
   if (!baseID) return null;
 
-  const rawCandidates = query.data?.candidates ?? [];
+  const rawCandidates: CatalogCandidate[] = query.data?.candidates ?? [];
   const matchedCount = rawCandidates.filter((candidate) => candidate.matches.length > 0).length;
   const sortedCandidates = [...rawCandidates].sort((a, b) => {
     const aMatched = a.matches.length > 0 ? 1 : 0;
@@ -2148,7 +2137,7 @@ function CatalogCandidates({
               disabled={refreshOperation.busy || refreshOperation.blocked}
               onConfirm={() =>
                 void refreshOperation.run(
-                  () => api<MutationResult>("/catalog/refresh", { method: "POST", body: {} }),
+                  () => refreshCatalog(),
                   async (result) => {
                     notifyMutation(result, { title: "Models.dev 目录已更新", dedupeKey: "catalog-refresh" });
                     await invalidateCatalogQueries(client);

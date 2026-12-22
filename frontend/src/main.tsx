@@ -8,7 +8,7 @@ import {
 } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { createRoot } from "react-dom/client";
-import { api, APIError, clearPrivateQueries, clearSession, sessionQuery, statusQuery, type Session } from "./api";
+import { APIError, clearPrivateQueries, clearSession, loginSession, logoutSession, sessionQuery, statusQuery, type ResourceCategory, type Session } from "./api";
 import { AccountsPage, PasswordPage } from "./accounts";
 import { AdminTokensPage } from "./admin-tokens";
 import { AnalyticsPage } from "./analytics";
@@ -16,7 +16,7 @@ import { notifyError, ToastViewport } from "./feedback";
 import { LabelRenamePage, ReplaceCredentialPage, UpstreamAccessPage } from "./operations";
 import { PublicationPage } from "./publication";
 import { ObservationsPage } from "./observations";
-import { NewUpstreamCredentialPage, ResourcePage, resourceNames, useActiveOperations, useOperation, type ResourceCategory } from "./resources";
+import { NewUpstreamCredentialPage, ResourcePage, resourceNames, useActiveOperations, useOperation } from "./resources";
 import { SystemSettingsPage } from "./system-settings";
 import { BrandMark, Button, Empty, ErrorNotice, Field, PageHeader, Panel } from "./ui";
 import "./styles.css";
@@ -187,7 +187,7 @@ function Workspace({ session }: { session: Session }) {
     if (loggingOut) return;
     setLoggingOut(true);
     try {
-      await api("/session", { method: "DELETE" });
+      await logoutSession();
       await clearSession(client);
     } catch (error) {
       const err = error instanceof Error ? error : new Error(String(error));
@@ -252,7 +252,7 @@ function Login() {
   function submit(event: FormEvent) {
     event.preventDefault();
     if (operation.busy || uninitialized) return;
-    void operation.run(() => api("/session", { method: "POST", body: { username, password } }), async (session) => {
+    void operation.run(() => loginSession({ username, password }), async (session) => {
       setPassword("");
       clearPrivateQueries(client);
       client.setQueryData(["session"], session);

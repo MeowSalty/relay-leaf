@@ -2,8 +2,8 @@ import { useQuery } from "@tanstack/react-query";
 import { Ban, Check, KeyRound, Plus, ShieldAlert, Trash2, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import {
-  APIError, api, listQuery, type AdminToken, type AdminTokenCreateResult, type AdminTokenRevokeResult,
-  type AdminTokenScope, type MutationResult,
+  APIError, adminTokensQuery, createAdminToken, deleteAdminToken, revokeAdminToken,
+  type AdminToken, type AdminTokenCreateResult, type AdminTokenScope, type MutationResult,
 } from "./api";
 import { classifyBlockingProblem, notifyError, notifyMutation, ProblemModal, useProblemModal } from "./feedback";
 import { useOperation } from "./resources";
@@ -71,12 +71,12 @@ function formatTokenPrefix(prefix: string): string {
   return prefix.endsWith("...") ? prefix : prefix + "...";
 }
 
-function scopeBadgeLabel(scope: AdminTokenScope): string {
+function scopeBadgeLabel(scope: string): string {
   return scopeDefinitions.find((item) => item.value === scope)?.badge ?? scope;
 }
 
 export function AdminTokensPage() {
-  const query = useQuery(listQuery<AdminToken>("/admin-tokens"));
+  const query = useQuery(adminTokensQuery());
   const operation = useOperation<MutationResult>();
   const problemModal = useProblemModal(operation.error);
 
@@ -252,13 +252,10 @@ export function AdminTokensPage() {
                 const expires_at = computeExpiresAt(expiry);
                 void operation.run(
                   () =>
-                    api<AdminTokenCreateResult>("/admin-tokens", {
-                      method: "POST",
-                      body: {
-                        display_name: trimmedName,
-                        scopes: selectedScopes,
-                        expires_at,
-                      },
+                    createAdminToken({
+                      display_name: trimmedName,
+                      scopes: selectedScopes,
+                      expires_at,
                     }),
                   async (result) => {
                     const created = result as AdminTokenCreateResult;
@@ -444,11 +441,7 @@ export function AdminTokensPage() {
                                 onConfirm={() => {
                                   setErrorSource("mutate");
                                   void operation.run(
-                                    () =>
-                                      api<AdminTokenRevokeResult>(
-                                        "/admin-tokens/" + encodeURIComponent(item.id) + "/revoke",
-                                        { method: "POST" },
-                                      ),
+                                    () => revokeAdminToken(item.id),
                                     async (result) => {
                                       setErrorSource(undefined);
                                       if (createdToken?.item.id === item.id) {
@@ -483,11 +476,7 @@ export function AdminTokensPage() {
                               onConfirm={() => {
                                 setErrorSource("mutate");
                                 void operation.run(
-                                  () =>
-                                    api<MutationResult>(
-                                      "/admin-tokens/" + encodeURIComponent(item.id),
-                                      { method: "DELETE" },
-                                    ),
+                                  () => deleteAdminToken(item.id),
                                   async (result) => {
                                     setErrorSource(undefined);
                                     if (createdToken?.item.id === item.id) {

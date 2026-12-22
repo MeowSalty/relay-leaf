@@ -5,7 +5,10 @@ import {
   AlertCircle, ArrowLeft, ArrowUpRight, Check, ChevronRight, CircleAlert, CircleHelp, Clock3, Copy, Plus, RefreshCw, RotateCcw, X,
 } from "lucide-react";
 import { useEffect, useRef, useState, type ComponentPropsWithRef, type ReactNode } from "react";
-import { APIError, listQuery, type Application, type MutationResult, type Problem } from "./api";
+import {
+  APIError, resourceListQuery,
+  type Application, type MutationResult, type Problem, type ProblemDetails, type ResourceCategory,
+} from "./api";
 import { toast } from "./toast";
 
 export function Button({ variant = "default", className = "", type = "button", ...props }: ComponentPropsWithRef<"button"> & {
@@ -133,15 +136,14 @@ export function IdPill({ id }: { id: string }) {
   return <span className="id-pill">#{id}</span>;
 }
 
-type RefCategory = "upstreams" | "proxies" | "credentials" | "request-profiles" | "gateway-keys" | "models" | "policies";
-type NamedRecord = { id: string; display_name?: string | null; request_name?: string; url?: string };
-
 export function ResourceReference({ category, id, prefix, fallbackName, chip = false, onClick }: {
-  category: RefCategory; id: string; prefix?: string; fallbackName?: string; chip?: boolean; onClick?: () => void;
+  category: ResourceCategory; id: string; prefix?: string; fallbackName?: string; chip?: boolean; onClick?: () => void;
 }) {
-  const query = useQuery(listQuery<NamedRecord>("/" + category));
+  const query = useQuery(resourceListQuery(category));
   const match = query.data?.find((entry) => entry.id === id);
-  const name = match?.display_name?.trim() || match?.request_name?.trim() || match?.url?.trim() || fallbackName?.trim();
+  const requestName = match && "request_name" in match ? match.request_name : undefined;
+  const url = match && "url" in match ? match.url : undefined;
+  const name = match?.display_name?.trim() || requestName?.trim() || url?.trim() || fallbackName?.trim();
   return <Link className={chip ? "ref-chip" : "ref-link"} to="/$category/$id" params={{ category, id }} onClick={onClick}>
     {prefix && <span className="text-muted-foreground">{prefix}</span>}
     {name && <span>{name}</span>}
@@ -257,16 +259,7 @@ export function SecretValue({ value, label = "密钥", copiedMessage = "已复�
   </div>;
 }
 
-export type ConflictDetails = {
-  gateway_key_ids?: string[];
-  upstream_ids?: string[];
-  credential_ids?: string[];
-  request_profile_ids?: string[];
-  reason?: string;
-  env?: string;
-  kind?: string;
-  upstream_status?: number;
-};
+export type ConflictDetails = ProblemDetails;
 
 export function parseConflictDetails(details: unknown): ConflictDetails | undefined {
   if (!details || typeof details !== "object" || Array.isArray(details)) return undefined;
@@ -298,7 +291,7 @@ const inputReasonLabels: Record<string, string> = {
   env_locked: "该项已由启动环境变量锁定，不可在线修改",
 };
 
-const catalogFailureLabels: Record<string, (status?: number) => string> = {
+const catalogFailureLabels: Record<NonNullable<ProblemDetails["kind"]>, (status?: number) => string> = {
   upstream_http_status: (status) => "上游模型目录接口返回异常" + (status ? "（HTTP " + status + "）" : "") + "，请核对 Base URL、目录路径与 API 密钥",
   upstream_unreachable: () => "无法连接到上游模型目录地址，请检查网络、出站代理与端口",
   timeout: () => "获取上游模型目录超时，请稍后重试",
@@ -489,7 +482,7 @@ export function translateProblem(error: Error, problem?: Problem, overrideMessag
 }
 
 export function ConflictReferenceLinks({ details, onNavigate }: { details: ConflictDetails; onNavigate?: () => void }) {
-  const groups: { category: RefCategory; label: string; ids?: string[] }[] = [
+  const groups: { category: ResourceCategory; label: string; ids?: string[] }[] = [
     { category: "gateway-keys", label: "网关 Key：", ids: details.gateway_key_ids },
     { category: "request-profiles", label: "请求配置：", ids: details.request_profile_ids },
     { category: "upstreams", label: "上游接入：", ids: details.upstream_ids },

@@ -2,10 +2,16 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { useEffect, useId, useMemo, useRef, useState, type ClipboardEvent } from "react";
 import { Check, Plus, RefreshCw, Search, SlidersHorizontal, X } from "lucide-react";
-import { api, APIError, type MutationResult } from "./api";
+import {
+  APIError, adoptCredentialRefreshModels, credentialCatalogModelsQuery, previewCredentialRefreshModels,
+  previewUpstreamFilter, previewUpstreamModels,
+  type CatalogFilter, type CatalogSnapshot, type FilterPreview, type ModelAccess, type ProblemDetails,
+  type Protocol, type RefreshCredentialModelsResult, type UpstreamCatalogPreview,
+  type UpstreamFilterPreviewRequest, type UpstreamModelsPreviewResult,
+} from "./api";
 import {
   hasBearerMaterialWhitespace, modelAccessPayload,
-  type CatalogFilter, type ConcreteAuthentication, type EffectiveAuthenticationIssue, type ModelAccess, type Protocol,
+  type ConcreteAuthentication, type EffectiveAuthenticationIssue,
 } from "./configuration";
 import { ProblemModal, notifyMutation, useProblemModal } from "./feedback";
 import { Badge, Button, DateTime, Empty, ErrorNotice, Field } from "./ui";
@@ -34,21 +40,6 @@ function pasteMultilineIDs(event: ClipboardEvent<HTMLInputElement>, current: str
   setValue(current.slice(0, start) + normalized + current.slice(end));
 }
 
-type CatalogSnapshot = {
-  state: "absent" | "available";
-  snapshot_id?: string;
-  models: string[];
-  refresh: { state: "unknown" | "current" | "refresh_failed"; last_attempt_at?: string; last_success_at?: string };
-};
-type FilterPreview = {
-  state: "absent" | "available";
-  matched_total?: number;
-  effective_total?: number;
-  matched_models?: string[];
-  effective_models?: string[];
-};
-type DraftCatalog = { models: string[] };
-
 const catalogInputMessages = new Map([
   ["invalid_native_interface", "请选择支持模型列举的原生接口。"],
   ["invalid_base_url", "请填写有效的接口 Base URL。"],
@@ -64,12 +55,7 @@ const catalogInputMessages = new Map([
   ["missing_catalog_filter", "请先选择模型范围并保存，再刷新已保存目录。"],
 ]);
 
-function catalogDetails(error: APIError) {
-  const details = error.problem.details;
-  return details && typeof details === "object" ? details as Record<string, unknown> : undefined;
-}
-
-function catalogFetchMessage(details: Record<string, unknown> | undefined, fallback: string) {
+function catalogFetchMessage(details: ProblemDetails | undefined, fallback: string) {
   switch (details?.kind) {
     case "upstream_http_status": {
       const status = details.upstream_status;
@@ -89,13 +75,13 @@ function catalogFetchMessage(details: Record<string, unknown> | undefined, fallb
 
 function catalogError(error: Error, fallback: string, filter = false) {
   if (error instanceof APIError) {
-    const details = catalogDetails(error);
+    const details = error.problem.details;
     switch (error.problem.code) {
       case "authentication_required": return "请重新登录管理账号。";
       case "catalog_fetch_failed": return catalogFetchMessage(details, fallback);
       case "invalid_input": {
         const reason = details?.reason;
-        return (typeof reason === "string" ? catalogInputMessages.get(reason) : undefined)
+        return (reason ? catalogInputMessages.get(reason) : undefined)
           ?? (filter ? "请检查模型范围、正则语法和排除项。" : fallback);
       }
       case "conflict": return "已保存目录已更新，请重新读取后再预览。";
@@ -109,23 +95,23 @@ function catalogError(error: Error, fallback: string, filter = false) {
 function showCatalogErrorDetails(error: Error) {
   if (!(error instanceof APIError)) return true;
   if (error.problem.code === "catalog_fetch_failed") return false;
-  const reason = catalogDetails(error)?.reason;
-  return error.problem.code !== "invalid_input" || typeof reason !== "string" || !catalogInputMessages.has(reason);
+  const reason = error.problem.details?.reason;
+  return error.problem.code !== "invalid_input" || !reason || !catalogInputMessages.has(reason);
 }
 
 // Invalidate data as soon as its input changes, including changes before the abort effect runs.
-function useReadPreview<Input extends object, Result>(path: string, input: Input, source: object = input) {
+function useReadPreview<Result>(fetcher: (signal: AbortSignal) => Promise<Result>, source: object) {
   const client = useQueryClient();
   const controller = useRef<AbortController | null>(null);
   const [response, setResponse] = useState<{ source: object; data?: Result; error?: Error; pending?: boolean; canceled?: boolean }>();
-  useEffect(() => () => controller.current?.abort(), [path, input, source]);
+  useEffect(() => () => controller.current?.abort(), [source]);
   async function load() {
     controller.current?.abort();
     const active = new AbortController();
     controller.current = active;
     setResponse({ source, pending: true });
     try {
-      const data = await api<Result>(path, { method: "POST", body: input, readOnly: true, signal: active.signal });
+      const data = await fetcher(active.signal);
       if (!active.signal.aborted) setResponse({ source, data });
     } catch (error) {
       if (active.signal.aborted) return;
@@ -183,7 +169,7 @@ export function CredentialCatalogFields({ id, family, access, savedAccess, onCha
   const manualButton = useRef<HTMLButtonElement>(null);
   const exclusionButtons = useRef(new Map<string, HTMLButtonElement>());
   const filter = access.catalog_filter;
-  const remembered = useRef<{ selected?: Extract<CatalogFilter, { mode: "selected" }>; regex?: Extract<CatalogFilter, { mode: "regex" }> }>({});
+  const remembered = useRef<{ selected?: CatalogFilter; regex?: CatalogFilter }>({});
 
   const manual = access.models ?? empty;
   const selected = filter?.mode === "selected" ? filter.selected ?? empty : empty;
@@ -192,9 +178,8 @@ export function CredentialCatalogFields({ id, family, access, savedAccess, onCha
   const excludedIDs = useMemo(() => new Set(excluded), [excluded]);
   const manualIDs = useMemo(() => new Set(manual), [manual]);
 
-  const path = "/credentials/" + encodeURIComponent(id);
   const effectiveProxyId = proxyId || null;
-  const draftRequest = useMemo(() => ({
+  const draftRequest = useMemo<UpstreamCatalogPreview>(() => ({
     native_interface: family,
     base_url: baseURL,
     catalog_path: access.catalog_path,
@@ -202,17 +187,21 @@ export function CredentialCatalogFields({ id, family, access, savedAccess, onCha
     authentication,
     material,
   }), [family, baseURL, access.catalog_path, effectiveProxyId, authentication, material]);
-  const storedRequest = useMemo(() => ({ native_interface: family }), [family]);
   const storedSource = useMemo(() => ({ id, draftRequest }), [id, draftRequest]);
-  const draft = useReadPreview<typeof draftRequest, DraftCatalog>("/upstream-models/preview", draftRequest);
-  const stored = useReadPreview<typeof storedRequest, DraftCatalog>(path + "/refresh-models", storedRequest, storedSource);
+  const draft = useReadPreview<UpstreamModelsPreviewResult>(
+    (signal) => previewUpstreamModels(draftRequest, signal),
+    draftRequest,
+  );
+  const stored = useReadPreview<RefreshCredentialModelsResult>(
+    (signal) => previewCredentialRefreshModels(id, family, signal),
+    storedSource,
+  );
   const snapshot = useQuery({
-    queryKey: ["resources", path + "/catalog-models", family],
-    queryFn: ({ signal }) => api<CatalogSnapshot>(path + "/catalog-models?native_interface=" + family, { signal }),
+    ...credentialCatalogModelsQuery(id, family),
     enabled: !!id,
   });
 
-  const saved = snapshot.data?.state === "available" ? snapshot.data : undefined;
+  const saved: CatalogSnapshot | undefined = snapshot.data?.state === "available" ? snapshot.data : undefined;
   const usesDraft = !id || !!material;
   const candidates = usesDraft ? draft : stored;
   const candidateList = candidates.data?.models;
@@ -240,10 +229,14 @@ export function CredentialCatalogFields({ id, family, access, savedAccess, onCha
   );
   const field = "model_access." + family;
   const advancedVisible = showAdvanced || !!problem?.field?.startsWith(field + ".catalog_path");
-  const range: Range = filter?.mode === "all" && editExclusions ? "exclude" : filter?.mode ?? "none";
+  const range: Range = filter?.mode === "all"
+    ? (editExclusions ? "exclude" : "all")
+    : filter?.mode === "selected" || filter?.mode === "regex"
+      ? filter.mode
+      : "none";
   const canStopCatalog = !access.auto_update && excluded.length === 0;
 
-  const previewInput = useMemo(() => ({
+  const previewInput = useMemo<UpstreamFilterPreviewRequest>(() => ({
     native_interface: family,
     model_access: modelAccessPayload(access),
     include_models: true,
@@ -251,7 +244,10 @@ export function CredentialCatalogFields({ id, family, access, savedAccess, onCha
     snapshot_id: !candidateList ? saved?.snapshot_id : undefined,
     models: candidateList ?? (saved && !saved.snapshot_id ? saved.models : undefined),
   }), [family, access, id, saved, candidateList]);
-  const preview = useReadPreview<typeof previewInput, FilterPreview>("/upstream-models/filter-preview", previewInput);
+  const preview = useReadPreview<FilterPreview>(
+    (signal) => previewUpstreamFilter(previewInput, signal),
+    previewInput,
+  );
   const matchedIDs = useMemo(() => preview.data?.matched_models ? new Set(preview.data.matched_models) : undefined,
     [preview.data?.matched_models]);
 
@@ -259,8 +255,9 @@ export function CredentialCatalogFields({ id, family, access, savedAccess, onCha
     if (next === "none" && !canStopCatalog) return;
     if (filter?.mode === "selected") remembered.current.selected = filter;
     if (filter?.mode === "regex") remembered.current.regex = filter;
-    const nextFilter = next === "none" ? undefined : next === "exclude" ? { mode: "all" } as const
-      : next === "all" ? { mode: "all" } as const : remembered.current[next] ?? { mode: next };
+    const nextFilter: CatalogFilter | undefined = next === "none" ? undefined
+      : next === "exclude" || next === "all" ? { mode: "all" }
+      : remembered.current[next] ?? { mode: next };
     onChange({ ...access, catalog_filter: nextFilter });
     setEditExclusions(next === "exclude");
   }
@@ -313,9 +310,7 @@ export function CredentialCatalogFields({ id, family, access, savedAccess, onCha
     setUpdateError(undefined);
     setSnapshotChecked(false);
     try {
-      const result = await api<MutationResult>(path + "/refresh-models", {
-        method: "POST", body: { native_interface: family, adopt_catalog: true },
-      });
+      const result = await adoptCredentialRefreshModels(id, family);
       notifyMutation(result, { title: "已刷新上游模型目录", dedupeKey: `catalog-refresh-${id}-${family}` });
       stored.clear();
       await client.invalidateQueries({ queryKey: ["publication"] });

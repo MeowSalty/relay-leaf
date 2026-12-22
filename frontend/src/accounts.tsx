@@ -1,14 +1,17 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { KeyRound, Plus, ShieldCheck, X } from "lucide-react";
 import { useState } from "react";
-import { APIError, api, clearSession, listQuery, sessionQuery, type Account, type MutationResult } from "./api";
+import {
+  APIError, accountsQuery, changeSessionPassword, clearSession, createAccount, sessionQuery, setAccountState,
+  type MutationResult, type ResultBody,
+} from "./api";
 import { classifyBlockingProblem, notifyError, notifyMutation, ProblemModal, toast, useProblemModal } from "./feedback";
 import { useOperation } from "./resources";
 import { Badge, Button, Confirm, DateTime, Empty, ErrorNotice, Field, Loading, PageHeader, Panel, RefreshButton, UnsavedChangesGuard } from "./ui";
 
 export function AccountsPage() {
   const client = useQueryClient();
-  const query = useQuery(listQuery<Account>("/accounts"));
+  const query = useQuery(accountsQuery());
   const session = useQuery(sessionQuery);
   const operation = useOperation<MutationResult>();
   const problemModal = useProblemModal(operation.error);
@@ -70,7 +73,7 @@ export function AccountsPage() {
           if (operation.busy || operation.blocked || !trimmed || !password || mismatch) return;
           setErrorSource("create");
           void operation.run(
-            () => api<MutationResult>("/accounts", { method: "POST", body: { username: trimmed, password } }),
+            () => createAccount({ username: trimmed, password }),
             async (result) => {
               setUsername("");
               setPassword("");
@@ -167,9 +170,7 @@ export function AccountsPage() {
                     const disabling = account.enabled;
                     setErrorSource("toggle");
                     void operation.run(
-                      () => api<MutationResult>("/accounts/" + encodeURIComponent(account.id) + "/state", {
-                        method: "POST", body: { enabled: !disabling },
-                      }),
+                      () => setAccountState(account.id, { enabled: !disabling }),
                       async (result) => {
                         setErrorSource(undefined);
                         notifyMutation(result, {
@@ -198,7 +199,7 @@ export function AccountsPage() {
 export function PasswordPage() {
   const client = useQueryClient();
   const session = useQuery(sessionQuery);
-  const operation = useOperation<void>();
+  const operation = useOperation<ResultBody>();
   const problemModal = useProblemModal(operation.error);
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
@@ -232,9 +233,9 @@ export function PasswordPage() {
       <form className="form max-w-lg" onSubmit={(event) => {
         event.preventDefault();
         if (!canSubmit) return;
-        void operation.run(() => api("/session/password", { method: "POST", body: {
+        void operation.run(() => changeSessionPassword({
           current_password: currentPassword, new_password: newPassword, revoke_tokens: revokeTokens,
-        } }), async () => {
+        }), async () => {
           setCurrentPassword("");
           setNewPassword("");
           setConfirmation("");

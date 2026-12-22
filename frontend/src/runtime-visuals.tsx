@@ -13,11 +13,11 @@ import {
   APIError, blockScopeLabel, clearBodyForCooldown, clearCooldowns,
   cooldownTriggerLabel, formatDurationMs, formatSecondsLabel, formatSuccessRate,
   formatTokensPerSec, runtimeHealthQuery,
-  type ActiveCooldown, type OutcomeCounts, type RuntimeBucket,
+  type ActiveCooldown, type OutcomeCounts, type Protocol, type RuntimeBucket,
   type RuntimeCredential, type RuntimeFailureSummary, type RuntimeUpstream,
   type ShortWindowTarget, type TransportError, type TransportErrorDetail,
 } from "./api";
-import { operationNames, protocols, type Protocol } from "./configuration";
+import { operationNames, protocols } from "./configuration";
 import { notifyError, toast } from "./feedback";
 import { computeLatencyAxis } from "./observability-shared";
 import {
@@ -2261,8 +2261,8 @@ function RuntimeDetailPanel({ kind, id }: { kind: "upstream" | "credential"; id:
 
   const entry: RuntimeUpstream | RuntimeCredential | undefined =
     kind === "upstream"
-      ? query.data?.upstreams.find((u) => u.upstream_id === id)
-      : query.data?.credentials.find((c) => c.credential_id === id);
+      ? query.data?.upstreams?.find((u) => u.upstream_id === id)
+      : query.data?.credentials?.find((c) => c.credential_id === id);
 
   const cooldowns = useMemo(() => {
     const all = query.data?.cooldowns ?? [];
@@ -2863,7 +2863,9 @@ function RuntimeDetailPanel({ kind, id }: { kind: "upstream" | "credential"; id:
                       const scope = item.scope ?? "target";
                       const rowKey = `${item.kind ?? "cooldown"}|${scope}|${item.upstream_id}|${item.credential_id ?? ""}|${item.native_interface ?? ""}|${item.version ?? ""}|${item.operation ?? ""}|${item.wire_model ?? ""}`;
                       const ifaceLabel = item.native_interface
-                        ? (protocols[item.native_interface] ?? item.native_interface)
+                        ? (Object.hasOwn(protocols, item.native_interface)
+                            ? protocols[item.native_interface as Protocol]
+                            : item.native_interface)
                         : "";
                       const opLabel = item.operation ? (operationNames[item.operation] ?? item.operation) : "";
                       const triggerTone = isSuspend

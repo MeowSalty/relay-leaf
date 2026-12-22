@@ -4,16 +4,12 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useState, type RefObject } from "react";
 import {
-  APIError, api, fetchRuntimeInFlightDiagnostics, formatDurationMs,
-  type Attempt, type AttemptState, type DeliveryFact, type DiagnosticCategory,
-  type DiagnosticItem, type DiagnosticScope, type DiagnosticTextState, type DiagnosticWindow,
-  type GatewayErrorCode, type InFlightAttempt, type InFlightCompletedAttempt,
-  type InFlightPhase, type InFlightRequest, type InFlightStage, type Observation,
-  type ObservationState, type PolicyOwnerKind, type ResponseMode, type TransportError,
-  type TransportErrorDetail, type UsageCompleteness, type UsageCounter, type UsageSemantics,
-  type UsageViews,
+  APIError, fetchRuntimeInFlightDiagnostics, formatDurationMs, getObservationDiagnostics,
+  type DeliveryFact, type DiagnosticCategory, type DiagnosticItem, type DiagnosticScope,
+  type DiagnosticWindow, type GatewayKey, type InFlightAttempt, type InFlightCompletedAttempt,
+  type InFlightRequest, type Observation, type ObservationAttempt, type ObservationState,
+  type PolicyOwnerKind, type Profile, type UsageCounter, type UsageViews,
 } from "./api";
-import type { GatewayKey, Item } from "./configuration";
 import { toast } from "./toast";
 import { Badge, Button, DateTime, Empty, ErrorNotice, HelpTip, IdPill, ResourceReference } from "./ui";
 
@@ -21,53 +17,53 @@ export type DrawerHelpers = {
   formatOperationLabel: (operation?: string) => string;
   resolveRequestStage: (item: Observation) => { label: string; tone: "good" | "warn" | "danger" | "neutral" };
   resolveGatewayErrorInfo: (item: Observation) => {
-    code: GatewayErrorCode;
+    code: string;
     label: string;
     status?: number;
     tone: "warn" | "danger";
   } | undefined;
   resolveInFlightRequestLabel: (item: InFlightRequest) => string;
-  resolveInFlightPhaseLabel: (phase?: InFlightPhase) => string;
-  inFlightStageLabels: Record<InFlightStage, string>;
+  resolveInFlightPhaseLabel: (phase?: string) => string;
+  inFlightStageLabels: Partial<Record<string, string>>;
   httpStatusTone: (status: number) => "good" | "warn" | "danger" | "neutral";
-  responseModeLabel: (mode?: ResponseMode) => { label: string; tone: "good" | "neutral" } | undefined;
-  attemptStateLabels: Partial<Record<AttemptState, { label: string; tone: "good" | "warn" | "danger" | "neutral" }>>;
-  formatTransportError: (transportError?: TransportError, transportErrorDetail?: TransportErrorDetail) => { text: string; title: string } | undefined;
+  responseModeLabel: (mode?: string) => { label: string; tone: "good" | "neutral" } | undefined;
+  attemptStateLabels: Partial<Record<string, { label: string; tone: "good" | "warn" | "danger" | "neutral" }>>;
+  formatTransportError: (transportError?: string, transportErrorDetail?: string) => { text: string; title: string } | undefined;
   durationMsBetween: (startedAt?: string, finishedAt?: string) => number | undefined;
-  attemptTotalMs: (attempt: Pick<Attempt, "started_at" | "finished_at">) => number | undefined;
+  attemptTotalMs: (attempt: Pick<ObservationAttempt, "started_at" | "finished_at">) => number | undefined;
   requestTotalMs: (item: Observation) => number | undefined;
-  resolvePrimaryAttempt: (item: Observation) => Attempt | undefined;
-  computeDerivedTokensPerSec: (attempt: Attempt) => number | undefined;
+  resolvePrimaryAttempt: (item: Observation) => ObservationAttempt | undefined;
+  computeDerivedTokensPerSec: (attempt: ObservationAttempt) => number | undefined;
   formatTokensPerSec: (tps?: number) => string | null | undefined;
   computeDerivedCacheHitRate: (counts?: Record<string, UsageCounter>) => { pctText: string; formula: string } | undefined;
   countLabels: Record<string, string>;
-  completenessLabels: Record<UsageCompleteness, string>;
+  completenessLabels: Partial<Record<string, string>>;
   observationStateLabels: Record<ObservationState, string>;
-  groupLabels: Record<UsageSemantics, string>;
+  groupLabels: Partial<Record<string, string>>;
 };
 
-const diagnosticOwnerLabels: Record<PolicyOwnerKind, { label: string; category: "request-profiles" | "upstreams" | "credentials" }> = {
+const diagnosticOwnerLabels: Partial<Record<string, { label: string; category: "request-profiles" | "upstreams" | "credentials" }>> = {
   request_profile: { label: "请求配置", category: "request-profiles" },
   upstream: { label: "上游", category: "upstreams" },
   credential: { label: "凭据", category: "credentials" },
-};
+} satisfies Record<PolicyOwnerKind, { label: string; category: "request-profiles" | "upstreams" | "credentials" }>;
 
-const diagnosticScopeLabels: Record<DiagnosticScope, string> = {
+const diagnosticScopeLabels: Partial<Record<string, string>> = {
   request_profile: "请求配置",
   target: "目标准备",
   response: "响应阶段",
-};
+} satisfies Record<DiagnosticScope, string>;
 
-const diagnosticCategoryLabels: Record<DiagnosticCategory, string> = {
+const diagnosticCategoryLabels: Partial<Record<string, string>> = {
   budget: "策略预算超限",
   invalid_output: "策略返回无效",
   invalid_input: "策略输入无效",
   policy_error: "策略执行错误",
   upstream_error: "上游错误",
   upstream_sse_error: "上游流式错误",
-};
+} satisfies Record<DiagnosticCategory, string>;
 
-const diagnosticWindowLabels: Record<DiagnosticWindow, string> = {
+const diagnosticWindowLabels: Partial<Record<string, string>> = {
   prepare_request: "请求准备",
   response_headers: "响应头",
   response_body: "响应正文",
@@ -75,9 +71,9 @@ const diagnosticWindowLabels: Record<DiagnosticWindow, string> = {
   attempt_result: "尝试结果",
   response: "响应阶段",
   failover: "故障切换",
-};
+} satisfies Record<DiagnosticWindow, string>;
 
-function diagnosticTextEmptyReason(textState?: DiagnosticTextState): string {
+function diagnosticTextEmptyReason(textState?: string): string {
   if (textState === "disabled") {
     return "未开启错误文本采集（请求配置中默认关闭），仅保留结构化诊断。";
   }
@@ -187,7 +183,7 @@ type DiagnosticsQueryResult = {
 };
 
 type TimelineEntry =
-  | { kind: "saved"; ordinal: number; attempt: Attempt }
+  | { kind: "saved"; ordinal: number; attempt: ObservationAttempt }
   | { kind: "inflight_completed"; ordinal: number; attempt: InFlightCompletedAttempt }
   | { kind: "inflight_active"; ordinal: number; attempt: InFlightAttempt };
 
@@ -214,9 +210,9 @@ function CompactAttemptStatus({
   helpers,
 }: {
   status?: number;
-  state?: AttemptState;
-  transportError?: TransportError;
-  transportErrorDetail?: TransportErrorDetail;
+  state?: string;
+  transportError?: string;
+  transportErrorDetail?: string;
   upstreamErrorCode?: string;
   canceled?: boolean;
   helpers: DrawerHelpers;
@@ -281,7 +277,7 @@ function BlurredTextGate({
   loading: boolean;
   error?: Error | null;
   text?: string;
-  textState?: DiagnosticTextState;
+  textState?: string;
   truncated?: boolean;
   onReveal: () => void;
   onHide: () => void;
@@ -513,7 +509,7 @@ function UnifiedUsageSection({
   usageViews?: UsageViews;
   delivery?: DeliveryFact;
   attemptCount: number;
-  deliveredObservation?: ObservationState;
+  deliveredObservation?: string;
   helpers: DrawerHelpers;
 }) {
   const deliveryCounters = usageViews?.delivery?.counters;
@@ -877,7 +873,7 @@ export function RequestDetailDrawer({
   inFlight?: InFlightRequest;
   headingRef: RefObject<HTMLHeadingElement | null>;
   gatewayKeys?: GatewayKey[];
-  profiles?: Item[];
+  profiles?: Profile[];
   copiedId?: string;
   onCopyId: (id: string) => void;
   onClose: () => void;
@@ -908,10 +904,7 @@ export function RequestDetailDrawer({
         return { items: res.items ?? [] };
       } catch (err) {
         if (err instanceof APIError && err.status === 404) {
-          const savedRes = await api<{ items: DiagnosticItem[] }>(
-            "/observations/" + encodeURIComponent(requestId) + "/diagnostics",
-            { signal },
-          );
+          const savedRes = await getObservationDiagnostics(requestId, { text: false }, signal);
           return { items: savedRes.items ?? [], fellBackFromInFlight: true };
         }
         throw err;
@@ -931,19 +924,13 @@ export function RequestDetailDrawer({
           return { items: res.items ?? [] };
         } catch (err) {
           if (err instanceof APIError && err.status === 404) {
-            const savedRes = await api<{ items: DiagnosticItem[] }>(
-              "/observations/" + encodeURIComponent(requestId) + "/diagnostics?text=true",
-              { signal },
-            );
+            const savedRes = await getObservationDiagnostics(requestId, { text: true }, signal);
             return { items: savedRes.items ?? [], fellBackFromInFlight: true };
           }
           throw err;
         }
       }
-      const res = await api<{ items: DiagnosticItem[] }>(
-        "/observations/" + encodeURIComponent(requestId) + "/diagnostics?text=true",
-        { signal },
-      );
+      const res = await getObservationDiagnostics(requestId, { text: true }, signal);
       return { items: res.items ?? [] };
     },
     gcTime: 0,
@@ -997,7 +984,7 @@ export function RequestDetailDrawer({
     if (saved) {
       return (saved.attempts ?? []).map((attempt, idx) => ({
         kind: "saved" as const,
-        ordinal: attempt.ordinal ?? idx + 1,
+        ordinal: idx + 1,
         attempt,
       }));
     }

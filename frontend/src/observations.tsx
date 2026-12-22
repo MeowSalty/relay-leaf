@@ -6,19 +6,19 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  api, formatDurationMs, formatSuccessRate, formatTokensPerSec, listQuery, runtimeInFlightQuery,
-  type Attempt, type AttemptBreakdown, type AttemptOutcomeFilter, type AttemptState,
-  type CoverageGap, type CoverageGapReason, type GatewayErrorCode, type GroupByDimension,
+  credentialsQuery, formatDurationMs, formatSuccessRate, formatTokensPerSec,
+  gatewayKeysQuery, getObservationAttemptStats, getObservationStats,
+  listObservationAttempts, listObservations, modelsQuery, requestProfilesQuery,
+  runtimeInFlightQuery, upstreamsQuery,
+  type Attempt, type AttemptOutcomeFilter, type AttemptState, type AttemptStatsResponse,
+  type CoverageGapReason, type GatewayErrorCode, type GatewayKey, type GroupByDimension,
   type InFlightAttempt, type InFlightCompletedAttempt, type InFlightPhase, type InFlightRequest,
-  type InFlightStage, type LatencySummary, type Observation,
-  type ObservationOutcomeFilter, type ObservationState, type OutcomeCounts,
-  type RequestOutcomeFilter, type RequestStage, type ResponseMode, type TransportError,
-  type TransportErrorDetail, type UsageCompleteness, type UsageCounter, type UsageGroup,
-  type UsageSemantics,
+  type InFlightStage, type Observation, type ObservationAttempt, type ObservationCoverage,
+  type ObservationOutcomeFilter, type ObservationState, type ObservationStats,
+  type ObservationStatsResponse, type PublicModel, type RequestOutcomeFilter, type RequestStage,
+  type TransportError, type TransportErrorDetail, type UsageCompleteness, type UsageCounter,
 } from "./api";
-import {
-  nameOf, type Credential, type GatewayKey, type Item, type Upstream,
-} from "./configuration";
+import { nameOf, type Item } from "./configuration";
 import { toast } from "./feedback";
 import {
   ALL_OPERATION_OPTIONS, DEFAULT_NUMERIC_ID_SEARCH_KEYS, FilterCombobox, FilterSelect, MetricCard,
@@ -32,21 +32,6 @@ import {
   Badge, Button, DateTime, Empty, ErrorNotice, Field, HelpTip, IdPill, Loading,
   PageHeader, Panel, RefreshButton, ResourceReference,
 } from "./ui";
-
-type StatsPayload = {
-  count: number;
-  groups: UsageGroup[];
-  unclassified: number;
-  unknown_start?: number;
-  outcomes?: OutcomeCounts;
-  latency?: LatencySummary;
-};
-
-type ObservationStatsResponse = {
-  stats: StatsPayload;
-  breakdown?: AttemptBreakdown;
-  coverage?: unknown;
-};
 
 type Filters = {
   since: string;
@@ -162,26 +147,40 @@ function normalizeLimit(raw: string): string {
   return String(Math.min(200, Math.max(1, Math.trunc(num))));
 }
 
-function queryFilter(filters: Filters, attempts = false, cursor?: string): string {
-  const query = new URLSearchParams({ limit: normalizeLimit(filters.limit) });
-  const sinceISO = toISOOrEmpty(filters.since);
-  const untilISO = toISOOrEmpty(filters.until);
-  if (sinceISO) query.set("since", sinceISO);
-  if (untilISO) query.set("until", untilISO);
-  if (filters.caller_id.trim()) query.set("caller_id", filters.caller_id.trim());
-  if (filters.reasoning_effort.trim()) query.set("reasoning_effort", filters.reasoning_effort.trim());
-  if (filters.outcome.trim()) query.set("outcome", filters.outcome.trim());
-  if (attempts) {
-    if (filters.upstream_id.trim()) query.set("upstream_id", filters.upstream_id.trim());
-    if (filters.credential_id.trim()) query.set("credential_id", filters.credential_id.trim());
-    if (filters.wire_model.trim()) query.set("wire_model", filters.wire_model.trim());
-  } else {
-    if (filters.model.trim()) query.set("model", filters.model.trim());
-    if (filters.request_profile_id.trim()) query.set("request_profile_id", filters.request_profile_id.trim());
-    if (filters.operation.trim()) query.set("operation", filters.operation.trim());
-  }
-  if (cursor) query.set("cursor", cursor);
-  return query.toString();
+function observationFilterParams(filters: Filters, cursor?: string) {
+  return {
+    since: toISOOrEmpty(filters.since) || undefined,
+    until: toISOOrEmpty(filters.until) || undefined,
+    caller_id: filters.caller_id.trim() || undefined,
+    request_profile_id: filters.request_profile_id.trim() || undefined,
+    operation: filters.operation.trim() || undefined,
+    model: filters.model.trim() || undefined,
+    reasoning_effort: filters.reasoning_effort.trim() || undefined,
+    outcome: filters.outcome.trim() || undefined,
+    limit: normalizeLimit(filters.limit),
+    cursor,
+  };
+}
+
+function attemptStatsFilterParams(filters: Filters) {
+  return {
+    since: toISOOrEmpty(filters.since) || undefined,
+    until: toISOOrEmpty(filters.until) || undefined,
+    caller_id: filters.caller_id.trim() || undefined,
+    upstream_id: filters.upstream_id.trim() || undefined,
+    credential_id: filters.credential_id.trim() || undefined,
+    wire_model: filters.wire_model.trim() || undefined,
+    reasoning_effort: filters.reasoning_effort.trim() || undefined,
+    outcome: filters.outcome.trim() || undefined,
+  };
+}
+
+function attemptFilterParams(filters: Filters, cursor?: string) {
+  return {
+    ...attemptStatsFilterParams(filters),
+    limit: normalizeLimit(filters.limit),
+    cursor,
+  };
 }
 
 function hasInvalidTimeOrder(since: string, until: string): boolean {
@@ -198,7 +197,7 @@ function hasActiveFilter(filters: Filters, timeMode: ActiveTimeMode, byAttempt: 
   return false;
 }
 
-const requestStageLabels: Record<RequestStage, string> = {
+const requestStageLabels: Partial<Record<string, string>> = {
   operation: "入口识别",
   authentication: "认证",
   configuration: "加载配置",
@@ -207,25 +206,25 @@ const requestStageLabels: Record<RequestStage, string> = {
   attempt: "上游尝试",
   delivery: "响应交付",
   canceled: "客户端取消",
-};
+} satisfies Record<RequestStage, string>;
 
-const stageFailureLabels: Partial<Record<RequestStage, string>> = {
+const stageFailureLabels: Partial<Record<string, string>> = {
   operation: "操作不支持",
   authentication: "认证拦截",
   configuration: "配置不可用",
   input: "请求输入无效",
   routing: "路由未命中",
   attempt: "尝试未交付",
-};
+} satisfies Partial<Record<RequestStage, string>>;
 
-const inFlightPhaseLabels: Record<InFlightPhase, string> = {
+const inFlightPhaseLabels: Partial<Record<string, string>> = {
   waiting_response: "等待响应",
   response_headers: "已收响应头",
   streaming: "流式输出",
   delivering: "响应交付",
-};
+} satisfies Record<InFlightPhase, string>;
 
-const inFlightStageLabels: Record<InFlightStage, string> = {
+const inFlightStageLabels: Partial<Record<string, string>> = {
   operation: "入口识别",
   authentication: "认证中",
   configuration: "加载配置",
@@ -235,9 +234,9 @@ const inFlightStageLabels: Record<InFlightStage, string> = {
   waiting_capacity: "排队等待名额",
   waiting_retry: "重试等待",
   delivery: "响应交付",
-};
+} satisfies Record<InFlightStage, string>;
 
-function resolveInFlightPhaseLabel(phase?: InFlightPhase): string {
+function resolveInFlightPhaseLabel(phase?: string): string {
   return (phase && inFlightPhaseLabels[phase]) || "处理中";
 }
 
@@ -282,7 +281,7 @@ type AttemptListRow =
   | { kind: "inflight_active"; request: InFlightRequest; attempt: InFlightAttempt }
   | { kind: "inflight_completed"; request: InFlightRequest; attempt: InFlightCompletedAttempt };
 
-const gatewayErrorCodeLabels: Record<GatewayErrorCode, string> = {
+const gatewayErrorCodeLabels: Partial<Record<string, string>> = {
   operation_not_supported: "操作不支持",
   invalid_query: "查询参数无效",
   authentication_required: "需要有效网关认证",
@@ -307,10 +306,10 @@ const gatewayErrorCodeLabels: Record<GatewayErrorCode, string> = {
   upstream_encoding: "上游响应编码异常",
   upstream_error: "上游返回错误",
   unexpected_response_content_type: "上游响应类型不符",
-};
+} satisfies Record<GatewayErrorCode, string>;
 
 function resolveGatewayErrorInfo(item: Observation): {
-  code: GatewayErrorCode;
+  code: string;
   label: string;
   status?: number;
   tone: "warn" | "danger";
@@ -331,9 +330,8 @@ function resolveRequestStage(item: Observation): { label: string; tone: "good" |
   if (item.stage === "delivery") {
     const deliveryState = item.delivery?.state ?? item.usage_views?.delivery_state;
     const deliveredOrdinal = item.delivery?.attempt;
-    const deliveredAttempt = deliveredOrdinal && item.attempts?.length
-      ? (item.attempts.find((a) => a.ordinal === deliveredOrdinal)
-          ?? (deliveredOrdinal > 0 && deliveredOrdinal <= item.attempts.length ? item.attempts[deliveredOrdinal - 1] : undefined))
+    const deliveredAttempt = deliveredOrdinal && item.attempts?.length && deliveredOrdinal > 0 && deliveredOrdinal <= item.attempts.length
+      ? item.attempts[deliveredOrdinal - 1]
       : undefined;
     const status = deliveredAttempt?.status;
     if (deliveryState === "partial") return { label: "部分交付", tone: "warn" };
@@ -356,22 +354,22 @@ function resolveRequestStage(item: Observation): { label: string; tone: "good" |
   return { label: requestStageLabels[item.stage] ?? item.stage ?? "未知阶段", tone: "neutral" };
 }
 
-const attemptStateLabels: Record<AttemptState, { label: string; tone: "good" | "warn" | "danger" | "neutral" }> = {
+const attemptStateLabels: Partial<Record<string, { label: string; tone: "good" | "warn" | "danger" | "neutral" }>> = {
   started: { label: "进行中", tone: "good" },
   ended: { label: "已完成", tone: "good" },
   incomplete: { label: "响应未完整", tone: "warn" },
   transport_failure: { label: "传输失败", tone: "danger" },
-};
+} satisfies Record<AttemptState, { label: string; tone: "good" | "warn" | "danger" | "neutral" }>;
 
-const transportErrorLabels: Record<TransportError, string> = {
+const transportErrorLabels: Partial<Record<string, string>> = {
   connect: "连接建立失败",
   write: "请求发送失败",
   timeout: "连接或响应超时",
   response: "读取响应失败",
   other: "其他传输错误",
-};
+} satisfies Record<TransportError, string>;
 
-const transportErrorDetailLabels: Record<TransportErrorDetail, string> = {
+const transportErrorDetailLabels: Partial<Record<string, string>> = {
   dns: "DNS 解析失败",
   tls: "TLS 握手/证书失败",
   connect_refused: "连接被拒绝",
@@ -383,9 +381,9 @@ const transportErrorDetailLabels: Record<TransportErrorDetail, string> = {
   transport_timeout: "传输超时",
   connection_reset: "连接被重置",
   eof: "上游提前断开（EOF）",
-};
+} satisfies Record<TransportErrorDetail, string>;
 
-function formatTransportError(transportError?: TransportError, transportErrorDetail?: TransportErrorDetail): { text: string; title: string } | undefined {
+function formatTransportError(transportError?: string, transportErrorDetail?: string): { text: string; title: string } | undefined {
   const coarse = transportError && transportError.trim() ? transportError : undefined;
   const detail = transportErrorDetail && transportErrorDetail.trim() ? transportErrorDetail : undefined;
   if (!coarse && !detail) return undefined;
@@ -456,7 +454,7 @@ function httpStatusTone(status: number): "good" | "warn" | "danger" | "neutral" 
   return "neutral";
 }
 
-function responseModeLabel(mode?: ResponseMode): { label: string; tone: "good" | "neutral" } | undefined {
+function responseModeLabel(mode?: string): { label: string; tone: "good" | "neutral" } | undefined {
   if (mode === "sse") return { label: "SSE", tone: "good" };
   if (mode === "non_stream") return { label: "非流式", tone: "neutral" };
   if (mode === "none") return { label: "无响应", tone: "neutral" };
@@ -471,7 +469,7 @@ function durationMsBetween(startedAt?: string, finishedAt?: string): number | un
   return end - start;
 }
 
-function attemptTotalMs(attempt: Pick<Attempt, "started_at" | "finished_at">): number | undefined {
+function attemptTotalMs(attempt: Pick<ObservationAttempt, "started_at" | "finished_at">): number | undefined {
   return durationMsBetween(attempt.started_at, attempt.finished_at);
 }
 
@@ -497,7 +495,7 @@ function extractAttemptOutputTokens(usage: unknown): number | undefined {
   return undefined;
 }
 
-function computeDerivedTokensPerSec(attempt: Attempt): number | undefined {
+function computeDerivedTokensPerSec(attempt: ObservationAttempt): number | undefined {
   if (attempt.response_mode !== "sse" || attempt.canceled) return undefined;
   if (attempt.state && attempt.state !== "ended") return undefined;
   if (attempt.report?.issue) return undefined;
@@ -509,14 +507,12 @@ function computeDerivedTokensPerSec(attempt: Attempt): number | undefined {
   return outputTokens / (genMs / 1000);
 }
 
-function resolvePrimaryAttempt(item: Observation): Attempt | undefined {
+function resolvePrimaryAttempt(item: Observation): ObservationAttempt | undefined {
   const attempts = item.attempts;
   if (!attempts?.length) return undefined;
   const deliveredOrdinal = item.delivery?.attempt;
-  if (deliveredOrdinal && deliveredOrdinal > 0) {
-    const byOrdinal = attempts.find((a) => a.ordinal === deliveredOrdinal);
-    if (byOrdinal) return byOrdinal;
-    if (deliveredOrdinal <= attempts.length) return attempts[deliveredOrdinal - 1];
+  if (deliveredOrdinal && deliveredOrdinal > 0 && deliveredOrdinal <= attempts.length) {
+    return attempts[deliveredOrdinal - 1];
   }
   return attempts.length === 1 ? attempts[0] : undefined;
 }
@@ -530,9 +526,9 @@ function requestTotalMs(item: Observation): number | undefined {
 
 function AttemptStatusBadges({ status, state, transportError, transportErrorDetail, upstreamErrorCode }: {
   status?: number;
-  state?: AttemptState;
-  transportError?: TransportError;
-  transportErrorDetail?: TransportErrorDetail;
+  state?: string;
+  transportError?: string;
+  transportErrorDetail?: string;
   upstreamErrorCode?: string;
 }) {
   const mappedState = state ? attemptStateLabels[state] : undefined;
@@ -660,7 +656,7 @@ function resolveReportedModelMismatch(item: Observation): string | undefined {
   return reported;
 }
 
-function UsageRingCell({ summary, observationState }: { summary?: ParsedUsageSummary; observationState?: ObservationState }) {
+function UsageRingCell({ summary, observationState }: { summary?: ParsedUsageSummary; observationState?: string }) {
   if (!summary) {
     if (observationState === "not_applicable") {
       return (
@@ -888,11 +884,6 @@ type ActiveFilterChipKey =
   | "wire_model"
   | "onlyInFlight";
 
-type PublicModelSummary = {
-  id: string;
-  request_name?: string;
-};
-
 function readNormalizedIdParam(params: URLSearchParams, key: string): string {
   let val = readQueryParam(params, key);
   while (val.length >= 2 && val.startsWith("\"") && val.endsWith("\"")) {
@@ -1081,7 +1072,7 @@ export function ObservationsPage() {
   const [autoRefresh, setAutoRefresh] = useState(false);
 
   const [statsView, setStatsView] = useState<"delivery" | "all">("delivery");
-  const [selectedSemantics, setSelectedSemantics] = useState<UsageSemantics | "">("");
+  const [selectedSemantics, setSelectedSemantics] = useState<string>("");
   const [groupBy, setGroupBy] = useState<GroupByDimension>("upstream");
   const [showBreakdown, setShowBreakdown] = useState(false);
   const [showStatsDetail, setShowStatsDetail] = useState(false);
@@ -1139,37 +1130,37 @@ export function ObservationsPage() {
   const isFirstPage = byAttempt ? attemptPage === 1 : requestPage === 1;
   const activePresetDurationMs = presetDurationMs(appliedTimeMode);
 
-  const gatewayKeysQuery = useQuery(listQuery<GatewayKey>("/gateway-keys"));
-  const upstreamsQuery = useQuery({
-    ...listQuery<Upstream>("/upstreams"),
+  const keysResult = useQuery(gatewayKeysQuery());
+  const upstreamsResult = useQuery({
+    ...upstreamsQuery(),
     enabled: byAttempt || Boolean(filters.upstream_id.trim() || draft.upstream_id.trim()),
   });
-  const credentialsQuery = useQuery({
-    ...listQuery<Credential>("/credentials"),
+  const credentialsResult = useQuery({
+    ...credentialsQuery(),
     enabled: byAttempt || Boolean(filters.credential_id.trim() || draft.credential_id.trim()),
   });
-  const profilesQuery = useQuery({
-    ...listQuery<Item>("/request-profiles"),
+  const profilesResult = useQuery({
+    ...requestProfilesQuery(),
     enabled: !byAttempt || Boolean(filters.request_profile_id.trim() || draft.request_profile_id.trim()),
   });
-  const publicModelsQuery = useQuery({
-    ...listQuery<PublicModelSummary>("/models"),
+  const publicModelsResult = useQuery({
+    ...modelsQuery(),
     enabled: !byAttempt,
     retry: false,
   });
 
-  const keyMap = useMemo(() => new Map((gatewayKeysQuery.data ?? []).map((k) => [k.id, k])), [gatewayKeysQuery.data]);
-  const upstreamMap = useMemo(() => new Map((upstreamsQuery.data ?? []).map((u) => [u.id, u])), [upstreamsQuery.data]);
-  const credentialMap = useMemo(() => new Map((credentialsQuery.data ?? []).map((c) => [c.id, c])), [credentialsQuery.data]);
-  const profileMap = useMemo(() => new Map((profilesQuery.data ?? []).map((p) => [p.id, p])), [profilesQuery.data]);
+  const keyMap = useMemo(() => new Map((keysResult.data ?? []).map((k) => [k.id, k])), [keysResult.data]);
+  const upstreamMap = useMemo(() => new Map((upstreamsResult.data ?? []).map((u) => [u.id, u])), [upstreamsResult.data]);
+  const credentialMap = useMemo(() => new Map((credentialsResult.data ?? []).map((c) => [c.id, c])), [credentialsResult.data]);
+  const profileMap = useMemo(() => new Map((profilesResult.data ?? []).map((p) => [p.id, p])), [profilesResult.data]);
 
   // Upstream -> Credential cascading dropdown options
   const filteredCredentials = useMemo(() => {
-    const all = credentialsQuery.data ?? [];
+    const all = credentialsResult.data ?? [];
     const uid = draft.upstream_id.trim();
     if (!uid) return all;
     return all.filter((c) => c.upstream_id === uid);
-  }, [credentialsQuery.data, draft.upstream_id]);
+  }, [credentialsResult.data, draft.upstream_id]);
 
   // State -> URL bidirectional sync (non-default params only; preset mode omits since/until so 15s sliding window never jitters URL)
   const effectiveCustomSince = appliedTimeMode === "custom" ? filters.since : "";
@@ -1268,22 +1259,14 @@ export function ObservationsPage() {
     queryKey: ["observations", filters, requestCursor],
     enabled: !byAttempt,
     refetchInterval: pollInterval,
-    queryFn: ({ signal }) =>
-      api<{ items: Observation[]; next_cursor?: string; coverage?: unknown }>(
-        "/observations?" + queryFilter(filters, false, requestCursor),
-        { signal },
-      ),
+    queryFn: ({ signal }) => listObservations(observationFilterParams(filters, requestCursor), signal),
   });
 
   const attempts = useQuery({
     queryKey: ["observation-attempts", filters, attemptCursor],
     enabled: byAttempt,
     refetchInterval: pollInterval,
-    queryFn: ({ signal }) =>
-      api<{ items: Attempt[]; next_cursor?: string; coverage?: unknown }>(
-        "/observations/attempts?" + queryFilter(filters, true, attemptCursor),
-        { signal },
-      ),
+    queryFn: ({ signal }) => listObservationAttempts(attemptFilterParams(filters, attemptCursor), signal),
   });
 
   const inFlightQuery = useQuery({
@@ -1296,28 +1279,26 @@ export function ObservationsPage() {
     refetchInterval: pollInterval,
   });
 
-  const statsQuery = useQuery({
+  const statsQuery = useQuery<ObservationStatsResponse | AttemptStatsResponse>({
     queryKey: ["observation-stats", filters, byAttempt, byAttempt ? (showBreakdown ? groupBy : "") : statsView],
     refetchInterval: pollInterval,
     queryFn: ({ signal }) => {
       if (!byAttempt) {
-        return api<ObservationStatsResponse>(
-          `/observations/stats?view=${statsView}&${queryFilter(filters, false)}`,
-          { signal },
-        );
+        return getObservationStats({
+          ...observationFilterParams(filters),
+          view: statsView,
+        }, signal);
       }
-      if (!showBreakdown) {
-        return api<ObservationStatsResponse>(
-          `/observations/attempts/stats?${queryFilter(filters, true)}`,
-          { signal },
-        );
-      }
-      return api<ObservationStatsResponse>(
-        `/observations/attempts/stats?group_by=${encodeURIComponent(groupBy)}&${queryFilter(filters, true)}`,
-        { signal },
-      );
+      return getObservationAttemptStats({
+        ...attemptStatsFilterParams(filters),
+        group_by: showBreakdown ? groupBy : undefined,
+      }, signal);
     },
   });
+
+  const attemptBreakdown = statsQuery.data && "breakdown" in statsQuery.data
+    ? statsQuery.data.breakdown
+    : undefined;
 
   useEffect(() => {
     if (!autoRefresh || !isFirstPage || activePresetDurationMs <= 0) return;
@@ -1341,7 +1322,8 @@ export function ObservationsPage() {
     const reqCandidates: string[] = [];
     const wireCandidates: string[] = [];
 
-    for (const m of publicModelsQuery.data ?? []) {
+    const publicModels: PublicModel[] = publicModelsResult.data ?? [];
+    for (const m of publicModels) {
       const name = m.request_name?.trim();
       if (name) reqCandidates.push(name);
     }
@@ -1367,9 +1349,8 @@ export function ObservationsPage() {
         if (wm) wireCandidates.push(wm);
       }
     }
-    const breakdown = statsQuery.data?.breakdown;
-    if (breakdown?.group_by === "wire_model") {
-      for (const row of breakdown.items) {
+    if (attemptBreakdown?.group_by === "wire_model") {
+      for (const row of attemptBreakdown.items ?? []) {
         const key = row.key?.trim();
         if (key) wireCandidates.push(key);
       }
@@ -1404,11 +1385,11 @@ export function ObservationsPage() {
       });
     }
   }, [
-    publicModelsQuery.data,
+    publicModelsResult.data,
     query.data,
     attempts.data,
     inFlightQuery.data,
-    statsQuery.data?.breakdown,
+    attemptBreakdown,
     filters.model,
     filters.wire_model,
   ]);
@@ -1502,7 +1483,7 @@ export function ObservationsPage() {
     ? liveInFlightRequests.find((item) => item.id === selection)
     : undefined;
   const drawerOpen = Boolean(selected || selectedInFlight);
-  const coverage = (statsQuery.data ?? (byAttempt ? attempts.data : query.data))?.coverage;
+  const coverage: ObservationCoverage | undefined = (statsQuery.data ?? (byAttempt ? attempts.data : query.data))?.coverage;
   const timeRangeError = hasInvalidTimeOrder(draft.since, draft.until) ? "开始时间不能晚于结束时间。" : undefined;
 
   useEffect(() => {
@@ -1702,9 +1683,9 @@ export function ObservationsPage() {
     ]);
   }
 
-  const activeStats = statsQuery.data?.stats;
+  const activeStats: ObservationStats | undefined = statsQuery.data?.stats;
   const availableGroups = activeStats?.groups ?? [];
-  const activeSemantics: UsageSemantics | "" = availableGroups.length === 0
+  const activeSemantics: string = availableGroups.length === 0
     ? ""
     : selectedSemantics && availableGroups.some((g) => g.semantics === selectedSemantics)
       ? selectedSemantics
@@ -2083,8 +2064,8 @@ export function ObservationsPage() {
                       allLabel="全部网关 Key"
                       manualOptionLabel="按编号输入…"
                       manualPlaceholder="输入网关 Key 编号…"
-                      items={gatewayKeysQuery.data}
-                      isPending={gatewayKeysQuery.isPending}
+                      items={keysResult.data}
+                      isPending={keysResult.isPending}
                       formatOption={(key) => `${nameOf(key)}（#${key.id}）`}
                       value={draft.caller_id}
                       onChange={(caller_id) => setDraft({ ...draft, caller_id })}
@@ -2107,8 +2088,8 @@ export function ObservationsPage() {
                       allLabel="全部请求配置"
                       manualOptionLabel="按编号输入…"
                       manualPlaceholder="输入请求配置编号…"
-                      items={profilesQuery.data}
-                      isPending={profilesQuery.isPending}
+                      items={profilesResult.data}
+                      isPending={profilesResult.isPending}
                       formatOption={(profile) => `${nameOf(profile)}（#${profile.id}）`}
                       value={draft.request_profile_id}
                       onChange={(request_profile_id) => setDraft({ ...draft, request_profile_id })}
@@ -2136,8 +2117,8 @@ export function ObservationsPage() {
                       allLabel="全部上游接入"
                       manualOptionLabel="按编号输入…"
                       manualPlaceholder="输入上游编号…"
-                      items={upstreamsQuery.data}
-                      isPending={upstreamsQuery.isPending}
+                      items={upstreamsResult.data}
+                      isPending={upstreamsResult.isPending}
                       formatOption={(upstream) => `${nameOf(upstream)}（#${upstream.id}）`}
                       value={draft.upstream_id}
                       onChange={(upstream_id) => {
@@ -2160,7 +2141,7 @@ export function ObservationsPage() {
                       manualOptionLabel="按编号输入…"
                       manualPlaceholder="输入凭据编号…"
                       items={filteredCredentials}
-                      isPending={credentialsQuery.isPending}
+                      isPending={credentialsResult.isPending}
                       formatOption={(cred) => `${nameOf(cred)}（#${cred.id}）`}
                       value={draft.credential_id}
                       onChange={(credential_id) => setDraft({ ...draft, credential_id })}
@@ -2183,8 +2164,8 @@ export function ObservationsPage() {
                       allLabel="全部网关 Key"
                       manualOptionLabel="按编号输入…"
                       manualPlaceholder="输入网关 Key 编号…"
-                      items={gatewayKeysQuery.data}
-                      isPending={gatewayKeysQuery.isPending}
+                      items={keysResult.data}
+                      isPending={keysResult.isPending}
                       formatOption={(key) => `${nameOf(key)}（#${key.id}）`}
                       value={draft.caller_id}
                       onChange={(caller_id) => setDraft({ ...draft, caller_id })}
@@ -2318,7 +2299,7 @@ export function ObservationsPage() {
                       value: group.semantics,
                       label: usageSemanticsLabels[group.semantics] ?? group.semantics,
                     }))}
-                    onChange={(next) => setSelectedSemantics(next as UsageSemantics)}
+                    onChange={setSelectedSemantics}
                   />
                 </div>
               )}
@@ -2554,10 +2535,10 @@ export function ObservationsPage() {
                   <ErrorNotice error={statsQuery.error} reload={() => void statsQuery.refetch()} />
                 </div>
               )}
-              {statsQuery.data && !statsQuery.data.breakdown?.items.length && (
+              {statsQuery.data && !attemptBreakdown?.items?.length && (
                 <Empty>当前筛选条件下暂无可分组对比的尝试记录</Empty>
               )}
-              {!!statsQuery.data?.breakdown?.items.length && (
+              {!!attemptBreakdown?.items?.length && (
                 <div className="table-scroll">
                   <table className="data-table">
                     <thead>
@@ -2575,8 +2556,8 @@ export function ObservationsPage() {
                       </tr>
                     </thead>
                     <tbody>
-                      {statsQuery.data.breakdown.items.map((row) => {
-                        const breakdownDim = statsQuery.data?.breakdown?.group_by ?? groupBy;
+                      {attemptBreakdown.items.map((row) => {
+                        const breakdownDim = attemptBreakdown.group_by ?? groupBy;
                         const rate = formatSuccessRate(row.outcomes);
                         const rowGroup = row.groups.find((g) => g.semantics === activeSemantics) ?? row.groups[0];
                         const hasRowCounters = Boolean(rowGroup?.counters && Object.keys(rowGroup.counters).length > 0);
@@ -2890,7 +2871,7 @@ export function ObservationsPage() {
                             </div>
                           </td>
                           <td className="whitespace-nowrap">
-                            <CallerIdentityCell callerId={live.caller_id} keys={gatewayKeysQuery.data} />
+                            <CallerIdentityCell callerId={live.caller_id} keys={keysResult.data} />
                           </td>
                           <td>
                             <div className="grid gap-1">
@@ -3048,7 +3029,7 @@ export function ObservationsPage() {
                           </div>
                         </td>
                         <td className="whitespace-nowrap">
-                          <CallerIdentityCell callerId={item.caller_id} keys={gatewayKeysQuery.data} />
+                          <CallerIdentityCell callerId={item.caller_id} keys={keysResult.data} />
                         </td>
                         <td>
                           <div className="grid gap-1">
@@ -3213,8 +3194,8 @@ export function ObservationsPage() {
           saved={selected}
           inFlight={selectedInFlight}
           headingRef={drawerHeadingRef}
-          gatewayKeys={gatewayKeysQuery.data}
-          profiles={profilesQuery.data}
+          gatewayKeys={keysResult.data}
+          profiles={profilesResult.data}
           copiedId={copiedId}
           onCopyId={copyRequestId}
           onClose={() => setSelection(undefined)}
@@ -3776,13 +3757,13 @@ const countLabels: Record<string, string> = {
   cached_input_count: "预计缓存输入",
 };
 
-const completenessLabels: Record<UsageCompleteness, string> = {
+const completenessLabels: Partial<Record<string, string>> = {
   complete: "完整",
   unfinalized: "未收到结束标记",
   partial: "部分",
   unknown: "未知",
   null: "无记录",
-};
+} satisfies Record<UsageCompleteness, string>;
 
 const observationStateLabels: Record<ObservationState, string> = {
   observed: "已观测",
@@ -3903,26 +3884,14 @@ const drawerHelpers: DrawerHelpers = {
   groupLabels: usageSemanticsLabels,
 };
 
-const gapReasonLabels: Record<CoverageGapReason, string> = {
+const gapReasonLabels: Partial<Record<string, string>> = {
   queue_full: "保存队列已满",
   save_failed: "保存失败",
   encoding_failed: "记录编码失败",
-};
+} satisfies Record<CoverageGapReason, string>;
 
-function parseKnownGaps(value: unknown): CoverageGap[] {
-  if (!value || typeof value !== "object" || !("known_gaps" in value)) return [];
-  const raw = (value as { known_gaps?: unknown }).known_gaps;
-  if (!Array.isArray(raw)) return [];
-  return raw.filter((entry): entry is CoverageGap =>
-    !!entry &&
-    typeof entry === "object" &&
-    typeof (entry as CoverageGap).since === "string" &&
-    typeof (entry as CoverageGap).until === "string" &&
-    typeof (entry as CoverageGap).reason === "string");
-}
-
-function CoverageBanner({ value }: { value: unknown }) {
-  const gaps = parseKnownGaps(value);
+function CoverageBanner({ value }: { value?: ObservationCoverage }) {
+  const gaps = value?.known_gaps ?? [];
   if (gaps.length === 0) return null;
 
   return <div role="alert" className="notice notice-warn px-3.5 py-3 text-xs">

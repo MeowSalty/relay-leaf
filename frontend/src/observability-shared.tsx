@@ -4,19 +4,18 @@ import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type Keyb
 import { createPortal } from "react-dom";
 import {
   formatDurationMs, formatSuccessRate, formatTokensPerSec,
-  type HealthTier, type RuntimeCredential, type RuntimeUpstream, type UsageCounter,
-  type UsageGroup, type UsageSemantics,
+  type Credential, type HealthTier, type Protocol, type RuntimeCredential, type RuntimeUpstream,
+  type Upstream, type UsageCounter, type UsageGroup, type UsageSemantics,
 } from "./api";
 import {
-  endpointPaths, nameOf, operationNames, protocols,
-  type Credential, type Item, type Protocol, type Upstream,
+  endpointPaths, nameOf, operationNames, protocols, type Item,
 } from "./configuration";
 import {
   HealthStateBadge, RuntimeStatusPills, resolveEffectiveHealthState,
 } from "./runtime-visuals";
 import { Badge, Button, Empty, ResourceReference } from "./ui";
 
-export const usageSemanticsLabels: Record<UsageSemantics, string> = {
+export const usageSemanticsLabels: Partial<Record<string, string>> = {
   openai_generation: "OpenAI 生成",
   anthropic_generation: "Anthropic 生成",
   gemini_generation: "Gemini 生成",
@@ -29,7 +28,7 @@ export const usageSemanticsLabels: Record<UsageSemantics, string> = {
   "anthropic/count_tokens": "Anthropic 计数",
   "gemini/count_tokens": "Gemini 计数",
   "gemini/embeddings": "Gemini 向量嵌入",
-};
+} satisfies Record<UsageSemantics, string>;
 
 export const ALL_OPERATION_OPTIONS: { value: string; label: string }[] = (
   Object.keys(endpointPaths) as Protocol[]
@@ -61,7 +60,7 @@ function parseCounter(counter?: UsageCounter): number {
 }
 
 export interface SemanticTokenMetrics {
-  semantics: UsageSemantics;
+  semantics: string;
   totalInput: number;
   freshInput: number;
   cacheRead: number;
@@ -324,7 +323,7 @@ export function buildRouterSearchParams(
   return out;
 }
 
-export function healthTone(tier?: HealthTier): "good" | "warn" | "danger" {
+export function healthTone(tier?: HealthTier | string): "good" | "warn" | "danger" {
   if (tier === "suspended") return "danger";
   if (tier === "degraded") return "warn";
   return "good";
