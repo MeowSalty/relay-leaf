@@ -6,11 +6,11 @@
 
 ```text
 relay-leaf/
-├── api/          # 管理 API 共享契约说明（management.md）
+├── api/          # 管理 API OpenAPI 3.1 规范（openapi.json）与行为契约（management.md）
 ├── backend/      # Go 服务端模块（数据面、管理 API、ent Schema、Starlark 宿主、内嵌前端打包）
-├── frontend/     # React 19 + TypeScript + Vite 7 + Tailwind CSS v4 管理台源码
+├── frontend/     # React 19 + TypeScript + Vite 7 + Tailwind CSS v4 管理台源码（含生成类型 src/api.generated.ts）
 ├── docs/         # VitePress 用户文档站源码（本站点）
-├── Taskfile.yml  # 统一构建、开发、测试与文档任务入口
+├── Taskfile.yml  # 统一构建、开发、测试、API 生成与文档任务入口
 └── README.md     # 项目门面说明
 ```
 
@@ -51,6 +51,8 @@ task docs:deps
 | `task vet` / `task frontend:check` | 后端 `go vet` / 前端 TypeScript 类型检查 |
 | `task check` | 依次运行后端测试、`go vet` 与前端类型检查 |
 | `task generate` | 修改 `backend/internal/database/ent/schema` 后重新生成 ent 代码 |
+| `task api:gen` | 从后端导出 `api/openapi.json` 并生成前端类型 `frontend/src/api.generated.ts` |
+| `task api:check` | 重新生成并校验 `api/openapi.json` 与 `frontend/src/api.generated.ts` 零漂移（与 CI `OpenAPI & TS Sync` 作业一致） |
 | `task docs:dev` | 启动 VitePress 文档站热重载本地预览 |
 | `task docs:build` | 构建文档站静态产物到 `docs/.vitepress/dist` 并执行死链检查 |
 | `task docs:preview` | 本地预览 `docs/.vitepress/dist` 生产产物 |
@@ -68,12 +70,12 @@ task test '--' ./internal/database -run '^TestMinimalAccess$/^postgres$' -count=
 
 为了避免文档与代码逐渐脱节，修改代码或文档时请遵循 `docs/AGENTS.md` 中的约定：
 
-1. **只写代码已实现的事实**：CLI 参数、环境变量、数据面端点、默认值与 Starlark 回调字段须对照 `backend/` 源码与 `api/management.md` 核实；未实现能力不写入可用功能说明。
+1. **只写代码已实现的事实**：CLI 参数、环境变量、数据面端点、默认值与 Starlark 回调字段须对照 `backend/` 源码、`api/openapi.json` 与 `api/management.md` 核实；未实现能力不写入可用功能说明。
 2. **代码与文档联动更新**：
    - 改动 `backend/cmd/relay-leaf/`（CLI / 环境变量 / 日志）→ 同步更新 [快速开始](/guide/quick-start)、[部署与运维](/guide/deployment) 与根目录 `README.md`；
    - 改动 `backend/internal/gateway/` 或 `database/`（端点 / 路由 / 超时 / 健康 / 观测）→ 同步更新 [数据面原生接口](/reference/data-plane)、[核心概念与配置](/guide/concepts)、[路由、粘性与故障转移](/guide/routing) 或 [用量与观测诊断](/guide/observability)；
    - 改动 `backend/internal/policy/` 或 `recovery/` → 同步更新 [Starlark 策略脚本](/policies/) 章节；
-   - 改动 `api/management.md` 接口分组或通用语义 → 同步更新 [管理 API 概览](/reference/management-api)。
+   - 改动 `backend/internal/management/` 路由或 Schema 后运行 `task api:gen` 同步 `api/openapi.json` 与 `frontend/src/api.generated.ts`（提交前用 `task api:check` 校验零漂移）；若涉及接口分组、错误语义或行为契约，同步更新 `api/management.md` 与 [管理 API 概览](/reference/management-api)。
 3. **脱敏与构建验收**：示例严禁包含真实密钥或生产内网地址；提交前运行 `task docs:build` 确认零死链与编译通过。
 
 ## 5. GitHub Pages 自动部署

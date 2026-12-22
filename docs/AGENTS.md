@@ -9,7 +9,7 @@
 | `docs/`（本目录） | 自部署者、网关管理员、策略脚本作者 | 部署、配置、概念说明、Starlark 策略手册、数据面与管理 API 使用参考、本地开发指引 |
 | 根 [README.md](../README.md) | 首次打开仓库的读者 | 2 屏左右的开源项目门面：定位、核心能力、快速启动、文档导航与常用开发入口；不堆砌长篇参数细节 |
 | `design/`（独立本地设计仓） | 核心设计与实现协作者 | 内部架构契约、未决取舍、阶段停点与验收风险；**禁止**将内部设计草稿或讨论过程直接复制到 `docs/` |
-| `api/management.md` | 前后端契约共享方 | 管理 API 完整字段与错误契约；`docs/reference/management-api.md` 只做面向使用者的概览与索引，不逐字段重复维护 |
+| `api/openapi.json` + `api/management.md` | 前后端与外部集成契约共享方 | `api/openapi.json` 为由后端导出的 OpenAPI 3.1 机器可读 Schema（端点、DTO、`marks`、错误与安全方案）；`api/management.md` 维护行为、安全、并发、运行态与 Starlark 契约；`docs/reference/management-api.md` 只做面向使用者的概览与索引，不逐字段重复维护 |
 | `backend/AGENTS.md` / `frontend/AGENTS.md` | 目录内开发者与 AI 代理 | 各自工程的工具链、实现约定与定向测试方式 |
 
 > 本文件（`docs/AGENTS.md`）已在 `.vitepress/config.mts` 中通过 `srcExclude` 排除，不会被编译为线上网页。
@@ -17,7 +17,7 @@
 ## 2. 权威来源与真实性原则
 
 1. **以已实现代码为唯一用户文档事实**：用户文档只写当前代码**已经实现并可运行**的行为、参数、默认值、上限与错误码。规划中或未实现能力不得冒充可用功能写入正文；确需说明边界时，明确标注为“当前不支持”或“非首版范围”。
-2. **禁止口头记忆参数**：涉及 CLI 参数、环境变量、HTTP 端点、错误码、默认 TTL/上限或 Starlark 回调字段时，必须对照 `backend/` 代码或 `api/management.md` 核对后再修改。
+2. **禁止口头记忆参数**：涉及 CLI 参数、环境变量、HTTP 端点、错误码、默认 TTL/上限或 Starlark 回调字段时，必须对照 `backend/` 代码、`api/openapi.json` 或 `api/management.md` 核对后再修改。
 3. **安全与脱敏示例**：文档中所有密钥、凭据、DSN 密码、代理口令必须使用明显占位符（如 `<gateway-key>`、`<upstream-api-key>`、`replace-me`），严禁写入真实密钥或内网真实地址。
 
 ## 3. 代码变更与文档联动更新清单
@@ -30,7 +30,7 @@
 | `backend/internal/database/`（数据库配置、路由字段、超时/重试/代理/观测上限） | `docs/guide/deployment.md`、`docs/guide/concepts.md`、`docs/guide/routing.md`、`docs/guide/observability.md` |
 | `backend/internal/gateway/`（数据面端点、认证载体、模型发现、粘性、动态健康、隔离） | `docs/reference/data-plane.md`、`docs/guide/routing.md`、`docs/guide/concepts.md` |
 | `backend/internal/policy/`、`backend/internal/recovery/`（Starlark 钩子、`ctx` 字段、返回值、预算、恢复记忆） | `docs/policies/index.md`、`docs/policies/reference.md`、`docs/policies/examples.md`、`docs/public/llms-starlark.txt`、`frontend/src/policy-assist.ts` |
-| `backend/internal/management/`、`api/management.md`（管理接口分组、鉴权、状态语义） | `docs/reference/management-api.md`、`docs/guide/concepts.md` |
+| `backend/internal/management/`、`api/openapi.json`、`api/management.md`（管理接口分组、Schema、错误格式、鉴权、状态语义） | `docs/reference/management-api.md`、`docs/guide/concepts.md` |
 | `frontend/`（构建要求、`/admin/` 入口或核心配置流程变化） | `docs/guide/quick-start.md`、`docs/development/contributing.md`、根 `README.md` |
 | `Taskfile.yml`（构建/开发任务调整） | `docs/development/contributing.md`、根 `README.md` |
 | `docs/` 页面增删或重命名 | `docs/.vitepress/config.mts`、`docs/public/llms.txt`、根 `README.md` |
