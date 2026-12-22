@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { ArrowRight, ArrowUpRight, Plus, RotateCcw, Save, Search } from "lucide-react";
+import { AlertCircle, ArrowRight, ArrowUpRight, Plus, RotateCcw, Save, Search } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   APIError, createUpstreamAccess, credentialDetailQuery, credentialQualificationQuery, previewLabelRename,
@@ -340,10 +340,14 @@ export function UpstreamAccessPage() {
               document.getElementById("upstream-setup-tab-" + nextKey)?.focus();
             }}>{label}{key === "credentials" && credentials.length > 0 ? `（${credentials.length}）` : ""}</button>)}
         </div>
-        {problem?.message && problem.credential === undefined &&
-          <p role="alert" tabIndex={-1} data-setup-error className="notice notice-error">
-            {problem.message}{problem.line ? `（第 ${problem.line} 行，第 ${problem.column ?? 1} 列）` : ""}
-          </p>}
+        {problem?.message && problem.credential === undefined && (
+          <div role="alert" tabIndex={-1} data-setup-error className="notice notice-error">
+            <AlertCircle size={16} aria-hidden />
+            <div>
+              {problem.message}{problem.line ? `（第 ${problem.line} 行，第 ${problem.column ?? 1} 列）` : ""}
+            </div>
+          </div>
+        )}
         <div role="tabpanel" hidden={tab !== "basics"} id="upstream-setup-basics" aria-labelledby="upstream-setup-tab-basics">
           <Panel><div className="form">
             <UpstreamFields
@@ -391,7 +395,7 @@ export function UpstreamAccessPage() {
             return {
               key: String(key),
               title: value.display_name?.trim() || "凭据 " + (index + 1),
-              detail: <span style={summary.issueCount > 0 ? { color: summary.incompatibleMaterialCount > 0 ? "var(--danger-fg)" : "var(--warn-fg)" } : undefined}>
+              detail: <span className={summary.issueCount > 0 ? (summary.incompatibleMaterialCount > 0 ? "text-danger" : "text-warn") : undefined}>
                 {summary.text}
               </span>,
             };
@@ -413,9 +417,14 @@ export function UpstreamAccessPage() {
                       setProblem(undefined);
                     }}>移除此凭据</Button>
                   </div>
-                  {editor === key && problem?.message && <p role="alert" tabIndex={-1} data-credential-error className="notice notice-error">
-                    {problem.message}{problem.line ? `（第 ${problem.line} 行，第 ${problem.column ?? 1} 列）` : ""}
-                  </p>}
+                  {editor === key && problem?.message && (
+                    <div role="alert" tabIndex={-1} data-credential-error className="notice notice-error">
+                      <AlertCircle size={16} aria-hidden />
+                      <div>
+                        {problem.message}{problem.line ? `（第 ${problem.line} 行，第 ${problem.column ?? 1} 列）` : ""}
+                      </div>
+                    </div>
+                  )}
                   <CredentialFields value={value} onChange={(updated) => setCredentials((items) =>
                     items.map((item) => item.key === key ? { ...item, value: updated } : item))}
                     hideUpstream upstream={upstream} problem={editor === key ? problem : undefined}
@@ -506,7 +515,7 @@ export function LabelRenamePage() {
         description={<span className="inline-flex items-center gap-1.5 font-mono text-xs">
           <code>{preview.from}</code> <ArrowRight size={13} /> <code>{preview.to}</code>
         </span>}
-        actions={<Badge tone={hasMatches ? "warn" : "neutral"} dot={false}>{preview.locations.length} 处匹配</Badge>}
+        actions={<span className="mono-num text-xs text-muted-foreground">{preview.locations.length} 处匹配</span>}
       >
         {hasMatches ? <>
           <div className="table-scroll"><table className="data-table">
@@ -518,7 +527,7 @@ export function LabelRenamePage() {
               </tr>
             </thead>
             <tbody>{preview.locations.map((item: LabelRenameLocation) => <tr key={[item.dimension, item.id, item.condition].join("-")}>
-              <td><Badge tone="neutral" dot={false}>{dimensions[item.dimension]}</Badge></td>
+              <td><Badge tone="neutral" size="sm">{dimensions[item.dimension]}</Badge></td>
               <td>{item.condition ? "请求配置筛选条件" : "对象自身标签"}</td>
               <td>
                 {item.condition ? (
@@ -534,9 +543,10 @@ export function LabelRenamePage() {
               </td>
             </tr>)}</tbody>
           </table></div>
-          <div className="form"><div className="form-actions">
+          <div className="form border-t border-border"><div className="form-actions">
             <Confirm
               dangerous={false}
+              triggerVariant="default"
               label="应用改名"
               title="批量更新标签？"
               confirmLabel="确认改名"

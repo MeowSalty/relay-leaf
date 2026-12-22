@@ -1,15 +1,15 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useRouterState } from "@tanstack/react-router";
 import {
-  Activity, ArrowUpRight, CircleAlert, Database, HardDrive, Lock, RotateCcw,
-  Server, ShieldAlert, SlidersHorizontal, Sparkles, Terminal, Trash2,
+  Activity, ArrowUpRight, CircleAlert, Database, Lock, RotateCcw,
+  Server, ShieldAlert, Terminal,
 } from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import {
-  APIError, clearObservations, formatBytes, formatSecondsLabel,
+  APIError, clearCooldowns, clearObservations, formatBytes, formatSecondsLabel,
   patchSystemSettings, runMaintenanceCleanup, setRuntimeLogLevel,
   systemOverviewQuery, systemSettingsQuery,
-  type ClearObservationsResult, type ClearObservationsScope,
+  type ClearCooldownsResult, type ClearObservationsResult, type ClearObservationsScope,
   type LogLevel, type MaintenanceCleanupAction, type MaintenanceCleanupResult,
   type RuntimeLogging, type SetRuntimeLogLevelResponse, type SystemSettings,
   type SystemSettingsGroupKey, type SystemSettingsPatch,
@@ -22,7 +22,7 @@ import {
 import { isCategoryPathname, parseLocalToISO, readQueryParam, toLocalDateTimeInput } from "./observability-shared";
 import { useOperation } from "./resources";
 import {
-  Badge, Button, Checkbox, Confirm, DateTime, Empty, ErrorNotice, Field, HelpTip, Loading, PageHeader,
+  Badge, Button, Confirm, DateTime, Empty, ErrorNotice, Field, HelpTip, Loading, PageHeader,
   Panel, RefreshButton, UnsavedChangesGuard, parseConflictDetails, translateErrorMessage,
 } from "./ui";
 
@@ -60,11 +60,11 @@ const DURATION_UNITS: Record<DurationUnit, { label: string; seconds: number }> =
   sec: { label: "秒", seconds: 1 },
 };
 
-const LOG_LEVEL_OPTIONS: { value: LogLevel; label: string; tone: "neutral" | "good" | "warn" | "danger" }[] = [
-  { value: "debug", label: "DEBUG（调试）", tone: "warn" },
-  { value: "info", label: "INFO（常规）", tone: "good" },
-  { value: "warn", label: "WARN（警告）", tone: "warn" },
-  { value: "error", label: "ERROR（错误）", tone: "danger" },
+const LOG_LEVEL_OPTIONS: { value: LogLevel; label: string }[] = [
+  { value: "debug", label: "DEBUG（调试）" },
+  { value: "info", label: "INFO（常规）" },
+  { value: "warn", label: "WARN（警告）" },
+  { value: "error", label: "ERROR（错误）" },
 ];
 
 const LOG_DURATION_PRESETS: { label: string; sec: number }[] = [
@@ -82,11 +82,8 @@ function normalizeLogLevel(level?: string): LogLevel {
   return "info";
 }
 
-function logLevelBadgeMeta(level?: string): { label: string; tone: "neutral" | "good" | "warn" | "danger" } {
-  const normalized = (level ?? "").toLowerCase();
-  const matched = LOG_LEVEL_OPTIONS.find((opt) => opt.value === normalized);
-  if (matched) return { label: matched.value.toUpperCase(), tone: matched.tone };
-  return { label: level ? level.toUpperCase() : "—", tone: "neutral" };
+function formatLogLevelLabel(level?: string): string {
+  return level ? level.toUpperCase() : "—";
 }
 
 function formatEngineLabel(engine?: string): string {
@@ -210,21 +207,25 @@ function validateSettingsDraft(
 function EnvLockBadge({ env }: { env?: string }) {
   if (!env) return null;
   return (
-    <Badge tone="warn" dot={false} className="font-mono text-[11px]" title={`由环境变量 ${env} 锁定，修改环境变量并重启服务后生效`}>
-      <Lock size={11} aria-hidden />环境变量锁定：{env}
+    <Badge
+      tone="neutral"
+      size="sm"
+      className="font-mono"
+      title={`已由环境变量 ${env} 锁定，修改该环境变量并重启服务后生效`}
+    >
+      <Lock size={11} aria-hidden />
+      {env}
     </Badge>
   );
 }
 
 function DurationSecField({
   label,
-  helpTip,
   fieldPath,
   value,
   minSec,
   maxSec,
   units = ["day", "hour", "min", "sec"],
-  presets,
   envLock,
   hint,
   error,
@@ -232,13 +233,11 @@ function DurationSecField({
   onChange,
 }: {
   label: string;
-  helpTip?: string;
   fieldPath: string;
   value: number;
   minSec: number;
   maxSec: number;
   units?: DurationUnit[];
-  presets?: { label: string; sec: number }[];
   envLock?: string;
   hint?: string;
   error?: string;
@@ -273,10 +272,7 @@ function DurationSecField({
   return (
     <div className="field">
       <div className="flex flex-wrap items-center justify-between gap-1.5">
-        <span className="inline-flex items-center gap-1">
-          <label htmlFor={inputId}>{label}</label>
-          {helpTip && <HelpTip text={helpTip} />}
-        </span>
+        <label htmlFor={inputId}>{label}</label>
         <EnvLockBadge env={envLock} />
       </div>
       <div className="flex min-w-0 items-center gap-2">
@@ -322,39 +318,8 @@ function DurationSecField({
           ))}
         </select>
       </div>
-      {(showConversion || (presets && presets.length > 0)) && (
-        <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-xs text-muted-foreground">
-          {showConversion ? <span className="mono-num">折合 {formattedLabel}</span> : <span />}
-          {presets && presets.length > 0 && (
-            <div className="flex flex-wrap items-center gap-1">
-              {presets.map((preset) => {
-                const active = value === preset.sec;
-                return (
-                  <button
-                    key={preset.sec}
-                    type="button"
-                    disabled={isDisabled}
-                    className={
-                      "mono-num rounded-md border px-1.5 py-0.5 text-[11px] transition-colors " +
-                      (active
-                        ? "border-[var(--good-border)] bg-[var(--brand-soft)] font-semibold text-[var(--good-fg)]"
-                        : "border-border bg-card text-muted-foreground hover:bg-muted hover:text-foreground")
-                    }
-                    onClick={() => {
-                      const nextUnit = bestUnitForSeconds(preset.sec, units);
-                      setUnit(nextUnit);
-                      setRawText(formatAmountForUnit(preset.sec, nextUnit));
-                      lastCommittedRef.current = preset.sec;
-                      onChange(preset.sec);
-                    }}
-                  >
-                    {preset.label}
-                  </button>
-                );
-              })}
-            </div>
-          )}
-        </div>
+      {showConversion && (
+        <div className="mono-num text-xs text-muted-foreground">折合 {formattedLabel}</div>
       )}
       {effectiveError ? (
         <span role="alert" className="field-error">{effectiveError}</span>
@@ -367,7 +332,6 @@ function DurationSecField({
 
 function IntegerSettingField({
   label,
-  helpTip,
   fieldPath,
   value,
   min,
@@ -375,7 +339,6 @@ function IntegerSettingField({
   step = 1,
   unitSuffix,
   preview,
-  presets,
   envLock,
   hint,
   error,
@@ -383,7 +346,6 @@ function IntegerSettingField({
   onChange,
 }: {
   label: string;
-  helpTip?: string;
   fieldPath: string;
   value: number;
   min: number;
@@ -391,7 +353,6 @@ function IntegerSettingField({
   step?: number;
   unitSuffix?: string;
   preview?: string;
-  presets?: { label: string; value: number }[];
   envLock?: string;
   hint?: string;
   error?: string;
@@ -420,10 +381,7 @@ function IntegerSettingField({
   return (
     <div className="field">
       <div className="flex flex-wrap items-center justify-between gap-1.5">
-        <span className="inline-flex items-center gap-1">
-          <label htmlFor={inputId}>{label}</label>
-          {helpTip && <HelpTip text={helpTip} />}
-        </span>
+        <label htmlFor={inputId}>{label}</label>
         <EnvLockBadge env={envLock} />
       </div>
       <div className="flex min-w-0 items-center gap-2">
@@ -456,37 +414,8 @@ function IntegerSettingField({
         />
         {unitSuffix && <span className="shrink-0 text-xs text-muted-foreground">{unitSuffix}</span>}
       </div>
-      {(preview || (presets && presets.length > 0)) && (
-        <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-xs text-muted-foreground">
-          {preview ? <span className="mono-num">{preview}</span> : <span />}
-          {presets && presets.length > 0 && (
-            <div className="flex flex-wrap items-center gap-1">
-              {presets.map((preset) => {
-                const active = value === preset.value;
-                return (
-                  <button
-                    key={preset.value}
-                    type="button"
-                    disabled={isDisabled}
-                    className={
-                      "mono-num rounded-md border px-1.5 py-0.5 text-[11px] transition-colors " +
-                      (active
-                        ? "border-[var(--good-border)] bg-[var(--brand-soft)] font-semibold text-[var(--good-fg)]"
-                        : "border-border bg-card text-muted-foreground hover:bg-muted hover:text-foreground")
-                    }
-                    onClick={() => {
-                      setRawText(String(preset.value));
-                      lastCommittedRef.current = preset.value;
-                      onChange(preset.value);
-                    }}
-                  >
-                    {preset.label}
-                  </button>
-                );
-              })}
-            </div>
-          )}
-        </div>
+      {preview && (
+        <div className="mono-num text-xs text-muted-foreground">{preview}</div>
       )}
       {effectiveError ? (
         <span role="alert" className="field-error">{effectiveError}</span>
@@ -525,11 +454,6 @@ function ErrorRatePercentField({
   const isDisabled = disabled || locked;
   const outOfRange = !Number.isFinite(value) || value < 0.05 || value > 1;
   const effectiveError = error ?? (outOfRange ? "有效范围：5% – 100%。" : undefined);
-  const presets = [
-    { label: "25%", rate: 0.25 },
-    { label: "50%", rate: 0.5 },
-    { label: "75%", rate: 0.75 },
-  ];
 
   return (
     <div className="field">
@@ -567,64 +491,11 @@ function ErrorRatePercentField({
         />
         <span className="shrink-0 font-mono text-xs text-muted-foreground">%</span>
       </div>
-      <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-xs text-muted-foreground">
-        <span>短窗口错误率达到该比例时标记为降级</span>
-        <div className="flex flex-wrap items-center gap-1">
-          {presets.map((preset) => {
-            const active = Math.abs(value - preset.rate) < 0.0001;
-            return (
-              <button
-                key={preset.rate}
-                type="button"
-                disabled={isDisabled}
-                className={
-                  "mono-num rounded-md border px-1.5 py-0.5 text-[11px] transition-colors " +
-                  (active
-                    ? "border-[var(--good-border)] bg-[var(--brand-soft)] font-semibold text-[var(--good-fg)]"
-                    : "border-border bg-card text-muted-foreground hover:bg-muted hover:text-foreground")
-                }
-                onClick={() => {
-                  setRawText(String(rateToPercent(preset.rate)));
-                  lastCommittedRef.current = preset.rate;
-                  onChange(preset.rate);
-                }}
-              >
-                {preset.label}
-              </button>
-            );
-          })}
-        </div>
-      </div>
-      {effectiveError && <span role="alert" className="field-error">{effectiveError}</span>}
-    </div>
-  );
-}
-
-function MetricTile({
-  label,
-  value,
-  sub,
-  tone,
-}: {
-  label: string;
-  value: string;
-  sub?: string;
-  tone?: "good" | "warn" | "danger";
-}) {
-  const valueStyle = tone === "danger"
-    ? { color: "var(--danger-fg)" }
-    : tone === "warn"
-      ? { color: "var(--warn-fg)" }
-      : tone === "good"
-        ? { color: "var(--good-fg)" }
-        : undefined;
-  return (
-    <div className="rounded-[8px] border border-border bg-muted/25 px-3 py-2.5">
-      <div className="text-[11.5px] text-muted-foreground">{label}</div>
-      <div className="mono-num mt-1 text-sm font-semibold text-foreground" style={valueStyle}>
-        {value}
-      </div>
-      {sub && <div className="mono-num mt-0.5 text-[11px] text-muted-foreground">{sub}</div>}
+      {effectiveError ? (
+        <span role="alert" className="field-error">{effectiveError}</span>
+      ) : (
+        <small>短窗口错误率达到该比例时标记为降级。</small>
+      )}
     </div>
   );
 }
@@ -673,8 +544,9 @@ function RuntimeLoggingPanel({
   }, [logging.revert_at, revertMs, queryClient]);
 
   const isDefault = logging.current_level === logging.startup_level && !hasActiveRevert;
-  const currentMeta = logLevelBadgeMeta(logging.current_level);
-  const startupMeta = logLevelBadgeMeta(logging.startup_level);
+  const isOverridden = logging.current_level !== logging.startup_level || hasActiveRevert;
+  const currentLabel = formatLogLevelLabel(logging.current_level);
+  const startupLabel = formatLogLevelLabel(logging.startup_level);
   const selectingStartup = level === logging.startup_level;
 
   function applyLevel(targetLevel: LogLevel, targetDuration: number, isReset = false) {
@@ -709,15 +581,12 @@ function RuntimeLoggingPanel({
       title="临时日志级别"
       description="仅当前进程生效，重启后恢复启动默认级别。"
       actions={
-        <div className="flex flex-wrap items-center gap-1.5">
-          <Badge tone={logging.current_level !== logging.startup_level ? "warn" : currentMeta.tone}>
-            当前：{currentMeta.label}
-          </Badge>
-          <Badge tone="neutral" dot={false}>
-            启动默认：{startupMeta.label}
-          </Badge>
-          <Badge tone="neutral" dot={false} className="font-mono">
-            {logging.format || "text"}{logging.add_source ? " · 含源码位置" : ""}
+        <div className="flex flex-wrap items-center gap-2.5 text-xs">
+          <span className="font-mono text-muted-foreground">
+            默认 {startupLabel} · {logging.format || "text"}{logging.add_source ? " · 含源码位置" : ""}
+          </span>
+          <Badge tone={isOverridden ? "warn" : "neutral"} size="sm">
+            当前：{currentLabel}
           </Badge>
         </div>
       }
@@ -769,8 +638,8 @@ function RuntimeLoggingPanel({
                     role="radio"
                     aria-checked={active}
                     disabled={logOp.busy || selectingStartup}
-                    className="catalog-picker-chip"
-                    data-active={active || undefined}
+                    className="choice-chip"
+                    data-active={active ? "true" : undefined}
                     onClick={() => setDurationSec(preset.sec)}
                   >
                     {preset.label}
@@ -834,10 +703,12 @@ export function SystemSettingsPage() {
   const saveOp = useOperation<SystemSettingsPatchResponse>();
   const cleanupOp = useOperation<MaintenanceCleanupResult>();
   const clearOp = useOperation<ClearObservationsResult>();
+  const cooldownClearOp = useOperation<ClearCooldownsResult>();
 
   const saveProblemModal = useProblemModal(saveOp.error);
   const cleanupProblemModal = useProblemModal(cleanupOp.error);
   const clearProblemModal = useProblemModal(clearOp.error);
+  const cooldownClearProblemModal = useProblemModal(cooldownClearOp.error);
   const formRef = useRef<HTMLFormElement>(null);
   const formId = "system-settings-form";
 
@@ -978,7 +849,10 @@ export function SystemSettingsPage() {
       overviewQuery.refetch(),
       refreshSettings(false),
     ]);
-    if (overviewRes.isSuccess) clearOp.clearError();
+    if (overviewRes.isSuccess) {
+      clearOp.clearError();
+      cooldownClearOp.clearError();
+    }
   }
 
   function restoreTabDefaults() {
@@ -1186,12 +1060,49 @@ export function SystemSettingsPage() {
     );
   }
 
+  function handleClearAllCooldowns() {
+    if (cooldownClearOp.busy || cooldownClearOp.blocked) return;
+    void cooldownClearOp.run(
+      () => clearCooldowns({ scope: "all" }),
+      async (res) => {
+        toast.success(
+          res.cleared > 0
+            ? `已解除全部 ${res.cleared} 项冷却/隔离`
+            : "当前没有需要解除的冷却或隔离项",
+          { dedupeKey: "cooldown-clear" },
+        );
+        await Promise.all([
+          queryClient.invalidateQueries({ queryKey: ["runtime-health"] }),
+          queryClient.invalidateQueries({ queryKey: ["system-overview"] }),
+        ]);
+      },
+      (err) => {
+        if (!classifyBlockingProblem(err)) {
+          notifyError(err, { title: "解除冷却/隔离失败", dedupeKey: "cooldown-clear-err" });
+        }
+      },
+    );
+  }
+
   const overview = overviewQuery.data;
   const runtime = overview?.runtime;
   const storage = overview?.storage;
   const maintenance = overview?.maintenance;
   const totalBlocked = (runtime?.memory.active_cooldowns ?? 0) + (runtime?.memory.active_suspensions ?? 0);
   const isSQLite = (storage?.db_engine ?? runtime?.db_engine ?? "").toLowerCase().startsWith("sqlite");
+
+  const isShorteningRetention = useMemo(() => {
+    if (!baseline || !draft) return false;
+    const cur = baseline.item.observation;
+    const next = draft.observation;
+    return (
+      next.main_ttl_sec < cur.main_ttl_sec ||
+      next.diagnostic_ttl_sec < cur.diagnostic_ttl_sec ||
+      next.rollup_5m_ttl_sec < cur.rollup_5m_ttl_sec ||
+      next.rollup_1h_ttl_sec < cur.rollup_1h_ttl_sec ||
+      next.max_groups < cur.max_groups
+    );
+  }, [baseline, draft]);
 
   const hasRetentionState = Boolean(
     retentionState.main_until ||
@@ -1208,14 +1119,11 @@ export function SystemSettingsPage() {
         title="系统设置"
         description="管理实例运行状态、日志级别、数据留存清理及目录与路由参数。"
         actions={
-          <>
-            {anyDirty && <Badge tone="warn">有 {dirtyGroups.length} 组未保存修改</Badge>}
-            <RefreshButton
-              busy={overviewQuery.isFetching || settingsQuery.isFetching || readingSettings}
-              onClick={() => void refreshAll()}
-              label="刷新"
-            />
-          </>
+          <RefreshButton
+            busy={overviewQuery.isFetching || settingsQuery.isFetching || readingSettings}
+            onClick={() => void refreshAll()}
+            label="刷新"
+          />
         }
       />
 
@@ -1248,6 +1156,13 @@ export function SystemSettingsPage() {
         onReload={() => void refreshAll()}
       />
 
+      <ProblemModal
+        error={cooldownClearOp.error}
+        open={cooldownClearProblemModal.open}
+        onDismiss={cooldownClearProblemModal.dismiss}
+        onReload={() => void overviewQuery.refetch()}
+      />
+
       <div className="mb-5 flex flex-wrap items-center justify-between gap-2 border-b border-border">
         <div className="setup-tabs border-b-0" role="tablist" aria-label="系统设置分区">
           {settingsTabs.map((item, index) => {
@@ -1277,25 +1192,23 @@ export function SystemSettingsPage() {
               >
                 <span>{item.label}</span>
                 {tabDirty && (
-                  <span
-                    className="inline-block size-1.5 rounded-full"
-                    style={{ background: "var(--warn-fg)" }}
-                    aria-label="有未保存修改"
-                  />
+                  <span className="tab-dirty-dot" aria-label="有未保存修改" />
                 )}
               </button>
             );
           })}
         </div>
 
-        {tab !== "runtime" && baseline && draft && !isCurrentTabAtDefaults && !anyDirty && (
+        {tab !== "runtime" && baseline && draft && (
           <Button
             variant="quiet"
-            className="mb-1 !min-h-7.5 !px-2 !py-1 !text-xs"
-            disabled={saveOp.busy || readingSettings}
+            size="sm"
+            className="mb-1"
+            disabled={saveOp.busy || readingSettings || isCurrentTabAtDefaults}
             onClick={restoreTabDefaults}
+            title="将当前页签下未锁定的字段恢复为系统默认值"
           >
-            <RotateCcw size={12} />恢复当前页默认
+            <RotateCcw size={13} />恢复当前页默认
           </Button>
         )}
       </div>
@@ -1339,35 +1252,21 @@ export function SystemSettingsPage() {
           <Panel
             title="实例运行概览"
             description="当前进程实时指标与内存占用，重启后运行态计数重置。"
-            actions={
-              <>
-                {runtime && (
-                  <Badge tone="neutral" dot={false} className="font-mono">
-                    {formatEngineLabel(runtime.db_engine)}
-                  </Badge>
-                )}
-                <RefreshButton
-                  busy={overviewQuery.isFetching}
-                  onClick={() => void overviewQuery.refetch()}
-                  label="刷新"
-                />
-              </>
-            }
           >
             {overviewQuery.isLoading && <Loading />}
             {overviewQuery.error && (
-              <div className="p-4">
+              <div className="p-4.5">
                 <ErrorNotice error={overviewQuery.error} reload={() => void overviewQuery.refetch()} />
               </div>
             )}
             {runtime && (
-              <div className="grid gap-4 p-4">
-                <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 rounded-[8px] border border-border bg-muted/20 px-3.5 py-2.5 text-xs text-muted-foreground">
+              <>
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 border-b border-border bg-subtle px-4.5 py-2.5 text-xs text-muted-foreground">
                   <span className="inline-flex items-center gap-1.5 text-foreground">
                     <Server size={13} className="text-muted-foreground" aria-hidden />
                     <strong className="font-mono">{runtime.version || "dev"}</strong>
                     {runtime.commit && (
-                      <code className="rounded bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground">
+                      <code className="rounded-[var(--radius-sm)] bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground">
                         {runtime.commit.slice(0, 8)}
                       </code>
                     )}
@@ -1382,55 +1281,117 @@ export function SystemSettingsPage() {
                   )}
                 </div>
 
-                <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-4">
-                  <MetricTile
-                    label="已运行时长"
-                    value={formatCompactDuration(runtime.uptime_sec)}
-                    sub={`引擎：${formatEngineLabel(runtime.db_engine)}`}
-                  />
-                  <MetricTile
-                    label="进行中请求"
-                    value={runtime.memory.in_flight_requests.toLocaleString("en-US")}
-                    tone={runtime.memory.in_flight_requests > 0 ? "good" : undefined}
-                    sub={`冷却 ${runtime.memory.active_cooldowns} · 隔离 ${runtime.memory.active_suspensions}`}
-                  />
-                  <MetricTile
-                    label="观测写入队列"
-                    value={`${runtime.observation_queue.queued} / ${runtime.observation_queue.capacity}`}
-                    tone={runtime.observation_queue.recent_gap_count > 0 ? "warn" : undefined}
-                    sub={runtime.observation_queue.recent_gap_count > 0
-                      ? `近期写入缺失 ${runtime.observation_queue.recent_gap_count} 段`
-                      : "近期无写入缺失"}
-                  />
-                  <MetricTile
-                    label="活跃管理会话"
-                    value={`${runtime.memory.active_sessions} / ${runtime.memory.max_sessions}`}
-                    sub={`Responses 续接绑定 ${runtime.memory.response_cache_entries.toLocaleString("en-US")} 条`}
-                  />
-                  <MetricTile
-                    label="客户会话软粘性"
-                    value={`${runtime.memory.soft_affinity_entries.toLocaleString("en-US")} / ${runtime.memory.soft_affinity_capacity.toLocaleString("en-US")}`}
-                    sub="内存中的会话路由偏好"
-                  />
-                  <MetricTile
-                    label="策略恢复记忆"
-                    value={`${runtime.memory.recovery_memory_entries.toLocaleString("en-US")} / ${runtime.memory.recovery_memory_max_entries.toLocaleString("en-US")} 条`}
-                    sub={`${formatBytes(runtime.memory.recovery_memory_bytes)} / ${formatBytes(runtime.memory.recovery_memory_max_bytes)}`}
-                  />
-                  <MetricTile
-                    label="活跃冷却"
-                    value={String(runtime.memory.active_cooldowns)}
-                    tone={runtime.memory.active_cooldowns > 0 ? "warn" : undefined}
-                    sub="到期自动恢复"
-                  />
-                  <MetricTile
-                    label="运行态隔离"
-                    value={String(runtime.memory.active_suspensions)}
-                    tone={runtime.memory.active_suspensions > 0 ? "danger" : undefined}
-                    sub="需人工确认解除"
-                  />
+                <div className="metric-strip">
+                  <div className="kv-grid lg:divide-x">
+                    <div className="kv-cell">
+                      <span className="kv-label">已运行时长</span>
+                      <span className="kv-value">{formatCompactDuration(runtime.uptime_sec)}</span>
+                      <span className="kv-sub">当前进程持续运行</span>
+                    </div>
+                    <div className="kv-cell">
+                      <span className="kv-label">数据库引擎</span>
+                      <span className="kv-value">{formatEngineLabel(runtime.db_engine)}</span>
+                      <span className="kv-sub">
+                        {storage?.sqlite
+                          ? `${storage.sqlite.journal_mode.toUpperCase()} 日志模式`
+                          : "当前实例连接引擎"}
+                      </span>
+                    </div>
+                    <div className="kv-cell">
+                      <span className="kv-label">进行中请求</span>
+                      <span className={"kv-value" + (runtime.memory.in_flight_requests > 0 ? " text-good" : "")}>
+                        {runtime.memory.in_flight_requests.toLocaleString("en-US")}
+                      </span>
+                      <span className="kv-sub">当前正在处理的请求</span>
+                    </div>
+                    <div className="kv-cell">
+                      <span className="kv-label">观测写入队列</span>
+                      <span className={"kv-value" + (runtime.observation_queue.recent_gap_count > 0 ? " text-warn" : "")}>
+                        {runtime.observation_queue.queued} / {runtime.observation_queue.capacity}
+                      </span>
+                      <span className="kv-sub">
+                        {runtime.observation_queue.recent_gap_count > 0
+                          ? `近期写入缺失 ${runtime.observation_queue.recent_gap_count} 段`
+                          : "近期无写入缺失"}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="kv-grid lg:divide-x">
+                    <div className="kv-cell">
+                      <span className="kv-label">活跃管理会话</span>
+                      <span className="kv-value">
+                        {runtime.memory.active_sessions} / {runtime.memory.max_sessions}
+                      </span>
+                      <span className="kv-sub">管理台在线会话</span>
+                    </div>
+                    <div className="kv-cell">
+                      <span className="kv-label">Responses 续接绑定</span>
+                      <span className="kv-value">
+                        {runtime.memory.response_cache_entries.toLocaleString("en-US")} 条
+                      </span>
+                      <span className="kv-sub">内存中的多轮会话缓存</span>
+                    </div>
+                    <div className="kv-cell">
+                      <span className="kv-label">客户会话软粘性</span>
+                      <span className="kv-value">
+                        {runtime.memory.soft_affinity_entries.toLocaleString("en-US")} / {runtime.memory.soft_affinity_capacity.toLocaleString("en-US")}
+                      </span>
+                      <span className="kv-sub">内存中的会话路由偏好</span>
+                    </div>
+                    <div className="kv-cell">
+                      <span className="kv-label">策略恢复记忆</span>
+                      <span className="kv-value">
+                        {runtime.memory.recovery_memory_entries.toLocaleString("en-US")} / {runtime.memory.recovery_memory_max_entries.toLocaleString("en-US")} 条
+                      </span>
+                      <span className="kv-sub mono-num">
+                        {formatBytes(runtime.memory.recovery_memory_bytes)} / {formatBytes(runtime.memory.recovery_memory_max_bytes)}
+                      </span>
+                    </div>
+                  </div>
                 </div>
-              </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border bg-subtle px-4.5 py-2.5 text-xs">
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                    <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
+                      <Activity size={14} className="text-muted-foreground" aria-hidden />
+                      通道冷却与隔离
+                    </span>
+                    {totalBlocked > 0 ? (
+                      <span className="flex flex-wrap items-center gap-2.5">
+                        <span className={runtime.memory.active_cooldowns > 0 ? "mono-num font-medium text-warn" : "mono-num text-muted-foreground"}>
+                          冷却 {runtime.memory.active_cooldowns}
+                        </span>
+                        <span className={runtime.memory.active_suspensions > 0 ? "mono-num font-medium text-danger" : "mono-num text-muted-foreground"}>
+                          隔离 {runtime.memory.active_suspensions}
+                        </span>
+                      </span>
+                    ) : (
+                      <span className="text-muted-foreground">
+                        当前无受限通道（<span className="mono-num">冷却 0 · 隔离 0</span>）
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {totalBlocked > 0 && (
+                      <Confirm
+                        dangerous={false}
+                        triggerVariant="outline"
+                        triggerSize="xs"
+                        label={cooldownClearOp.busy ? "正在解除…" : "解除全部"}
+                        title="解除全部冷却与隔离"
+                        confirmLabel="解除全部"
+                        description={`将立即解除当前全部 ${totalBlocked} 项冷却与隔离记录（冷却 ${runtime.memory.active_cooldowns} · 隔离 ${runtime.memory.active_suspensions}），不影响进行中的请求，也不会修改已保存配置。`}
+                        disabled={cooldownClearOp.busy || cooldownClearOp.blocked}
+                        onConfirm={handleClearAllCooldowns}
+                      />
+                    )}
+                    <Link className="button button-quiet button-xs" to="/$category" params={{ category: "publication" }}>
+                      前往运行概览 <ArrowUpRight size={13} />
+                    </Link>
+                  </div>
+                </div>
+              </>
             )}
           </Panel>
 
@@ -1444,35 +1405,6 @@ export function SystemSettingsPage() {
               }}
             />
           )}
-
-          <Panel
-            title="通道冷却与隔离状态"
-            description="前往「运行概览」查看详情或手动解除。"
-            actions={
-              <Link className="button button-quiet !min-h-7.5 !px-2 !py-1 !text-xs" to="/$category" params={{ category: "publication" }}>
-                前往运行概览 <ArrowUpRight size={13} />
-              </Link>
-            }
-          >
-            <div className="flex flex-wrap items-center justify-between gap-3 p-4">
-              <div className="flex flex-wrap items-center gap-2 text-xs">
-                <Activity size={15} className="text-muted-foreground" aria-hidden />
-                {totalBlocked > 0 ? (
-                  <>
-                    <span className="text-foreground">当前存在受限通道：</span>
-                    {(runtime?.memory.active_cooldowns ?? 0) > 0 && (
-                      <Badge tone="warn" className="mono-num">{runtime?.memory.active_cooldowns} 项冷却</Badge>
-                    )}
-                    {(runtime?.memory.active_suspensions ?? 0) > 0 && (
-                      <Badge tone="danger" className="mono-num">{runtime?.memory.active_suspensions} 项隔离</Badge>
-                    )}
-                  </>
-                ) : (
-                  <span className="text-muted-foreground">当前无冷却或隔离中的通道。</span>
-                )}
-              </div>
-            </div>
-          </Panel>
         </div>
 
         {/* Editable Settings Form (Tab 2 & Tab 3) */}
@@ -1493,7 +1425,7 @@ export function SystemSettingsPage() {
           }}
         >
           {hasEnvLocks && (
-            <div className="flex items-center gap-2 rounded-[8px] border border-border bg-muted/25 px-3.5 py-2 text-xs text-muted-foreground">
+            <div className="flex items-center gap-2 rounded-[var(--radius-md)] border border-border bg-subtle px-3.5 py-2 text-xs text-muted-foreground">
               <Lock size={13} className="shrink-0" aria-hidden />
               <span>带有环境变量锁定的配置项由启动参数固定，需修改环境变量并重启服务后生效。</span>
             </div>
@@ -1511,18 +1443,17 @@ export function SystemSettingsPage() {
               <>
                 <Panel
                   title="观测记录留存"
-                  description="控制已保存的观测记录与诊断文本的保留时长和条数上限。"
-                  actions={dirtyGroupSet.has("observation") ? <Badge tone="warn" dot={false}>已修改</Badge> : undefined}
+                  description="控制观测记录、诊断文本与趋势统计的保留时长和条数上限；调短后超出部分会立即隐藏且不可恢复，调长不会恢复已清理记录。"
                 >
                   <div className="form">
-                    <div className="notice notice-warn">
-                      <ShieldAlert size={16} />
-                      <div>
-                        <p className="!mt-0 text-xs">
-                          调短保留时长或条数上限后，超出部分将立即在查询中隐藏且不可恢复；调长不会恢复已清理记录。
-                        </p>
+                    {isShorteningRetention && (
+                      <div role="status" className="notice notice-warn notice-compact">
+                        <ShieldAlert size={15} />
+                        <div className="leading-relaxed">
+                          本次调短了保留时长或条数上限：保存后超出部分将立即在查询中隐藏且不可恢复，后续调长不会恢复已清理记录。
+                        </div>
                       </div>
-                    </div>
+                    )}
 
                     <div className="form-grid">
                       <DurationSecField
@@ -1531,12 +1462,6 @@ export function SystemSettingsPage() {
                         value={draft.observation.main_ttl_sec}
                         minSec={1}
                         maxSec={31_536_000}
-                        presets={[
-                          { label: "24 小时", sec: 86_400 },
-                          { label: "7 天", sec: 604_800 },
-                          { label: "30 天", sec: 2_592_000 },
-                          { label: "90 天", sec: 7_776_000 },
-                        ]}
                         envLock={envLocks["observation.main_ttl_sec"]}
                         error={fieldError("observation.main_ttl_sec")}
                         disabled={saveOp.busy}
@@ -1549,12 +1474,6 @@ export function SystemSettingsPage() {
                         value={draft.observation.diagnostic_ttl_sec}
                         minSec={1}
                         maxSec={31_536_000}
-                        presets={[
-                          { label: "6 小时", sec: 21_600 },
-                          { label: "24 小时", sec: 86_400 },
-                          { label: "3 天", sec: 259_200 },
-                          { label: "7 天", sec: 604_800 },
-                        ]}
                         envLock={envLocks["observation.diagnostic_ttl_sec"]}
                         error={fieldError("observation.diagnostic_ttl_sec")}
                         disabled={saveOp.busy}
@@ -1565,48 +1484,34 @@ export function SystemSettingsPage() {
                     <div className="form-grid">
                       <DurationSecField
                         label="5 分钟趋势统计保留时长"
-                        helpTip="底层按 5 分钟时间桶预聚合，用于统计分析页短周期细粒度趋势曲线。"
                         fieldPath="observation.rollup_5m_ttl_sec"
                         value={draft.observation.rollup_5m_ttl_sec}
                         minSec={3_600}
                         maxSec={2_592_000}
                         units={["day", "hour"]}
-                        presets={[
-                          { label: "12 小时", sec: 43_200 },
-                          { label: "24 小时", sec: 86_400 },
-                          { label: "48 小时", sec: 172_800 },
-                          { label: "7 天", sec: 604_800 },
-                        ]}
                         envLock={envLocks["observation.rollup_5m_ttl_sec"]}
                         error={fieldError("observation.rollup_5m_ttl_sec")}
                         disabled={saveOp.busy}
-                        hint="用于统计分析短周期细粒度曲线。"
+                        hint="按 5 分钟时间桶预聚合，用于统计分析短周期细粒度曲线。"
                         onChange={(rollup_5m_ttl_sec) => updateGroup("observation", { rollup_5m_ttl_sec })}
                       />
 
                       <DurationSecField
                         label="1 小时趋势统计保留时长"
-                        helpTip="底层按 1 小时时间桶预聚合，用于统计分析页长周期趋势与按天汇总。"
                         fieldPath="observation.rollup_1h_ttl_sec"
                         value={draft.observation.rollup_1h_ttl_sec}
                         minSec={86_400}
                         maxSec={31_536_000}
                         units={["day"]}
-                        presets={[
-                          { label: "30 天", sec: 2_592_000 },
-                          { label: "90 天", sec: 7_776_000 },
-                          { label: "180 天", sec: 15_552_000 },
-                          { label: "365 天", sec: 31_536_000 },
-                        ]}
                         envLock={envLocks["observation.rollup_1h_ttl_sec"]}
                         error={fieldError("observation.rollup_1h_ttl_sec")}
                         disabled={saveOp.busy}
-                        hint="用于统计分析长周期趋势与按天汇总。"
+                        hint="按 1 小时时间桶预聚合，用于统计分析长周期趋势与按天汇总。"
                         onChange={(rollup_1h_ttl_sec) => updateGroup("observation", { rollup_1h_ttl_sec })}
                       />
                     </div>
 
-                    <div className="max-w-md">
+                    <div className="form-grid">
                       <IntegerSettingField
                         label="最大主记录条数"
                         fieldPath="observation.max_groups"
@@ -1614,11 +1519,6 @@ export function SystemSettingsPage() {
                         min={1}
                         max={1_000_000}
                         unitSuffix="条"
-                        presets={[
-                          { label: "1 万", value: 10_000 },
-                          { label: "10 万", value: 100_000 },
-                          { label: "50 万", value: 500_000 },
-                        ]}
                         envLock={envLocks["observation.max_groups"]}
                         error={fieldError("observation.max_groups")}
                         disabled={saveOp.busy}
@@ -1627,7 +1527,7 @@ export function SystemSettingsPage() {
                       />
                     </div>
 
-                    <div className="rounded-[8px] border border-border bg-muted/25 px-3.5 py-2.5 text-xs text-muted-foreground">
+                    <div className="rounded-[var(--radius-md)] border border-border bg-subtle px-3.5 py-2.5 text-xs text-muted-foreground">
                       <div className="inline-flex items-center gap-1 font-medium text-foreground">
                         <span>历史清理生效截止时间</span>
                         <HelpTip text="执行按时间点清理或调短保留时长后记录的只读截断水位线；早于对应时刻的数据已在查询中隐藏，由后台逐步释放存储空间。" />
@@ -1677,7 +1577,6 @@ export function SystemSettingsPage() {
                 <Panel
                   title="自动清理策略"
                   description="控制后台定时清理任务的开关、周期与过期保留天数。"
-                  actions={dirtyGroupSet.has("cleanup") ? <Badge tone="warn" dot={false}>已修改</Badge> : undefined}
                 >
                   <div className="form">
                     <div className="form-grid">
@@ -1688,12 +1587,6 @@ export function SystemSettingsPage() {
                         minSec={10}
                         maxSec={86_400}
                         units={["hour", "min", "sec"]}
-                        presets={[
-                          { label: "30 秒", sec: 30 },
-                          { label: "1 分钟", sec: 60 },
-                          { label: "5 分钟", sec: 300 },
-                          { label: "1 小时", sec: 3_600 },
-                        ]}
                         envLock={envLocks["cleanup.observation_reclaim_interval_sec"]}
                         error={fieldError("cleanup.observation_reclaim_interval_sec")}
                         disabled={saveOp.busy}
@@ -1707,12 +1600,6 @@ export function SystemSettingsPage() {
                         min={0}
                         max={3650}
                         unitSuffix="天"
-                        presets={[
-                          { label: "关闭（0）", value: 0 },
-                          { label: "7 天", value: 7 },
-                          { label: "30 天", value: 30 },
-                          { label: "90 天", value: 90 },
-                        ]}
                         envLock={envLocks["cleanup.expired_admin_token_retention_days"]}
                         error={fieldError("cleanup.expired_admin_token_retention_days")}
                         disabled={saveOp.busy}
@@ -1721,8 +1608,8 @@ export function SystemSettingsPage() {
                       />
                     </div>
 
-                    <div className="grid gap-2.5">
-                      <label className="profile-toggle-row cursor-pointer">
+                    <div className="grid gap-3">
+                      <label className={saveOp.busy || Boolean(envLocks["cleanup.responses_auto_cleanup"]) ? "toggle-card" : "toggle-card cursor-pointer"}>
                         <div className="min-w-0">
                           <div className="flex flex-wrap items-center gap-1.5">
                             <strong className="text-[13px]">自动清理过期 Responses 续接绑定</strong>
@@ -1740,7 +1627,7 @@ export function SystemSettingsPage() {
                       </label>
 
                       {draft.cleanup.responses_auto_cleanup && (
-                        <div className="max-w-md pl-1">
+                        <div className="form-grid">
                           <DurationSecField
                             label="Responses 续接绑定清理间隔"
                             fieldPath="cleanup.responses_cleanup_interval_sec"
@@ -1748,11 +1635,6 @@ export function SystemSettingsPage() {
                             minSec={60}
                             maxSec={86_400}
                             units={["hour", "min", "sec"]}
-                            presets={[
-                              { label: "15 分钟", sec: 900 },
-                              { label: "1 小时", sec: 3_600 },
-                              { label: "6 小时", sec: 21_600 },
-                            ]}
                             envLock={envLocks["cleanup.responses_cleanup_interval_sec"]}
                             error={fieldError("cleanup.responses_cleanup_interval_sec")}
                             disabled={saveOp.busy}
@@ -1761,7 +1643,7 @@ export function SystemSettingsPage() {
                         </div>
                       )}
 
-                      <label className="profile-toggle-row cursor-pointer">
+                      <label className={saveOp.busy || Boolean(envLocks["cleanup.catalog_orphan_cleanup"]) ? "toggle-card" : "toggle-card cursor-pointer"}>
                         <div className="min-w-0">
                           <div className="flex flex-wrap items-center gap-1.5">
                             <strong className="text-[13px]">自动清理 Models.dev 孤立缓存</strong>
@@ -1788,85 +1670,101 @@ export function SystemSettingsPage() {
               title="存储概览与手动维护"
               description="查看数据表与本地缓存占用，并按需执行单项维护操作。"
               actions={
-                <>
-                  <Link className="button button-quiet !min-h-7.5 !px-2 !py-1 !text-xs" to="/$category" params={{ category: "observations" }}>
-                    查看明细 <ArrowUpRight size={13} />
-                  </Link>
-                  <RefreshButton
-                    busy={overviewQuery.isFetching}
-                    onClick={() => void overviewQuery.refetch()}
-                    label="刷新"
-                  />
-                </>
+                <Link className="button button-quiet button-sm" to="/$category" params={{ category: "observations" }}>
+                  查看明细 <ArrowUpRight size={13} />
+                </Link>
               }
             >
               {overviewQuery.isLoading && <Loading />}
               {overviewQuery.error && (
-                <div className="p-4">
+                <div className="p-4.5">
                   <ErrorNotice error={overviewQuery.error} reload={() => void overviewQuery.refetch()} />
                 </div>
               )}
               {storage && (
-                <div className="grid gap-4 p-4">
-                  <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-4">
-                    <MetricTile
-                      label="观测主记录"
-                      value={`${storage.tables.observations_total.toLocaleString("en-US")} 条`}
-                      sub={`含诊断文本 ${storage.tables.observations_with_text.toLocaleString("en-US")} 条`}
-                    />
-                    <MetricTile
-                      label="尝试明细条数"
-                      value={`${(storage.tables.attempt_observations_total ?? 0).toLocaleString("en-US")} 条`}
-                      sub="单次上游尝试记录"
-                    />
-                    <MetricTile
-                      label="汇总统计条数"
-                      value={`${((storage.tables.rollup_request_rows ?? 0) + (storage.tables.rollup_attempt_rows ?? 0) + (storage.tables.rollup_error_rows ?? 0)).toLocaleString("en-US")} 条`}
-                      sub={`请求 ${(storage.tables.rollup_request_rows ?? 0).toLocaleString("en-US")} · 尝试 ${(storage.tables.rollup_attempt_rows ?? 0).toLocaleString("en-US")} · 错误 ${(storage.tables.rollup_error_rows ?? 0).toLocaleString("en-US")}`}
-                    />
-                    <MetricTile
-                      label="Responses 续接绑定"
-                      value={`${storage.tables.response_bindings_total.toLocaleString("en-US")} 条`}
-                      tone={storage.tables.response_bindings_expired > 0 ? "warn" : undefined}
-                      sub={`已过期 ${storage.tables.response_bindings_expired.toLocaleString("en-US")} 条`}
-                    />
-                    <MetricTile
-                      label="管理令牌"
-                      value={`${storage.tables.admin_tokens_total.toLocaleString("en-US")} 个`}
-                      tone={storage.tables.admin_tokens_inactive > 0 ? "warn" : undefined}
-                      sub={`已失效 ${storage.tables.admin_tokens_inactive.toLocaleString("en-US")} 个`}
-                    />
-                    <MetricTile
-                      label="目录缓存文件"
-                      value={`${storage.catalog_cache.file_count} 个 · ${formatBytes(storage.catalog_cache.total_bytes)}`}
-                      tone={storage.catalog_cache.orphan_file_count > 0 ? "warn" : undefined}
-                      sub={storage.catalog_cache.orphan_file_count > 0
-                        ? `孤立 ${storage.catalog_cache.orphan_file_count} 个（${formatBytes(storage.catalog_cache.orphan_bytes)}）`
-                        : "无孤立文件"}
-                    />
-                    {storage.sqlite ? (
-                      <MetricTile
-                        label="SQLite 数据库体积"
-                        value={formatBytes(storage.sqlite.file_bytes)}
-                        tone={storage.sqlite.reclaimable_bytes > 1024 * 1024 ? "warn" : undefined}
-                        sub={`可释放 ${formatBytes(storage.sqlite.reclaimable_bytes)} · ${storage.sqlite.journal_mode.toUpperCase()}`}
-                      />
-                    ) : storage.postgres ? (
-                      <MetricTile
-                        label="PostgreSQL 数据库体积"
-                        value={formatBytes(storage.postgres.database_bytes)}
-                        sub="PostgreSQL"
-                      />
-                    ) : (
-                      <MetricTile
-                        label="数据库引擎"
-                        value={formatEngineLabel(storage.db_engine)}
-                      />
-                    )}
+                <>
+                  <div className="metric-strip">
+                    <div className="kv-grid lg:divide-x">
+                      {storage.sqlite ? (
+                        <div className="kv-cell">
+                          <span className="kv-label">SQLite 数据库体积</span>
+                          <span className="kv-value">{formatBytes(storage.sqlite.file_bytes)}</span>
+                          <span className="kv-sub">
+                            可释放 {formatBytes(storage.sqlite.reclaimable_bytes)} · {storage.sqlite.journal_mode.toUpperCase()}
+                          </span>
+                        </div>
+                      ) : storage.postgres ? (
+                        <div className="kv-cell">
+                          <span className="kv-label">PostgreSQL 数据库体积</span>
+                          <span className="kv-value">{formatBytes(storage.postgres.database_bytes)}</span>
+                          <span className="kv-sub">PostgreSQL</span>
+                        </div>
+                      ) : (
+                        <div className="kv-cell">
+                          <span className="kv-label">数据库引擎</span>
+                          <span className="kv-value">{formatEngineLabel(storage.db_engine)}</span>
+                        </div>
+                      )}
+                      <div className="kv-cell">
+                        <span className="kv-label">观测主记录</span>
+                        <span className="kv-value">{storage.tables.observations_total.toLocaleString("en-US")} 条</span>
+                        <span className="kv-sub">
+                          含诊断文本 {storage.tables.observations_with_text.toLocaleString("en-US")} 条
+                        </span>
+                      </div>
+                      <div className="kv-cell">
+                        <span className="kv-label">尝试明细条数</span>
+                        <span className="kv-value">
+                          {(storage.tables.attempt_observations_total ?? 0).toLocaleString("en-US")} 条
+                        </span>
+                        <span className="kv-sub">单次上游尝试记录</span>
+                      </div>
+                      <div className="kv-cell">
+                        <span className="kv-label">汇总统计条数</span>
+                        <span className="kv-value">
+                          {((storage.tables.rollup_request_rows ?? 0) + (storage.tables.rollup_attempt_rows ?? 0) + (storage.tables.rollup_error_rows ?? 0)).toLocaleString("en-US")} 条
+                        </span>
+                        <span className="kv-sub">
+                          请求 {(storage.tables.rollup_request_rows ?? 0).toLocaleString("en-US")} · 尝试 {(storage.tables.rollup_attempt_rows ?? 0).toLocaleString("en-US")} · 错误 {(storage.tables.rollup_error_rows ?? 0).toLocaleString("en-US")}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="kv-grid lg:grid-cols-3 lg:divide-x">
+                      <div className="kv-cell">
+                        <span className="kv-label">Responses 续接绑定</span>
+                        <span className="kv-value">
+                          {storage.tables.response_bindings_total.toLocaleString("en-US")} 条
+                        </span>
+                        <span className="kv-sub">
+                          已过期 {storage.tables.response_bindings_expired.toLocaleString("en-US")} 条
+                        </span>
+                      </div>
+                      <div className="kv-cell">
+                        <span className="kv-label">管理令牌</span>
+                        <span className="kv-value">
+                          {storage.tables.admin_tokens_total.toLocaleString("en-US")} 个
+                        </span>
+                        <span className="kv-sub">
+                          已失效 {storage.tables.admin_tokens_inactive.toLocaleString("en-US")} 个
+                        </span>
+                      </div>
+                      <div className="kv-cell">
+                        <span className="kv-label">目录缓存文件</span>
+                        <span className="kv-value">
+                          {storage.catalog_cache.file_count} 个 · {formatBytes(storage.catalog_cache.total_bytes)}
+                        </span>
+                        <span className="kv-sub">
+                          {storage.catalog_cache.orphan_file_count > 0
+                            ? `孤立 ${storage.catalog_cache.orphan_file_count} 个（${formatBytes(storage.catalog_cache.orphan_bytes)}）`
+                            : "无孤立文件"}
+                        </span>
+                      </div>
+                    </div>
                   </div>
 
                   {/* Secondary Storage & Maintenance Timestamps */}
-                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 rounded-[8px] border border-border bg-muted/20 px-3.5 py-2.5 text-xs text-muted-foreground">
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 border-t border-border bg-subtle px-4.5 py-2.5 text-xs text-muted-foreground">
                     <span className="inline-flex items-center gap-1.5">
                       <Database size={13} aria-hidden />
                       <span>最早观测记录：</span>
@@ -1918,26 +1816,30 @@ export function SystemSettingsPage() {
                   </div>
 
                   {maintenance?.last_observation_trim_error && (
-                    <div role="alert" className="notice notice-warn">
-                      <CircleAlert size={16} />
-                      <div>
-                        <strong>最近一次过期观测自动清理出现异常</strong>
-                        <p className="text-xs">
-                          {translateErrorMessage(maintenance.last_observation_trim_error) || maintenance.last_observation_trim_error}
-                        </p>
+                    <div className="border-t border-border px-4.5 py-3">
+                      <div role="alert" className="notice notice-warn notice-compact">
+                        <CircleAlert size={15} />
+                        <div>
+                          <strong>最近一次过期观测自动清理出现异常</strong>
+                          <p>
+                            {translateErrorMessage(maintenance.last_observation_trim_error) || maintenance.last_observation_trim_error}
+                          </p>
+                        </div>
                       </div>
                     </div>
                   )}
 
                   {/* Targeted Manual Maintenance Actions */}
-                  <div className="divide-y divide-border overflow-hidden rounded-[8px] border border-border bg-card">
-                    <div className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-3">
+                  <div className="divide-y divide-border border-t border-border">
+                    <div className="flex flex-wrap items-center justify-between gap-3 px-4.5 py-3">
                       <div className="min-w-0 flex-1">
                         <div className="text-[13px] font-medium text-foreground">清理过期观测</div>
                         <p className="text-xs text-muted-foreground">按当前保留时长与条数上限，立即清理过期观测记录。</p>
                       </div>
                       <Confirm
                         dangerous
+                        triggerVariant="outline"
+                        triggerSize="sm"
                         label={runningCleanup === "observations_trim" ? "正在清理…" : "清理过期观测"}
                         title="清理过期观测"
                         description="将永久删除已过期或超出条数上限的观测记录，操作不可恢复。"
@@ -1947,12 +1849,12 @@ export function SystemSettingsPage() {
                       />
                     </div>
 
-                    <div className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-3">
+                    <div className="flex flex-wrap items-center justify-between gap-3 px-4.5 py-3">
                       <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-2">
                           <span className="text-[13px] font-medium text-foreground">清理过期 Responses 续接绑定</span>
                           {storage.tables.response_bindings_expired > 0 && (
-                            <Badge tone="warn" dot={false} className="mono-num">
+                            <Badge tone="neutral" size="sm" className="mono-num">
                               可清理 {storage.tables.response_bindings_expired.toLocaleString("en-US")} 条
                             </Badge>
                           )}
@@ -1961,6 +1863,8 @@ export function SystemSettingsPage() {
                       </div>
                       <Confirm
                         dangerous={false}
+                        triggerVariant="outline"
+                        triggerSize="sm"
                         label={runningCleanup === "response_bindings" ? "正在清理…" : "清理过期绑定"}
                         title="清理过期 Responses 续接绑定"
                         description={`将永久删除所有已过期的续接绑定记录（当前可清理 ${storage.tables.response_bindings_expired.toLocaleString("en-US")} 条），有效绑定不受影响。`}
@@ -1970,12 +1874,12 @@ export function SystemSettingsPage() {
                       />
                     </div>
 
-                    <div className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-3">
+                    <div className="flex flex-wrap items-center justify-between gap-3 px-4.5 py-3">
                       <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-2">
                           <span className="text-[13px] font-medium text-foreground">清理已失效管理令牌</span>
                           {storage.tables.admin_tokens_inactive > 0 && (
-                            <Badge tone="warn" dot={false} className="mono-num">
+                            <Badge tone="neutral" size="sm" className="mono-num">
                               可清理 {storage.tables.admin_tokens_inactive.toLocaleString("en-US")} 个
                             </Badge>
                           )}
@@ -1984,7 +1888,9 @@ export function SystemSettingsPage() {
                       </div>
                       <Confirm
                         dangerous
-                        label={runningCleanup === "admin_tokens" ? "正在清理…" : <><Trash2 size={13} />清理失效令牌</>}
+                        triggerVariant="outline"
+                        triggerSize="sm"
+                        label={runningCleanup === "admin_tokens" ? "正在清理…" : "清理失效令牌"}
                         title="清理已失效管理令牌"
                         description={`将永久删除所有已过期或已吊销的管理令牌历史记录（当前可清理 ${storage.tables.admin_tokens_inactive.toLocaleString("en-US")} 个），操作不可撤销。`}
                         confirmLabel="确认清理"
@@ -1993,12 +1899,12 @@ export function SystemSettingsPage() {
                       />
                     </div>
 
-                    <div className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-3">
+                    <div className="flex flex-wrap items-center justify-between gap-3 px-4.5 py-3">
                       <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-2">
                           <span className="text-[13px] font-medium text-foreground">清理孤立目录缓存</span>
                           {storage.catalog_cache.orphan_file_count > 0 && (
-                            <Badge tone="warn" dot={false} className="mono-num">
+                            <Badge tone="neutral" size="sm" className="mono-num">
                               {storage.catalog_cache.orphan_file_count} 个 · {formatBytes(storage.catalog_cache.orphan_bytes)}
                             </Badge>
                           )}
@@ -2007,7 +1913,9 @@ export function SystemSettingsPage() {
                       </div>
                       <Confirm
                         dangerous={false}
-                        label={runningCleanup === "catalog_orphans" ? "正在清理…" : <><Sparkles size={13} />清理孤立缓存</>}
+                        triggerVariant="outline"
+                        triggerSize="sm"
+                        label={runningCleanup === "catalog_orphans" ? "正在清理…" : "清理孤立缓存"}
                         title="清理孤立目录缓存"
                         description={`将删除本地目录缓存中的孤立文件（当前 ${storage.catalog_cache.orphan_file_count} 个，约 ${formatBytes(storage.catalog_cache.orphan_bytes)}），不影响现有公开模型与凭据目录。`}
                         confirmLabel="确认清理"
@@ -2017,12 +1925,12 @@ export function SystemSettingsPage() {
                     </div>
 
                     {isSQLite && (
-                      <div className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-3">
+                      <div className="flex flex-wrap items-center justify-between gap-3 px-4.5 py-3">
                         <div className="min-w-0 flex-1">
                           <div className="flex flex-wrap items-center gap-2">
                             <span className="text-[13px] font-medium text-foreground">整理 SQLite 数据库空间</span>
                             {storage.sqlite && storage.sqlite.reclaimable_bytes > 0 && (
-                              <Badge tone="neutral" dot={false} className="mono-num">
+                              <Badge tone="neutral" size="sm" className="mono-num">
                                 预计可释放 {formatBytes(storage.sqlite.reclaimable_bytes)}
                               </Badge>
                             )}
@@ -2031,7 +1939,9 @@ export function SystemSettingsPage() {
                         </div>
                         <Confirm
                           dangerous={false}
-                          label={runningCleanup === "sqlite_compact" ? "正在整理…" : <><HardDrive size={13} />整理空间</>}
+                          triggerVariant="outline"
+                          triggerSize="sm"
+                          label={runningCleanup === "sqlite_compact" ? "正在整理…" : "整理空间"}
                           title="整理 SQLite 数据库空间"
                           description="执行期间会短暂暂停写入，不删除数据。建议在低峰期操作。"
                           confirmLabel="开始整理"
@@ -2041,7 +1951,7 @@ export function SystemSettingsPage() {
                       </div>
                     )}
                   </div>
-                </div>
+                </>
               )}
               {!overviewQuery.isLoading && !overviewQuery.error && !storage && (
                 <Empty>暂无存储概览数据</Empty>
@@ -2124,24 +2034,26 @@ export function SystemSettingsPage() {
                   </Field>
                 </div>
                 {clearScope === "main" && (
-                  <div className="rounded-[8px] border border-border bg-muted/25 px-3 py-2">
-                    <Checkbox
-                      label={
-                        <span className="inline-flex items-center gap-1">
-                          <span>同时清理趋势汇总统计</span>
-                          <HelpTip text="趋势汇总统计按 5 分钟与 1 小时时间桶预聚合，勾选后将按对应时间桶边界对齐清理同时段的汇总数据。" />
-                        </span>
-                      }
+                  <label className={clearOp.busy ? "toggle-card" : "toggle-card cursor-pointer"}>
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-1">
+                        <strong className="text-[13px]">同时清理趋势汇总统计</strong>
+                        <HelpTip text="趋势汇总统计按 5 分钟与 1 小时时间桶预聚合，勾选后将按对应时间桶边界对齐清理同时段的汇总数据。" />
+                      </div>
+                      <p className="text-xs text-muted-foreground">
+                        默认仅清理请求与尝试明细，保留「统计分析」页的历史趋势数据；勾选后将一并清理对应时段的趋势汇总统计。
+                      </p>
+                    </div>
+                    <input
+                      type="checkbox"
+                      disabled={clearOp.busy}
                       checked={includeRollups}
-                      onChange={(checked) => {
-                        setIncludeRollups(checked);
+                      onChange={(event) => {
+                        setIncludeRollups(event.target.checked);
                         if (clearOp.error && !clearOp.blocked) clearOp.clearError();
                       }}
                     />
-                    <p className="mt-1 pl-6 text-xs text-muted-foreground">
-                      默认仅清理请求与尝试明细，保留「统计分析」页的历史趋势数据；勾选后将一并清理对应时段的趋势汇总统计。
-                    </p>
-                  </div>
+                  </label>
                 )}
                 <div className="form-actions">
                   <Confirm
@@ -2183,10 +2095,9 @@ export function SystemSettingsPage() {
                 <Panel
                   title="模型目录自动同步"
                   description="控制 Models.dev 基准目录与上游凭据模型目录的后台刷新策略。"
-                  actions={dirtyGroupSet.has("catalog") ? <Badge tone="warn" dot={false}>已修改</Badge> : undefined}
                 >
                   <div className="form">
-                    <label className="profile-toggle-row cursor-pointer">
+                    <label className={saveOp.busy || Boolean(envLocks["catalog.models_dev_auto_update"]) ? "toggle-card" : "toggle-card cursor-pointer"}>
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-1.5">
                           <strong className="text-[13px]">Models.dev 自动更新</strong>
@@ -2210,11 +2121,6 @@ export function SystemSettingsPage() {
                         value={draft.catalog.models_dev_refresh_interval_sec}
                         minSec={300}
                         maxSec={604_800}
-                        presets={[
-                          { label: "1 小时", sec: 3_600 },
-                          { label: "6 小时", sec: 21_600 },
-                          { label: "24 小时", sec: 86_400 },
-                        ]}
                         envLock={envLocks["catalog.models_dev_refresh_interval_sec"]}
                         error={fieldError("catalog.models_dev_refresh_interval_sec")}
                         disabled={saveOp.busy}
@@ -2228,12 +2134,6 @@ export function SystemSettingsPage() {
                         value={draft.catalog.upstream_refresh_interval_sec}
                         minSec={300}
                         maxSec={604_800}
-                        presets={[
-                          { label: "30 分钟", sec: 1_800 },
-                          { label: "1 小时", sec: 3_600 },
-                          { label: "6 小时", sec: 21_600 },
-                          { label: "24 小时", sec: 86_400 },
-                        ]}
                         envLock={envLocks["catalog.upstream_refresh_interval_sec"]}
                         error={fieldError("catalog.upstream_refresh_interval_sec")}
                         disabled={saveOp.busy}
@@ -2247,7 +2147,6 @@ export function SystemSettingsPage() {
                 <Panel
                   title="动态健康与自动隔离"
                   description="定义短窗口健康降级门槛、连续失败冷却上限与异常状态自动隔离策略。"
-                  actions={dirtyGroupSet.has("health") ? <Badge tone="warn" dot={false}>已修改</Badge> : undefined}
                 >
                   <div className="form">
                     <div className="form-grid">
@@ -2258,12 +2157,6 @@ export function SystemSettingsPage() {
                         minSec={10}
                         maxSec={600}
                         units={["min", "sec"]}
-                        presets={[
-                          { label: "30 秒", sec: 30 },
-                          { label: "1 分钟", sec: 60 },
-                          { label: "3 分钟", sec: 180 },
-                          { label: "5 分钟", sec: 300 },
-                        ]}
                         envLock={envLocks["health.short_window_sec"]}
                         error={fieldError("health.short_window_sec")}
                         disabled={saveOp.busy}
@@ -2278,11 +2171,6 @@ export function SystemSettingsPage() {
                         min={1}
                         max={100}
                         unitSuffix="次"
-                        presets={[
-                          { label: "3 次", value: 3 },
-                          { label: "5 次", value: 5 },
-                          { label: "10 次", value: 10 },
-                        ]}
                         envLock={envLocks["health.degraded_min_samples"]}
                         error={fieldError("health.degraded_min_samples")}
                         disabled={saveOp.busy}
@@ -2302,7 +2190,6 @@ export function SystemSettingsPage() {
 
                       <IntegerSettingField
                         label="慢首包 TTFB 红线"
-                        helpTip="TTFB（首字节耗时）反映上游返回首个响应字节的速度；平滑后的首包耗时超过该红线时将目标判为降级。"
                         fieldPath="health.degraded_ttfb_ms"
                         value={draft.health.degraded_ttfb_ms}
                         min={500}
@@ -2310,46 +2197,34 @@ export function SystemSettingsPage() {
                         step={500}
                         unitSuffix="毫秒"
                         preview={formatMsLabel(draft.health.degraded_ttfb_ms)}
-                        presets={[
-                          { label: "5 秒", value: 5_000 },
-                          { label: "15 秒", value: 15_000 },
-                          { label: "30 秒", value: 30_000 },
-                        ]}
                         envLock={envLocks["health.degraded_ttfb_ms"]}
                         error={fieldError("health.degraded_ttfb_ms")}
                         disabled={saveOp.busy}
-                        hint="平滑首包耗时超过该阈值时将目标判为降级。"
+                        hint="平滑后的首字节耗时（TTFB）超过该阈值时将目标判为降级。"
                         onChange={(degraded_ttfb_ms) => updateGroup("health", { degraded_ttfb_ms })}
                       />
                     </div>
 
-                    <div className="max-w-md">
+                    <div className="form-grid">
                       <DurationSecField
                         label="冷却阶梯上限"
-                        helpTip="连续失败时冷却时长按指数退避逐步拉长，该值为单次冷却的封顶时长。"
                         fieldPath="health.cooldown_max_escalation_sec"
                         value={draft.health.cooldown_max_escalation_sec}
                         minSec={10}
                         maxSec={86_400}
                         units={["hour", "min", "sec"]}
-                        presets={[
-                          { label: "5 分钟", sec: 300 },
-                          { label: "10 分钟", sec: 600 },
-                          { label: "30 分钟", sec: 1_800 },
-                          { label: "1 小时", sec: 3_600 },
-                        ]}
                         envLock={envLocks["health.cooldown_max_escalation_sec"]}
                         error={fieldError("health.cooldown_max_escalation_sec")}
                         disabled={saveOp.busy}
-                        hint="连续失败时冷却时长逐步拉长，单次最长不超过该上限。"
+                        hint="连续失败时按指数退避逐步拉长冷却，单次最长不超过该上限。"
                         onChange={(cooldown_max_escalation_sec) => updateGroup("health", { cooldown_max_escalation_sec })}
                       />
                     </div>
 
                     <fieldset className="form-fieldset">
                       <legend>异常响应自动隔离</legend>
-                      <div className="grid grid-cols-1 gap-2.5 lg:grid-cols-3">
-                        <label className="profile-toggle-row cursor-pointer">
+                      <div className="setting-list">
+                        <label className={saveOp.busy || Boolean(envLocks["health.auto_suspend_auth_failure"]) ? "setting-list-row" : "setting-list-row cursor-pointer"}>
                           <div className="min-w-0">
                             <div className="flex flex-wrap items-center gap-1.5">
                               <strong className="text-[13px]">401 / 403 认证失败自动隔离</strong>
@@ -2366,7 +2241,7 @@ export function SystemSettingsPage() {
                           />
                         </label>
 
-                        <label className="profile-toggle-row cursor-pointer">
+                        <label className={saveOp.busy || Boolean(envLocks["health.auto_suspend_insufficient_balance"]) ? "setting-list-row" : "setting-list-row cursor-pointer"}>
                           <div className="min-w-0">
                             <div className="flex flex-wrap items-center gap-1.5">
                               <strong className="text-[13px]">402 / 额度不足自动隔离</strong>
@@ -2383,7 +2258,7 @@ export function SystemSettingsPage() {
                           />
                         </label>
 
-                        <label className="profile-toggle-row cursor-pointer">
+                        <label className={saveOp.busy || Boolean(envLocks["health.auto_suspend_model_not_found"]) ? "setting-list-row" : "setting-list-row cursor-pointer"}>
                           <div className="min-w-0">
                             <div className="flex flex-wrap items-center gap-1.5">
                               <strong className="text-[13px]">404 模型不存在自动隔离</strong>
@@ -2407,7 +2282,6 @@ export function SystemSettingsPage() {
                 <Panel
                   title="会话与缓存时限"
                   description="仅作用于新建立或续期的记录，不回溯修改已有记录的截止时刻。"
-                  actions={dirtyGroupSet.has("lifetimes") ? <Badge tone="warn" dot={false}>已修改</Badge> : undefined}
                 >
                   <div className="form">
                     <div className="form-grid">
@@ -2417,12 +2291,6 @@ export function SystemSettingsPage() {
                         value={draft.lifetimes.admin_session_ttl_sec}
                         minSec={300}
                         maxSec={2_592_000}
-                        presets={[
-                          { label: "2 小时", sec: 7_200 },
-                          { label: "12 小时", sec: 43_200 },
-                          { label: "24 小时", sec: 86_400 },
-                          { label: "7 天", sec: 604_800 },
-                        ]}
                         envLock={envLocks["lifetimes.admin_session_ttl_sec"]}
                         error={fieldError("lifetimes.admin_session_ttl_sec")}
                         disabled={saveOp.busy}
@@ -2437,12 +2305,6 @@ export function SystemSettingsPage() {
                         minSec={60}
                         maxSec={86_400}
                         units={["hour", "min", "sec"]}
-                        presets={[
-                          { label: "15 分钟", sec: 900 },
-                          { label: "30 分钟", sec: 1_800 },
-                          { label: "1 小时", sec: 3_600 },
-                          { label: "2 小时", sec: 7_200 },
-                        ]}
                         envLock={envLocks["lifetimes.soft_affinity_ttl_sec"]}
                         error={fieldError("lifetimes.soft_affinity_ttl_sec")}
                         disabled={saveOp.busy}
@@ -2458,12 +2320,6 @@ export function SystemSettingsPage() {
                         value={draft.lifetimes.response_binding_ttl_sec}
                         minSec={60}
                         maxSec={604_800}
-                        presets={[
-                          { label: "6 小时", sec: 21_600 },
-                          { label: "24 小时", sec: 86_400 },
-                          { label: "3 天", sec: 259_200 },
-                          { label: "7 天", sec: 604_800 },
-                        ]}
                         envLock={envLocks["lifetimes.response_binding_ttl_sec"]}
                         error={fieldError("lifetimes.response_binding_ttl_sec")}
                         disabled={saveOp.busy}
@@ -2478,11 +2334,6 @@ export function SystemSettingsPage() {
                         min={1_000}
                         max={1_000_000}
                         unitSuffix="条"
-                        presets={[
-                          { label: "1 万", value: 10_000 },
-                          { label: "10 万", value: 100_000 },
-                          { label: "50 万", value: 500_000 },
-                        ]}
                         envLock={envLocks["lifetimes.response_binding_max_entries"]}
                         error={fieldError("lifetimes.response_binding_max_entries")}
                         disabled={saveOp.busy}
@@ -2491,7 +2342,7 @@ export function SystemSettingsPage() {
                       />
                     </div>
 
-                    <div className="max-w-md">
+                    <div className="form-grid">
                       <DurationSecField
                         label="策略恢复记忆时长"
                         fieldPath="lifetimes.recovery_memory_ttl_sec"
@@ -2499,11 +2350,6 @@ export function SystemSettingsPage() {
                         minSec={60}
                         maxSec={86_400}
                         units={["hour", "min", "sec"]}
-                        presets={[
-                          { label: "15 分钟", sec: 900 },
-                          { label: "30 分钟", sec: 1_800 },
-                          { label: "1 小时", sec: 3_600 },
-                        ]}
                         envLock={envLocks["lifetimes.recovery_memory_ttl_sec"]}
                         error={fieldError("lifetimes.recovery_memory_ttl_sec")}
                         disabled={saveOp.busy}
@@ -2535,18 +2381,6 @@ export function SystemSettingsPage() {
           setDismissedError(undefined);
           saveOp.clearError();
         }}
-        extraActions={
-          tab !== "runtime" && baseline && draft ? (
-            <Button
-              variant="outline"
-              disabled={saveOp.busy || readingSettings || isCurrentTabAtDefaults}
-              onClick={restoreTabDefaults}
-              title="将当前页签下未锁定的字段恢复为系统默认值"
-            >
-              <SlidersHorizontal size={13} />恢复当前页默认
-            </Button>
-          ) : undefined
-        }
       />
     </>
   );

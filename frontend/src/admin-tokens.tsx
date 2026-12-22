@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { Ban, Check, KeyRound, Plus, ShieldAlert, Trash2, X } from "lucide-react";
+import { Ban, KeyRound, Plus, Trash2, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import {
   APIError, adminTokensQuery, createAdminToken, deleteAdminToken, revokeAdminToken,
@@ -184,23 +184,9 @@ export function AdminTokensPage() {
           <Panel
             className="token-created-card"
             title={`已创建管理令牌：${createdToken.item.display_name}`}
-            actions={
-              <Badge tone="good" dot={false}>
-                <Check size={12} />仅显示一次
-              </Badge>
-            }
+            description="完整明文仅显示这一次，关闭或离开页面后无法再次查看。"
           >
             <div className="form">
-              <div className="notice notice-warn">
-                <ShieldAlert size={16} />
-                <div>
-                  <strong>请立即复制并保存，关闭后无法找回</strong>
-                  <p className="text-xs">
-                    调用管理 API 时携带请求头 <code>Authorization: Bearer &lt;令牌&gt;</code>；若泄露请立即在下方吊销。
-                  </p>
-                </div>
-              </div>
-
               <div>
                 <div className="text-xs font-medium text-foreground">完整管理令牌</div>
                 <SecretValue
@@ -210,6 +196,9 @@ export function AdminTokensPage() {
                   buttonVariant="default"
                   copyLabel="复制令牌"
                 />
+                <p className="mt-1.5 text-xs text-muted-foreground">
+                  调用管理 API 时携带请求头 <code>Authorization: Bearer &lt;令牌&gt;</code>；如怀疑泄露请立即在下方吊销。
+                </p>
               </div>
 
               <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-muted-foreground">
@@ -220,7 +209,7 @@ export function AdminTokensPage() {
                 <span className="inline-flex flex-wrap items-center gap-1.5">
                   <span>权限范围：</span>
                   {createdToken.item.scopes.map((scope) => (
-                    <Badge key={scope} tone="neutral" dot={false}>{scopeBadgeLabel(scope)}</Badge>
+                    <Badge key={scope} tone="neutral" size="sm">{scopeBadgeLabel(scope)}</Badge>
                   ))}
                 </span>
                 <span className="inline-flex items-center gap-1.5">
@@ -231,7 +220,7 @@ export function AdminTokensPage() {
 
               <div className="form-actions">
                 <Button variant="outline" onClick={() => setCreatedToken(undefined)}>
-                  <Check size={14} />我已保存，关闭显示
+                  我已保存，关闭显示
                 </Button>
               </div>
             </div>
@@ -307,8 +296,8 @@ export function AdminTokensPage() {
                           type="button"
                           role="radio"
                           aria-checked={active}
-                          className="catalog-picker-chip"
-                          data-active={active || undefined}
+                          className="choice-chip"
+                          data-active={active ? "true" : undefined}
                           onClick={() => setExpiry(option.value)}
                         >
                           {option.label}
@@ -326,13 +315,14 @@ export function AdminTokensPage() {
                   {scopeDefinitions.map((def) => {
                     const checked = selectedScopes.includes(def.value);
                     return (
-                      <label key={def.value} className="profile-toggle-row cursor-pointer">
+                      <label key={def.value} className={operation.busy ? "toggle-card" : "toggle-card cursor-pointer"}>
                         <div className="min-w-0">
                           <strong className="text-[13px]">{def.label}</strong>
                           <p className="text-xs leading-relaxed text-muted-foreground">{def.description}</p>
                         </div>
                         <input
                           type="checkbox"
+                          disabled={operation.busy}
                           checked={checked}
                           onChange={(event) => toggleScope(def.value, event.target.checked)}
                         />
@@ -362,15 +352,15 @@ export function AdminTokensPage() {
           description="仅展示非敏感前缀与状态；停用所属账号会同步吊销其全部有效令牌。"
           actions={
             query.data && (
-              <Badge tone="neutral" dot={false} className="mono-num">
+              <span className="mono-num text-xs text-muted-foreground">
                 {activeCount} 有效 / 共 {items.length} 个
-              </Badge>
+              </span>
             )
           }
         >
           {query.isLoading && <Loading />}
           {query.error && (
-            <div className="p-4">
+            <div className="p-4.5">
               <ErrorNotice error={query.error} reload={() => void refresh()} />
             </div>
           )}
@@ -410,14 +400,14 @@ export function AdminTokensPage() {
                         <td>
                           <div className="flex flex-wrap gap-1">
                             {item.scopes.map((scope) => (
-                              <Badge key={scope} tone="neutral" dot={false} title={scope}>
+                              <Badge key={scope} tone="neutral" size="sm" title={scope}>
                                 {scopeBadgeLabel(scope)}
                               </Badge>
                             ))}
                           </div>
                         </td>
                         <td className="whitespace-nowrap">
-                          <Badge tone={status.tone}>{status.label}</Badge>
+                          <Badge tone={status.tone} dot={isActive}>{status.label}</Badge>
                         </td>
                         <td className="whitespace-nowrap text-xs text-muted-foreground">
                           <DateTime value={item.created_at} />
@@ -433,7 +423,9 @@ export function AdminTokensPage() {
                             {isActive && (
                               <Confirm
                                 dangerous
-                                label={<><Ban size={13} />吊销</>}
+                                triggerVariant="outline"
+                                triggerSize="xs"
+                                label={<><Ban size={12} />吊销</>}
                                 title={`吊销管理令牌「${item.display_name}」`}
                                 confirmLabel="确认吊销"
                                 description="吊销后令牌立即失效，使用该令牌的脚本将立刻中断且不可恢复（记录仍保留在列表中）。"
@@ -464,7 +456,9 @@ export function AdminTokensPage() {
                             )}
                             <Confirm
                               dangerous
-                              label={<><Trash2 size={13} />删除</>}
+                              triggerVariant="quiet-danger"
+                              triggerSize="xs"
+                              label={<><Trash2 size={12} />删除</>}
                               title={`永久删除管理令牌「${item.display_name}」`}
                               confirmLabel="永久删除"
                               description={

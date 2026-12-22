@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { KeyRound, Plus, ShieldCheck, X } from "lucide-react";
+import { KeyRound, Plus, X } from "lucide-react";
 import { useState } from "react";
 import {
   APIError, accountsQuery, changeSessionPassword, clearSession, createAccount, sessionQuery, setAccountState,
@@ -67,7 +67,7 @@ export function AccountsPage() {
     <div className="section-stack">
       {showBlockingFallback && operation.error && <ErrorNotice error={operation.error} reload={() => void refresh()} />}
       {creating && <Panel title="创建新管理账号" description="设置初始密码并妥善保存，密码保存后无法再次查看。">
-        <form className="form" onSubmit={(event) => {
+        <form className="form max-w-2xl" onSubmit={(event) => {
           event.preventDefault();
           const trimmed = username.trim();
           if (operation.busy || operation.blocked || !trimmed || !password || mismatch) return;
@@ -127,10 +127,14 @@ export function AccountsPage() {
       </Panel>}
       <Panel
         title="管理账号列表"
-        actions={query.data && <Badge tone="neutral" dot={false}>{enabledCount} 启用 / 共 {query.data.length} 个</Badge>}
+        actions={query.data && (
+          <span className="mono-num text-xs text-muted-foreground">
+            {enabledCount} 启用 / 共 {query.data.length} 个
+          </span>
+        )}
       >
         {query.isLoading && <Loading />}
-        {query.error && <div className="p-4"><ErrorNotice error={query.error} reload={() => void refresh()} /></div>}
+        {query.error && <div className="p-4.5"><ErrorNotice error={query.error} reload={() => void refresh()} /></div>}
         {query.data?.length === 0 && <Empty>暂无管理账号</Empty>}
         {!!query.data?.length && <div className="table-scroll"><table className="data-table">
           <thead>
@@ -148,16 +152,18 @@ export function AccountsPage() {
               <td>
                 <div className="flex flex-wrap items-center gap-2 font-medium">
                   <span>{account.username}</span>
-                  {isSelf && <Badge tone="good" dot={false}><ShieldCheck size={12} />当前登录</Badge>}
+                  {isSelf && <Badge tone="neutral" size="sm">当前登录</Badge>}
                 </div>
               </td>
               <td className="table-id"><code>{account.id}</code></td>
-              <td><Badge tone={account.enabled ? "good" : "neutral"}>{account.enabled ? "启用" : "停用"}</Badge></td>
+              <td><Badge tone={account.enabled ? "good" : "neutral"} dot={account.enabled}>{account.enabled ? "启用" : "停用"}</Badge></td>
               <td className="text-right">
                 <Confirm
                   label={account.enabled ? "停用" : "启用"}
                   title={(account.enabled ? "停用管理账号「" : "启用管理账号「") + account.username + "」"}
                   confirmLabel={account.enabled ? (isSelf ? "停用并退出" : "确认停用") : "确认启用"}
+                  triggerVariant="outline"
+                  triggerSize="xs"
                   triggerTitle={isLastEnabled ? "至少需保留一个启用状态的管理账号" : undefined}
                   description={account.enabled
                     ? (isSelf
@@ -289,7 +295,7 @@ export function PasswordPage() {
             onChange={(event) => setConfirmation(event.target.value)}
           />
         </Field>
-        <label className="profile-toggle-row cursor-pointer">
+        <label className={operation.busy ? "toggle-card" : "toggle-card cursor-pointer"}>
           <div className="min-w-0">
             <strong className="text-[13px]">同时吊销当前账号名下全部管理令牌</strong>
             <p className="text-xs leading-relaxed text-muted-foreground">
@@ -298,6 +304,7 @@ export function PasswordPage() {
           </div>
           <input
             type="checkbox"
+            disabled={operation.busy}
             checked={revokeTokens}
             onChange={(event) => setRevokeTokens(event.target.checked)}
           />
