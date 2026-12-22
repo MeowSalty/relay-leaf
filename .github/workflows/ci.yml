@@ -68,6 +68,51 @@ jobs:
       - name: Typecheck & Build
         run: pnpm run build
 
+  openapi:
+    name: OpenAPI & TS Sync
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Go
+        uses: actions/setup-go@v7
+        with:
+          go-version: '1.26.x'
+          check-latest: true
+          cache-dependency-path: backend/go.sum
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6
+        with:
+          version: 10
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 'lts/*'
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
+
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: pnpm install --frozen-lockfile
+
+      - name: Generate OpenAPI 3.1 spec
+        working-directory: backend
+        run: go run ./cmd/openapi-gen -out ../api/openapi.json
+
+      - name: Generate frontend TypeScript types
+        working-directory: frontend
+        run: pnpm exec openapi-typescript ../api/openapi.json -o src/api.generated.ts
+
+      - name: Verify zero drift
+        run: |
+          if ! git diff --exit-code -- api/openapi.json frontend/src/api.generated.ts; then
+            echo "::error::api/openapi.json or frontend/src/api.generated.ts is out of sync with Go management routes. Run 'task api:gen' and commit the updated files."
+            exit 1
+          fi
+
   docs:
     name: Docs (VitePress)
     runs-on: ubuntu-latest

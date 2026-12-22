@@ -107,6 +107,7 @@ task run '--' --listen 127.0.0.1:8080
 | `task build '--' -UseExistingAssets` | 复用已有 `frontend/dist` 重新打包 Go 二进制 |
 | `task check` | 依次运行后端测试、静态检查与前端类型检查 |
 | `task generate` | 修改 ent Schema 后重新生成后端代码 |
+| `task api:gen` / `task api:check` | 导出 OpenAPI 3.1 规范并生成前端类型 / 校验零漂移 |
 | `task docs:dev` / `task docs:build` | 本地预览文档站 / 构建并检查站内死链 |
 
-更多开发约定与接口契约见 [本地开发与文档协作](docs/development/contributing.md) 与 [管理 API 契约](api/management.md)。
+更多开发约定与接口契约见 [本地开发与文档协作](docs/development/contributing.md)、[OpenAPI 3.1 规范](api/openapi.json) 与 [管理 API 行为契约](api/management.md)。

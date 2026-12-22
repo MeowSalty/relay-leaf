@@ -97,6 +97,34 @@ tasks:
     cmds:
       - GOTOOLCHAIN=local go generate ./internal/database/ent
 
+  api:gen:
+    desc: 从后端导出 OpenAPI 3.1 规范并生成前端 TypeScript 类型
+    cmds:
+      - task: api:gen:spec
+      - task: api:gen:types
+
+  api:gen:spec:
+    internal: true
+    dir: backend
+    cmds:
+      - GOTOOLCHAIN=local go run ./cmd/openapi-gen -out ../api/openapi.json
+
+  api:gen:types:
+    internal: true
+    dir: frontend
+    cmds:
+      - pnpm exec openapi-typescript ../api/openapi.json -o src/api.generated.ts
+
+  api:check:
+    desc: 重新生成并检查 OpenAPI 规范与前端类型是否零漂移
+    cmds:
+      - task: api:gen
+      - |
+        git diff --exit-code -- api/openapi.json frontend/src/api.generated.ts || {
+          echo "OpenAPI 规范或前端生成类型已漂移，请运行 task api:gen 并更新变更。" >&2
+          exit 1
+        }
+
   docs:deps:
     desc: 按 docs/pnpm-lock.yaml 恢复文档站依赖
     dir: docs
