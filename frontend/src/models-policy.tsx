@@ -2,7 +2,7 @@ import * as AlertDialog from "@radix-ui/react-alert-dialog";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import {
-  ArrowUpRight, Check, ChevronDown, Copy, FileCode2, ListPlus, Plus, RefreshCw, Save, Search, Sparkles, Trash2, X,
+  ArrowUpRight, Check, ChevronDown, Copy, FileCode2, ListPlus, Plus, RefreshCw, Save, Search, Trash2, X,
 } from "lucide-react";
 import { lazy, Suspense, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -307,7 +307,7 @@ function CatalogCombobox({
             <div className="catalog-combobox-empty">正在检索 Models.dev 目录…</div>
           )}
           {query.isError && (
-            <div className="catalog-combobox-empty text-destructive">
+            <div className="catalog-combobox-empty text-danger">
               目录查询失败，仍可直接手填目录 ID
             </div>
           )}
@@ -429,7 +429,7 @@ function ModelFields({ value, onChange }: { value: ModelDraft; onChange: (value:
           </Field>
         ) : (
           value.catalog_id && (
-            <div className="profile-toggle-row">
+            <div className="toggle-card">
               <div>
                 <div className="text-[13px] font-medium">自动跟随目录候选模型</div>
                 <div className="text-xs text-muted-foreground">启用该目录项下的全部候选模型并随目录更新同步，不影响手工规则。</div>
@@ -509,7 +509,7 @@ function BatchCatalogPicker({
   const items = query.data?.items ?? [];
 
   return (
-    <div className="profile-section-card">
+    <div className="grid min-w-0 gap-3.5 border-b border-border pb-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h3 className="text-[13.5px] font-semibold text-foreground">从 Models.dev 目录快速多选</h3>
@@ -881,7 +881,7 @@ export function NewModelsPage() {
                     />
                     {!pickerOpen && <CatalogRefreshHint />}
                     {singleRow.catalog_id.trim() && (
-                      <div className="profile-toggle-row">
+                      <div className="toggle-card">
                         <div>
                           <div className="text-[13px] font-medium">自动跟随目录候选模型</div>
                           <div className="text-xs text-muted-foreground">
@@ -920,18 +920,19 @@ export function NewModelsPage() {
               ) : (
                 <div className="grid gap-3">
                   {!pickerOpen && <CatalogRefreshHint />}
+                  <div className="divide-y divide-border border-y border-border">
                   {rows.map((row, index) => {
                     const locked = submitting || row.status.kind === "created" || row.status.kind === "unknown";
                     const hasCatalog = !!row.catalog_id.trim();
                     return (
-                      <div key={row.uid} className="profile-section-card">
+                      <div key={row.uid} className="grid gap-3 py-3.5 first:pt-2.5 last:pb-2.5">
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <div className="flex flex-wrap items-center gap-2">
                             <span className="mono-num text-xs font-medium text-muted-foreground">#{index + 1}</span>
-                            {row.status.kind === "submitting" && <Badge tone="neutral">提交中…</Badge>}
+                            {row.status.kind === "submitting" && <Badge tone="neutral" size="sm">提交中…</Badge>}
                             {row.status.kind === "created" && (
                               <>
-                                <Badge tone="good">已创建</Badge>
+                                <Badge tone="good" size="sm">已创建</Badge>
                                 {row.status.id && (
                                   <Link
                                     className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline"
@@ -944,10 +945,10 @@ export function NewModelsPage() {
                               </>
                             )}
                             {row.status.kind === "unknown" && (
-                              <Badge tone="warn">状态待核实</Badge>
+                              <Badge tone="warn" size="sm">状态待核实</Badge>
                             )}
                             {row.status.kind === "error" && (
-                              <Badge tone="danger">创建失败</Badge>
+                              <Badge tone="danger" size="sm">创建失败</Badge>
                             )}
                           </div>
                           <div className="flex flex-wrap items-center gap-3">
@@ -968,7 +969,8 @@ export function NewModelsPage() {
                             </label>
                             {row.status.kind !== "created" && row.status.kind !== "unknown" && (
                               <Button
-                                variant="quiet"
+                                variant="quiet-danger"
+                                size="xs"
                                 disabled={submitting}
                                 onClick={() => removeRow(row.uid)}
                               >
@@ -1030,8 +1032,8 @@ export function NewModelsPage() {
                             role="alert"
                             className={
                               row.status.kind === "unknown"
-                                ? "text-xs text-[var(--warn-fg)]"
-                                : "text-xs text-destructive"
+                                ? "text-xs text-warn"
+                                : "field-error"
                             }
                           >
                             {row.status.message}
@@ -1040,6 +1042,7 @@ export function NewModelsPage() {
                       </div>
                     );
                   })}
+                  </div>
                 </div>
               )}
 
@@ -1081,7 +1084,7 @@ async function invalidateCatalogQueries(client: ReturnType<typeof useQueryClient
   ]);
 }
 
-function CatalogStatusStrip() {
+function CatalogToolbarStatus() {
   const client = useQueryClient();
   const operation = useOperation<MutationResult>();
   const problemModal = useProblemModal(operation.error);
@@ -1094,69 +1097,55 @@ function CatalogStatusStrip() {
     });
   }
 
-  const showBlockingFallback =
-    !!operation.error &&
-    ((!!problemModal.kind && !problemModal.open) || (operation.blocked && !problemModal.kind));
-
   return (
-    <div className="mb-4 grid gap-3">
-      <section aria-label="Models.dev 目录状态" className="surface px-4.5 py-2.5">
-        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-          <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-xs">
-            <span className="font-semibold text-foreground">Models.dev 目录</span>
-            {query.isLoading ? (
-              <span className="text-muted-foreground">正在读取目录状态…</span>
-            ) : query.isError ? (
-              <Badge tone="danger">读取失败</Badge>
-            ) : fetchedAt ? (
-              <>
-                <Badge tone="good">已缓存</Badge>
-                <span className="inline-flex items-center gap-1.5 text-muted-foreground">
-                  <span>最近更新于</span>
-                  <DateTime value={fetchedAt} />
-                </span>
-              </>
-            ) : (
-              <Badge tone="warn">{query.data?.unavailable ? "目录暂不可用，请更新目录" : "尚未拉取"}</Badge>
-            )}
-          </div>
-          <Confirm
-            label={<><RefreshCw size={14} className={operation.busy ? "animate-spin" : ""} />更新目录</>}
-            title="更新 Models.dev 目录"
-            description={catalogRefreshDescription}
-            confirmLabel="更新目录"
-            dangerous={false}
-            disabled={operation.busy || operation.blocked}
-            onConfirm={() =>
-              void operation.run(
-                () => refreshCatalog(),
-                async (result) => {
-                  notifyMutation(result, { title: "Models.dev 目录已更新", dedupeKey: "catalog-refresh" });
-                  await invalidateCatalogQueries(client);
-                },
-                (err) => {
-                  if (!classifyBlockingProblem(err)) {
-                    notifyError(err, { title: "Models.dev 目录更新失败", dedupeKey: "catalog-refresh-err" });
-                  }
-                },
-              )
-            }
-          />
-        </div>
-      </section>
+    <>
+      <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground" aria-label="Models.dev 目录状态">
+        {query.isLoading ? (
+          <span>Models.dev 目录读取中…</span>
+        ) : query.isError ? (
+          <span className="text-danger">Models.dev 目录读取失败</span>
+        ) : fetchedAt ? (
+          <span className="inline-flex items-center gap-1">
+            <span>Models.dev 目录更新于</span>
+            <DateTime value={fetchedAt} />
+          </span>
+        ) : (
+          <span className="text-warn">
+            {query.data?.unavailable ? "Models.dev 目录暂不可用" : "Models.dev 目录尚未拉取"}
+          </span>
+        )}
+        <Confirm
+          label={<><RefreshCw size={12} className={operation.busy ? "animate-spin" : ""} />更新目录</>}
+          title="更新 Models.dev 目录"
+          description={catalogRefreshDescription}
+          confirmLabel="更新目录"
+          dangerous={false}
+          triggerVariant="outline"
+          triggerSize="xs"
+          disabled={operation.busy || operation.blocked}
+          onConfirm={() =>
+            void operation.run(
+              () => refreshCatalog(),
+              async (result) => {
+                notifyMutation(result, { title: "Models.dev 目录已更新", dedupeKey: "catalog-refresh" });
+                await invalidateCatalogQueries(client);
+              },
+              (err) => {
+                if (!classifyBlockingProblem(err)) {
+                  notifyError(err, { title: "Models.dev 目录更新失败", dedupeKey: "catalog-refresh-err" });
+                }
+              },
+            )
+          }
+        />
+      </div>
       <ProblemModal
         error={operation.error}
         open={problemModal.open}
         onDismiss={problemModal.dismiss}
         onReload={reloadStatus}
       />
-      {query.error && (
-        <ErrorNotice error={query.error} message="暂时无法读取 Models.dev 目录状态" reload={() => void query.refetch()} />
-      )}
-      {showBlockingFallback && operation.error && (
-        <ErrorNotice error={operation.error} reload={reloadStatus} />
-      )}
-    </div>
+    </>
   );
 }
 
@@ -1366,11 +1355,11 @@ function ModelRules({ item, marks, reload }: { item: ModelDraft; marks: Marks; r
     <Panel
       title="上游模型匹配规则"
       actions={
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2.5">
           {rules.length > 0 && (
-            <Badge tone={enabledCount > 0 ? "good" : "neutral"} dot={false} className="mono-num">
+            <span className="mono-num text-xs text-muted-foreground">
               {enabledCount} 启用 / 共 {rules.length} 条
-            </Badge>
+            </span>
           )}
           <Button
             variant={draft && !editBase ? "outline" : "default"}
@@ -1409,7 +1398,7 @@ function ModelRules({ item, marks, reload }: { item: ModelDraft; marks: Marks; r
 
           {draft && (
             <form
-              className="profile-section-card"
+              className="grid min-w-0 gap-3.5 border-b border-border pb-4 last:border-b-0 last:pb-0"
               onSubmit={(event) => {
                 event.preventDefault();
                 submit();
@@ -1471,11 +1460,9 @@ function ModelRules({ item, marks, reload }: { item: ModelDraft; marks: Marks; r
                     style={isEditing ? { backgroundColor: "var(--brand-soft)" } : undefined}
                   >
                     <td className="table-id">{rule.id ? <IdPill id={rule.id} /> : "—"}</td>
-                    <td>
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <Badge tone="neutral" dot={false}>{matchModeLabel(rule.mode)}</Badge>
-                        {rule.ignore_case && <Badge tone="neutral" dot={false}>忽略大小写</Badge>}
-                      </div>
+                    <td className="text-xs whitespace-nowrap">
+                      <span className="text-foreground">{matchModeLabel(rule.mode)}</span>
+                      {rule.ignore_case && <span className="text-muted-foreground"> · 忽略大小写</span>}
                     </td>
                     <td><code className="text-xs font-medium break-all">{rule.pattern}</code></td>
                     <td>
@@ -1487,6 +1474,7 @@ function ModelRules({ item, marks, reload }: { item: ModelDraft; marks: Marks; r
                       <div className="form-actions justify-end">
                         <Button
                           variant="outline"
+                          size="xs"
                           onClick={() => select(rule)}
                           disabled={operation.busy || operation.blocked}
                         >
@@ -1494,6 +1482,7 @@ function ModelRules({ item, marks, reload }: { item: ModelDraft; marks: Marks; r
                         </Button>
                         <Button
                           variant="quiet"
+                          size="xs"
                           onClick={() => toggleEnabled(rule)}
                           disabled={operation.busy || operation.blocked}
                         >
@@ -1504,6 +1493,8 @@ function ModelRules({ item, marks, reload }: { item: ModelDraft; marks: Marks; r
                           title="删除匹配规则"
                           description="删除后无法恢复，该模型将按剩余启用规则继续匹配上游模型。"
                           confirmLabel="确认删除"
+                          triggerVariant="quiet-danger"
+                          triggerSize="xs"
                           disabled={operation.busy || operation.blocked || !rule.id}
                           onConfirm={() => {
                             const ruleId = rule.id;
@@ -1547,7 +1538,7 @@ export const modelResource: Resource<"models", ModelDraft> = {
   Editor: ModelFields,
   patch: modelPatch,
   Additional: ModelRules,
-  BeforeList: CatalogStatusStrip,
+  ToolbarExtra: CatalogToolbarStatus,
   label: (item) => item.request_name,
   create: ({ request_name, display_name, catalog_id, follow_catalog }): NewPublicModel => ({
     request_name,
@@ -1574,11 +1565,13 @@ export const modelResource: Resource<"models", ModelDraft> = {
       title: "自动跟随",
       display: (item) =>
         item.catalog_id ? (
-          <Badge tone={item.follow_catalog ? "good" : "neutral"}>
-            {item.follow_catalog ? "自动跟随" : "仅关联"}
-          </Badge>
+          item.follow_catalog ? (
+            <Badge tone="good" size="sm">自动跟随</Badge>
+          ) : (
+            <span className="text-xs text-muted-foreground">仅关联</span>
+          )
         ) : (
-          <Badge tone="neutral" dot={false}>未关联</Badge>
+          <span className="text-xs text-muted-foreground">未关联</span>
         ),
     },
     {
@@ -1587,16 +1580,16 @@ export const modelResource: Resource<"models", ModelDraft> = {
         const rules = item.rules ?? [];
         if (!rules.length) {
           return (
-            <span className="text-muted-foreground">
+            <span className="text-xs text-muted-foreground">
               {item.follow_catalog && item.catalog_id ? "仅自动跟随" : "暂无规则"}
             </span>
           );
         }
         const enabledCount = rules.filter((rule) => rule.enabled).length;
         return (
-          <Badge tone={enabledCount > 0 ? "good" : "neutral"} dot={false} className="mono-num">
+          <span className={"mono-num text-xs " + (enabledCount > 0 ? "text-foreground" : "text-muted-foreground")}>
             {enabledCount} 启用 / 共 {rules.length} 条
-          </Badge>
+          </span>
         );
       },
     },
@@ -1751,7 +1744,7 @@ function PolicyFields({ value, onChange, error }: {
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-2">
             <h2 className="text-[13.5px] font-semibold">Starlark 源码</h2>
-            <Badge tone="neutral" dot={false} className="mono-num">{liveLineCount} 行</Badge>
+            <span className="mono-num text-xs text-muted-foreground">{liveLineCount} 行</span>
           </div>
           <div className="flex flex-wrap items-center gap-1.5">
             <Button
@@ -1773,7 +1766,7 @@ function PolicyFields({ value, onChange, error }: {
             </Button>
             {sourceProblem && (
               <Button variant="outline" type="button" onClick={() => void handleCopyFixPrompt()}>
-                {copiedFix ? <Check size={13} /> : <Sparkles size={13} />}
+                {copiedFix ? <Check size={13} /> : <Copy size={13} />}
                 {copiedFix ? "已复制修复提示" : "复制给 AI 修复"}
               </Button>
             )}
@@ -1891,14 +1884,9 @@ function PolicyReferencesPanel({ references }: { references?: PolicyReference[] 
       description="已保存的挂接含停用项；仅当所属对象与挂接均启用时才会生效"
       actions={
         items.length > 0 ? (
-          <>
-            <Badge tone="neutral" dot={false} className="mono-num">
-              已保存 {items.length} 处
-            </Badge>
-            <Badge tone={activeCount > 0 ? "good" : "neutral"} dot={false} className="mono-num">
-              当前生效 {activeCount} 处
-            </Badge>
-          </>
+          <span className="mono-num text-xs text-muted-foreground">
+            已保存 {items.length} 处 · 当前生效 {activeCount} 处
+          </span>
         ) : undefined
       }
     >
@@ -1929,10 +1917,8 @@ function PolicyReferencesPanel({ references }: { references?: PolicyReference[] 
                   : undefined;
                 return (
                   <tr key={`${ref.owner_kind}-${ref.owner_id}-${ref.position}`}>
-                    <td>
-                      <Badge tone="neutral" dot={false}>
-                        {owner?.label ?? ref.owner_kind}
-                      </Badge>
+                    <td className="text-xs whitespace-nowrap text-muted-foreground">
+                      {owner?.label ?? ref.owner_kind}
                     </td>
                     <td>
                       {owner ? (
@@ -1951,11 +1937,11 @@ function PolicyReferencesPanel({ references }: { references?: PolicyReference[] 
                         {ref.enabled ? "已启用" : "已停用"}
                       </Badge>
                     </td>
-                    <td className="whitespace-nowrap">
+                    <td className="text-xs whitespace-nowrap">
                       {ref.recovery_memory ? (
-                        <Badge tone="good" dot={false}>开启</Badge>
+                        <span className="text-good">开启</span>
                       ) : (
-                        <span className="text-xs text-muted-foreground">关闭</span>
+                        <span className="text-muted-foreground">关闭</span>
                       )}
                     </td>
                     <td>
@@ -1993,9 +1979,9 @@ export const policyResource: Resource<"policies", PolicyDraft, PolicyReference> 
     {
       title: "源码规模",
       display: (item) => (
-        <Badge tone="neutral" dot={false} className="mono-num">
+        <span className="mono-num text-xs text-muted-foreground">
           {item.line_count ?? 0} 行
-        </Badge>
+        </span>
       ),
     },
     {
@@ -2006,17 +1992,16 @@ export const policyResource: Resource<"policies", PolicyDraft, PolicyReference> 
           { key: "upstreams", label: "上游", count: item.upstream_count ?? 0 },
           { key: "credentials", label: "凭据", count: item.credential_count ?? 0 },
         ].filter((entry) => entry.count > 0);
-        if (!refs.length) return <span className="text-muted-foreground">未挂接</span>;
+        if (!refs.length) return <span className="text-xs text-muted-foreground">未挂接</span>;
         return (
-          <div className="flex flex-wrap items-center gap-1.5">
-            {refs.map((entry) => (
-              <Badge key={entry.key} tone="good" dot={false}>
-                <span>
-                  {entry.label} <span className="mono-num">×{entry.count}</span>
-                </span>
-              </Badge>
+          <span className="text-xs whitespace-nowrap text-foreground">
+            {refs.map((entry, idx) => (
+              <span key={entry.key}>
+                {idx > 0 && <span className="mx-1 text-muted-foreground/60">·</span>}
+                {entry.label} <span className="mono-num">×{entry.count}</span>
+              </span>
             ))}
-          </div>
+          </span>
         );
       },
     },
@@ -2066,7 +2051,7 @@ function CatalogCandidates({
     : sortedCandidates;
 
   return (
-    <section aria-label="目录候选模型" className="profile-section-card">
+    <section aria-label="目录候选模型" className="grid min-w-0 gap-3.5 border-b border-border pb-4 last:border-b-0 last:pb-0">
       <div className="profile-section-head">
         <div className="min-w-0 grid gap-1">
           <h3 className="inline-flex flex-wrap items-center gap-2">
@@ -2174,7 +2159,7 @@ function CatalogCandidates({
           {visibleCandidates.length === 0 ? (
             <Empty>暂无目录候选模型命中上游凭据名单，可取消勾选「仅看命中凭据」查看全部</Empty>
           ) : (
-            <div className="table-scroll rounded-[7px] border border-border bg-card">
+            <div className="table-scroll border-y border-border">
               <table className="data-table">
                 <thead>
                   <tr>
@@ -2191,7 +2176,7 @@ function CatalogCandidates({
                         <td>
                           <div className="flex flex-wrap items-center gap-1.5">
                             <code className="text-xs font-medium">{candidate.wire_id}</code>
-                            {alreadyAdded && <Badge tone="neutral" dot={false}>已转为手工规则</Badge>}
+                            {alreadyAdded && <span className="text-xs text-muted-foreground">· 已转为手工规则</span>}
                           </div>
                         </td>
                         <td>
@@ -2208,8 +2193,7 @@ function CatalogCandidates({
                                     <ResourceReference category="upstreams" id={match.upstream_id} />
                                     <span className="text-muted-foreground">· 凭据</span>
                                     <ResourceReference category="credentials" id={match.credential_id} />
-                                    <span className="text-muted-foreground">·</span>
-                                    <Badge tone="neutral" dot={false}>{protocolLabel}</Badge>
+                                    <span className="text-muted-foreground">· {protocolLabel}</span>
                                   </div>
                                 );
                               })}
@@ -2219,7 +2203,7 @@ function CatalogCandidates({
                           )}
                         </td>
                         <td className="text-right">
-                          <Button variant={followCatalog ? "quiet" : "outline"} onClick={() => onPick(candidate.wire_id)}>
+                          <Button variant={followCatalog ? "quiet" : "outline"} size="xs" onClick={() => onPick(candidate.wire_id)}>
                             {followCatalog ? "转为手工规则" : "采纳为精确规则"}
                           </Button>
                         </td>

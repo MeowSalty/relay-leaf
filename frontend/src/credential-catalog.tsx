@@ -522,36 +522,38 @@ export function CredentialCatalogFields({ id, family, access, savedAccess, onCha
 
     {/* 2. Single Segmented Range Picker + Quick Exclusion & Manual Add Strip */}
     <div className="flex flex-wrap items-center justify-between gap-2.5" data-field={field + ".catalog_filter"} tabIndex={-1}>
-      <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="模型范围">
-        <span className="text-xs font-medium text-muted-foreground">模型范围：</span>
-        {ranges.map(([key, label]) => {
-          const active = range === key;
-          const disabled = key === "none" && !canStopCatalog;
-          const suffix = key === "all" && directory ? `（${directory.length}）`
-            : key === "selected" && selected.length > 0 ? `（${selected.length}）`
-            : "";
-          return <Button
-            key={key}
-            variant={active ? "default" : "outline"}
-            className="min-h-7.5 px-2.5 py-1 text-xs"
-            aria-pressed={active}
-            disabled={disabled}
-            title={disabled ? "切回「不使用目录」前，请先关闭自动更新并清空排除项" : undefined}
-            onClick={() => changeRange(key)}
-          >
-            {label}{suffix}
-          </Button>;
-        })}
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-xs font-medium text-muted-foreground">模型范围</span>
+        <div className="view-switcher" role="group" aria-label="模型范围">
+          {ranges.map(([key, label]) => {
+            const active = range === key;
+            const disabled = key === "none" && !canStopCatalog;
+            const suffix = key === "all" && directory ? `（${directory.length}）`
+              : key === "selected" && selected.length > 0 ? `（${selected.length}）`
+              : "";
+            return <button
+              key={key}
+              type="button"
+              data-active={active || undefined}
+              aria-pressed={active}
+              disabled={disabled}
+              title={disabled ? "切回「不使用目录」前，请先关闭自动更新并清空排除项" : undefined}
+              onClick={() => changeRange(key)}
+            >
+              {label}{suffix}
+            </button>;
+          })}
+        </div>
       </div>
 
       <div className="flex flex-wrap items-center gap-2">
         {excluded.length > 0 && (
-          <Button variant="outline" className="min-h-7.5 px-2.5 py-1 text-xs" aria-expanded={showExclusions} aria-controls={uid + "-exclusions"}
+          <Button variant="outline" size="sm" aria-expanded={showExclusions} aria-controls={uid + "-exclusions"}
             onClick={() => setShowExclusions(!showExclusions)}>
             排除项 {excluded.length}
           </Button>
         )}
-        <Button variant="outline" className="min-h-7.5 px-2.5 py-1 text-xs" ref={manualButton} aria-expanded={showManual}
+        <Button variant="outline" size="sm" ref={manualButton} aria-expanded={showManual}
           onClick={() => setShowManual(!showManual)}>
           <Plus size={13} />手动添加模型
         </Button>
@@ -566,7 +568,7 @@ export function CredentialCatalogFields({ id, family, access, savedAccess, onCha
     <section id={uid + "-exclusions"} className="catalog-exclusions" aria-label="目录排除项" hidden={!showExclusions || !excluded.length}>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="text-xs font-semibold">已排除的目录模型（不影响手动添加的模型）：</span>
-        <Button variant="quiet" className="min-h-7 px-2 py-0.5 text-xs" onClick={() => removeExclusion()}>清空排除项</Button>
+        <Button variant="quiet" size="xs" onClick={() => removeExclusion()}>清空排除项</Button>
       </div>
       <div className="flex flex-wrap gap-1.5">
         {excluded.map((model) => (
@@ -576,7 +578,7 @@ export function CredentialCatalogFields({ id, family, access, savedAccess, onCha
             <button
               type="button"
               aria-label={"取消排除 " + model}
-              className="ml-0.5 inline-grid size-4 place-items-center rounded-full hover:bg-black/10"
+              className="badge-remove"
               ref={(button) => {
                 if (button) exclusionButtons.current.set(model, button);
                 else exclusionButtons.current.delete(model);
@@ -592,7 +594,7 @@ export function CredentialCatalogFields({ id, family, access, savedAccess, onCha
 
     {/* Expandable Manual Model ID Input */}
     {showManual && (
-      <div className="field rounded-[8px] border border-border p-3" style={{ background: "var(--subtle)" }}>
+      <div className="field rounded-[var(--radius-md)] border border-border bg-subtle p-3">
         <label htmlFor={uid + "-manual-id"}>手动添加模型 ID</label>
         <div className="catalog-input-line">
           <input
@@ -617,7 +619,7 @@ export function CredentialCatalogFields({ id, family, access, savedAccess, onCha
 
     {/* Regex Filter Inputs */}
     {filter?.mode === "regex" && (
-      <div className="grid min-w-0 gap-2.5 rounded-[8px] border border-border p-3" style={{ background: "var(--subtle)" }}>
+      <div className="grid min-w-0 gap-2.5 rounded-[var(--radius-md)] border border-border bg-subtle p-3">
         <div className="form-grid">
           <Field label="保留匹配正则（Include）" hint="Go 正则局部匹配，默认区分大小写，可加 (?i)；留空保留全部。">
             <input className="font-mono" placeholder="例如 ^(claude|deepseek|gemini)-" data-field={field + ".catalog_filter.include"} value={filter.include ?? ""}
@@ -629,7 +631,7 @@ export function CredentialCatalogFields({ id, family, access, savedAccess, onCha
           </Field>
         </div>
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-          <Button variant="outline" className="min-h-7.5 px-2.5 py-1 text-xs" disabled={preview.pending} onClick={() => void preview.load()}>
+          <Button variant="outline" size="sm" disabled={preview.pending} onClick={() => void preview.load()}>
             {preview.pending ? "正在预览正则命中…" : "预览正则命中结果"}
           </Button>
           {preview.data?.state === "available" && (
@@ -705,7 +707,7 @@ export function CredentialCatalogFields({ id, family, access, savedAccess, onCha
                       {filter?.mode === "selected" && (inDir || isSelected) && (
                         <Button
                           variant={isSelected ? "outline" : "default"}
-                          className="min-h-7 px-2 py-0.5 text-xs"
+                          size="xs"
                           aria-label={(isSelected ? "取消勾选 " : "勾选采纳 ") + model}
                           onClick={() => choose([model], !isSelected)}
                         >
@@ -716,7 +718,7 @@ export function CredentialCatalogFields({ id, family, access, savedAccess, onCha
                       {filter && filter.mode !== "selected" && inDir && (
                         <Button
                           variant="outline"
-                          className="min-h-7 px-2 py-0.5 text-xs"
+                          size="xs"
                           aria-label={(isExcluded ? "恢复纳入 " : "排除此项 ") + model}
                           onClick={() => exclude([model], !isExcluded)}
                         >
@@ -727,7 +729,7 @@ export function CredentialCatalogFields({ id, family, access, savedAccess, onCha
                       {isManual ? (
                         <Button
                           variant="quiet"
-                          className="min-h-7 px-2 py-0.5 text-xs"
+                          size="xs"
                           aria-label={"移除手动项 " + model}
                           onClick={() => removeManual(model)}
                         >
@@ -736,7 +738,7 @@ export function CredentialCatalogFields({ id, family, access, savedAccess, onCha
                       ) : (!saved || !filter) && (
                         <Button
                           variant="outline"
-                          className="min-h-7 px-2 py-0.5 text-xs"
+                          size="xs"
                           aria-label={"手动保留 " + model}
                           onClick={() => adoptManual([model])}
                         >
@@ -762,20 +764,20 @@ export function CredentialCatalogFields({ id, family, access, savedAccess, onCha
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border px-4 py-2.5 text-xs">
           <div className="flex flex-wrap items-center gap-2">
             {totalPages > 1 && <>
-              <Button variant="outline" className="min-h-7.5 px-2.5 py-1 text-xs" disabled={currentPage === 0} onClick={() => setPage(currentPage - 1)}>上一页</Button>
+              <Button variant="outline" size="sm" disabled={currentPage === 0} onClick={() => setPage(currentPage - 1)}>上一页</Button>
               <span className="mono-num text-muted-foreground">第 {currentPage + 1} / {totalPages} 页</span>
-              <Button variant="outline" className="min-h-7.5 px-2.5 py-1 text-xs" disabled={currentPage + 1 >= totalPages} onClick={() => setPage(currentPage + 1)}>下一页</Button>
+              <Button variant="outline" size="sm" disabled={currentPage + 1 >= totalPages} onClick={() => setPage(currentPage + 1)}>下一页</Button>
             </>}
           </div>
           <div className="flex flex-wrap items-center gap-2">
             {filter?.mode === "selected" && visibleRows.some((m) => directoryIDs.has(m) && !selectedIDs.has(m)) && (
-              <Button variant="outline" className="min-h-7.5 px-2.5 py-1 text-xs"
+              <Button variant="outline" size="sm"
                 onClick={() => choose(visibleRows.filter((m) => directoryIDs.has(m)), true)}>
                 勾选本页目录项
               </Button>
             )}
             {(!filter || !saved) && visibleRows.some((m) => !manualIDs.has(m)) && (
-              <Button variant="outline" className="min-h-7.5 px-2.5 py-1 text-xs"
+              <Button variant="outline" size="sm"
                 onClick={() => adoptManual(visibleRows)}>
                 本页手动保留
               </Button>
@@ -788,7 +790,7 @@ export function CredentialCatalogFields({ id, family, access, savedAccess, onCha
     {/* 4. Compact Server Preview & Advanced Directory Settings */}
     <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs">
       <div className="flex flex-wrap items-center gap-2">
-        <Button variant="quiet" className="min-h-7.5 px-2 py-1 text-xs" aria-expanded={advancedVisible} onClick={() => setShowAdvanced(!showAdvanced)}>
+        <Button variant="quiet" size="sm" aria-expanded={advancedVisible} onClick={() => setShowAdvanced(!showAdvanced)}>
           <SlidersHorizontal size={13} />{advancedVisible ? "收起高级设置" : "高级设置"}
         </Button>
         {filter && preview.data?.state === "available" && (
@@ -803,7 +805,7 @@ export function CredentialCatalogFields({ id, family, access, savedAccess, onCha
     </div>
 
     {advancedVisible && (
-      <div className="grid min-w-0 gap-3 rounded-[8px] border border-border p-3.5" style={{ background: "var(--subtle)" }}>
+      <div className="grid min-w-0 gap-3 rounded-[var(--radius-md)] border border-border bg-subtle p-3.5">
         <div className="form-grid">
           <Field label="自定义模型列表路径" hint="留空自动使用协议默认路径（如 /v1/models）。">
             <input data-field={field + ".catalog_path"} placeholder="留空使用默认路径" value={access.catalog_path ?? ""}
@@ -829,7 +831,7 @@ export function CredentialCatalogFields({ id, family, access, savedAccess, onCha
         </div>
         {filter && (
           <div className="flex flex-wrap items-center gap-2">
-            <Button variant="outline" className="min-h-8 text-xs" disabled={preview.pending} onClick={() => void preview.load()}>
+            <Button variant="outline" size="sm" disabled={preview.pending} onClick={() => void preview.load()}>
               {preview.pending ? "正在预览生效数量…" : "预览生效数量"}
             </Button>
             {preview.error && filter.mode !== "regex" && (

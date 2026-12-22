@@ -1,7 +1,7 @@
 import * as AlertDialog from "@radix-ui/react-alert-dialog";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useLocation } from "@tanstack/react-router";
-import { AlertCircle, ArrowDown, ArrowUp, Check, CircleAlert, Minus, Plus, Search, Trash2, X } from "lucide-react";
+import { AlertCircle, ArrowDown, ArrowUp, ArrowUpRight, Check, CircleAlert, Plus, Search, Trash2, X } from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import {
   change, credentialsQuery, getCredentialSecret, getGatewayKeySecret, policiesQuery, proxiesQuery,
@@ -20,7 +20,7 @@ import {
   type UpstreamRuntime,
 } from "./api";
 import { InlineSecretField, SecretInput } from "./secret-field";
-import { Badge, Button, Checkbox, Confirm, Field, HelpTip, IdPill, StringRows, parseConflictDetails, translateErrorMessage } from "./ui";
+import { Badge, Button, Checkbox, Confirm, Field, HelpTip, IdPill, parseConflictDetails, translateErrorMessage } from "./ui";
 import { CredentialCatalogFields } from "./credential-catalog";
 
 export const protocols: Record<Protocol, string> = {
@@ -919,9 +919,14 @@ export function Identity<T extends ConfigItem>({ value, onChange, showLabels = f
       <input data-field="display_name" placeholder="可选，便于在列表与关联处识别" value={value.display_name ?? ""}
         onChange={(event) => onChange({ ...value, display_name: event.target.value } as T)} />
     </Field>
-    {showLabels && <Field label="标签" hint="每行输入一个标签，标签内部可以包含空格。">
-      <StringRows value={value.labels ?? []} onChange={(labels) => onChange({ ...value, labels } as T)} />
-    </Field>}
+    {showLabels && (
+      <LabelPillsInput
+        label="标签"
+        hint="输入标签按回车或逗号添加，标签内部可包含空格。"
+        values={value.labels ?? []}
+        onChange={(labels) => onChange({ ...value, labels } as T)}
+      />
+    )}
   </div>;
 }
 
@@ -1022,7 +1027,7 @@ function StatusCodeTagsInput({ label, hint, value, onChange }: {
           <button
             type="button"
             aria-label={"移除状态码 " + code}
-            className="ml-0.5 inline-grid size-4 place-items-center rounded-full hover:bg-black/10"
+            className="badge-remove"
             onClick={() => removeCode(code)}
           >
             <X size={11} />
@@ -1188,13 +1193,16 @@ export function UpstreamFields({ value, onChange, interfaceCredentials, section,
         <input data-field={normalizedPrefix + "default_base_url"} type="url" placeholder="https://api.example.com" value={value.default_base_url ?? ""} onChange={(event) =>
           onChange({ ...value, default_base_url: event.target.value })} />
       </Field>
-      <div className="field">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <label htmlFor={proxySelectId}>网络出口</label>
-          <Link className="text-xs font-normal text-muted-foreground hover:text-foreground" to="/$category" params={{ category: "proxies" }}>
-            管理出站代理 ↗
+      <Field
+        label="网络出口"
+        labelExtra={
+          <Link className="inline-flex items-center gap-0.5 text-xs font-normal text-muted-foreground hover:text-foreground" to="/$category" params={{ category: "proxies" }}>
+            管理出站代理 <ArrowUpRight size={12} aria-hidden />
           </Link>
-        </div>
+        }
+        hint="默认直连并忽略进程环境代理；绑定出站代理后，代理故障不会回退直连。"
+        error={proxyError || (proxies.error ? `代理列表读取失败：${translateErrorMessage(proxies.error.message)}` : undefined)}
+      >
         <select
           id={proxySelectId}
           ref={proxySelectRef}
@@ -1228,14 +1236,7 @@ export function UpstreamFields({ value, onChange, interfaceCredentials, section,
             </option>
           ))}
         </select>
-        {proxyError ? (
-          <span role="alert" className="field-error">{proxyError}</span>
-        ) : proxies.error ? (
-          <span role="alert" className="field-error">代理列表读取失败：{translateErrorMessage(proxies.error.message)}</span>
-        ) : (
-          <small>默认直连并忽略进程环境代理；绑定出站代理后，代理故障不会回退直连。</small>
-        )}
-      </div>
+      </Field>
     </div>
     <UpstreamRuntimeFields value={value.runtime_settings ?? {}}
       onChange={(runtime_settings) => onChange({ ...value, runtime_settings })} />
@@ -1388,7 +1389,7 @@ export function UpstreamFields({ value, onChange, interfaceCredentials, section,
                       {groupEnabledCount < group.entries.length && (
                         <Button
                           variant="quiet"
-                          className="!min-h-6.5 !px-2 !py-0.5 !text-xs"
+                          size="xs"
                           onClick={() => {
                             const endpoints = { ...item.endpoints };
                             for (const [operation] of group.entries) {
@@ -1403,7 +1404,7 @@ export function UpstreamFields({ value, onChange, interfaceCredentials, section,
                       {groupEnabledCount > 0 && (
                         <Button
                           variant="quiet"
-                          className="!min-h-6.5 !px-2 !py-0.5 !text-xs"
+                          size="xs"
                           onClick={() => {
                             const endpoints = { ...item.endpoints };
                             for (const [operation] of group.entries) delete endpoints[operation];
@@ -1628,10 +1629,10 @@ export function PolicyBindingsEditor({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 id={headingId} className="text-[13.5px] font-semibold">策略挂接</h3>
         <div className="flex flex-wrap items-center gap-1.5">
-          <Badge tone={atLimit ? "warn" : "neutral"} dot={false} className="mono-num">
+          <span className={"mono-num text-xs " + (atLimit ? "font-medium text-warn" : "text-muted-foreground")}>
             {value.length} / {MAX_POLICY_BINDINGS}
-          </Badge>
-          {atLimit && <Badge tone="warn" dot={false}>已达上限</Badge>}
+          </span>
+          {atLimit && <Badge tone="warn" size="sm">已达上限</Badge>}
         </div>
       </div>
 
@@ -1686,7 +1687,7 @@ export function PolicyBindingsEditor({
                     <div className="flex flex-wrap items-center gap-1">
                       <Button
                         variant="quiet"
-                        className="!min-h-7 !px-2 !py-0.5 !text-xs"
+                        size="xs"
                         disabled={index === 0}
                         aria-label={`上移第 ${index + 1} 项`}
                         onClick={() => move(index, index - 1)}
@@ -1695,7 +1696,7 @@ export function PolicyBindingsEditor({
                       </Button>
                       <Button
                         variant="quiet"
-                        className="!min-h-7 !px-2 !py-0.5 !text-xs"
+                        size="xs"
                         disabled={index + 1 === value.length}
                         aria-label={`下移第 ${index + 1} 项`}
                         onClick={() => move(index, index + 1)}
@@ -1703,8 +1704,8 @@ export function PolicyBindingsEditor({
                         <ArrowDown size={13} />下移
                       </Button>
                       <Button
-                        variant="quiet"
-                        className="!min-h-7 !px-2 !py-0.5 !text-xs"
+                        variant="quiet-danger"
+                        size="xs"
                         aria-label={`移除第 ${index + 1} 项`}
                         onClick={() => removeAt(index)}
                       >
@@ -1756,7 +1757,7 @@ export function PolicyBindingsEditor({
               data-tag-input="true"
               aria-label="筛选策略名称或编号"
               disabled={atLimit || policies.isPending || policies.isError}
-              className="!pl-8 text-xs"
+              className="pl-8 text-xs"
               placeholder={atLimit ? "已满 8 项" : "按名称或编号筛选…"}
               value={keyword}
               onChange={(event) => setKeyword(event.target.value)}
@@ -2031,9 +2032,12 @@ export function CredentialFields({ value, saved, onChange, hideUpstream = false,
           <LimitInput label="默认优先级" max={1_000_000_000} placeholder="0" hint="同上游内凭据优先级（非负整数，数值越大越优先）；留空默认 0，可在请求配置中按需覆盖。"
             value={value.priority} onChange={(priority) => onChange({ ...value, priority: priority ?? 0 })} />
         </div>
-        <Field label="标签" hint="每行输入一个标签，标签可以包含空格。">
-          <StringRows value={value.labels ?? []} onChange={(labels) => onChange({ ...value, labels })} />
-        </Field>
+        <LabelPillsInput
+          label="标签"
+          hint="输入标签按回车或逗号添加，标签内部可包含空格。"
+          values={value.labels ?? []}
+          onChange={(labels) => onChange({ ...value, labels })}
+        />
         <PolicyBindingsEditor
           value={value.policy_bindings ?? []}
           onChange={(policy_bindings) => onChange({ ...value, policy_bindings })}
@@ -2061,7 +2065,7 @@ export function CredentialFields({ value, saved, onChange, hideUpstream = false,
             {available.length > 1 && unboundUpstreamConfigured.length > 0 && (
               <Button
                 variant="outline"
-                className="!min-h-7.5 !px-2.5 !py-1 !text-xs"
+                size="sm"
                 onClick={bindAllUpstreamConfigured}
               >
                 <Check size={13} />启用全部已配接口
@@ -2154,7 +2158,7 @@ export function CredentialFields({ value, saved, onChange, hideUpstream = false,
               <CredentialAuthenticationStatus resolved={resolved} dormant={dormant} />
             </div>
             {auth && (
-              <Button variant="quiet" className="!min-h-7.5 !px-2 !py-1 !text-xs" onClick={() => requestUnbind(family)}>
+              <Button variant="quiet" size="sm" onClick={() => requestUnbind(family)}>
                 取消绑定此接口
               </Button>
             )}
@@ -2340,12 +2344,9 @@ function CredentialInterfaceAuthentication({
 
     {authentication.mode === "inherit" && (
       resolved.resolved && resolved.concrete ? (
-        <div className="notice notice-ok">
-          <Check size={16} />
-          <div>
-            <strong>当前生效：{concreteAuthFullLabel(resolved.concrete)}（继承自上游）</strong>
-          </div>
-        </div>
+        <p className="text-xs text-muted-foreground">
+          当前继承上游默认认证，出站将使用 <code className="text-foreground">{concreteAuthFullLabel(resolved.concrete)}</code>。
+        </p>
       ) : resolved.issue === "invalid_bearer_material" ? (
         <div role="alert" className="notice notice-error">
           <AlertCircle size={16} />
@@ -2443,7 +2444,7 @@ export function CredentialCoverageMatrix({
     rows.some((row) => !!row.credential.authentication?.[family] || !!row.credential.model_access?.[family]),
   );
 
-  if (!rows.length) return null;
+  if (rows.length <= 1) return null;
 
   if (!columns.length) {
     return (
@@ -2514,14 +2515,17 @@ export function CredentialCoverageMatrix({
                       >
                         {!res.bound ? (
                           dormant
-                            ? <Badge tone="neutral" dot={false}>已解绑（保留模型配置）</Badge>
+                            ? <span className="text-xs text-muted-foreground">已解绑（保留模型）</span>
                             : <span className="text-xs text-muted-foreground">—</span>
                         ) : res.resolved ? (
                           res.inherited
-                            ? <Badge tone="good">{res.shortBadge}</Badge>
-                            : <Badge tone="neutral" dot className="coverage-override-badge">{res.shortBadge}</Badge>
+                            ? <span className="inline-flex items-center gap-1.5 text-xs text-good"><span className="badge-dot" aria-hidden />{res.shortBadge}</span>
+                            : <span className="inline-flex items-center gap-1.5 text-xs font-medium text-foreground"><span className="badge-dot" aria-hidden />{res.shortBadge}</span>
                         ) : (
-                          <Badge tone={res.tone}>{res.shortBadge}</Badge>
+                          <span className={"inline-flex items-center gap-1.5 text-xs font-medium " + (res.tone === "danger" ? "text-danger" : res.tone === "warn" ? "text-warn" : "text-muted-foreground")}>
+                            <span className="badge-dot" aria-hidden />
+                            {res.shortBadge}
+                          </span>
                         )}
                       </button>
                     </td>
@@ -2605,7 +2609,7 @@ function ResourceMultiPicker({ target, label, value, onChange }: {
               <button
                 type="button"
                 aria-label={`移除 #${id}`}
-                className="ml-0.5 inline-grid size-4 place-items-center rounded-full hover:bg-black/10"
+                className="badge-remove"
                 onClick={() => removeId(id)}
               >
                 <X size={11} />
@@ -2658,10 +2662,18 @@ function ResourceMultiPicker({ target, label, value, onChange }: {
 }
 
 /**
- * Visual Label Capsules Picker with live suggestions from existing Upstreams / Credentials.
+ * Visual Label Capsules Picker with optional live suggestions from existing Upstreams / Credentials.
  */
-function LabelPillsInput({ dimension, values, onChange }: {
-  dimension: Dimension;
+function LabelPillsInput({
+  dimension,
+  label = "要求的标签集合",
+  hint = "输入标签按回车或逗号添加（支持空格），或点击下方已有标签。",
+  values,
+  onChange,
+}: {
+  dimension?: Dimension;
+  label?: string;
+  hint?: string;
   values: string[];
   onChange: (values: string[]) => void;
 }) {
@@ -2674,28 +2686,42 @@ function LabelPillsInput({ dimension, values, onChange }: {
     enabled: dimension === "credential",
   });
   const [draft, setDraft] = useState("");
+  const inputRef = useRef<HTMLInputElement>(null);
 
   const knownLabels = useMemo(() => {
+    if (!dimension) return [];
     const source = dimension === "upstream" ? (upstreams.data ?? []) : (credentials.data ?? []);
     return [...new Set(source.flatMap((item) => item.labels ?? []))].filter((lbl) => !values.includes(lbl));
   }, [dimension, upstreams.data, credentials.data, values]);
 
   function addLabel(raw: string) {
-    const trimmed = raw.trim();
-    if (!trimmed || values.includes(trimmed)) return;
-    onChange([...values, trimmed]);
+    const parts = raw.split(/[,，]+/u).map((item) => item.trim()).filter(Boolean);
+    if (!parts.length) {
+      setDraft("");
+      return;
+    }
+    const next = [...values];
+    for (const part of parts) {
+      if (!next.includes(part)) next.push(part);
+    }
+    if (next.length !== values.length) onChange(next);
     setDraft("");
   }
 
-  return <Field label="要求的标签集合" hint="输入标签按回车添加（支持空格），或点击下方已有标签。">
-    <div className="tag-pills-box">
+  return <Field label={label} hint={hint}>
+    <div
+      className="tag-pills-box"
+      onClick={(event) => {
+        if (event.target === event.currentTarget) inputRef.current?.focus();
+      }}
+    >
       {values.map((lbl) => (
-        <span key={lbl} className="badge badge-good font-mono">
+        <span key={lbl} className="tag-chip gap-1">
           <span>{lbl}</span>
           <button
             type="button"
             aria-label={"移除标签 " + lbl}
-            className="ml-0.5 inline-grid size-4 place-items-center rounded-full hover:bg-black/10"
+            className="badge-remove"
             onClick={() => onChange(values.filter((v) => v !== lbl))}
           >
             <X size={11} />
@@ -2703,12 +2729,20 @@ function LabelPillsInput({ dimension, values, onChange }: {
         </span>
       ))}
       <input
+        ref={inputRef}
         type="text"
         data-tag-input="true"
         className="tag-pills-input font-mono"
-        placeholder={values.length === 0 ? "输入标签名称按回车添加…" : "继续添加标签…"}
+        placeholder={values.length === 0 ? "输入标签按回车或逗号添加…" : "继续添加…"}
         value={draft}
-        onChange={(event) => setDraft(event.target.value)}
+        onChange={(event) => {
+          const raw = event.target.value;
+          if (/[,，]/u.test(raw)) {
+            addLabel(raw);
+          } else {
+            setDraft(raw);
+          }
+        }}
         onKeyDownCapture={(event) => {
           if (event.key === "Enter" && !event.nativeEvent.isComposing) {
             event.preventDefault();
@@ -2902,9 +2936,9 @@ function ObjectNumberMapEditor({ target, label, kindLabel, min, max = 1_000_000,
                   }}
                 />
                 {pct !== undefined && (
-                  <Badge tone="good" dot={false} className="mono-num">{pct}% 占比</Badge>
+                  <span className="mono-num text-xs text-muted-foreground">{pct}% 占比</span>
                 )}
-                <Button variant="quiet" className="min-h-7 px-1.5 py-0.5 text-xs" aria-label={`移除 #${id} ${kindLabel}`} onClick={() => removeEntry(id)}>
+                <Button variant="quiet" size="xs" aria-label={`移除 #${id} ${kindLabel}`} onClick={() => removeEntry(id)}>
                   <X size={13} />
                 </Button>
               </div>
@@ -3007,8 +3041,8 @@ export function ProfileFields({ value, saved, onChange, problem }: EditorProps<P
       problem={problem}
     />
 
-    <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-      <div className="grid content-start gap-2.5 rounded-[8px] border border-border bg-card px-3.5 py-3">
+    <div className="form-grid">
+      <div className="grid content-start gap-2">
         <Field
           label={
             <span className="inline-flex items-center gap-1">
@@ -3016,6 +3050,11 @@ export function ProfileFields({ value, saved, onChange, problem }: EditorProps<P
               <HelpTip text="已登记的公开模型始终优先匹配，匹配失败时不会回退到直通。" />
             </span>
           }
+          hint={passthroughMode === "disabled"
+            ? "仅放行「公开模型」中已登记的模型名称。"
+            : passthroughMode === "credential_models"
+              ? "未登记的模型按各凭据的模型名单精准路由，适合多上游场景。"
+              : undefined}
           error={passthroughError}
         >
           <select
@@ -3032,64 +3071,45 @@ export function ProfileFields({ value, saved, onChange, problem }: EditorProps<P
             <option value="any">任意模型直通</option>
           </select>
         </Field>
-        {passthroughMode === "disabled" && (
-          <p className="text-xs leading-relaxed text-muted-foreground">
-            仅放行「公开模型」中已登记的模型名称。
-          </p>
-        )}
-        {passthroughMode === "credential_models" && (
-          <p className="text-xs leading-relaxed text-muted-foreground">
-            未登记的模型按各凭据的模型名单精准路由，适合多上游场景。
-          </p>
-        )}
         {passthroughMode === "any" && (
-          <p
-            className="flex items-start gap-1.5 rounded-[7px] border px-2.5 py-2 text-xs leading-relaxed"
-            style={{
-              color: "var(--warn-fg)",
-              background: "var(--warn-bg)",
-              borderColor: "var(--warn-border)",
-            }}
-          >
-            <CircleAlert size={14} className="mt-0.5 shrink-0" />
-            <span>
+          <div className="notice notice-warn notice-compact">
+            <CircleAlert size={14} />
+            <div>
               不检查凭据模型名单，直接发往全部合法候选；多上游场景可能路由到不支持该模型的上游，建议仅在单上游或所有上游支持相同模型时使用。
-            </span>
-          </p>
+            </div>
+          </div>
         )}
       </div>
 
-      <div className="grid content-start gap-2.5 rounded-[8px] border border-border bg-card px-3.5 py-3">
-        <Field
-          label="模型列表接口（/v1/models、/v1beta/models）"
-          hint="仅返回当前配置有权访问的模型。"
-          error={modelListError}
+      <Field
+        label="模型列表接口（/v1/models、/v1beta/models）"
+        hint="仅返回当前配置有权访问的模型。"
+        error={modelListError}
+      >
+        <select
+          data-field="routing.model_list_mode"
+          aria-invalid={!!modelListError || undefined}
+          value={routing.model_list_mode || "public_and_passthrough_models"}
+          onChange={(event) => {
+            if (problem) setDismissedProblem(problem);
+            const nextMode = event.target.value as ModelListMode;
+            const savedMode = saved?.routing?.model_list_mode;
+            if (nextMode === "public_and_passthrough_models" && !savedMode) {
+              const { model_list_mode: _modelListMode, ...rest } = routing;
+              updateRouting(rest);
+            } else {
+              updateRouting({ ...routing, model_list_mode: nextMode });
+            }
+          }}
         >
-          <select
-            data-field="routing.model_list_mode"
-            aria-invalid={!!modelListError || undefined}
-            value={routing.model_list_mode || "public_and_passthrough_models"}
-            onChange={(event) => {
-              if (problem) setDismissedProblem(problem);
-              const nextMode = event.target.value as ModelListMode;
-              const savedMode = saved?.routing?.model_list_mode;
-              if (nextMode === "public_and_passthrough_models" && !savedMode) {
-                const { model_list_mode: _modelListMode, ...rest } = routing;
-                updateRouting(rest);
-              } else {
-                updateRouting({ ...routing, model_list_mode: nextMode });
-              }
-            }}
-          >
-            <option value="public_and_passthrough_models">公开模型 + 直通凭据名单（默认）</option>
-            <option value="public_only">仅公开模型</option>
-            <option value="disabled">关闭（返回 404）</option>
-          </select>
-        </Field>
-      </div>
+          <option value="public_and_passthrough_models">公开模型 + 直通凭据名单（默认）</option>
+          <option value="public_only">仅公开模型</option>
+          <option value="disabled">关闭（返回 404）</option>
+        </select>
+      </Field>
     </div>
 
-    <label className="profile-toggle-row cursor-pointer">
+    <label className="toggle-card cursor-pointer">
       <div>
         <strong className="text-[13px]">允许不依赖模型的请求</strong>
         <p className="text-xs text-muted-foreground">允许无需 model 字段的原生协议操作在此配置下转发。</p>
@@ -3102,30 +3122,31 @@ export function ProfileFields({ value, saved, onChange, problem }: EditorProps<P
       />
     </label>
 
-    {/* Card 1: Candidate Admission Scope (Visual Target Selection) */}
-    <section className="profile-section-card">
+    {/* Section: Candidate Scope */}
+    <section className="profile-section">
       <div className="profile-section-head">
         <div>
-          <h3>1. 候选准入范围（可视化对象与标签选择）</h3>
-          <p>仅当上游接入与所属凭据两维同时满足准入范围且未命中排除条件时，才可作为此配置的转发候选。</p>
+          <h3>候选范围</h3>
+          <p>上游接入与凭据两维同时满足允许条件且未被排除时，方可参与转发。</p>
         </div>
       </div>
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
         {dimensionKeys.map((dimension) => {
           const selection = value.target_selection[dimension];
           const allowCount = selection.allow?.length ?? 0;
           const excludeCount = selection.exclude?.length ?? 0;
+          const statusText = selection.allow_mode === "all"
+            ? `允许全部${excludeCount ? ` · 排除 ${excludeCount} 条` : ""}`
+            : allowCount > 0
+              ? `${allowCount} 条允许${excludeCount ? ` · ${excludeCount} 条排除` : ""}`
+              : "未添加允许条件（零候选）";
           return (
-            <div key={dimension} className="rounded-[8px] border border-border bg-card p-3.5 space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <strong className="text-[13.5px]">{dimensions[dimension]}维度</strong>
-                <Badge tone={selection.allow_mode === "all" || allowCount > 0 ? "good" : "warn"} dot={false}>
-                  {selection.allow_mode === "all"
-                    ? `允许全部${excludeCount ? ` · 排除 ${excludeCount} 条` : ""}`
-                    : allowCount > 0
-                      ? `${allowCount} 条允许${excludeCount ? ` · ${excludeCount} 条排除` : ""}`
-                      : "尚未添加允许条件（零候选）"}
-                </Badge>
+            <div key={dimension} className="grid content-start gap-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/70 pb-2">
+                <strong className="text-[13px] font-semibold text-foreground">{dimensions[dimension]}维度</strong>
+                <span className={"text-xs " + (selection.allow_mode === "all" || allowCount > 0 ? "text-muted-foreground" : "font-medium text-warn")}>
+                  {statusText}
+                </span>
               </div>
 
               <Field label="基础准入模式">
@@ -3152,7 +3173,7 @@ export function ProfileFields({ value, saved, onChange, problem }: EditorProps<P
                       <h4 className="text-xs font-semibold text-muted-foreground">
                         {effects[effect]}{effect === "allow" && selection.allow_mode === "all" ? "（当前为全部允许，无需配置）" : ""}
                       </h4>
-                      <Button variant="outline" className="min-h-7 px-2 py-0.5 text-xs" onClick={() => updateSelection(dimension, property(selection, effect, [
+                      <Button variant="outline" size="xs" onClick={() => updateSelection(dimension, property(selection, effect, [
                         ...list, { object_mode: "ids", object_ids: [], labels: null },
                       ]))}>
                         <Plus size={12} />添加{effects[effect]}
@@ -3164,9 +3185,9 @@ export function ProfileFields({ value, saved, onChange, problem }: EditorProps<P
                           <span className="font-semibold">
                             {effects[effect]} {condition.id ? <IdPill id={condition.id} /> : `（新条件 #${index + 1}）`}
                           </span>
-                          <Button variant="quiet" className="min-h-6.5 px-1.5 py-0.5 text-xs" onClick={() => updateSelection(dimension, property(selection, effect,
+                          <Button variant="quiet-danger" size="xs" onClick={() => updateSelection(dimension, property(selection, effect,
                             conditions.filter((_, position) => position !== index)))}>
-                            <Minus size={12} />移除此条件
+                            <X size={12} />移除此条件
                           </Button>
                         </div>
                         <ConditionFields dimension={dimension} value={condition} onChange={(next) => updateSelection(dimension, property(selection, effect,
@@ -3277,12 +3298,12 @@ function RoutingFields({
   }
 
   return <>
-    {/* Card 2: Multi-Candidate Scheduling & Visual Weights/Priorities */}
-    <section className="profile-section-card">
+    {/* Section: Scheduling & Weights */}
+    <section className="profile-section">
       <div className="profile-section-head">
         <div>
-          <h3>2. 多候选调度与按需覆盖</h3>
-          <p>匹配多个上游或凭据时按此策略分流；下方仅覆盖当前配置，未填项继承对象默认值。</p>
+          <h3>调度与权重</h3>
+          <p>多候选时按此策略分流，未覆盖项继承对象默认值。</p>
         </div>
         <div className="w-full sm:w-56">
           <select aria-label="多候选选择策略" value={value.selection ?? ""} onChange={(event) =>
@@ -3336,129 +3357,121 @@ function RoutingFields({
         </div>
       )}
 
-      <div className="grid gap-3 border-t border-border pt-3">
-        <div className="grid gap-3 rounded-[8px] border border-border bg-card p-3.5">
-          <div>
-            <div className="flex items-center gap-1.5">
-              <strong className="text-[13px] font-semibold">并发满额等待</strong>
-              <HelpTip text="仅在请求首次准入时生效，故障转移后的后续尝试不再排队。若所有候选均处于冷却、隔离或停用状态，直接返回 503；排队超时或队满返回 429。流式提前保活在拿到并发槽位后才开始计时。单配置排队上限另受进程全局总上限 4,096 保护。" />
-            </div>
-            <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
-              并发达到上限时，决定直接拒绝还是短暂排队。
-            </p>
+      <div className="grid gap-3 border-t border-border/80 pt-3.5">
+        <div>
+          <div className="flex items-center gap-1.5">
+            <strong className="text-[13px] font-semibold">并发满额等待</strong>
+            <HelpTip text="仅在请求首次准入时生效，故障转移后的后续尝试不再排队。若所有候选均处于冷却、隔离或停用状态，直接返回 503；排队超时或队满返回 429。流式提前保活在拿到并发槽位后才开始计时。单配置排队上限另受进程全局总上限 4,096 保护。" />
           </div>
-
-          <Field label="满额等待模式" error={capacityWaitModeError}>
-            <select
-              data-field="routing.capacity_wait_mode"
-              aria-invalid={!!capacityWaitModeError || undefined}
-              value={capacityWaitMode}
-              onChange={(event) => {
-                onDismissProblem?.();
-                updateCapacityWaitMode(event.target.value as CapacityWaitMode);
-              }}
-            >
-              <option value="reject">立即改派备用，全满则拒绝（默认）</option>
-              <option value="wait_when_exhausted">全满时排队（优先改派备用候选，全满后排队）</option>
-              <option value="wait_highest_priority">高优先级满额先等待（超时后改派备用）</option>
-            </select>
-          </Field>
-
-          {capacityWaitMode === "wait_highest_priority" && value.selection !== "priority" && (
-            <p
-              className="flex items-start gap-1.5 rounded-[7px] border px-2.5 py-2 text-xs leading-relaxed"
-              style={{
-                color: "var(--warn-fg)",
-                background: "var(--warn-bg)",
-                borderColor: "var(--warn-border)",
-              }}
-            >
-              <CircleAlert size={14} className="mt-0.5 shrink-0" />
-              <span>
-                当前未启用「按优先级主备切换」，所有候选视为同一优先级，实际效果等同于「全满时排队」。
-              </span>
-            </p>
-          )}
-
-          {capacityWaitMode !== "reject" && (
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <Field
-                label="最长等待时长（毫秒）"
-                hint="范围 1–300,000 毫秒"
-                error={capacityWaitTimeoutError}
-              >
-                <input
-                  data-field="routing.capacity_wait_timeout_ms"
-                  type="number"
-                  min={1}
-                  max={300000}
-                  step={1}
-                  placeholder="15000"
-                  className="mono-num"
-                  aria-invalid={!!capacityWaitTimeoutError || undefined}
-                  value={value.capacity_wait_timeout_ms ?? ""}
-                  onChange={(event) => {
-                    onDismissProblem?.();
-                    onChange({
-                      ...value,
-                      capacity_wait_timeout_ms:
-                        event.target.value === "" || Number.isNaN(event.target.valueAsNumber)
-                          ? undefined
-                          : event.target.valueAsNumber,
-                    });
-                  }}
-                />
-              </Field>
-              <Field
-                label="单配置最大排队数"
-                hint="范围 1–1,000"
-                error={capacityWaitMaxQueueError}
-              >
-                <input
-                  data-field="routing.capacity_wait_max_queue"
-                  type="number"
-                  min={1}
-                  max={1000}
-                  step={1}
-                  placeholder="32"
-                  className="mono-num"
-                  aria-invalid={!!capacityWaitMaxQueueError || undefined}
-                  value={value.capacity_wait_max_queue ?? ""}
-                  onChange={(event) => {
-                    onDismissProblem?.();
-                    onChange({
-                      ...value,
-                      capacity_wait_max_queue:
-                        event.target.value === "" || Number.isNaN(event.target.valueAsNumber)
-                          ? undefined
-                          : event.target.valueAsNumber,
-                    });
-                  }}
-                />
-              </Field>
-            </div>
-          )}
+          <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
+            并发达到上限时，决定直接拒绝还是短暂排队。
+          </p>
         </div>
+
+        <Field label="满额等待模式" error={capacityWaitModeError}>
+          <select
+            data-field="routing.capacity_wait_mode"
+            className="max-w-lg"
+            aria-invalid={!!capacityWaitModeError || undefined}
+            value={capacityWaitMode}
+            onChange={(event) => {
+              onDismissProblem?.();
+              updateCapacityWaitMode(event.target.value as CapacityWaitMode);
+            }}
+          >
+            <option value="reject">立即改派备用，全满则拒绝（默认）</option>
+            <option value="wait_when_exhausted">全满时排队（优先改派备用候选，全满后排队）</option>
+            <option value="wait_highest_priority">高优先级满额先等待（超时后改派备用）</option>
+          </select>
+        </Field>
+
+        {capacityWaitMode === "wait_highest_priority" && value.selection !== "priority" && (
+          <div className="notice notice-warn notice-compact">
+            <CircleAlert size={14} />
+            <div>
+              当前未启用「按优先级主备切换」，所有候选视为同一优先级，实际效果等同于「全满时排队」。
+            </div>
+          </div>
+        )}
+
+        {capacityWaitMode !== "reject" && (
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <Field
+              label="最长等待时长（毫秒）"
+              hint="范围 1–300,000 毫秒"
+              error={capacityWaitTimeoutError}
+            >
+              <input
+                data-field="routing.capacity_wait_timeout_ms"
+                type="number"
+                min={1}
+                max={300000}
+                step={1}
+                placeholder="15000"
+                className="mono-num"
+                aria-invalid={!!capacityWaitTimeoutError || undefined}
+                value={value.capacity_wait_timeout_ms ?? ""}
+                onChange={(event) => {
+                  onDismissProblem?.();
+                  onChange({
+                    ...value,
+                    capacity_wait_timeout_ms:
+                      event.target.value === "" || Number.isNaN(event.target.valueAsNumber)
+                        ? undefined
+                        : event.target.valueAsNumber,
+                  });
+                }}
+              />
+            </Field>
+            <Field
+              label="单配置最大排队数"
+              hint="范围 1–1,000"
+              error={capacityWaitMaxQueueError}
+            >
+              <input
+                data-field="routing.capacity_wait_max_queue"
+                type="number"
+                min={1}
+                max={1000}
+                step={1}
+                placeholder="32"
+                className="mono-num"
+                aria-invalid={!!capacityWaitMaxQueueError || undefined}
+                value={value.capacity_wait_max_queue ?? ""}
+                onChange={(event) => {
+                  onDismissProblem?.();
+                  onChange({
+                    ...value,
+                    capacity_wait_max_queue:
+                      event.target.value === "" || Number.isNaN(event.target.valueAsNumber)
+                        ? undefined
+                        : event.target.valueAsNumber,
+                  });
+                }}
+              />
+            </Field>
+          </div>
+        )}
       </div>
     </section>
 
-    {/* Card 3: Failover & Retry */}
-    <section className="profile-section-card">
+    {/* Section: Failover & Retry */}
+    <section className="profile-section">
       <div className="profile-section-head">
         <div>
-          <h3>3. 故障转移与重试</h3>
-          <p>请求失败时自动同上游重试或切换其他候选；优先匹配分流规则，未命中时走默认兜底。</p>
+          <h3>故障转移与重试</h3>
+          <p>失败时按分流规则或默认兜底执行同上游重试与候选切换。</p>
         </div>
         <Checkbox label="开启失败重试与故障转移" checked={!!value.allow_retries}
           onChange={(allow_retries) => onChange({ ...value, allow_retries })} />
       </div>
 
       {value.allow_retries && (
-        <div className="grid gap-4">
+        <div className="grid gap-5">
           {/* Partition 1: Global Limits & Duplicate Send Permissions */}
-          <div className="rounded-[8px] border border-border bg-card p-3.5 space-y-3.5">
+          <div className="grid gap-3.5">
             <div>
-              <strong className="text-xs font-semibold">全局上限与重发许可</strong>
+              <strong className="text-[13px] font-semibold">全局上限与重发许可</strong>
               <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
                 对分流规则、默认兜底与策略均生效。
               </p>
@@ -3497,33 +3510,31 @@ function RoutingFields({
                     注意：上游可能已收到请求并开始计费，重发可能导致重复扣费。
                   </p>
                 </div>
-                <span className="inline-flex shrink-0 items-center gap-0.5 text-xs">
-                  <button
-                    type="button"
-                    className="inline-flex items-center rounded-[5px] px-1.5 py-0.5 text-[11.5px] font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                <div className="inline-flex shrink-0 items-center gap-1">
+                  <Button
+                    variant="quiet"
+                    size="xs"
                     onClick={() => updateDuplicateTransportErrors([...duplicateEligibleTransportFailures])}
                   >
                     全选
-                  </button>
-                  <span className="text-border" aria-hidden>/</span>
-                  <button
-                    type="button"
-                    className="inline-flex items-center rounded-[5px] px-1.5 py-0.5 text-[11.5px] font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                  </Button>
+                  <Button
+                    variant="quiet"
+                    size="xs"
                     onClick={() => updateDuplicateTransportErrors([])}
                   >
                     清空
-                  </button>
-                </span>
+                  </Button>
+                </div>
               </div>
-              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <div className="setting-list">
                 {duplicateEligibleTransportFailures.map((kind) => {
                   const detail = transportFailureDetails[kind];
                   const checked = duplicateErrors.includes(kind);
                   return (
                     <label
                       key={kind}
-                      className="flex cursor-pointer items-start justify-between gap-3 rounded-[7px] border border-border px-3 py-2 transition-colors hover:bg-muted/35"
-                      style={{ background: "var(--subtle)" }}
+                      className="setting-list-row cursor-pointer transition-colors hover:bg-muted/35"
                     >
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-baseline gap-1.5">
@@ -3534,7 +3545,6 @@ function RoutingFields({
                       </div>
                       <input
                         type="checkbox"
-                        className="mt-0.5 size-4 shrink-0"
                         aria-label={`${detail.label} 可能已发出时允许重发`}
                         checked={checked}
                         onChange={(event) => {
@@ -3572,9 +3582,9 @@ function RoutingFields({
           />
 
           {/* Partition 3: Default Fallback Strategy */}
-          <div className="rounded-[8px] border border-border bg-card p-3.5 space-y-3.5">
+          <div className="grid gap-3.5 border-t border-border/80 pt-4">
             <div>
-              <strong className="text-xs font-semibold">默认兜底策略</strong>
+              <strong className="text-[13px] font-semibold">默认兜底策略</strong>
               <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
                 未命中上方分流规则时，按此模式和触发条件重试或切换候选。
               </p>
@@ -3665,12 +3675,12 @@ function RoutingFields({
       )}
     </section>
 
-    {/* Card 4: Upstream Per-Attempt Timeouts */}
-    <section className="profile-section-card">
+    {/* Section: Upstream Per-Attempt Timeouts */}
+    <section className="profile-section">
       <div className="profile-section-head">
         <div>
           <div className="flex items-center gap-1.5">
-            <h3>4. 上游单次尝试超时</h3>
+            <h3>上游单次尝试超时</h3>
             <HelpTip text="如需首包超时或非流式超时后自动重试，请在上方开启失败重试，并勾选「连接或响应超时」的触发与重发许可。" />
           </div>
           <p>留空或填 0 表示不限（单位：秒，上限 3,600）。</p>
@@ -3752,17 +3762,17 @@ function RoutingFields({
       </div>
     </section>
 
-    {/* Card 5: Session Affinity, Responses Continuation & Diagnostic Text */}
-    <section className="profile-section-card">
+    {/* Section: Session Affinity, Responses Continuation & Diagnostic Text */}
+    <section className="profile-section">
       <div className="profile-section-head">
         <div>
-          <h3>5. 会话粘性、Responses 续接与诊断</h3>
-          <p>配置多轮对话路由粘性、OpenAI Responses 续接、流式保活与错误日志保留。</p>
+          <h3>会话粘性与诊断</h3>
+          <p>配置多轮会话粘性、Responses 续接、流式保活与错误日志保留。</p>
         </div>
       </div>
 
-      <div className="grid grid-cols-1 gap-2.5 lg:grid-cols-2">
-        <label className="profile-toggle-row cursor-pointer">
+      <div className="setting-list">
+        <label className="setting-list-row cursor-pointer">
           <div>
             <strong className="text-[13px]">客户会话软粘性</strong>
             <p className="text-xs text-muted-foreground">识别到同一会话后，优先路由到上次命中的上游与凭据，提升缓存命中率。</p>
@@ -3770,7 +3780,7 @@ function RoutingFields({
           <input type="checkbox" checked={!!value.soft_affinity} onChange={(e) => onChange({ ...value, soft_affinity: e.target.checked })} />
         </label>
 
-        <label className="profile-toggle-row cursor-pointer">
+        <label className="setting-list-row cursor-pointer">
           <div>
             <strong className="text-[13px]">Responses 引用严格续接</strong>
             <p className="text-xs text-muted-foreground">记住前序响应 ID，确保后续引用同一响应的请求继续路由到兼容凭据。</p>
@@ -3778,7 +3788,15 @@ function RoutingFields({
           <input type="checkbox" checked={!!value.track_responses} onChange={(e) => onChange({ ...value, track_responses: e.target.checked })} />
         </label>
 
-        <label className="profile-toggle-row cursor-pointer">
+        <label className="setting-list-row cursor-pointer">
+          <div>
+            <strong className="text-[13px]">动态档位分层</strong>
+            <p className="text-xs text-muted-foreground">自动避开近期异常或降级的候选，同优先层内结合健康状态与权重分流。</p>
+          </div>
+          <input type="checkbox" checked={!!value.dynamic_tiering} onChange={(e) => onChange({ ...value, dynamic_tiering: e.target.checked })} />
+        </label>
+
+        <label className="setting-list-row cursor-pointer">
           <div>
             <strong className="text-[13px]">保存策略错误文本</strong>
             <p className="text-xs text-muted-foreground">排障时开启，在观测明细中额外记录策略报错内容。</p>
@@ -3786,25 +3804,17 @@ function RoutingFields({
           <input type="checkbox" checked={!!value.save_policy_error_text} onChange={(e) => onChange({ ...value, save_policy_error_text: e.target.checked })} />
         </label>
 
-        <label className="profile-toggle-row cursor-pointer">
+        <label className="setting-list-row cursor-pointer">
           <div>
             <strong className="text-[13px]">保存上游错误文本</strong>
             <p className="text-xs text-muted-foreground">排障时开启，记录上游失败与故障切换时的脱敏错误片段，支持进行中查看。</p>
           </div>
           <input type="checkbox" checked={!!value.save_upstream_error_text} onChange={(e) => onChange({ ...value, save_upstream_error_text: e.target.checked })} />
         </label>
-
-        <label className="profile-toggle-row cursor-pointer">
-          <div>
-            <strong className="text-[13px]">动态档位分层</strong>
-            <p className="text-xs text-muted-foreground">自动避开近期异常或降级的候选，同优先层内结合健康状态与权重分流。</p>
-          </div>
-          <input type="checkbox" checked={!!value.dynamic_tiering} onChange={(e) => onChange({ ...value, dynamic_tiering: e.target.checked })} />
-        </label>
       </div>
 
-      <div className="grid gap-3 pt-1">
-        <div className="grid gap-2.5 rounded-[8px] border border-border bg-card p-3.5">
+      <div className="grid gap-3.5 pt-1">
+        <div className="grid gap-3">
           <Field
             label={
               <span className="inline-flex items-center gap-1">
@@ -3830,7 +3840,7 @@ function RoutingFields({
           </Field>
           {!!value.sse_keepalive_interval_sec && value.sse_keepalive_interval_sec > 0 && (
             <>
-              <div className="profile-toggle-row">
+              <div className="toggle-card">
                 <div>
                   <div className="flex items-center gap-1.5">
                     <strong className="text-[13px]">首包过慢时提前发送保活</strong>
@@ -3953,15 +3963,15 @@ function RetryRulesEditor({
   }
 
   return (
-    <div className="rounded-[8px] border border-border bg-card p-3.5 space-y-3">
+    <div className="grid gap-3 border-t border-border/80 pt-4">
       <div className="flex flex-wrap items-start justify-between gap-2.5">
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
-            <strong className="text-xs font-semibold">按错误分流规则（可选）</strong>
+            <strong className="text-[13px] font-semibold">按错误分流规则（可选）</strong>
             <HelpTip text="规则内的状态码命中后自动触发并允许重发；传输失败仍受上方「连接中断后允许重发」约束。所有规则与默认兜底共享总尝试次数上限，以及单请求累计 60 秒的纯等待上限。" />
-            <Badge tone={value.length > 0 ? "good" : "neutral"} dot={false} className="mono-num">
+            <span className="mono-num text-xs text-muted-foreground">
               {value.length} / {MAX_RETRY_RULES}
-            </Badge>
+            </span>
           </div>
           <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
             按顺序命中首条规则，优先于下方默认兜底策略。
@@ -3969,7 +3979,8 @@ function RetryRulesEditor({
         </div>
         <Button
           variant="outline"
-          className="min-h-8 shrink-0 px-2.5 text-xs"
+          size="sm"
+          className="shrink-0"
           disabled={value.length >= MAX_RETRY_RULES}
           onClick={addRule}
         >
@@ -3986,17 +3997,16 @@ function RetryRulesEditor({
             return (
               <div
                 key={ruleKey}
-                className="grid min-w-0 gap-3 rounded-[8px] border border-border p-3"
-                style={{ background: "var(--subtle)" }}
+                className="grid min-w-0 gap-3 rounded-[var(--radius-md)] border border-border bg-subtle p-3"
               >
                 <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/70 pb-2">
-                  <Badge tone="neutral" dot={false} className="mono-num">
+                  <span className="mono-num text-xs font-medium text-muted-foreground">
                     规则 #{index + 1}
-                  </Badge>
+                  </span>
                   <div className="flex flex-wrap items-center gap-1">
                     <Button
                       variant="quiet"
-                      className="min-h-7 px-2 text-xs"
+                      size="xs"
                       aria-label={`上移规则 #${index + 1}`}
                       disabled={index === 0}
                       onClick={() => moveRule(index, index - 1)}
@@ -4005,7 +4015,7 @@ function RetryRulesEditor({
                     </Button>
                     <Button
                       variant="quiet"
-                      className="min-h-7 px-2 text-xs"
+                      size="xs"
                       aria-label={`下移规则 #${index + 1}`}
                       disabled={index + 1 === value.length}
                       onClick={() => moveRule(index, index + 1)}
@@ -4013,8 +4023,8 @@ function RetryRulesEditor({
                       <ArrowDown size={13} />下移
                     </Button>
                     <Button
-                      variant="quiet"
-                      className="min-h-7 px-2 text-xs"
+                      variant="quiet-danger"
+                      size="xs"
                       aria-label={`删除规则 #${index + 1}`}
                       onClick={() => removeRule(index)}
                     >
@@ -4069,8 +4079,7 @@ function RetryRulesEditor({
                 {hasNoMatcher && (
                   <p
                     role="alert"
-                    className="flex items-start gap-1.5 text-xs font-medium"
-                    style={{ color: "var(--warn-fg)" }}
+                    className="flex items-start gap-1.5 text-xs font-medium text-warn"
                   >
                     <CircleAlert size={14} className="mt-0.5 shrink-0" />
                     <span>至少选择一项 HTTP 状态码或传输失败类别。</span>
@@ -4177,25 +4186,19 @@ function TransportDuplicatePermissionHint({
     return (
       <div
         role="alert"
-        className="flex flex-wrap items-center justify-between gap-2 rounded-[7px] border px-2.5 py-2 text-xs leading-relaxed"
-        style={{
-          color: "var(--warn-fg)",
-          background: "var(--warn-bg)",
-          borderColor: "var(--warn-border)",
-        }}
+        className="notice notice-warn notice-compact items-center justify-between"
       >
-        <div className="flex min-w-0 flex-1 items-start gap-1.5">
-          <CircleAlert size={14} className="mt-0.5 shrink-0" />
-          <span>
-            {missingRequired.map(formatKind).join("、")} 需在上方「连接中断后允许重发」中勾选后才会触发重试
-            {missingTimeout
-              ? `；${formatKind("timeout")} 发出后的等待超时同样需勾选允许重发。`
-              : "。"}
-          </span>
+        <CircleAlert size={14} />
+        <div className="min-w-0 flex-1">
+          {missingRequired.map(formatKind).join("、")} 需在上方「连接中断后允许重发」中勾选后才会触发重试
+          {missingTimeout
+            ? `；${formatKind("timeout")} 发出后的等待超时同样需勾选允许重发。`
+            : "。"}
         </div>
         <Button
           variant="outline"
-          className="min-h-7 shrink-0 px-2.5 text-xs"
+          size="xs"
+          className="shrink-0"
           onClick={() => onGrantDuplicateErrors(missingAll)}
         >
           一键允许重发
@@ -4206,8 +4209,7 @@ function TransportDuplicatePermissionHint({
 
   return (
     <div
-      className="flex flex-wrap items-center justify-between gap-2 rounded-[7px] border border-border px-2.5 py-2 text-xs leading-relaxed text-muted-foreground"
-      style={{ background: "var(--subtle)" }}
+      className="flex flex-wrap items-center justify-between gap-2 rounded-[var(--radius-md)] border border-border bg-subtle px-2.5 py-2 text-xs leading-relaxed text-muted-foreground"
     >
       <div className="flex min-w-0 flex-1 items-start gap-1.5">
         <AlertCircle size={14} className="mt-0.5 shrink-0" />
@@ -4217,7 +4219,8 @@ function TransportDuplicatePermissionHint({
       </div>
       <Button
         variant="outline"
-        className="min-h-7 shrink-0 px-2.5 text-xs"
+        size="xs"
+        className="shrink-0"
         onClick={() => onGrantDuplicateErrors(["timeout"])}
       >
         允许超时重发
@@ -4236,23 +4239,22 @@ function TransportFailureFields({
     <div className="flex flex-wrap items-center justify-between gap-2">
       <span className="text-xs font-semibold text-muted-foreground">{label}</span>
       {showQuickActions && (
-        <span className="inline-flex items-center gap-0.5 text-xs">
-          <button
-            type="button"
-            className="inline-flex items-center rounded-[5px] px-1.5 py-0.5 text-[11.5px] font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+        <div className="inline-flex items-center gap-1">
+          <Button
+            variant="quiet"
+            size="xs"
             onClick={() => onChange([...allTransportFailures])}
           >
             全选
-          </button>
-          <span className="text-border" aria-hidden>/</span>
-          <button
-            type="button"
-            className="inline-flex items-center rounded-[5px] px-1.5 py-0.5 text-[11.5px] font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+          </Button>
+          <Button
+            variant="quiet"
+            size="xs"
             onClick={() => onChange([])}
           >
             清空
-          </button>
-        </span>
+          </Button>
+        </div>
       )}
     </div>
     <div className="flex flex-wrap gap-x-5 gap-y-1.5">
@@ -4306,9 +4308,9 @@ function SessionSources({ value, onChange }: EditorProps<SessionSource[]>) {
           onChange={(event) => edit(index, { ...source, group: event.target.value || undefined })} /></Field>
       </div>
       <div className="form-actions">
-        <Button variant="quiet" className="min-h-7 px-2 text-xs" disabled={index === 0} onClick={() => move(index, index - 1)}><ArrowUp size={13} />上移</Button>
-        <Button variant="quiet" className="min-h-7 px-2 text-xs" disabled={index + 1 === value.length} onClick={() => move(index, index + 1)}><ArrowDown size={13} />下移</Button>
-        <Button variant="quiet" className="min-h-7 px-2 text-xs" onClick={() => onChange(value.filter((_, position) => position !== index))}><Minus size={13} />移除规则</Button>
+        <Button variant="quiet" size="xs" disabled={index === 0} onClick={() => move(index, index - 1)}><ArrowUp size={13} />上移</Button>
+        <Button variant="quiet" size="xs" disabled={index + 1 === value.length} onClick={() => move(index, index + 1)}><ArrowDown size={13} />下移</Button>
+        <Button variant="quiet-danger" size="xs" onClick={() => onChange(value.filter((_, position) => position !== index))}><Trash2 size={13} />移除规则</Button>
       </div>
     </div>)}
     <div>

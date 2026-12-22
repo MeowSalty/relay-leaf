@@ -154,11 +154,12 @@ function ProxyFields({
           />
         </Field>
 
-        <div className="field">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <label htmlFor={urlId}>代理地址</label>
-            {protocol && <Badge tone="neutral" dot={false}>{protocol}</Badge>}
-          </div>
+        <Field
+          label="代理地址"
+          labelExtra={protocol ? <span className="font-mono text-xs text-muted-foreground">{protocol}</span> : undefined}
+          hint={<>仅支持 <code>http://</code>、<code>https://</code>、<code>socks5://</code>，禁止内嵌账号密码、路径或查询串。</>}
+          error={urlError || (hasEmbeddedUserinfo ? "代理地址禁止内嵌账号密码，请改在下方独立的用户名与密码栏填写。" : undefined)}
+        >
           <input
             id={urlId}
             required
@@ -177,14 +178,7 @@ function ProxyFields({
               onChange({ ...value, url: event.target.value });
             }}
           />
-          {urlError ? (
-            <span role="alert" className="field-error">{urlError}</span>
-          ) : hasEmbeddedUserinfo ? (
-            <span role="alert" className="field-error">代理地址禁止内嵌账号密码，请改在下方独立的用户名与密码栏填写。</span>
-          ) : (
-            <small>仅支持 <code>http://</code>、<code>https://</code>、<code>socks5://</code>，禁止内嵌账号密码、路径或查询串。</small>
-          )}
-        </div>
+        </Field>
       </div>
 
       <fieldset className="form-fieldset">
@@ -215,15 +209,16 @@ function ProxyFields({
           </Field>
 
           {!isEdit || !hasSavedPassword ? (
-            <div className="field">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <label htmlFor={passwordId}>密码</label>
-                {isEdit && (
-                  value.password
-                    ? <Badge tone="warn" dot={false}>待保存设置</Badge>
-                    : <Badge tone="neutral" dot={false}>未设置</Badge>
-                )}
-              </div>
+            <Field
+              label="密码"
+              labelExtra={isEdit ? (
+                value.password
+                  ? <Badge tone="warn" size="sm">待保存设置</Badge>
+                  : <span className="text-xs font-normal text-muted-foreground">未设置</span>
+              ) : undefined}
+              hint={isEdit ? "留空保持无密码状态，输入并保存后启用。" : "可选，留空表示不设置密码。"}
+              error={passwordError}
+            >
               <SecretInput
                 id={passwordId}
                 data-field="password"
@@ -235,27 +230,20 @@ function ProxyFields({
                   onChange(withPasswordState(value, event.target.value || undefined, undefined));
                 }}
               />
-              {passwordError ? (
-                <span role="alert" className="field-error">{passwordError}</span>
-              ) : isEdit ? (
-                <small>留空保持无密码状态，输入并保存后启用。</small>
-              ) : (
-                <small>可选，留空表示不设置密码。</small>
-              )}
-            </div>
+            </Field>
           ) : (
-            <div className="field">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <label htmlFor={passwordId}>密码</label>
-                {value.clear_password ? (
-                  <Badge tone="warn" dot={false}>待清除</Badge>
+            <Field
+              label="密码"
+              labelExtra={
+                value.clear_password ? (
+                  <Badge tone="warn" size="sm">待清除</Badge>
                 ) : value.password ? (
-                  <Badge tone="warn" dot={false}>待更换</Badge>
-                ) : (
-                  <Badge tone="good" dot={false}>已设置</Badge>
-                )}
-              </div>
-
+                  <Badge tone="warn" size="sm">待更换</Badge>
+                ) : undefined
+              }
+              hint="点击「查看」可按需查看明文，或点击「更换」「清除」后保存生效。"
+              error={passwordError}
+            >
               <InlineSecretField
                 subjectKey={`proxy:${value.id}:${hasSavedPassword ? "set" : "unset"}`}
                 active={active}
@@ -279,13 +267,7 @@ function ProxyFields({
                 }}
                 clearNoticeText="点击保存后将清除当前代理密码"
               />
-
-              {passwordError ? (
-                <span role="alert" className="field-error">{passwordError}</span>
-              ) : (
-                <small>点击「查看」可按需查看明文，或点击「更换」「清除」后保存生效。</small>
-              )}
-            </div>
+            </Field>
           )}
         </div>
       </fieldset>
@@ -302,9 +284,9 @@ function ProxyReferencesPanel({ references }: { references?: OutboundProxyRefere
       description="列出引用此代理的上游接入（含停用项）；存在引用时不可删除。"
       actions={
         items.length > 0 ? (
-          <Badge tone="neutral" dot={false} className="mono-num">
+          <span className="mono-num text-xs text-muted-foreground">
             共 {items.length} 个上游
-          </Badge>
+          </span>
         ) : undefined
       }
     >
@@ -365,15 +347,20 @@ export const proxyResource: Resource<"proxies", ProxyDraft, OutboundProxyReferen
         const proto = parseProxyProtocol(item.url);
         const hasAuth = !!(item.username || item.password_set);
         return (
-          <div className="flex items-center gap-1.5 whitespace-nowrap">
-            {proto && <Badge tone="neutral" dot={false}>{proto}</Badge>}
-            <Badge tone={hasAuth ? "good" : "neutral"} dot={false}>
-              {hasAuth ? "已设认证" : "无认证"}
-            </Badge>
-            {item.username && (
-              <span className="font-mono text-xs text-muted-foreground" title="代理用户名">
-                {item.username}
+          <div className="flex items-center gap-1.5 text-xs whitespace-nowrap">
+            {proto && <span className="font-mono font-medium text-foreground">{proto}</span>}
+            {proto && <span className="text-muted-foreground/60" aria-hidden>·</span>}
+            {hasAuth ? (
+              <span className="text-foreground">
+                已设认证
+                {item.username && (
+                  <span className="ml-1 font-mono text-muted-foreground" title="代理用户名">
+                    ({item.username})
+                  </span>
+                )}
               </span>
+            ) : (
+              <span className="text-muted-foreground">无认证</span>
             )}
           </div>
         );
@@ -385,9 +372,9 @@ export const proxyResource: Resource<"proxies", ProxyDraft, OutboundProxyReferen
         const count = item.upstream_count ?? 0;
         if (count === 0) return <span className="text-xs whitespace-nowrap text-muted-foreground">未引用</span>;
         return (
-          <Badge tone="good" dot={false} className="mono-num">
-            上游 ×{count}
-          </Badge>
+          <span className="mono-num text-xs font-medium whitespace-nowrap text-foreground">
+            {count} 个上游
+          </span>
         );
       },
     },

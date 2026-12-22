@@ -74,6 +74,7 @@ export interface Resource<
   BeforeForm?: (props: { id: string }) => ReactNode;
   Additional?: (props: { item: T; marks: Marks; references?: R[]; reload: () => Promise<void> }) => ReactNode;
   BeforeList?: () => ReactNode;
+  ToolbarExtra?: () => ReactNode;
   label?: (item: T) => string;
   searchText?: (item: T) => string[];
 }
@@ -171,7 +172,7 @@ function UpstreamEgressCell({ proxyId }: { proxyId?: string | null }) {
     ...proxiesQuery(),
     enabled: !!proxyId,
   });
-  if (!proxyId) return <Badge tone="neutral" dot={false}>直连</Badge>;
+  if (!proxyId) return <span className="text-xs text-muted-foreground">直连</span>;
   const match = query.data?.find((item) => item.id === proxyId);
   const display = match?.display_name?.trim();
   return (
@@ -207,7 +208,7 @@ const upstreams: Resource<"upstreams", Upstream> = {
     {
       title: "标签",
       display: (item) => item.labels?.length
-        ? <div className="flex flex-wrap gap-1">{item.labels.map((lbl) => <Badge key={lbl} dot={false} className="font-mono">{lbl}</Badge>)}</div>
+        ? <div className="flex flex-wrap gap-1">{item.labels.map((lbl) => <span key={lbl} className="tag-chip">{lbl}</span>)}</div>
         : <span className="text-muted-foreground">—</span>,
     },
     { title: "运行概况", display: (item) => <RuntimeSummaryCell kind="upstream" id={item.id} /> },
@@ -275,7 +276,7 @@ const credentials: Resource<"credentials", Credential> = {
     {
       title: "标签",
       display: (item) => item.labels?.length
-        ? <div className="flex flex-wrap gap-1">{item.labels.map((lbl) => <Badge key={lbl} dot={false} className="font-mono">{lbl}</Badge>)}</div>
+        ? <div className="flex flex-wrap gap-1">{item.labels.map((lbl) => <span key={lbl} className="tag-chip">{lbl}</span>)}</div>
         : <span className="text-muted-foreground">—</span>,
     },
     { title: "运行概况", display: (item) => <RuntimeSummaryCell kind="credential" id={item.id} upstreamId={item.upstream_id} /> },
@@ -289,18 +290,18 @@ const profiles: Resource<"request-profiles", Profile> = {
       title: "未登记模型",
       display: (item) => {
         const mode = item.native_passthrough_mode || "disabled";
-        if (mode === "credential_models") return <Badge tone="good">仅凭据名单直通</Badge>;
-        if (mode === "any") return <Badge tone="warn">任意模型直通</Badge>;
-        return <Badge tone="neutral" dot={false}>仅公开模型</Badge>;
+        if (mode === "credential_models") return <span className="text-xs text-foreground">仅凭据名单直通</span>;
+        if (mode === "any") return <Badge tone="warn" size="sm">任意模型直通</Badge>;
+        return <span className="text-xs text-muted-foreground">仅公开模型</span>;
       },
     },
     {
       title: "模型列表",
       display: (item) => {
         const mode = item.routing?.model_list_mode || "public_and_passthrough_models";
-        if (mode === "disabled") return <Badge tone="neutral" dot={false}>已关闭（404）</Badge>;
-        if (mode === "public_only") return <Badge tone="neutral" dot={false}>仅公开模型</Badge>;
-        return <Badge tone="good">公开 + 直通名单</Badge>;
+        if (mode === "disabled") return <span className="text-xs text-muted-foreground">已关闭（404）</span>;
+        if (mode === "public_only") return <span className="text-xs text-muted-foreground">仅公开模型</span>;
+        return <span className="text-xs text-foreground">公开 + 直通名单</span>;
       },
     },
   ],
@@ -427,13 +428,13 @@ function CredentialWorkspace({ upstreamId, initial, active: workspaceActive = tr
         key: item.id,
         title: nameOf(current),
         detail: <>
-          <span style={summary.issueCount > 0 ? { color: summary.incompatibleMaterialCount > 0 ? "var(--danger-fg)" : "var(--warn-fg)" } : undefined}>
+          <span className={summary.issueCount > 0 ? (summary.incompatibleMaterialCount > 0 ? "text-danger" : "text-warn") : undefined}>
             {summary.text}
           </span>
           <br />
           <span className="mono-num">#{item.id}</span> · {item.enabled === true ? "启用" : item.enabled === false ? "停用" : "状态未知"}
           {item.material_hint && <> · <code className="text-[11px]">{item.material_hint}</code></>}
-          {entry?.dirty && <span style={{ color: "var(--warn-fg)" }}> · 未保存</span>}
+          {entry?.dirty && <span className="text-warn"> · 未保存</span>}
         </>,
       };
     })} active={active} onSelect={(key) => select(key)}
@@ -471,7 +472,7 @@ function InterfaceCredentials({ family, upstream, items, onOpenCredentials }: {
         <p className="text-xs text-muted-foreground">查看所属上游下已绑定此接口的凭据与生效认证方式。</p>
       </div>
       {onOpenCredentials && (
-        <Button variant="quiet" className="!min-h-7.5 !px-2 !py-1 !text-xs" onClick={onOpenCredentials}>
+        <Button variant="quiet" size="sm" onClick={onOpenCredentials}>
           前往「凭据与模型」管理 <ArrowUpRight size={13} />
         </Button>
       )}
@@ -487,24 +488,26 @@ function InterfaceCredentials({ family, upstream, items, onOpenCredentials }: {
             {bound.map((item) => {
               const res = effectiveAuthentication(upstream, item, family);
               const access = item.model_access?.[family];
-              const authBadge = res.resolved
+              const authNode = res.resolved
                 ? (res.inherited
-                  ? <Badge tone="good">继承默认（{res.label}）</Badge>
-                  : <Badge tone="neutral" dot className="coverage-override-badge">单独覆盖（{res.label}）</Badge>)
+                  ? <span className="text-xs text-good">继承默认（{res.label}）</span>
+                  : <span className="text-xs font-medium text-foreground">单独覆盖（{res.label}）</span>)
                 : res.issue === "missing_upstream_default"
-                  ? <Badge tone="warn">继承（缺默认认证）</Badge>
+                  ? <Badge tone="warn" size="sm">继承（缺默认认证）</Badge>
                   : res.issue === "invalid_bearer_material"
-                    ? <Badge tone="danger">密钥与 Bearer 不兼容</Badge>
+                    ? <Badge tone="danger" size="sm">密钥与 Bearer 不兼容</Badge>
                     : res.issue === "missing_upstream_connection"
-                      ? <Badge tone="warn">上游未配接口</Badge>
-                      : <Badge tone="warn">认证待补全</Badge>;
-              return <li key={item.id} className="flex flex-wrap items-center gap-2">
+                      ? <Badge tone="warn" size="sm">上游未配接口</Badge>
+                      : <Badge tone="warn" size="sm">认证待补全</Badge>;
+              return <li key={item.id} className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
                 <Link className="font-medium break-all" to="/$category/$id" params={{ category: "credentials", id: item.id }}
                   hash={"interface-" + family}>{nameOf(item)}</Link>
                 <IdPill id={item.id} />
-                <Enabled enabled={item.enabled} />
-                {authBadge}
-                <span className="text-xs text-muted-foreground">
+                {item.enabled === false && <Badge tone="neutral" size="sm">停用</Badge>}
+                <span className="text-muted-foreground/60" aria-hidden>·</span>
+                {authNode}
+                <span className="text-muted-foreground/60" aria-hidden>·</span>
+                <span className="text-muted-foreground">
                   {hasNonEmptyModelConfig(access) ? "已配置模型名单" : "暂无模型名单"}
                 </span>
               </li>;
@@ -519,12 +522,11 @@ function InterfaceCredentials({ family, upstream, items, onOpenCredentials }: {
             <span className="text-xs font-medium text-muted-foreground">已解绑（保留已配模型）</span>
             <ul className="interface-credential-list grid gap-1.5 opacity-85">
               {dormant.map((item) => (
-                <li key={item.id} className="flex flex-wrap items-center gap-2">
-                  <Link className="text-xs font-medium text-muted-foreground break-all hover:text-foreground" to="/$category/$id"
+                <li key={item.id} className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
+                  <Link className="font-medium text-muted-foreground break-all hover:text-foreground" to="/$category/$id"
                     params={{ category: "credentials", id: item.id }} hash={"interface-" + family}>{nameOf(item)}</Link>
                   <IdPill id={item.id} />
-                  <Enabled enabled={item.enabled} />
-                  <Badge tone="neutral" dot={false}>已解绑 · 保留已配模型</Badge>
+                  {item.enabled === false && <span className="text-muted-foreground">· 停用</span>}
                 </li>
               ))}
             </ul>
@@ -641,12 +643,12 @@ function ResourceList<C extends ResourceCategory, T extends Item, R = ResourceRe
       {isRuntimeCategory && <UpstreamCredentialSwitcher active={category} />}
       {isRuntimeCategory && (
         <Button
-          variant={autoRefresh ? "default" : "outline"}
+          variant="outline"
           aria-pressed={autoRefresh}
           title={autoRefresh ? "每 15 秒自动刷新运行态，点击暂停" : "开启后每 15 秒自动刷新运行态"}
           onClick={() => setAutoRefresh((prev) => !prev)}
         >
-          <Activity size={14} className={autoRefresh ? "animate-pulse" : undefined} />
+          {autoRefresh ? <span className="live-dot" aria-hidden /> : <Activity size={14} />}
           {autoRefresh ? "自动刷新 15 秒" : "自动刷新"}
         </Button>
       )}
@@ -671,13 +673,13 @@ function ResourceList<C extends ResourceCategory, T extends Item, R = ResourceRe
               {runtimeFilterOptions.map((opt) => {
                 const count = healthCounts[opt.key];
                 const active = healthFilter === opt.key;
-                const dotColor = !active && count > 0
+                const dotTone = !active && count > 0
                   ? opt.key === "unhealthy"
-                    ? "var(--danger-fg)"
+                    ? "text-danger"
                     : opt.key === "cooling"
-                      ? "var(--warn-fg)"
+                      ? "text-warn"
                       : opt.key === "active"
-                        ? "var(--good-fg)"
+                        ? "text-good"
                         : undefined
                   : undefined;
                 return (
@@ -689,11 +691,10 @@ function ResourceList<C extends ResourceCategory, T extends Item, R = ResourceRe
                     aria-pressed={active}
                     onClick={() => setHealthFilter(opt.key)}
                   >
-                    {dotColor && (
+                    {dotTone && (
                       <span
                         aria-hidden
-                        className="size-1.5 rounded-full"
-                        style={{ background: dotColor }}
+                        className={"badge-dot " + dotTone}
                       />
                     )}
                     <span>{opt.label}</span>
@@ -706,7 +707,10 @@ function ResourceList<C extends ResourceCategory, T extends Item, R = ResourceRe
             </div>
           )}
         </div>
-        <span className="mono-num shrink-0">{query.data ? "共 " + (items?.length ?? 0) + " 项" : ""}</span>
+        <div className="flex shrink-0 flex-wrap items-center gap-3">
+          {resource.ToolbarExtra && <resource.ToolbarExtra />}
+          <span className="mono-num shrink-0">{query.data ? "共 " + (items?.length ?? 0) + " 项" : ""}</span>
+        </div>
       </div>
       {query.isLoading && <Loading />}
       {query.error && <div className="p-4"><ErrorNotice error={query.error} reload={() => void query.refetch()} /></div>}
@@ -716,7 +720,7 @@ function ResourceList<C extends ResourceCategory, T extends Item, R = ResourceRe
             <span>没有匹配的{names.noun}</span>
             <Button
               variant="outline"
-              className="!min-h-7 !px-2.5 !py-0.5 !text-xs"
+              size="xs"
               onClick={() => { setFilter(""); setHealthFilter("all"); }}
             >
               重置筛选
