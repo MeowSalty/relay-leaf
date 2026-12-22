@@ -3,7 +3,7 @@ import {
   createRootRoute, createRoute, createRouter, Link, Outlet, RouterProvider, useRouterState,
 } from "@tanstack/react-router";
 import {
-  Activity, ArrowUpRight, BarChart3, Cable, CircleUserRound, CodeXml, GitFork, KeyRound,
+  Activity, BarChart3, Cable, CircleUserRound, CodeXml, GitFork, KeyRound,
   ListTree, LogOut, Menu, Moon, ScanLine, Settings2, Shuffle, SlidersHorizontal, Sun, Users, Waypoints,
 } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
@@ -92,15 +92,19 @@ function NotFound() {
   return <><PageHeader title="页面不存在" description="所访问的管理路径不存在或已调整。" /><Panel><Empty><Link to="/">返回运行概览</Link></Empty></Panel></>;
 }
 
-function Brand({ busy = false }: { busy?: boolean }) {
+function Brand({ busy = false, interactive = true }: { busy?: boolean; interactive?: boolean }) {
   const [relayKey, setRelayKey] = useState(0);
   const triggerRelay = () => {
     if (!busy) setRelayKey((count) => count + 1);
   };
-  return <Link className="brand" to="/" onMouseEnter={triggerRelay} onClick={triggerRelay}>
+  const content = <>
     <BrandMark busy={busy} relayKey={relayKey} />
     <span><span className="brand-name">RelayLeaf</span><span className="brand-label">AI 网关管理台</span></span>
-  </Link>;
+  </>;
+  if (!interactive) {
+    return <div className="brand" onMouseEnter={triggerRelay}>{content}</div>;
+  }
+  return <Link className="brand" to="/" onMouseEnter={triggerRelay} onClick={triggerRelay}>{content}</Link>;
 }
 
 function ThemeButton({ showLabel = false }: { showLabel?: boolean }) {
@@ -153,8 +157,8 @@ function Root() {
     </div>
   </div>;
   if (session.error) return <div className="login-screen"><div className="login">
-    <div className="login-head"><Brand /><ThemeButton /></div>
-    <ErrorNotice error={session.error} reload={() => void session.refetch()} />
+    <div className="login-head"><Brand interactive={false} /><ThemeButton showLabel /></div>
+    <Panel><div className="p-4.5"><ErrorNotice error={session.error} reload={() => void session.refetch()} /></div></Panel>
   </div></div>;
   return <Login />;
 }
@@ -262,7 +266,7 @@ function Login() {
 
   return <main className="login-screen">
     <div className="login">
-      <div className="login-head"><Brand busy={operation.busy} /><ThemeButton showLabel /></div>
+      <div className="login-head"><Brand busy={operation.busy} interactive={false} /><ThemeButton showLabel /></div>
       <Panel>
         <form className="form" onSubmit={submit}>
           <div>
@@ -283,7 +287,7 @@ function Login() {
               value={password} onChange={(event) => setPassword(event.target.value)} />
           </Field>
           <Button type="submit" className="w-full" disabled={operation.busy || uninitialized}>
-            {operation.busy ? "正在登录…" : <>登录管理台 <ArrowUpRight size={14} /></>}
+            {operation.busy ? "正在登录…" : "登录管理台"}
           </Button>
         </form>
       </Panel>

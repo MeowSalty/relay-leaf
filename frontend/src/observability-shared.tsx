@@ -1,5 +1,5 @@
 import { Link } from "@tanstack/react-router";
-import { AlertTriangle, ArrowUpRight, BarChart3, Check, ChevronDown, Search, Sparkles, X } from "lucide-react";
+import { ArrowUpRight, BarChart3, Check, ChevronDown, Search, X } from "lucide-react";
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import {
@@ -933,16 +933,17 @@ export interface MetricCardProps {
   sub?: ReactNode;
   tone?: MetricTone;
   size?: "default" | "compact";
+  variant?: "card" | "flat";
   title?: string;
   action?: ReactNode;
   className?: string;
 }
 
-const metricToneColor: Record<MetricTone, string | undefined> = {
-  neutral: undefined,
-  good: "var(--good-fg)",
-  warn: "var(--warn-fg)",
-  danger: "var(--danger-fg)",
+const metricToneClass: Record<MetricTone, string> = {
+  neutral: "text-foreground",
+  good: "text-good",
+  warn: "text-warn",
+  danger: "text-danger",
 };
 
 export function MetricCard({
@@ -951,29 +952,34 @@ export function MetricCard({
   sub,
   tone = "neutral",
   size = "default",
+  variant = "card",
   title,
   action,
   className = "",
 }: MetricCardProps) {
   const compact = size === "compact";
-  const color = metricToneColor[tone];
+  const flat = variant === "flat";
 
   return (
     <div
       title={title}
       className={
-        (compact
-          ? "flex min-w-0 flex-col justify-between gap-1 rounded-[8px] border border-border bg-muted/25 px-3 py-2"
-          : "flex min-w-0 flex-col justify-between gap-2 rounded-[10px] border border-border bg-card px-4 py-3.5") +
+        (flat
+          ? compact
+            ? "flex min-w-0 flex-col justify-between gap-1 px-4 py-3"
+            : "flex min-w-0 flex-col justify-between gap-2 px-4.5 py-3.5"
+          : compact
+            ? "flex min-w-0 flex-col justify-between gap-1 rounded-[var(--radius-md)] border border-border bg-subtle px-3 py-2"
+            : "flex min-w-0 flex-col justify-between gap-2 rounded-[var(--radius-md)] border border-border bg-card px-4 py-3.5") +
         (className ? " " + className : "")
       }
-      style={compact ? undefined : { boxShadow: "var(--card-shadow)" }}
+      style={!flat && !compact ? { boxShadow: "var(--card-shadow)" } : undefined}
     >
       <div className="flex min-w-0 items-center justify-between gap-2">
         <div
           className={
             compact
-              ? "min-w-0 text-[11px] font-medium text-muted-foreground"
+              ? "min-w-0 text-[11.5px] font-medium text-muted-foreground"
               : "min-w-0 text-xs font-medium text-muted-foreground"
           }
         >
@@ -983,11 +989,11 @@ export function MetricCard({
       </div>
       <div
         className={
-          compact
-            ? "mono-num text-sm leading-snug font-semibold text-foreground"
-            : "mono-num text-[22px] leading-tight font-semibold tracking-tight text-foreground"
+          (compact
+            ? "mono-num text-[15px] leading-snug font-semibold "
+            : "mono-num text-[21px] leading-tight font-semibold tracking-tight ") +
+          metricToneClass[tone]
         }
-        style={color ? { color } : undefined}
       >
         {value}
       </div>
@@ -995,8 +1001,8 @@ export function MetricCard({
         <div
           className={
             compact
-              ? "text-[11px] leading-4 text-muted-foreground"
-              : "text-xs leading-relaxed text-muted-foreground"
+              ? "tabular-nums text-[11.5px] leading-4 text-muted-foreground"
+              : "tabular-nums text-xs leading-relaxed text-muted-foreground"
           }
         >
           {sub}
@@ -1029,11 +1035,7 @@ export function RuntimeHealthComparisonTable({
   if (!rows.length) {
     return (
       <Empty>
-        {emptyContent ?? (
-          <div className="inline-flex items-center gap-1.5">
-            <Sparkles size={14} />暂无活跃的上游或凭据运行记录
-          </div>
-        )}
+        {emptyContent ?? "暂无活跃的上游或凭据运行记录"}
       </Empty>
     );
   }
@@ -1067,24 +1069,24 @@ export function RuntimeHealthComparisonTable({
                       <div className="inline-flex items-center gap-1.5">
                         <ResourceReference category="upstreams" id={u.upstream_id} />
                         {isDisabled && (
-                          <Badge tone="neutral" dot={false} className="!text-[11px]">
+                          <Badge tone="neutral" size="sm">
                             已停用
                           </Badge>
                         )}
                       </div>
                     </td>
                     <td className="whitespace-nowrap">
-                      <div className="flex flex-wrap items-center gap-1">
+                      <div className="flex flex-wrap items-center gap-1.5">
                         <HealthStateBadge state={effectiveState} />
                         {u.active_cooldowns > 0 && (
-                          <Badge tone="warn" dot={false} className="mono-num !text-[11px]">
+                          <span className="mono-num text-warn text-[11.5px] font-medium">
                             冷却 {formatCount(u.active_cooldowns)}
-                          </Badge>
+                          </span>
                         )}
                         {(u.active_suspensions ?? 0) > 0 && (
-                          <Badge tone="danger" dot={false} className="mono-num !text-[11px]">
-                            <AlertTriangle size={10} />隔离 {formatCount(u.active_suspensions ?? 0)}
-                          </Badge>
+                          <span className="mono-num text-danger text-[11.5px] font-medium">
+                            隔离 {formatCount(u.active_suspensions ?? 0)}
+                          </span>
                         )}
                       </div>
                     </td>
@@ -1095,7 +1097,7 @@ export function RuntimeHealthComparisonTable({
                       <strong className="text-foreground">{formatCount(u.in_flight)}</strong>
                       <span className="text-muted-foreground"> / {u.concurrency_limit > 0 ? formatCount(u.concurrency_limit) : "∞"}</span>
                       {waiting > 0 && (
-                        <div className="text-[11px]" style={{ color: "var(--warn-fg)" }} title="当前正在等待并发名额的请求数">
+                        <div className="text-warn text-[11px]" title="当前正在等待并发名额的请求数">
                           +{formatCount(waiting)} 排队
                         </div>
                       )}
@@ -1123,7 +1125,7 @@ export function RuntimeHealthComparisonTable({
                     <td className="whitespace-nowrap text-right">
                       <div className="inline-flex items-center justify-end gap-1">
                         <Link
-                          className="button button-quiet !min-h-7 !px-2 !py-0.5 !text-xs whitespace-nowrap"
+                          className="button button-quiet button-xs whitespace-nowrap"
                           to="/$category"
                           params={{ category: "analytics" }}
                           search={buildRouterSearchParams({ upstream_id: u.upstream_id, range: "24h" }) as never}
@@ -1131,7 +1133,7 @@ export function RuntimeHealthComparisonTable({
                           <BarChart3 size={12} />查看统计
                         </Link>
                         <Link
-                          className="button button-quiet !min-h-7 !px-2 !py-0.5 !text-xs whitespace-nowrap"
+                          className="button button-quiet button-xs whitespace-nowrap"
                           to="/$category"
                           params={{ category: "observations" }}
                           search={buildRouterSearchParams({ view: "attempt", upstream_id: u.upstream_id, outcome: "failed" }) as never}
@@ -1159,11 +1161,11 @@ export function RuntimeHealthComparisonTable({
                         <div className="inline-flex items-center gap-1.5">
                           <ResourceReference category="credentials" id={c.credential_id} />
                           {credentialDisabled ? (
-                            <Badge tone="neutral" dot={false} className="!text-[11px]">
+                            <Badge tone="neutral" size="sm">
                               已停用
                             </Badge>
                           ) : parentDisabled ? (
-                            <Badge tone="neutral" dot={false} className="!text-[11px]">
+                            <Badge tone="neutral" size="sm">
                               上游已停用
                             </Badge>
                           ) : null}
@@ -1174,17 +1176,17 @@ export function RuntimeHealthComparisonTable({
                       </div>
                     </td>
                     <td className="whitespace-nowrap">
-                      <div className="flex flex-wrap items-center gap-1">
+                      <div className="flex flex-wrap items-center gap-1.5">
                         <HealthStateBadge state={effectiveState} />
                         {c.active_cooldowns > 0 && (
-                          <Badge tone="warn" dot={false} className="mono-num !text-[11px]">
+                          <span className="mono-num text-warn text-[11.5px] font-medium">
                             冷却 {formatCount(c.active_cooldowns)}
-                          </Badge>
+                          </span>
                         )}
                         {(c.active_suspensions ?? 0) > 0 && (
-                          <Badge tone="danger" dot={false} className="mono-num !text-[11px]">
-                            <AlertTriangle size={10} />隔离 {formatCount(c.active_suspensions ?? 0)}
-                          </Badge>
+                          <span className="mono-num text-danger text-[11.5px] font-medium">
+                            隔离 {formatCount(c.active_suspensions ?? 0)}
+                          </span>
                         )}
                       </div>
                     </td>
@@ -1199,7 +1201,7 @@ export function RuntimeHealthComparisonTable({
                       <strong className="text-foreground">{formatCount(c.in_flight)}</strong>
                       <span className="text-muted-foreground"> / {c.concurrency_limit > 0 ? formatCount(c.concurrency_limit) : "∞"}</span>
                       {waiting > 0 && (
-                        <div className="text-[11px]" style={{ color: "var(--warn-fg)" }} title="当前正在等待并发名额的请求数">
+                        <div className="text-warn text-[11px]" title="当前正在等待并发名额的请求数">
                           +{formatCount(waiting)} 排队
                         </div>
                       )}
@@ -1227,7 +1229,7 @@ export function RuntimeHealthComparisonTable({
                     <td className="whitespace-nowrap text-right">
                       <div className="inline-flex items-center justify-end gap-1">
                         <Link
-                          className="button button-quiet !min-h-7 !px-2 !py-0.5 !text-xs whitespace-nowrap"
+                          className="button button-quiet button-xs whitespace-nowrap"
                           to="/$category"
                           params={{ category: "analytics" }}
                           search={buildRouterSearchParams({
@@ -1239,7 +1241,7 @@ export function RuntimeHealthComparisonTable({
                           <BarChart3 size={12} />查看统计
                         </Link>
                         <Link
-                          className="button button-quiet !min-h-7 !px-2 !py-0.5 !text-xs whitespace-nowrap"
+                          className="button button-quiet button-xs whitespace-nowrap"
                           to="/$category"
                           params={{ category: "observations" }}
                           search={buildRouterSearchParams({

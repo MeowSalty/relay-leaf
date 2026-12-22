@@ -1,6 +1,6 @@
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { Activity, AlertTriangle, ArrowUpRight, Check, ChevronDown, ChevronUp, Clock3, Plus } from "lucide-react";
+import { Activity, ArrowUpRight, Check, ChevronDown, ChevronUp, Clock3, Plus } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import {
   blockScopeLabel, clearBodyForCooldown, clearCooldowns, cooldownTriggerLabel, credentialsQuery,
@@ -434,12 +434,12 @@ export function PublicationPage() {
       description="查看服务状态、近 1 小时流量与上游运行态。"
       actions={<>
         <Button
-          variant={autoRefresh ? "default" : "outline"}
+          variant="outline"
           aria-pressed={autoRefresh}
           title={autoRefresh ? "每 15 秒自动刷新运行态与近 1 小时流量，点击暂停" : "开启后每 15 秒自动刷新运行态与近 1 小时流量"}
           onClick={() => setAutoRefresh((prev) => !prev)}
         >
-          <Activity size={14} className={autoRefresh ? "animate-pulse" : undefined} />
+          {autoRefresh ? <span className="live-dot" aria-hidden /> : <Activity size={14} />}
           {autoRefresh ? "自动刷新 15 秒" : "自动刷新"}
         </Button>
         <RefreshButton
@@ -460,7 +460,11 @@ export function PublicationPage() {
       {showOnboarding && <Panel
         title="首次接入 3 步向导"
         description="依次完成以下三步即可开始转发请求；完成后此卡片自动收起。"
-        actions={<Badge tone={completedSteps > 0 ? "good" : "neutral"} dot={false}>已完成 {completedSteps} / 3 步</Badge>}
+        actions={
+          <span className={"mono-num text-xs " + (completedSteps > 0 ? "font-medium text-good" : "text-muted-foreground")}>
+            已完成 {completedSteps} / 3 步
+          </span>
+        }
       >
         <div className="onboarding-grid">
           <div className="onboarding-step" data-done={step1Done || undefined} data-current={!step1Done || undefined}>
@@ -470,7 +474,7 @@ export function PublicationPage() {
                   <span className="onboarding-step-num">{step1Done ? <Check size={13} /> : "1"}</span>
                   <strong className="text-[13.5px]">新建上游与凭据</strong>
                 </div>
-                {step1Done && <Badge tone="good" dot={false}>已创建 {upstreamList?.length}</Badge>}
+                {step1Done && <span className="mono-num text-xs font-medium text-good">已创建 {upstreamList?.length}</span>}
               </div>
               <p className="text-xs leading-relaxed text-muted-foreground">
                 填写上游地址（Base URL）和协议类型，并添加 API 密钥与可用模型。
@@ -490,7 +494,7 @@ export function PublicationPage() {
                   <span className="onboarding-step-num">{step2Done ? <Check size={13} /> : "2"}</span>
                   <strong className="text-[13.5px]">创建请求配置</strong>
                 </div>
-                {step2Done && <Badge tone="good" dot={false}>已创建 {profileList?.length}</Badge>}
+                {step2Done && <span className="mono-num text-xs font-medium text-good">已创建 {profileList?.length}</span>}
               </div>
               <p className="text-xs leading-relaxed text-muted-foreground">
                 指定允许使用的上游与凭据、未配置模型的转发方式，以及分流和重试规则。
@@ -510,7 +514,7 @@ export function PublicationPage() {
                   <span className="onboarding-step-num">{step3Done ? <Check size={13} /> : "3"}</span>
                   <strong className="text-[13.5px]">生成网关 Key</strong>
                 </div>
-                {step3Done && <Badge tone="good" dot={false}>已创建 {keyList?.length}</Badge>}
+                {step3Done && <span className="mono-num text-xs font-medium text-good">已创建 {keyList?.length}</span>}
               </div>
               <p className="text-xs leading-relaxed text-muted-foreground">
                 绑定请求配置并生成网关 Key，提供给客户端即可发起 API 请求。
@@ -525,39 +529,55 @@ export function PublicationPage() {
         </div>
       </Panel>}
 
-      <div className="status-board">
-        <Panel className="status-overview-card">
-          {status.error ? <div className="p-4"><ErrorNotice error={status.error} reload={() => void status.refetch()} /></div>
-            : <div className="state-intro">
-              <span className="state-icon" data-tone={state?.tone ?? "neutral"}>
-                {state?.tone === "good" ? <Check size={19} /> : state?.tone === "danger" ? <AlertTriangle size={19} /> : <Activity size={19} />}
-              </span>
-              <div className="min-w-0 space-y-1">
-                <div className="flex flex-wrap items-center gap-2">
-                  <h2>{state?.title ?? (status.isLoading ? "正在读取服务状态…" : "暂无可核实的生效状态")}</h2>
-                  <Badge tone={state?.tone ?? "neutral"}>{state ? "状态已核实" : "状态待核实"}</Badge>
+      <Panel>
+        <div className="status-strip">
+          <div className="status-strip-main">
+            {status.error ? (
+              <div className="w-full min-w-0">
+                <ErrorNotice error={status.error} reload={() => void status.refetch()} />
+              </div>
+            ) : (
+              <>
+                <span
+                  className="status-strip-dot"
+                  data-tone={state?.tone === "good" || state?.tone === "warn" || state?.tone === "danger" ? state.tone : undefined}
+                  aria-hidden
+                />
+                <div className="min-w-0 space-y-0.5">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h2 className="text-[14.5px] font-semibold text-foreground">
+                      {state?.title ?? (status.isLoading ? "正在读取服务状态…" : "暂无可核实的生效状态")}
+                    </h2>
+                    {!state && (
+                      <span className="text-xs text-muted-foreground">
+                        {status.isLoading ? "读取中" : "状态待核实"}
+                      </span>
+                    )}
+                  </div>
+                  <p className="tabular-nums text-xs leading-5 text-muted-foreground">
+                    {publicationState === "ready" && publicationList
+                      ? `共 ${activeProfiles} 份请求配置服务中，${enabledKeys} 把启用网关 Key 可正常认证。`
+                      : (state?.message ?? "正在同步保存与服务状态。")}
+                  </p>
                 </div>
-                <p>
-                  {publicationState === "ready" && publicationList
-                    ? `共 ${activeProfiles} 份请求配置服务中，${enabledKeys} 把启用网关 Key 可正常认证。`
-                    : (state?.message ?? "正在同步保存与服务状态。")}
-                </p>
-              </div>
-            </div>}
-        </Panel>
+              </>
+            )}
+          </div>
 
-        <div className="inventory-grid">
-          {inventoryCards.map(({ path, title, count, sub }) =>
-            <Link key={path} className="inventory-card" to="/$category" params={{ category: path }}>
-              <div className="inventory-card-head">
-                <span>{title}</span>
-                <ArrowUpRight size={13} />
-              </div>
-              <div className="inventory-card-count">{count ?? "—"}</div>
-              <div className="inventory-card-sub">{sub}</div>
-            </Link>)}
+          <div className="status-strip-metrics">
+            {inventoryCards.map(({ path, title, count, sub }) => (
+              <Link key={path} className="status-strip-item" to="/$category" params={{ category: path }}>
+                <div className="status-strip-head">
+                  <span>{title}</span>
+                  <ArrowUpRight size={13} />
+                </div>
+                <div className="status-strip-count">{count ?? "—"}</div>
+                <div className="status-strip-sub">{sub}</div>
+              </Link>
+            ))}
+          </div>
         </div>
-      </div>
+      </Panel>
 
       <Panel
         title={
@@ -568,7 +588,7 @@ export function PublicationPage() {
         }
         actions={
           <Link
-            className="button button-quiet !min-h-7.5 !px-2 !py-1 !text-xs"
+            className="button button-quiet button-sm"
             to="/$category"
             params={{ category: "analytics" }}
             search={{ range: "1h" } as never}
@@ -589,15 +609,17 @@ export function PublicationPage() {
           </div>
         )}
         {!hourlyAnalytics.error && reqSummary && reqSummary.total > 0 && (
-          <div className="grid grid-cols-2 gap-2.5 p-4 lg:grid-cols-4">
+          <div className="grid grid-cols-2 divide-y divide-border lg:grid-cols-4 lg:divide-x lg:divide-y-0">
             <MetricCard
               size="compact"
+              variant="flat"
               label="近 1 小时请求"
               value={formatCount(reqSummary.total)}
               sub={`成功 ${formatCount(reqSummary.ok)} · 取消 ${formatCount(reqSummary.canceled)}`}
             />
             <MetricCard
               size="compact"
+              variant="flat"
               label="成功率（排除取消）"
               tone={successTone}
               value={formatPct(reqSummary.ok, nonCanceledTotal)}
@@ -605,6 +627,7 @@ export function PublicationPage() {
             />
             <MetricCard
               size="compact"
+              variant="flat"
               label="失败与重试"
               tone={reqSummary.failed > 0 ? "danger" : "neutral"}
               value={formatCount(reqSummary.failed)}
@@ -612,6 +635,7 @@ export function PublicationPage() {
             />
             <MetricCard
               size="compact"
+              variant="flat"
               label="总耗时 P50 / P95"
               value={`${formatDurationMs(reqSummary.duration?.p50_ms)} / ${formatDurationMs(reqSummary.duration?.p95_ms)}`}
               sub={`均值 ${formatDurationMs(reqSummary.duration?.avg_ms)} · 尝试 ${formatCount(attSummary?.total ?? 0)} 次`}
@@ -652,6 +676,7 @@ export function PublicationPage() {
           {cooldowns.length > 0 && (
             <Confirm
               dangerous={false}
+              triggerSize="sm"
               label="解除全部"
               confirmLabel="解除全部"
               title="解除全部冷却与隔离"
@@ -727,17 +752,15 @@ export function PublicationPage() {
                       return (
                         <tr key={rowKey}>
                           <td>
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              <Badge tone={isSuspend ? "danger" : "warn"}>
+                            <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+                              <Badge tone={isSuspend ? "danger" : "warn"} size="sm">
                                 {isSuspend ? "隔离" : "冷却"}
                               </Badge>
-                              <Badge tone="neutral" dot={false}>
-                                {blockScopeLabel(scope)}
-                              </Badge>
+                              <span>· {blockScopeLabel(scope)}</span>
                               {!isSuspend && typeof item.level === "number" && Number.isInteger(item.level) && item.level > 0 && (
-                                <Badge tone="neutral" dot={false} className="mono-num" title={`连续失败冷却第 ${item.level} 级`}>
-                                  第 {item.level} 级
-                                </Badge>
+                                <span className="mono-num" title={`连续失败冷却第 ${item.level} 级`}>
+                                  · L{item.level}
+                                </span>
                               )}
                             </div>
                           </td>
@@ -767,7 +790,7 @@ export function PublicationPage() {
                           <td>
                             <div className="grid gap-0.5">
                               <div>
-                                <Badge tone={triggerTone}>
+                                <Badge tone={triggerTone} size="sm">
                                   {cooldownTriggerLabel(item.trigger, item.trigger_status)}
                                 </Badge>
                               </div>
@@ -782,7 +805,7 @@ export function PublicationPage() {
                           <td className="text-right">
                             <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
                               <Link
-                                className="button button-quiet !min-h-7 !px-2 !py-0.5 !text-xs whitespace-nowrap"
+                                className="button button-quiet button-xs whitespace-nowrap"
                                 to="/$category"
                                 params={{ category: "observations" }}
                                 search={{
@@ -796,6 +819,7 @@ export function PublicationPage() {
                               </Link>
                               <Confirm
                                 dangerous={false}
+                                triggerSize="xs"
                                 label={isSuspend ? "解除隔离" : "解除冷却"}
                                 confirmLabel="确认解除"
                                 title={isSuspend ? "解除隔离" : "解除冷却"}
@@ -872,7 +896,7 @@ export function PublicationPage() {
                     </span>
                     <Button
                       variant="outline"
-                      className="!min-h-7 !px-2.5 !py-0.5 !text-xs"
+                      size="xs"
                       onClick={() => { setHealthFilter("all"); setHealthExpanded(false); }}
                     >
                       查看全部
@@ -881,10 +905,11 @@ export function PublicationPage() {
                 ) : undefined}
               />
               {runtimeCanCollapse && (
-                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border bg-muted/10 px-4 py-2 text-xs text-muted-foreground">
-                  <button
-                    type="button"
-                    className="button button-quiet !min-h-7 !px-2 !py-0.5 !text-xs"
+                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border bg-subtle/60 px-4 py-2 text-xs text-muted-foreground">
+                  <Button
+                    variant="quiet"
+                    size="xs"
+                    className="tabular-nums"
                     onClick={() => setHealthExpanded((prev) => !prev)}
                   >
                     {healthExpanded ? (
@@ -898,9 +923,9 @@ export function PublicationPage() {
                         展开其余 {runtimeHiddenCount} 个{healthView === "upstream" ? "上游" : "凭据"}
                       </>
                     )}
-                  </button>
+                  </Button>
                   <Link
-                    className="button button-quiet !min-h-7 !px-2 !py-0.5 !text-xs"
+                    className="button button-quiet button-xs"
                     to="/$category"
                     params={{ category: healthView === "upstream" ? "upstreams" : "credentials" }}
                   >
@@ -961,7 +986,7 @@ export function PublicationPage() {
             })}
           </div>
         ) : publicationList ? (
-          <Badge tone="neutral" dot={false} className="mono-num">0 份配置</Badge>
+          <Badge tone="neutral" className="mono-num">0 份配置</Badge>
         ) : undefined}
       >
         {publication.isLoading && <Loading />}
@@ -977,7 +1002,7 @@ export function PublicationPage() {
               </span>
               <Button
                 variant="outline"
-                className="!min-h-7 !px-2.5 !py-0.5 !text-xs"
+                size="xs"
                 onClick={() => { setPublicationFilter("all"); setPublicationExpanded(false); }}
               >
                 查看全部
@@ -1028,10 +1053,11 @@ export function PublicationPage() {
               })}</tbody>
             </table></div>
             {publicationCanCollapse && (
-              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border bg-muted/10 px-4 py-2 text-xs text-muted-foreground">
-                <button
-                  type="button"
-                  className="button button-quiet !min-h-7 !px-2 !py-0.5 !text-xs"
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border bg-subtle/60 px-4 py-2 text-xs text-muted-foreground">
+                <Button
+                  variant="quiet"
+                  size="xs"
+                  className="tabular-nums"
                   onClick={() => setPublicationExpanded((prev) => !prev)}
                 >
                   {publicationExpanded ? (
@@ -1045,9 +1071,9 @@ export function PublicationPage() {
                       展开其余 {publicationHiddenCount} 份配置
                     </>
                   )}
-                </button>
+                </Button>
                 <Link
-                  className="button button-quiet !min-h-7 !px-2 !py-0.5 !text-xs"
+                  className="button button-quiet button-xs"
                   to="/$category"
                   params={{ category: "request-profiles" }}
                 >
