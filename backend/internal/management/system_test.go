@@ -113,7 +113,7 @@ func TestSystemSettingsOverviewMaintenanceLogLevelAndTokenRedlines(t *testing.T)
 	if getRes.Code != http.StatusOK {
 		t.Fatalf("GET /system/settings: %d %s", getRes.Code, getRes.Body)
 	}
-	var gotSettings systemSettingsResponse
+	var gotSettings SystemSettingsBody
 	if err := json.Unmarshal(getRes.Body.Bytes(), &gotSettings); err != nil {
 		t.Fatal(err)
 	}
@@ -164,7 +164,7 @@ func TestSystemSettingsOverviewMaintenanceLogLevelAndTokenRedlines(t *testing.T)
 	if login2.Code != http.StatusOK {
 		t.Fatalf("second login failed: %d %s", login2.Code, login2.Body)
 	}
-	var sess2 sessionView
+	var sess2 SessionView
 	if err := json.Unmarshal(login2.Body.Bytes(), &sess2); err != nil {
 		t.Fatal(err)
 	}
@@ -251,7 +251,7 @@ func TestSystemSettingsOverviewMaintenanceLogLevelAndTokenRedlines(t *testing.T)
 		if strings.Contains(ovResBody, tmpDir) || strings.Contains(ovResBody, "system.db") {
 			t.Fatalf("GET /system/overview leaked local path: %s", ovResBody)
 		}
-		var ov systemOverviewResponse
+		var ov SystemOverviewBody
 		if err := json.Unmarshal([]byte(ovResBody), &ov); err != nil {
 			t.Fatal(err)
 		}

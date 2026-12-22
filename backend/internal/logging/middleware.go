@@ -76,9 +76,15 @@ func HTTPMiddleware(logger *slog.Logger, component string, next http.Handler) ht
 				"stack", stack,
 			)
 			if !rec.headerWritten {
-				rec.Header().Set("Content-Type", "application/json")
-				rec.WriteHeader(http.StatusInternalServerError)
-				_, _ = rec.Write([]byte(`{"error":{"code":"internal_error","message":"internal server error"}}` + "\n"))
+				if component == "management" {
+					rec.Header().Set("Content-Type", "application/problem+json")
+					rec.WriteHeader(http.StatusInternalServerError)
+					_, _ = rec.Write([]byte(`{"type":"about:blank","title":"Internal Server Error","status":500,"detail":"internal server error","code":"internal_error"}` + "\n"))
+				} else {
+					rec.Header().Set("Content-Type", "application/json")
+					rec.WriteHeader(http.StatusInternalServerError)
+					_, _ = rec.Write([]byte(`{"error":{"code":"internal_error","message":"internal server error"}}` + "\n"))
+				}
 			}
 		}()
 

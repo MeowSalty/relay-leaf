@@ -1,28 +1,231 @@
 package management
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"mime"
 	"net/http"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/danielgtaylor/huma/v2"
+
 	"relay-leaf/backend/internal/database"
+	"relay-leaf/backend/internal/gateway"
 	"relay-leaf/backend/internal/logging"
 )
 
 const (
-	adminTokenTouchInterval    = 60 * time.Second
-	maxTrackedAdminTokenTouch  = 4096
+	adminTokenTouchInterval   = 60 * time.Second
+	maxTrackedAdminTokenTouch = 4096
 )
 
 var errForbidden = errors.New("operation is not permitted for this credential")
+
+// AdminTokenListBody is the response body for GET /admin-tokens.
+type AdminTokenListBody struct {
+	Items []database.AdminToken `json:"items"`
+}
+
+// AdminTokenListResponse is the Huma response for GET /admin-tokens.
+type AdminTokenListResponse struct {
+	Body AdminTokenListBody
+}
+
+// CreateAdminTokenBody is the request body for POST /admin-tokens.
+type CreateAdminTokenBody struct {
+	DisplayName string   `json:"display_name"`
+	Scopes      []string `json:"scopes"`
+	ExpiresAt   *string  `json:"expires_at"`
+}
+
+// CreateAdminTokenInput is the Huma input for POST /admin-tokens.
+type CreateAdminTokenInput struct {
+	Body CreateAdminTokenBody
+}
+
+// AdminTokenCreatedBody is the 201 Created response body for POST /admin-tokens.
+type AdminTokenCreatedBody struct {
+	ID     string              `json:"id"`
+	Item   database.AdminToken `json:"item"`
+	Token  string              `json:"token"`
+	Result OperationResult     `json:"result"`
+}
+
+// AdminTokenCreatedResponse is the Huma response for POST /admin-tokens.
+type AdminTokenCreatedResponse struct {
+	Body AdminTokenCreatedBody
+}
+
+// AdminTokenCurrentBody is the response body for GET /admin-tokens/current.
+type AdminTokenCurrentBody struct {
+	Account database.AdminAccount `json:"account"`
+	Token   database.AdminToken   `json:"token"`
+}
+
+// AdminTokenCurrentResponse is the Huma response for GET /admin-tokens/current.
+type AdminTokenCurrentResponse struct {
+	Body AdminTokenCurrentBody
+}
+
+// AdminTokenRevokedBody is the response body for POST /admin-tokens/{id}/revoke.
+type AdminTokenRevokedBody struct {
+	Item   database.AdminToken `json:"item"`
+	Result OperationResult     `json:"result"`
+}
+
+// AdminTokenRevokedResponse is the Huma response for POST /admin-tokens/{id}/revoke.
+type AdminTokenRevokedResponse struct {
+	Body AdminTokenRevokedBody
+}
+
+func (s *Server) registerAdminTokenRoutes() {
+	registerOp(s, huma.Operation{
+		OperationID: "listAdminTokens",
+		Method:      http.MethodGet,
+		Path:        "/admin-tokens",
+		Summary:     "List administrator API tokens",
+		Tags:        []string{"Admin Tokens"},
+	}, routeOption{access: accessSessionOnly, protected: true}, s.listAdminTokens)
+
+	registerOp(s, huma.Operation{
+		OperationID:   "createAdminToken",
+		Method:        http.MethodPost,
+		Path:          "/admin-tokens",
+		Summary:       "Create a scoped administrator API token",
+		Tags:          []string{"Admin Tokens"},
+		DefaultStatus: http.StatusCreated,
+	}, routeOption{access: accessSessionOnly, protected: true}, s.createAdminToken)
+
+	registerOp(s, huma.Operation{
+		OperationID: "getCurrentAdminToken",
+		Method:      http.MethodGet,
+		Path:        "/admin-tokens/current",
+		Summary:     "Inspect the current administrator API token and owning account",
+		Tags:        []string{"Admin Tokens"},
+	}, routeOption{access: accessTokenOnly}, s.getCurrentAdminToken)
+
+	registerOp(s, huma.Operation{
+		OperationID: "deleteAdminToken",
+		Method:      http.MethodDelete,
+		Path:        "/admin-tokens/{id}",
+		Summary:     "Delete an administrator API token",
+		Tags:        []string{"Admin Tokens"},
+	}, routeOption{access: accessSessionOnly}, s.deleteAdminToken)
+
+	registerNoBodyOp(s, huma.Operation{
+		OperationID: "revokeAdminToken",
+		Method:      http.MethodPost,
+		Path:        "/admin-tokens/{id}/revoke",
+		Summary:     "Revoke an administrator API token",
+		Tags:        []string{"Admin Tokens"},
+	}, routeOption{access: accessSessionOnly}, s.revokeAdminToken)
+}
+
+func (s *Server) listAdminTokens(ctx context.Context, _ *struct{}) (*AdminTokenListResponse, error) {
+	items, err := s.store.AdminTokens(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if items == nil {
+		items = []database.AdminToken{}
+	}
+	return &AdminTokenListResponse{Body: AdminTokenListBody{Items: items}}, nil
+}
+
+func (s *Server) createAdminToken(ctx context.Context, input *CreateAdminTokenInput) (*AdminTokenCreatedResponse, error) {
+	auth, _ := adminAuthFromContext(ctx)
+	var expiresAt *time.Time
+	if input.Body.ExpiresAt != nil {
+		parsed, err := time.Parse(time.RFC3339Nano, *input.Body.ExpiresAt)
+		if err != nil {
+			return nil, &database.FieldInputError{
+				Field: "expires_at",
+				Err:   fmt.Errorf("%w: expires_at must be a valid RFC3339 timestamp", database.ErrAdminInvalidInput),
+			}
+		}
+		utc := parsed.UTC()
+		expiresAt = &utc
+	}
+	item, rawToken, err := s.store.CreateAdminToken(ctx, auth.AccountID, input.Body.DisplayName, input.Body.Scopes, expiresAt)
+	if err != nil {
+		return nil, err
+	}
+	logging.FromContext(ctx).Info("management.admin_token.created",
+		"account_id", auth.AccountID,
+		"token_id", strconv.FormatInt(item.ID, 10),
+		"scopes", strings.Join(item.Scopes, ","),
+	)
+	return &AdminTokenCreatedResponse{Body: AdminTokenCreatedBody{
+		ID:     strconv.FormatInt(item.ID, 10),
+		Item:   item,
+		Token:  rawToken,
+		Result: saved(gateway.NotApplicable),
+	}}, nil
+}
+
+func (s *Server) getCurrentAdminToken(ctx context.Context, _ *struct{}) (*AdminTokenCurrentResponse, error) {
+	auth, _ := adminAuthFromContext(ctx)
+	token, err := s.store.GetAdminToken(ctx, auth.TokenID)
+	if err != nil {
+		if errors.Is(err, database.ErrAdminTokenMissing) {
+			err = database.ErrAdminAuthentication
+		}
+		return nil, err
+	}
+	w := rawResponseFromContext(ctx)
+	// Single DeliverAdmin under DB lock both reads the current AdminAccount and
+	// orders response delivery against concurrent revocation/recovery.
+	if err := s.store.DeliverAdmin(ctx, auth, func(account database.AdminAccount) error {
+		writeJSON(w, http.StatusOK, AdminTokenCurrentBody{Account: account, Token: token})
+		return nil
+	}); err != nil {
+		if errors.Is(err, database.ErrAdminAuthentication) {
+			logRevokedAtDelivery(ctx, auth, outcomeFromContext(ctx), rawRequestFromContext(ctx))
+		}
+		return nil, err
+	}
+	return nil, nil
+}
+
+func (s *Server) deleteAdminToken(ctx context.Context, input *IDPathInput) (*ResultResponse, error) {
+	auth, _ := adminAuthFromContext(ctx)
+	id, err := parseID(input.ID)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.store.DeleteAdminToken(ctx, id); err != nil {
+		return nil, err
+	}
+	s.forgetAdminTokenTouch(id)
+	logging.FromContext(ctx).Info("management.admin_token.deleted",
+		"account_id", auth.AccountID,
+		"token_id", strconv.FormatInt(id, 10),
+	)
+	return &ResultResponse{Body: ResultBody{Result: saved(gateway.NotApplicable)}}, nil
+}
+
+func (s *Server) revokeAdminToken(ctx context.Context, input *IDPathInput) (*AdminTokenRevokedResponse, error) {
+	auth, _ := adminAuthFromContext(ctx)
+	id, err := parseID(input.ID)
+	if err != nil {
+		return nil, err
+	}
+	item, err := s.store.RevokeAdminToken(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	s.forgetAdminTokenTouch(id)
+	logging.FromContext(ctx).Info("management.admin_token.revoked",
+		"account_id", auth.AccountID,
+		"token_id", strconv.FormatInt(id, 10),
+	)
+	return &AdminTokenRevokedResponse{Body: AdminTokenRevokedBody{
+		Item:   item,
+		Result: saved(gateway.NotApplicable),
+	}}, nil
+}
 
 // extractBearerToken inspects the Authorization header.
 // If any non-whitespace Authorization header is present, hasHeader is true and
@@ -53,259 +256,6 @@ func extractBearerToken(req *http.Request) (raw string, hasHeader bool, ok bool)
 		return "", true, false
 	}
 	return fields[1], true, true
-}
-
-// allowAdminRequest enforces the management authorization matrix using a
-// deny-by-default whitelist for API tokens so newly added routes are never
-// accidentally exposed to scoped tokens.
-func allowAdminRequest(auth database.AdminAuthorization, method, path string) bool {
-	if !auth.IsToken() {
-		// Password sessions retain full management access except the token-only self-check.
-		return !(method == http.MethodGet && path == "/admin-tokens/current")
-	}
-	// Any valid API token may check status and inspect its own identity/scopes.
-	if method == http.MethodGet && (path == "/status" || path == "/admin-tokens/current") {
-		return true
-	}
-	parts := strings.Split(strings.TrimPrefix(path, "/"), "/")
-	if len(parts) == 0 || parts[0] == "" {
-		return false
-	}
-	switch method {
-	case http.MethodGet:
-		if !auth.HasScope(database.AdminTokenScopeRead) {
-			return false
-		}
-		return isTokenReadableRoute(parts)
-	case http.MethodPost, http.MethodPatch, http.MethodDelete:
-		if method == http.MethodPost && (path == "/upstream-models/filter-preview" || path == "/labels/rename-preview") {
-			return auth.HasScope(database.AdminTokenScopeRead)
-		}
-		if !auth.HasScope(database.AdminTokenScopeConfigWrite) {
-			return false
-		}
-		return isTokenConfigWritableRoute(method, path, parts)
-	default:
-		return false
-	}
-}
-
-func isTokenReadableRoute(parts []string) bool {
-	switch len(parts) {
-	case 1:
-		switch parts[0] {
-		case "upstreams", "credentials", "request-profiles", "gateway-keys", "proxies",
-			"models", "policies", "catalog", "publication", "observations":
-			return true
-		}
-	case 2:
-		if parts[1] == "" {
-			return false
-		}
-		switch parts[0] {
-		case "upstreams", "credentials", "request-profiles", "gateway-keys", "proxies",
-			"models", "policies":
-			return true
-		case "runtime":
-			return parts[1] == "health" || parts[1] == "in-flight"
-		case "system":
-			return parts[1] == "settings" || parts[1] == "overview"
-		case "observations":
-			return parts[1] == "stats" || parts[1] == "attempts" || parts[1] == "analytics"
-		}
-	case 3:
-		if parts[1] == "" {
-			return false
-		}
-		switch parts[0] {
-		case "upstreams":
-			return parts[2] == "credentials"
-		case "credentials":
-			return parts[2] == "qualification" || parts[2] == "catalog-models" || parts[2] == "catalog-status"
-		case "observations":
-			return (parts[1] == "attempts" && parts[2] == "stats") || parts[2] == "diagnostics"
-		}
-	case 4:
-		return parts[0] == "runtime" && parts[1] == "in-flight" && parts[2] != "" && parts[3] == "diagnostics"
-	}
-	return false
-}
-
-func isTokenConfigWritableRoute(method, path string, parts []string) bool {
-	if method == http.MethodPost {
-		switch path {
-		case "/upstream-access", "/minimal-access", "/labels/rename",
-			"/catalog/refresh", "/upstream-models/preview", "/runtime/cooldowns/clear":
-			return true
-		}
-	}
-	switch len(parts) {
-	case 1:
-		if method != http.MethodPost {
-			return false
-		}
-		switch parts[0] {
-		case "upstreams", "credentials", "request-profiles", "gateway-keys", "proxies", "models":
-			return true
-		}
-	case 2:
-		if parts[1] == "" || (method != http.MethodPatch && method != http.MethodDelete) {
-			return false
-		}
-		switch parts[0] {
-		case "upstreams", "credentials", "request-profiles", "gateway-keys", "proxies", "models":
-			return true
-		}
-	case 3:
-		if parts[1] == "" || method != http.MethodPost {
-			return false
-		}
-		switch parts[0] {
-		case "upstreams", "gateway-keys":
-			return parts[2] == "state"
-		case "credentials":
-			return parts[2] == "state" || parts[2] == "replace" || parts[2] == "refresh-models"
-		case "models":
-			return parts[2] == "rules"
-		}
-	case 4:
-		if parts[1] == "" || parts[3] == "" || (method != http.MethodPatch && method != http.MethodDelete) {
-			return false
-		}
-		return parts[0] == "models" && parts[2] == "rules"
-	}
-	return false
-}
-
-func (s *Server) serveAdminTokens(w http.ResponseWriter, req *http.Request, path []string, auth database.AdminAuthorization) response {
-	ctx := req.Context()
-	if len(path) == 1 {
-		switch req.Method {
-		case http.MethodGet:
-			items, err := s.store.AdminTokens(ctx)
-			return readResult(map[string]any{"items": items}, err)
-		case http.MethodPost:
-			var input struct {
-				DisplayName string   `json:"display_name"`
-				Scopes      []string `json:"scopes"`
-				ExpiresAt   *string  `json:"expires_at"`
-			}
-			if err := decode(w, req, &input); err != nil {
-				return response{err: err}
-			}
-			var expiresAt *time.Time
-			if input.ExpiresAt != nil {
-				parsed, err := time.Parse(time.RFC3339Nano, *input.ExpiresAt)
-				if err != nil {
-					return response{err: &database.FieldInputError{
-						Field: "expires_at",
-						Err:   fmt.Errorf("%w: expires_at must be a valid RFC3339 timestamp", database.ErrAdminInvalidInput),
-					}}
-				}
-				utc := parsed.UTC()
-				expiresAt = &utc
-			}
-			item, rawToken, err := s.store.CreateAdminToken(ctx, auth.AccountID, input.DisplayName, input.Scopes, expiresAt)
-			if err != nil {
-				return response{err: err}
-			}
-			logging.FromContext(ctx).Info("management.admin_token.created",
-				"account_id", auth.AccountID,
-				"token_id", strconv.FormatInt(item.ID, 10),
-				"scopes", strings.Join(item.Scopes, ","),
-			)
-			return response{
-				status: http.StatusCreated,
-				value: map[string]any{
-					"id":     strconv.FormatInt(item.ID, 10),
-					"item":   item,
-					"token":  rawToken,
-					"result": saved("not_applicable"),
-				},
-				protected: true,
-			}
-		default:
-			return response{err: errUnknownRoute}
-		}
-	}
-	if len(path) == 2 && path[1] == "current" {
-		if req.Method != http.MethodGet {
-			return response{err: errUnknownRoute}
-		}
-		if !auth.IsToken() {
-			return response{err: errForbidden}
-		}
-		token, err := s.store.GetAdminToken(ctx, auth.TokenID)
-		if err != nil {
-			if errors.Is(err, database.ErrAdminTokenMissing) {
-				err = database.ErrAdminAuthentication
-			}
-			return response{err: err}
-		}
-		var account database.AdminAccount
-		err = s.store.DeliverAdmin(ctx, auth, func(current database.AdminAccount) error {
-			account = current
-			return nil
-		})
-		return readResult(map[string]any{"account": account, "token": token}, err)
-	}
-	id, err := parseID(path[1])
-	if err != nil {
-		return response{err: err}
-	}
-	if len(path) == 2 && req.Method == http.MethodDelete {
-		if err := s.store.DeleteAdminToken(ctx, id); err != nil {
-			return response{err: err}
-		}
-		s.forgetAdminTokenTouch(id)
-		logging.FromContext(ctx).Info("management.admin_token.deleted",
-			"account_id", auth.AccountID,
-			"token_id", strconv.FormatInt(id, 10),
-		)
-		return writeResult(http.StatusOK, map[string]any{"result": saved("not_applicable")}, nil)
-	}
-	if len(path) == 3 && path[2] == "revoke" && req.Method == http.MethodPost {
-		if err := decodeOptionalEmptyObject(w, req); err != nil {
-			return response{err: err}
-		}
-		item, err := s.store.RevokeAdminToken(ctx, id)
-		if err != nil {
-			return response{err: err}
-		}
-		s.forgetAdminTokenTouch(id)
-		logging.FromContext(ctx).Info("management.admin_token.revoked",
-			"account_id", auth.AccountID,
-			"token_id", strconv.FormatInt(id, 10),
-		)
-		return writeResult(http.StatusOK, map[string]any{"item": item, "result": saved("not_applicable")}, nil)
-	}
-	return response{err: errUnknownRoute}
-}
-
-func decodeOptionalEmptyObject(w http.ResponseWriter, req *http.Request) error {
-	if req.Body == nil {
-		return nil
-	}
-	raw, err := io.ReadAll(http.MaxBytesReader(w, req.Body, maxAdminBody))
-	if err != nil {
-		return errJSON
-	}
-	if len(bytes.TrimSpace(raw)) == 0 {
-		return nil
-	}
-	format, _, err := mime.ParseMediaType(req.Header.Get("Content-Type"))
-	if err != nil || format != "application/json" {
-		return errJSON
-	}
-	reader := json.NewDecoder(bytes.NewReader(raw))
-	reader.DisallowUnknownFields()
-	if err := reader.Decode(&struct{}{}); err != nil {
-		return errJSON
-	}
-	if err := reader.Decode(new(any)); err != io.EOF {
-		return errJSON
-	}
-	return nil
 }
 
 func (s *Server) maybeTouchAdminToken(ctx context.Context, tokenID int64, now time.Time) {

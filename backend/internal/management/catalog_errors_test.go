@@ -60,17 +60,20 @@ func TestUpstreamCatalogProblems(t *testing.T) {
 	}
 	check := func(t *testing.T, result *httptest.ResponseRecorder, status int, code, field string, want details) {
 		t.Helper()
+		assertProblemContentType(t, result)
 		var body struct {
-			Error struct {
-				Code    string
-				Message string
-				Field   string
-				Details details
-			}
+			Type    string  `json:"type"`
+			Title   string  `json:"title"`
+			Status  int     `json:"status"`
+			Detail  string  `json:"detail"`
+			Code    string  `json:"code"`
+			Field   string  `json:"field"`
+			Details details `json:"details"`
 		}
 		err := json.Unmarshal(result.Body.Bytes(), &body)
-		if err != nil || result.Code != status || body.Error.Code != code || body.Error.Field != field || body.Error.Details != want ||
-			body.Error.Message == "" || body.Error.Message == "current result cannot be verified" {
+		if err != nil || result.Code != status || body.Type != "about:blank" || body.Title == "" || body.Status != status ||
+			body.Code != code || body.Field != field || body.Details != want ||
+			body.Detail == "" || body.Detail == "current result cannot be verified" {
 			t.Fatalf("unexpected response: %d %s; want %d %s %s %+v", result.Code, result.Body, status, code, field, want)
 		}
 		if strings.Contains(result.Body.String(), material) || strings.Contains(result.Body.String(), privateBody) {

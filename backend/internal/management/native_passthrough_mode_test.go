@@ -3,6 +3,7 @@ package management
 import (
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"testing"
 
@@ -50,22 +51,19 @@ func TestNativePassthroughModeManagementAPI(t *testing.T) {
 		return out.Item.NativePassthroughMode, out.Marks
 	}
 
-	assertFieldInvalid := func(resCode int, body []byte, label string) {
+	assertFieldInvalid := func(res *httptest.ResponseRecorder, label string) {
 		t.Helper()
-		if resCode != http.StatusBadRequest {
-			t.Fatalf("%s: status=%d, want 400; body=%s", label, resCode, string(body))
+		if res.Code != http.StatusBadRequest {
+			t.Fatalf("%s: status=%d, want 400; body=%s", label, res.Code, res.Body.String())
 		}
-		var out struct {
-			Error struct {
-				Code  string `json:"code"`
-				Field string `json:"field"`
-			} `json:"error"`
+		assertProblemContentType(t, res)
+		var out Problem
+		if err := json.Unmarshal(res.Body.Bytes(), &out); err != nil {
+			t.Fatalf("%s: decode problem body: %v (%s)", label, err, res.Body.String())
 		}
-		if err := json.Unmarshal(body, &out); err != nil {
-			t.Fatalf("%s: decode error body: %v (%s)", label, err, string(body))
-		}
-		if out.Error.Code != "invalid_input" || out.Error.Field != "native_passthrough_mode" {
-			t.Fatalf("%s: error = %+v, want code=invalid_input field=native_passthrough_mode", label, out.Error)
+		if out.Type != "about:blank" || out.Title == "" || out.Status != http.StatusBadRequest || out.Detail == "" ||
+			out.Code != CodeInvalidInput || out.Field != "native_passthrough_mode" {
+			t.Fatalf("%s: problem = %+v, want code=invalid_input field=native_passthrough_mode", label, out)
 		}
 	}
 
@@ -136,7 +134,7 @@ func TestNativePassthroughModeManagementAPI(t *testing.T) {
 			"credential": {"allow_mode": "all", "allow": [], "exclude": []}
 		}
 	}`, cookie)
-	assertFieldInvalid(badPost.Code, badPost.Body.Bytes(), "POST /request-profiles invalid enum")
+	assertFieldInvalid(badPost, "POST /request-profiles invalid enum")
 
 	// 4. PATCH /request-profiles/{id} transitions across all 3 modes with fresh baseline, then rejects stale baseline.
 	staleBaseline := marks["native_passthrough_mode"]
@@ -169,17 +167,7 @@ func TestNativePassthroughModeManagementAPI(t *testing.T) {
 		},
 	})
 	staleRes := adminCall(admin, http.MethodPatch, "/request-profiles/"+created.ID, string(stalePayload), cookie)
-	if staleRes.Code != http.StatusConflict {
-		t.Fatalf("stale baseline PATCH status=%d body=%s, want 409", staleRes.Code, staleRes.Body)
-	}
-	var staleErr struct {
-		Error struct {
-			Code string `json:"code"`
-		} `json:"error"`
-	}
-	if err := json.Unmarshal(staleRes.Body.Bytes(), &staleErr); err != nil || staleErr.Error.Code != "edit_baseline" {
-		t.Fatalf("stale baseline error = %s, want edit_baseline", staleRes.Body)
-	}
+	decodeProblemResponse(t, staleRes, http.StatusConflict, CodeEditBaseline)
 
 	// 5. PATCH /request-profiles/{id} rejects empty string and invalid enum with 400 invalid_input + field.
 	for _, invalid := range []string{"", "bogus"} {
@@ -190,7 +178,7 @@ func TestNativePassthroughModeManagementAPI(t *testing.T) {
 			},
 		})
 		res := adminCall(admin, http.MethodPatch, "/request-profiles/"+created.ID, string(badPatch), cookie)
-		assertFieldInvalid(res.Code, res.Body.Bytes(), "PATCH /request-profiles invalid="+invalid)
+		assertFieldInvalid(res, "PATCH /request-profiles invalid="+invalid)
 	}
 
 	// 6. POST /minimal-access: default -> disabled, explicit credential_models, invalid -> 400 invalid_input + field.
@@ -226,5 +214,5 @@ func TestNativePassthroughModeManagementAPI(t *testing.T) {
 	}
 
 	minBad := adminCall(admin, http.MethodPost, "/minimal-access", minBase(`,"native_passthrough_mode":"not_valid"`), cookie)
-	assertFieldInvalid(minBad.Code, minBad.Body.Bytes(), "POST /minimal-access invalid enum")
+	assertFieldInvalid(minBad, "POST /minimal-access invalid enum")
 }

@@ -127,7 +127,7 @@ func TestProfileCapacityWaitRoundTripValidationAndInFlightVisibility(t *testing.
 		t.Fatalf("unexpected patched capacity wait routing: %+v", routing)
 	}
 
-	// 4. PATCH invalid values return 400 invalid_input with exact error.field
+	// 4. PATCH invalid values return 400 invalid_input with exact field
 	for _, tc := range []struct {
 		name      string
 		val       map[string]any
@@ -179,20 +179,9 @@ func TestProfileCapacityWaitRoundTripValidationAndInFlightVisibility(t *testing.
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			resp := patchRouting(mark, tc.val)
-			if resp.Code != http.StatusBadRequest {
-				t.Fatalf("expected 400, got %d %s", resp.Code, resp.Body)
-			}
-			var errBody struct {
-				Error struct {
-					Code  string `json:"code"`
-					Field string `json:"field"`
-				} `json:"error"`
-			}
-			if err := json.Unmarshal(resp.Body.Bytes(), &errBody); err != nil {
-				t.Fatal(err)
-			}
-			if errBody.Error.Code != "invalid_input" || errBody.Error.Field != tc.wantField {
-				t.Fatalf("got error=(code=%q, field=%q), want (invalid_input, %q)", errBody.Error.Code, errBody.Error.Field, tc.wantField)
+			prob := decodeProblemResponse(t, resp, http.StatusBadRequest, CodeInvalidInput)
+			if prob.Field != tc.wantField {
+				t.Fatalf("got problem=(code=%q, field=%q), want (invalid_input, %q)", prob.Code, prob.Field, tc.wantField)
 			}
 		})
 	}

@@ -154,10 +154,13 @@ func TestObservationAnalyticsClearAndRollupSettingsAPI(t *testing.T) {
 		Breakdown       database.AnalyticsBreakdown       `json:"breakdown"`
 		BreakdownSeries database.AnalyticsBreakdownSeries `json:"breakdown_series"`
 		Errors          database.AnalyticsErrors          `json:"errors"`
-		Coverage        any                               `json:"coverage"`
+		Coverage        ObservationCoverage               `json:"coverage"`
 	}
 	if err := json.Unmarshal(sessRes.Body.Bytes(), &payload); err != nil {
 		t.Fatalf("decode analytics response: %v (body=%s)", err, sessRes.Body)
+	}
+	if payload.Coverage.State != "unverified" || payload.Coverage.Scope != "global" || payload.Coverage.KnownGaps == nil {
+		t.Fatalf("unexpected analytics coverage shape: %+v (body=%s)", payload.Coverage, sessRes.Body)
 	}
 	if !strings.Contains(sessRes.Body.String(), `"breakdown_series"`) || !strings.Contains(sessRes.Body.String(), `"latency_cap_ms":3600000`) {
 		t.Fatalf("expected raw JSON response to contain breakdown_series and latency_cap_ms: %s", sessRes.Body)
@@ -249,7 +252,7 @@ func TestObservationAnalyticsClearAndRollupSettingsAPI(t *testing.T) {
 	if getSet.Code != http.StatusOK {
 		t.Fatalf("GET /system/settings: %d %s", getSet.Code, getSet.Body)
 	}
-	var settingsResp systemSettingsResponse
+	var settingsResp SystemSettingsBody
 	if err := json.Unmarshal(getSet.Body.Bytes(), &settingsResp); err != nil {
 		t.Fatal(err)
 	}
@@ -278,7 +281,7 @@ func TestObservationAnalyticsClearAndRollupSettingsAPI(t *testing.T) {
 	if patchRes.Code != http.StatusOK {
 		t.Fatalf("PATCH rollup_5m_ttl_sec failed: %d %s", patchRes.Code, patchRes.Body)
 	}
-	var patchOut systemSettingsPatchResponse
+	var patchOut SystemSettingsPatchBody
 	if err := json.Unmarshal(patchRes.Body.Bytes(), &patchOut); err != nil {
 		t.Fatal(err)
 	}
@@ -291,7 +294,7 @@ func TestObservationAnalyticsClearAndRollupSettingsAPI(t *testing.T) {
 	if ovRes.Code != http.StatusOK {
 		t.Fatalf("GET /system/overview: %d %s", ovRes.Code, ovRes.Body)
 	}
-	var ov systemOverviewResponse
+	var ov SystemOverviewBody
 	if err := json.Unmarshal(ovRes.Body.Bytes(), &ov); err != nil {
 		t.Fatal(err)
 	}

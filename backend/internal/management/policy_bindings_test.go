@@ -65,17 +65,9 @@ func testManagementPolicyBindings(t *testing.T, config database.Config) {
 		]
 	}`, p1, p1, p1, p1)
 	res := adminCall(admin, http.MethodPost, "/upstream-access", badAccessBody, cookie)
-	if res.Code != http.StatusBadRequest {
-		t.Fatalf("expected 400 on duplicate policy in credentials.1, got %d %s", res.Code, res.Body)
-	}
-	var errResp struct {
-		Error struct {
-			Code  string `json:"code"`
-			Field string `json:"field"`
-		} `json:"error"`
-	}
-	if err := json.Unmarshal(res.Body.Bytes(), &errResp); err != nil || errResp.Error.Code != "invalid_input" || errResp.Error.Field != "credentials.1.policy_bindings.1.policy_id" {
-		t.Fatalf("unexpected error payload: %s", res.Body)
+	prob := decodeProblemResponse(t, res, http.StatusBadRequest, CodeInvalidInput)
+	if prob.Field != "credentials.1.policy_bindings.1.policy_id" {
+		t.Fatalf("unexpected problem payload: %s", res.Body)
 	}
 	// Verify rollback
 	if listRes := adminCall(admin, http.MethodGet, "/upstreams", "", cookie); !strings.Contains(listRes.Body.String(), `"items":[]`) {

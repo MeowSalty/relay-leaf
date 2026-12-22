@@ -119,7 +119,7 @@ func TestAdminTokensHTTPScopeMatrixAndRedlines(t *testing.T) {
 		t.Fatalf("session GET /admin-tokens/current = %d %s, want 403", res.Code, res.Body)
 	}
 
-	// Validation errors on POST /admin-tokens return 400 invalid_input with error.field.
+	// Validation errors on POST /admin-tokens return 400 invalid_input RFC 9457 Problem Details with field.
 	for _, tc := range []struct {
 		body      string
 		wantField string
@@ -132,9 +132,8 @@ func TestAdminTokensHTTPScopeMatrixAndRedlines(t *testing.T) {
 		{`{"display_name":"t","scopes":["read"],"expires_at":"2020-01-01T00:00:00Z"}`, "expires_at"},
 	} {
 		res := adminCall(admin, http.MethodPost, "/admin-tokens", tc.body, session)
-		var prob problemBody
-		if res.Code != http.StatusBadRequest || json.Unmarshal(res.Body.Bytes(), &prob) != nil ||
-			prob.Error.Code != "invalid_input" || prob.Error.Field != tc.wantField {
+		prob := decodeProblemResponse(t, res, http.StatusBadRequest, CodeInvalidInput)
+		if prob.Field != tc.wantField {
 			t.Fatalf("POST /admin-tokens(%s) = %d %s, want 400 field=%s", tc.body, res.Code, res.Body, tc.wantField)
 		}
 	}
@@ -379,8 +378,10 @@ func TestAdminTokensHTTPScopeMatrixAndRedlines(t *testing.T) {
 	} {
 		for _, tc := range redlines {
 			res := bearerCall(admin, tc.method, tc.path, tc.body, "Bearer "+tok.raw, nil, nil)
-			var prob problemBody
-			if res.Code != http.StatusForbidden || json.Unmarshal(res.Body.Bytes(), &prob) != nil || prob.Error.Code != "forbidden" {
+			assertProblemContentType(t, res)
+			var prob Problem
+			if res.Code != http.StatusForbidden || json.Unmarshal(res.Body.Bytes(), &prob) != nil ||
+				prob.Type != "about:blank" || prob.Status != http.StatusForbidden || prob.Detail == "" || prob.Code != CodeForbidden {
 				t.Fatalf("REDLINE VIOLATION: %s token on %s %s = %d %s, want 403 forbidden", tok.name, tc.method, tc.path, res.Code, res.Body)
 			}
 		}

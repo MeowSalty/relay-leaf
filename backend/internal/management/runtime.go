@@ -1,10 +1,12 @@
 package management
 
 import (
+	"context"
 	"net/http"
-	"strconv"
 	"strings"
 	"time"
+
+	"github.com/danielgtaylor/huma/v2"
 
 	"relay-leaf/backend/internal/database"
 	"relay-leaf/backend/internal/gateway"
@@ -12,161 +14,264 @@ import (
 	"relay-leaf/backend/internal/observation"
 )
 
-func (s *Server) runtimeHealth(req *http.Request) response {
-	query := req.URL.Query()
-	var q gateway.HealthQuery
-	if value := query.Get("upstream_id"); value != "" {
-		id, err := parseID(value)
-		if err != nil {
-			return response{err: errInvalidInput}
-		}
-		q.UpstreamID = id
-	}
-	if value := query.Get("credential_id"); value != "" {
-		id, err := parseID(value)
-		if err != nil {
-			return response{err: errInvalidInput}
-		}
-		q.CredentialID = id
-	}
-	if value := query.Get("include_buckets"); value != "" {
-		switch strings.ToLower(value) {
-		case "1", "true":
-			q.IncludeBuckets = true
-		case "0", "false":
-			q.IncludeBuckets = false
-		default:
-			return response{err: errInvalidInput}
-		}
-	}
-	return readResult(s.runtime.HealthWithQuery(time.Now().UTC(), q), nil)
+// PublicationListBody is the response body for GET /publication.
+type PublicationListBody struct {
+	Items []gateway.Publication `json:"items"`
 }
 
-func (s *Server) runtimeInFlight(req *http.Request) response {
-	query := req.URL.Query()
+// PublicationListResponse wraps PublicationListBody.
+type PublicationListResponse struct {
+	Body PublicationListBody
+}
+
+// RuntimeHealthInput defines query parameters for GET /runtime/health.
+type RuntimeHealthInput struct {
+	UpstreamID     string `query:"upstream_id" doc:"Filter health detail by upstream ID"`
+	CredentialID   string `query:"credential_id" doc:"Filter health detail by credential ID"`
+	IncludeBuckets string `query:"include_buckets" doc:"Include 5m time buckets (1, true, 0, false)"`
+}
+
+// RuntimeHealthResponse wraps gateway.RuntimeHealth.
+type RuntimeHealthResponse struct {
+	Body gateway.RuntimeHealth
+}
+
+// RuntimeInFlightInput defines query parameters for GET /runtime/in-flight.
+type RuntimeInFlightInput struct {
+	CallerID     string `query:"caller_id" doc:"Filter in-flight requests by caller ID"`
+	UpstreamID   string `query:"upstream_id" doc:"Filter in-flight requests by upstream ID"`
+	CredentialID string `query:"credential_id" doc:"Filter in-flight requests by credential ID"`
+	WireModel    string `query:"wire_model" doc:"Filter in-flight requests by upstream wire model"`
+	Limit        string `query:"limit" doc:"Maximum in-flight items to return (1..200, default 200)"`
+}
+
+// RuntimeInFlightResponse wraps gateway.InFlightSnapshot.
+type RuntimeInFlightResponse struct {
+	Body gateway.InFlightSnapshot
+}
+
+// RuntimeInFlightDiagnosticsInput defines path and query parameters for GET /runtime/in-flight/{id}/diagnostics.
+type RuntimeInFlightDiagnosticsInput struct {
+	ID   string `path:"id" doc:"In-flight request ID"`
+	Text string `query:"text" doc:"Include redacted diagnostic text (true or false)"`
+}
+
+// InFlightDiagnosticsBody is the response body for GET /runtime/in-flight/{id}/diagnostics.
+type InFlightDiagnosticsBody struct {
+	Items []observation.Diagnostic `json:"items"`
+}
+
+// InFlightDiagnosticsResponse wraps InFlightDiagnosticsBody.
+type InFlightDiagnosticsResponse struct {
+	Body InFlightDiagnosticsBody
+}
+
+// ClearCooldownsInput wraps ClearCooldownBody.
+type ClearCooldownsInput struct {
+	Body ClearCooldownBody
+}
+
+// ClearCooldownsResponseBody is the response body for POST /runtime/cooldowns/clear.
+type ClearCooldownsResponseBody struct {
+	Cleared int `json:"cleared"`
+}
+
+// ClearCooldownsResponse wraps ClearCooldownsResponseBody.
+type ClearCooldownsResponse struct {
+	Body ClearCooldownsResponseBody
+}
+
+func (s *Server) registerRuntimeRoutes() {
+	registerOp(s, huma.Operation{
+		OperationID: "listPublications",
+		Method:      http.MethodGet,
+		Path:        "/publication",
+		Summary:     "List active runtime publication state per request profile",
+		Tags:        []string{"Runtime"},
+	}, routeOption{access: accessTokenRead, protected: true}, s.listPublications)
+
+	registerOp(s, huma.Operation{
+		OperationID: "getRuntimeHealth",
+		Method:      http.MethodGet,
+		Path:        "/runtime/health",
+		Summary:     "Inspect current-process runtime health and active cooldowns",
+		Tags:        []string{"Runtime"},
+	}, routeOption{access: accessTokenRead, protected: true}, s.getRuntimeHealth)
+
+	registerOp(s, huma.Operation{
+		OperationID: "listRuntimeInFlight",
+		Method:      http.MethodGet,
+		Path:        "/runtime/in-flight",
+		Summary:     "Inspect currently in-flight gateway requests",
+		Tags:        []string{"Runtime"},
+	}, routeOption{access: accessTokenRead, protected: true}, s.listRuntimeInFlight)
+
+	registerOp(s, huma.Operation{
+		OperationID: "getRuntimeInFlightDiagnostics",
+		Method:      http.MethodGet,
+		Path:        "/runtime/in-flight/{id}/diagnostics",
+		Summary:     "Inspect diagnostics for an in-flight gateway request",
+		Tags:        []string{"Runtime"},
+	}, routeOption{access: accessTokenRead, protected: true}, s.getRuntimeInFlightDiagnostics)
+
+	registerOp(s, huma.Operation{
+		OperationID: "clearRuntimeCooldowns",
+		Method:      http.MethodPost,
+		Path:        "/runtime/cooldowns/clear",
+		Summary:     "Clear active runtime cooldowns or suspensions",
+		Tags:        []string{"Runtime"},
+	}, routeOption{access: accessTokenConfigWrite}, s.clearRuntimeCooldowns)
+}
+
+func (s *Server) listPublications(_ context.Context, _ *struct{}) (*PublicationListResponse, error) {
+	items := s.runtime.Publication()
+	if items == nil {
+		items = []gateway.Publication{}
+	}
+	return &PublicationListResponse{Body: PublicationListBody{Items: items}}, nil
+}
+
+func (s *Server) getRuntimeHealth(_ context.Context, input *RuntimeHealthInput) (*RuntimeHealthResponse, error) {
+	upstreamID, err := parseOptionalID(input.UpstreamID)
+	if err != nil {
+		return nil, errInvalidInput
+	}
+	credentialID, err := parseOptionalID(input.CredentialID)
+	if err != nil {
+		return nil, errInvalidInput
+	}
+	includeBuckets, err := parseOptionalFlexBool(input.IncludeBuckets)
+	if err != nil {
+		return nil, errInvalidInput
+	}
+	q := gateway.HealthQuery{
+		UpstreamID:     upstreamID,
+		CredentialID:   credentialID,
+		IncludeBuckets: includeBuckets,
+	}
+	health := s.runtime.HealthWithQuery(time.Now().UTC(), q)
+	if health.Upstreams == nil {
+		health.Upstreams = []gateway.UpstreamHealth{}
+	}
+	if health.Credentials == nil {
+		health.Credentials = []gateway.CredentialHealth{}
+	}
+	if health.Cooldowns == nil {
+		health.Cooldowns = []gateway.ActiveCooldown{}
+	}
+	return &RuntimeHealthResponse{Body: health}, nil
+}
+
+func (s *Server) listRuntimeInFlight(_ context.Context, input *RuntimeInFlightInput) (*RuntimeInFlightResponse, error) {
+	callerID, err := parseOptionalID(input.CallerID)
+	if err != nil {
+		return nil, errInvalidInput
+	}
+	upstreamID, err := parseOptionalID(input.UpstreamID)
+	if err != nil {
+		return nil, errInvalidInput
+	}
+	credentialID, err := parseOptionalID(input.CredentialID)
+	if err != nil {
+		return nil, errInvalidInput
+	}
+	limit, err := parseOptionalIntRange(input.Limit, 200, 1, 200)
+	if err != nil {
+		return nil, errInvalidInput
+	}
 	filter := gateway.InFlightQuery{
-		WireModel: query.Get("wire_model"),
-		Limit:     200,
+		CallerID:     callerID,
+		UpstreamID:   upstreamID,
+		CredentialID: credentialID,
+		WireModel:    input.WireModel,
+		Limit:        limit,
 	}
-	if value := query.Get("caller_id"); value != "" {
-		id, err := parseID(value)
-		if err != nil {
-			return response{err: errInvalidInput}
-		}
-		filter.CallerID = id
+	snap := s.runtime.InFlight(time.Now().UTC(), filter)
+	if snap.Items == nil {
+		snap.Items = []gateway.InFlightRequest{}
 	}
-	if value := query.Get("upstream_id"); value != "" {
-		id, err := parseID(value)
-		if err != nil {
-			return response{err: errInvalidInput}
-		}
-		filter.UpstreamID = id
-	}
-	if value := query.Get("credential_id"); value != "" {
-		id, err := parseID(value)
-		if err != nil {
-			return response{err: errInvalidInput}
-		}
-		filter.CredentialID = id
-	}
-	if value := query.Get("limit"); value != "" {
-		limit, err := strconv.Atoi(value)
-		if err != nil || limit < 1 || limit > 200 {
-			return response{err: errInvalidInput}
-		}
-		filter.Limit = limit
-	}
-	return readResult(s.runtime.InFlight(time.Now().UTC(), filter), nil)
+	return &RuntimeInFlightResponse{Body: snap}, nil
 }
 
-func (s *Server) runtimeInFlightDiagnostics(req *http.Request, id string) response {
-	text := req.URL.Query().Get("text")
-	if text != "" && text != "true" && text != "false" {
-		return response{err: errInvalidInput}
+func (s *Server) getRuntimeInFlightDiagnostics(_ context.Context, input *RuntimeInFlightDiagnosticsInput) (*InFlightDiagnosticsResponse, error) {
+	includeText, err := parseOptionalStrictBool(input.Text)
+	if err != nil {
+		return nil, errInvalidInput
 	}
-	items, ok := s.runtime.InFlightDiagnostics(id, text == "true")
+	items, ok := s.runtime.InFlightDiagnostics(input.ID, includeText)
 	if !ok {
-		return response{err: errNotFound}
+		return nil, errNotFound
 	}
-	return readResult(struct {
-		Items []observation.Diagnostic `json:"items"`
-	}{Items: items}, nil)
+	if items == nil {
+		items = []observation.Diagnostic{}
+	}
+	return &InFlightDiagnosticsResponse{Body: InFlightDiagnosticsBody{Items: items}}, nil
 }
 
-func (s *Server) clearCooldowns(w http.ResponseWriter, req *http.Request, auth database.AdminAuthorization) response {
-	var input struct {
-		Scope           string `json:"scope"`
-		UpstreamID      string `json:"upstream_id"`
-		CredentialID    string `json:"credential_id"`
-		NativeInterface string `json:"native_interface"`
-		Version         string `json:"version"`
-		Operation       string `json:"operation"`
-		WireModel       string `json:"wire_model"`
-	}
-	if err := decode(w, req, &input); err != nil {
-		return response{err: err}
-	}
+func (s *Server) clearRuntimeCooldowns(ctx context.Context, input *ClearCooldownsInput) (*ClearCooldownsResponse, error) {
+	auth, _ := adminAuthFromContext(ctx)
+	body := input.Body
 
 	var selector gateway.CooldownClearSelector
-	hasUpstream := input.UpstreamID != ""
-	hasCred := input.CredentialID != ""
-	hasTargetTuple := strings.TrimSpace(input.NativeInterface) != "" ||
-		strings.TrimSpace(input.Version) != "" ||
-		strings.TrimSpace(input.Operation) != "" ||
-		strings.TrimSpace(input.WireModel) != ""
-	hasFullTargetTuple := strings.TrimSpace(input.NativeInterface) != "" &&
-		strings.TrimSpace(input.Version) != "" &&
-		strings.TrimSpace(input.Operation) != "" &&
-		strings.TrimSpace(input.WireModel) != ""
+	hasUpstream := body.UpstreamID != ""
+	hasCred := body.CredentialID != ""
+	hasTargetTuple := strings.TrimSpace(body.NativeInterface) != "" ||
+		strings.TrimSpace(body.Version) != "" ||
+		strings.TrimSpace(body.Operation) != "" ||
+		strings.TrimSpace(body.WireModel) != ""
+	hasFullTargetTuple := strings.TrimSpace(body.NativeInterface) != "" &&
+		strings.TrimSpace(body.Version) != "" &&
+		strings.TrimSpace(body.Operation) != "" &&
+		strings.TrimSpace(body.WireModel) != ""
 
 	switch {
-	case input.Scope == "all" && !hasUpstream && !hasCred && !hasTargetTuple:
+	case body.Scope == "all" && !hasUpstream && !hasCred && !hasTargetTuple:
 		selector.All = true
-	case hasUpstream && !hasCred && !hasTargetTuple && (input.Scope == "" || input.Scope == gateway.CooldownScopeUpstream):
-		id, err := parseID(input.UpstreamID)
+	case hasUpstream && !hasCred && !hasTargetTuple && (body.Scope == "" || body.Scope == gateway.CooldownScopeUpstream):
+		id, err := parseID(body.UpstreamID)
 		if err != nil {
-			return response{err: errInvalidInput}
+			return nil, errInvalidInput
 		}
 		selector.UpstreamID = id
-	case !hasUpstream && hasCred && !hasTargetTuple && (input.Scope == "" || input.Scope == gateway.CooldownScopeCredential):
-		id, err := parseID(input.CredentialID)
+	case !hasUpstream && hasCred && !hasTargetTuple && (body.Scope == "" || body.Scope == gateway.CooldownScopeCredential):
+		id, err := parseID(body.CredentialID)
 		if err != nil {
-			return response{err: errInvalidInput}
+			return nil, errInvalidInput
 		}
 		selector.CredentialID = id
-	case !hasUpstream && hasCred && hasFullTargetTuple && (input.Scope == "" || input.Scope == gateway.CooldownScopeTarget):
-		id, err := parseID(input.CredentialID)
+	case !hasUpstream && hasCred && hasFullTargetTuple && (body.Scope == "" || body.Scope == gateway.CooldownScopeTarget):
+		id, err := parseID(body.CredentialID)
 		if err != nil {
-			return response{err: errInvalidInput}
+			return nil, errInvalidInput
 		}
 		selector = gateway.CooldownClearSelector{
 			CredentialID:    id,
-			NativeInterface: database.NativeInterface(input.NativeInterface),
-			Version:         input.Version,
-			Operation:       database.NativeOperation(input.Operation),
-			WireModel:       input.WireModel,
+			NativeInterface: database.NativeInterface(body.NativeInterface),
+			Version:         body.Version,
+			Operation:       database.NativeOperation(body.Operation),
+			WireModel:       body.WireModel,
 		}
 	default:
-		return response{err: errInvalidInput}
+		return nil, errInvalidInput
 	}
 
 	var cleared int
-	err := s.store.DeliverAdmin(req.Context(), auth, func(database.AdminAccount) error {
+	if err := s.store.DeliverAdmin(ctx, auth, func(database.AdminAccount) error {
 		cleared = s.runtime.ClearCooldowns(selector)
 		return nil
-	})
-	if err == nil {
-		logging.FromContext(req.Context()).Info("management.runtime.cooldowns_cleared",
-			"account_id", auth.AccountID,
-			"scope", input.Scope,
-			"all", selector.All,
-			"upstream_id", selector.UpstreamID,
-			"credential_id", selector.CredentialID,
-			"native_interface", string(selector.NativeInterface),
-			"operation", string(selector.Operation),
-			"wire_model", selector.WireModel,
-			"cleared", cleared,
-		)
+	}); err != nil {
+		return nil, err
 	}
-	return writeResult(http.StatusOK, map[string]any{"cleared": cleared}, err)
+	logging.FromContext(ctx).Info("management.runtime.cooldowns_cleared",
+		"account_id", auth.AccountID,
+		"scope", body.Scope,
+		"all", selector.All,
+		"upstream_id", selector.UpstreamID,
+		"credential_id", selector.CredentialID,
+		"native_interface", string(selector.NativeInterface),
+		"operation", string(selector.Operation),
+		"wire_model", selector.WireModel,
+		"cleared", cleared,
+	)
+	return &ClearCooldownsResponse{Body: ClearCooldownsResponseBody{Cleared: cleared}}, nil
 }

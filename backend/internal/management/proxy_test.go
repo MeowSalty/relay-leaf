@@ -66,14 +66,9 @@ func testManagementOutboundProxiesLifecycleAndBindings(t *testing.T, config data
 	for _, tc := range invalidCases {
 		t.Run("invalid_"+tc.name, func(t *testing.T) {
 			res := call(http.MethodPost, "/proxies", tc.body, http.StatusBadRequest)
-			var errDoc struct {
-				Error struct {
-					Code  string `json:"code"`
-					Field string `json:"field"`
-				} `json:"error"`
-			}
-			if err := json.Unmarshal(res.Body.Bytes(), &errDoc); err != nil || errDoc.Error.Code != "invalid_input" || errDoc.Error.Field != tc.wantField {
-				t.Fatalf("unexpected error response: %s (want field %q)", res.Body, tc.wantField)
+			prob := decodeProblemResponse(t, res, http.StatusBadRequest, CodeInvalidInput)
+			if prob.Field != tc.wantField {
+				t.Fatalf("unexpected problem response: %s (want field %q)", res.Body, tc.wantField)
 			}
 		})
 	}
@@ -87,7 +82,7 @@ func testManagementOutboundProxiesLifecycleAndBindings(t *testing.T, config data
 	}
 	var created struct {
 		ID     string          `json:"id"`
-		Result operationResult `json:"result"`
+		Result OperationResult `json:"result"`
 	}
 	if err := json.Unmarshal(createRes.Body.Bytes(), &created); err != nil || created.ID == "" || created.Result.Application != gateway.Applied {
 		t.Fatalf("unexpected create payload: %s", createRes.Body)
@@ -226,20 +221,13 @@ func testManagementOutboundProxiesLifecycleAndBindings(t *testing.T, config data
 	}
 
 	delInUse := call(http.MethodDelete, "/proxies/"+created.ID, "", http.StatusConflict)
-	var conflictDoc struct {
-		Error struct {
-			Code    string `json:"code"`
-			Details struct {
-				UpstreamIDs []string `json:"upstream_ids"`
-			} `json:"details"`
-		} `json:"error"`
-	}
-	if err := json.Unmarshal(delInUse.Body.Bytes(), &conflictDoc); err != nil || conflictDoc.Error.Code != "conflict" {
-		t.Fatalf("unexpected delete conflict response: %s", delInUse.Body)
+	conflictProb := decodeProblemResponse(t, delInUse, http.StatusConflict, CodeConflict)
+	if conflictProb.Details == nil {
+		t.Fatalf("expected conflict details with upstream_ids, got %s", delInUse.Body)
 	}
 	wantIDs := []string{up1.ID, up2.UpstreamID, up3.UpstreamID}
 	slices.Sort(wantIDs)
-	gotIDs := slices.Clone(conflictDoc.Error.Details.UpstreamIDs)
+	gotIDs := slices.Clone(conflictProb.Details.UpstreamIDs)
 	slices.Sort(gotIDs)
 	if !slices.Equal(gotIDs, wantIDs) {
 		t.Fatalf("conflict upstream_ids=%v want %v", gotIDs, wantIDs)

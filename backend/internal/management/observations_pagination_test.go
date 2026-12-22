@@ -313,12 +313,10 @@ func TestObservationRequestProfileAndOperationFiltersEndpoints(t *testing.T) {
 			"/observations/stats?view=all&request_profile_id=" + url.QueryEscape(badID),
 		} {
 			res := adminCall(admin, http.MethodGet, endpoint, "", cookie)
-			var prob struct {
-				Error struct {
-					Code string `json:"code"`
-				} `json:"error"`
-			}
-			if res.Code != http.StatusBadRequest || json.Unmarshal(res.Body.Bytes(), &prob) != nil || prob.Error.Code != "invalid_input" {
+			assertProblemContentType(t, res)
+			var prob Problem
+			if res.Code != http.StatusBadRequest || json.Unmarshal(res.Body.Bytes(), &prob) != nil ||
+				prob.Type != "about:blank" || prob.Status != http.StatusBadRequest || prob.Detail == "" || prob.Code != CodeInvalidInput {
 				t.Fatalf("GET %s = %d %s, want 400 invalid_input", endpoint, res.Code, res.Body)
 			}
 		}
