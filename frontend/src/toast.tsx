@@ -166,7 +166,7 @@ function ToastCard({ item }: { item: ToastItem }) {
           <div className="toast-actions">
             <button
               type="button"
-              className="button button-outline !min-h-7 !px-2.5 !py-1 !text-xs"
+              className="button button-outline button-sm"
               onClick={() => {
                 item.action?.onClick();
                 dismissToast(item.id);

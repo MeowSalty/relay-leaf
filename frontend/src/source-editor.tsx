@@ -7,6 +7,7 @@ import { tags } from "@lezer/highlight";
 import { basicSetup } from "codemirror";
 import { useEffect, useRef } from "react";
 import type { Problem } from "./api";
+import { Button } from "./ui";
 
 class ErrorDotMarker extends GutterMarker {
   override eq(other: GutterMarker) {
@@ -252,32 +253,20 @@ export default function SourceEditor({ value, onChange, problem }: {
   const hasLineProblem = typeof problem?.line === "number" && problem.line >= 1;
 
   return (
-    <div className="editor" style={hasLineProblem ? { borderColor: "var(--danger-border)" } : undefined}>
+    <div className="editor" data-error={hasLineProblem || undefined}>
       {hasLineProblem && problem && (
-        <div
-          role="status"
-          style={{
-            backgroundColor: "var(--danger-bg)",
-            color: "var(--danger-fg)",
-            borderBottom: "1px solid var(--danger-border)",
-          }}
-          className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2 text-xs"
-        >
+        <div role="status" className="editor-error-bar">
           <div className="mono-num min-w-0 flex-1 leading-5 font-medium break-words">
             Starlark 策略校验未通过：第 {problem.line} 行，第 {problem.column ?? 1} 列 — {problem.message}
           </div>
-          <button
-            type="button"
+          <Button
+            variant="outline"
+            size="xs"
+            className="mono-num shrink-0"
             onClick={jumpToProblemLine}
-            style={{
-              color: "var(--danger-fg)",
-              borderColor: "var(--danger-border)",
-              backgroundColor: "var(--card)",
-            }}
-            className="mono-num shrink-0 rounded-[6px] border px-2.5 py-1 text-xs font-semibold transition-opacity hover:opacity-85"
           >
             定位到第 {problem.line} 行
-          </button>
+          </Button>
         </div>
       )}
       <div ref={mountRef} />

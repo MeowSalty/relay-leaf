@@ -37,7 +37,7 @@ export function SecretInput({
         autoCapitalize={autoCapitalize}
         autoCorrect={autoCorrect}
         disabled={disabled}
-        className={"font-mono !pr-9" + (className ? " " + className : "")}
+        className={"font-mono" + (className ? " " + className : "")}
       />
       <button
         type="button"
@@ -388,7 +388,7 @@ export function InlineSecretField({
                 onClick={() => void copyRevealed()}
               >
                 {copyStatus === "copied"
-                  ? <Check size={12} style={{ color: "var(--good-fg)" }} aria-hidden />
+                  ? <Check size={12} className="text-good" aria-hidden />
                   : <Copy size={12} aria-hidden />}
                 <span>{copyStatus === "copied" ? "已复制" : copyStatus === "failed" ? "请手动复制" : "复制"}</span>
               </button>
@@ -475,7 +475,7 @@ export function InlineSecretField({
           <div>
             <Button
               variant="outline"
-              className="!min-h-7.5 !px-2.5 !py-1 !text-xs"
+              size="sm"
               disabled={disabled}
               onClick={() => void reveal()}
             >

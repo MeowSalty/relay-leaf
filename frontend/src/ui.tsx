@@ -2,7 +2,7 @@ import * as AlertDialog from "@radix-ui/react-alert-dialog";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useBlocker } from "@tanstack/react-router";
 import {
-  AlertCircle, ArrowLeft, ArrowUpRight, Check, ChevronRight, CircleAlert, CircleHelp, Clock3, Copy, Plus, RefreshCw, RotateCcw, X,
+  AlertCircle, ArrowLeft, ArrowUpRight, Check, CircleAlert, CircleHelp, Clock3, Copy, Plus, RefreshCw, RotateCcw, X,
 } from "lucide-react";
 import { useEffect, useRef, useState, type ComponentPropsWithRef, type ReactNode } from "react";
 import {
@@ -11,10 +11,18 @@ import {
 } from "./api";
 import { toast } from "./toast";
 
-export function Button({ variant = "default", className = "", type = "button", ...props }: ComponentPropsWithRef<"button"> & {
-  variant?: "default" | "outline" | "quiet" | "danger";
+export function Button({
+  variant = "default",
+  size = "default",
+  className = "",
+  type = "button",
+  ...props
+}: ComponentPropsWithRef<"button"> & {
+  variant?: "default" | "outline" | "quiet" | "quiet-danger" | "danger";
+  size?: "default" | "sm" | "xs";
 }) {
-  return <button type={type} className={"button button-" + variant + (className ? " " + className : "")} {...props} />;
+  const sizeClass = size === "default" ? "" : " button-" + size;
+  return <button type={type} className={"button button-" + variant + sizeClass + (className ? " " + className : "")} {...props} />;
 }
 
 export function CredentialLayout({ items, active, onSelect, actions, children }: {
@@ -57,7 +65,7 @@ export function PageHeader({ title, description, actions, parent }: {
   parent?: ReactNode;
 }) {
   return <header className="page-heading">
-    {parent && <div className="breadcrumb"><ArrowLeft size={13} /> {parent} <ChevronRight size={13} /></div>}
+    {parent && <div className="breadcrumb"><ArrowLeft size={13} /> {parent}</div>}
     <div className="heading-row">
       <div><h1>{title}</h1>{description && <p>{description}</p>}</div>
       {actions && <div className="heading-actions">{actions}</div>}
@@ -95,11 +103,16 @@ export function Panel({ title, description, actions, children, className = "" }:
   </section>;
 }
 
-export function Field({ label, hint, error, children }: {
-  label: ReactNode; hint?: ReactNode; error?: ReactNode; children: ReactNode;
+export function Field({ label, labelExtra, hint, error, children }: {
+  label: ReactNode; labelExtra?: ReactNode; hint?: ReactNode; error?: ReactNode; children: ReactNode;
 }) {
   return <label className="field">
-    <span>{label}</span>
+    {labelExtra ? (
+      <span className="flex flex-wrap items-center justify-between gap-2">
+        <span>{label}</span>
+        {labelExtra}
+      </span>
+    ) : <span>{label}</span>}
     {children}
     {error ? <span role="alert" className="field-error">{error}</span> : hint && <small>{hint}</small>}
   </label>;
@@ -124,10 +137,16 @@ export function StringRows({ value, onChange }: { value: string[]; onChange: (va
   }} />;
 }
 
-export function Badge({ children, tone = "neutral", dot = true, className = "", title }: {
-  children: ReactNode; tone?: "neutral" | "good" | "warn" | "danger"; dot?: boolean; className?: string; title?: string;
+export function Badge({ children, tone = "neutral", dot = false, size = "default", className = "", title }: {
+  children: ReactNode;
+  tone?: "neutral" | "good" | "warn" | "danger";
+  dot?: boolean;
+  size?: "default" | "sm";
+  className?: string;
+  title?: string;
 }) {
-  return <span className={"badge badge-" + tone + (className ? " " + className : "")} title={title}>
+  const sizeClass = size === "sm" ? " badge-sm" : "";
+  return <span className={"badge badge-" + tone + sizeClass + (className ? " " + className : "")} title={title}>
     {dot && <span aria-hidden className="badge-dot" />}{children}
   </span>;
 }
@@ -620,6 +639,9 @@ export function Confirm({
   description,
   onConfirm,
   dangerous = true,
+  triggerVariant,
+  triggerSize = "default",
+  triggerClassName = "",
   disabled,
   confirmLabel,
   cancelLabel = "取消",
@@ -630,14 +652,18 @@ export function Confirm({
   description: ReactNode;
   onConfirm: () => void;
   dangerous?: boolean;
+  triggerVariant?: "default" | "outline" | "quiet" | "quiet-danger" | "danger";
+  triggerSize?: "default" | "sm" | "xs";
+  triggerClassName?: string;
   disabled?: boolean;
   confirmLabel?: string;
   cancelLabel?: string;
   triggerTitle?: string;
 }) {
+  const resolvedTriggerVariant = triggerVariant ?? (dangerous ? "danger" : "outline");
   return <AlertDialog.Root>
     <AlertDialog.Trigger asChild>
-      <Button variant={dangerous ? "danger" : "outline"} disabled={disabled} title={triggerTitle}>{label}</Button>
+      <Button variant={resolvedTriggerVariant} size={triggerSize} className={triggerClassName} disabled={disabled} title={triggerTitle}>{label}</Button>
     </AlertDialog.Trigger>
     <AlertDialog.Portal>
       <AlertDialog.Overlay className="dialog-overlay" />
@@ -655,8 +681,12 @@ export function Confirm({
   </AlertDialog.Root>;
 }
 
-export function DateTime({ value }: { value: string }) {
+export function DateTime({ value, icon = false }: { value: string; icon?: boolean }) {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return <>{value}</>;
-  return <time dateTime={value} className="mono-num inline-flex items-center gap-1.5"><Clock3 size={13} />{date.toLocaleString("zh-CN", { hour12: false })}</time>;
+  const text = date.toLocaleString("zh-CN", { hour12: false });
+  if (!icon) {
+    return <time dateTime={value} className="mono-num">{text}</time>;
+  }
+  return <time dateTime={value} className="mono-num inline-flex items-center gap-1.5"><Clock3 size={13} />{text}</time>;
 }
