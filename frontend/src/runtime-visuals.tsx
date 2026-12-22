@@ -875,7 +875,7 @@ export function RuntimeStatusPills({
                 key={key}
                 type="button"
                 aria-label={aria}
-                className="flex-1 rounded-[2.5px] p-0 transition-transform duration-100 hover:scale-y-115 focus-visible:outline-1"
+                className="flex-1 rounded-[2.5px] p-0 transition-opacity duration-100 hover:opacity-75 focus-visible:outline-1"
                 style={
                   visual.kind === "solid"
                     ? { background: visual.color }
@@ -977,8 +977,8 @@ function ConcurrencyChip({
       {waiting > 0 && (
         <Badge
           tone="warn"
-          dot={false}
-          className="mono-num !px-1.5 !py-0 !text-[11px]"
+          size="sm"
+          className="mono-num"
           title="等待并发槽位的请求数（多候选同时监听时可能存在重叠计数）"
         >
           排队 {waiting}
@@ -1057,6 +1057,15 @@ export function RuntimeSummaryCell({
           ? "warn"
           : "good";
 
+  const rateTextClass =
+    rateTone === "danger"
+      ? "font-medium text-danger"
+      : rateTone === "warn"
+        ? "font-medium text-warn"
+        : rateTone === "good"
+          ? "font-medium text-good"
+          : "font-medium text-foreground";
+
   const completelyQuiet =
     state === "idle" &&
     !hasCalls &&
@@ -1073,13 +1082,13 @@ export function RuntimeSummaryCell({
       />
       <div className="flex min-w-0 flex-wrap items-center gap-1.5">
         {state === "suspended" && (
-          <Badge tone="danger" className="mono-num">
+          <Badge tone="danger" dot size="sm" className="mono-num">
             {suspensions > 1 ? `隔离 ${suspensions}` : "已隔离"}
           </Badge>
         )}
-        {state === "degraded" && <Badge tone="warn">降级</Badge>}
+        {state === "degraded" && <Badge tone="warn" dot size="sm">降级</Badge>}
         {entry.active_cooldowns > 0 && (
-          <Badge tone="warn" dot={false} className="mono-num">
+          <Badge tone="warn" size="sm" className="mono-num">
             冷却 {entry.active_cooldowns}
           </Badge>
         )}
@@ -1093,11 +1102,11 @@ export function RuntimeSummaryCell({
         {hasCalls ? (
           rate != null ? (
             <span
+              className="mono-num whitespace-nowrap"
               title={`近 ${windowLabel}：共 ${entry.window.total} 次，2xx ${entry.window.success_2xx}，429 ${entry.window.rate_limited_429}，4xx ${entry.window.client_4xx}，5xx/传输 ${entry.window.server_or_transport}，取消 ${entry.window.canceled}`}
             >
-              <Badge tone={rateTone} dot={false} className="mono-num">
-                {rate}（{formatInteger(entry.window.total)}）
-              </Badge>
+              <span className={rateTextClass}>{rate}</span>
+              <span className="text-muted-foreground">（{formatInteger(entry.window.total)}）</span>
             </span>
           ) : (
             <span className="mono-num text-muted-foreground">
@@ -1129,6 +1138,32 @@ const outcomeLegendItems = [
   { label: "取消", color: "var(--muted-fg)" },
 ];
 
+function useMeasuredWidth(defaultWidth = 460, minWidth = 240) {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState<number>(defaultWidth);
+
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    const updateWidth = (rawW: number) => {
+      if (!Number.isFinite(rawW) || rawW <= 0) return;
+      const next = Math.max(minWidth, Math.round(rawW));
+      setWidth((prev) => (prev === next ? prev : next));
+    };
+    updateWidth(el.getBoundingClientRect().width);
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        updateWidth(entry.contentRect?.width ?? el.getBoundingClientRect().width);
+      }
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [minWidth]);
+
+  return [containerRef, width] as const;
+}
+
 function RuntimeBucketChart({
   buckets,
   windowLabel,
@@ -1144,6 +1179,8 @@ function RuntimeBucketChart({
 }) {
   const navigate = useNavigate();
   const tooltip = usePortalTooltip();
+  const [outcomeContainerRef, outcomeSvgW] = useMeasuredWidth(460, 240);
+  const [latencyContainerRef, latencySvgW] = useMeasuredWidth(460, 240);
   const [selectedMetric, setSelectedMetric] = useState<LatencyMetricKey | null>(null);
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
 
@@ -1236,8 +1273,7 @@ function RuntimeBucketChart({
     });
   }
 
-  // Shared SVG vertical geometry so both baselines line up horizontally
-  const svgW = 460;
+  // Shared SVG vertical geometry so both baselines line up horizontally; widths are 1:1 CSS pixels via ResizeObserver
   const svgH = 156;
   const padTop = 14;
   const padBottom = 24;
@@ -1247,9 +1283,9 @@ function RuntimeBucketChart({
 
   // Left chart: outcome counts
   const outcomePadLeft = 38;
-  const outcomePlotW = svgW - outcomePadLeft - padRight;
+  const outcomePlotW = Math.max(80, outcomeSvgW - outcomePadLeft - padRight);
   const outcomeSlotStepX = outcomePlotW / slots.length;
-  const barW = Math.min(20, outcomeSlotStepX * 0.48);
+  const barW = Math.min(20, Math.max(6, outcomeSlotStepX * 0.48));
   const outcomeCenterX = (idx: number) =>
     outcomePadLeft + idx * outcomeSlotStepX + outcomeSlotStepX / 2;
   const toCountY = (val: number) =>
@@ -1257,9 +1293,9 @@ function RuntimeBucketChart({
 
   // Right chart: latency distribution
   const latencyPadLeft = 48;
-  const latencyPlotW = svgW - latencyPadLeft - padRight;
+  const latencyPlotW = Math.max(80, latencySvgW - latencyPadLeft - padRight);
   const latencySlotStepX = latencyPlotW / slots.length;
-  const boxW = Math.min(18, latencySlotStepX * 0.42);
+  const boxW = Math.min(18, Math.max(6, latencySlotStepX * 0.42));
   const capW = Math.min(12, boxW * 0.65);
   const latencyCenterX = (idx: number) =>
     latencyPadLeft + idx * latencySlotStepX + latencySlotStepX / 2;
@@ -1290,9 +1326,9 @@ function RuntimeBucketChart({
 
   return (
     <>
-      <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
-        {/* Left Card: Outcome Distribution (SVG Slim Stacked Bars) */}
-        <div className="flex min-w-0 flex-col gap-2 rounded-[8px] border border-border bg-muted/15 p-3">
+      <div className="grid grid-cols-1 divide-y divide-border border-b border-border last:border-b-0 lg:grid-cols-2 lg:divide-x lg:divide-y-0">
+        {/* Left Section: Outcome Distribution (SVG Slim Stacked Bars) */}
+        <div className="flex min-w-0 flex-col gap-2 px-4.5 py-3.5">
           <div className="flex min-h-[28px] flex-wrap items-center justify-between gap-x-2 gap-y-0.5">
             <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
               <span className="text-xs font-semibold text-foreground">
@@ -1324,10 +1360,12 @@ function RuntimeBucketChart({
             )}
           </div>
 
-          <div className="mt-auto w-full">
+          <div ref={outcomeContainerRef} className="mt-auto min-w-0 w-full">
             <svg
-              viewBox={`0 0 ${svgW} ${svgH}`}
-              className="block h-auto w-full select-none"
+              height={svgH}
+              viewBox={`0 0 ${outcomeSvgW} ${svgH}`}
+              className="block w-full select-none"
+              style={{ height: svgH }}
               role="img"
               aria-label="近 1 小时 12 槽位结果分布堆叠柱图"
               onMouseLeave={clearChartHover}
@@ -1340,7 +1378,7 @@ function RuntimeBucketChart({
                   <g key={i}>
                     <line
                       x1={outcomePadLeft}
-                      x2={svgW - padRight}
+                      x2={outcomeSvgW - padRight}
                       y1={y}
                       y2={y}
                       stroke="var(--border)"
@@ -1459,7 +1497,7 @@ function RuntimeBucketChart({
                     </text>
                   )}
                   <text
-                    x={svgW - padRight}
+                    x={outcomeSvgW - padRight}
                     y={svgH - 6}
                     textAnchor="end"
                     fill="var(--muted-fg)"
@@ -1490,7 +1528,7 @@ function RuntimeBucketChart({
                     role={hasData ? "button" : undefined}
                     tabIndex={hasData ? 0 : undefined}
                     aria-label={ariaLabel}
-                    className={hasData ? "cursor-pointer" : undefined}
+                    className={hasData ? "svg-hit-target cursor-pointer" : undefined}
                     onMouseEnter={(e) => {
                       setHoverIdx(idx);
                       tooltip.show(
@@ -1535,8 +1573,8 @@ function RuntimeBucketChart({
           </div>
         </div>
 
-        {/* Right Card: Latency Distribution (SVG P50-P95 Range Bars + Min/Max Whiskers) */}
-        <div className="flex min-w-0 flex-col gap-2 rounded-[8px] border border-border bg-muted/15 p-3">
+        {/* Right Section: Latency Distribution (SVG P50-P95 Range Bars + Min/Max Whiskers) */}
+        <div className="flex min-w-0 flex-col gap-2 px-4.5 py-3.5">
           <div className="flex min-h-[28px] flex-wrap items-center justify-between gap-2">
             <span className="text-xs font-semibold text-foreground">
               {windowLabel ? `近 ${windowLabel}延迟分布` : "近 1 小时延迟分布"}
@@ -1553,7 +1591,6 @@ function RuntimeBucketChart({
                     aria-selected={isActive}
                     data-active={isActive}
                     title={meta.title}
-                    className="!px-2 !py-0.5 !text-[11.5px]"
                     onClick={() => {
                       setSelectedMetric(key);
                       setHoverIdx(null);
@@ -1609,10 +1646,12 @@ function RuntimeBucketChart({
             )}
           </div>
 
-          <div className="mt-auto w-full">
+          <div ref={latencyContainerRef} className="mt-auto min-w-0 w-full">
             <svg
-              viewBox={`0 0 ${svgW} ${svgH}`}
-              className="block h-auto w-full select-none"
+              height={svgH}
+              viewBox={`0 0 ${latencySvgW} ${svgH}`}
+              className="block w-full select-none"
+              style={{ height: svgH }}
               role="img"
               aria-label={`近 1 小时 ${activeMetricMeta.label} 延迟分位区间柱图`}
               onMouseLeave={clearChartHover}
@@ -1624,7 +1663,7 @@ function RuntimeBucketChart({
                   <g key={i}>
                     <line
                       x1={latencyPadLeft}
-                      x2={svgW - padRight}
+                      x2={latencySvgW - padRight}
                       y1={y}
                       y2={y}
                       stroke="var(--border)"
@@ -1844,7 +1883,7 @@ function RuntimeBucketChart({
                     </text>
                   )}
                   <text
-                    x={svgW - padRight}
+                    x={latencySvgW - padRight}
                     y={svgH - 6}
                     textAnchor="end"
                     fill="var(--muted-fg)"
@@ -1876,7 +1915,7 @@ function RuntimeBucketChart({
                     role={hasData ? "button" : undefined}
                     tabIndex={hasData ? 0 : undefined}
                     aria-label={ariaLabel}
-                    className={hasData ? "cursor-pointer" : undefined}
+                    className={hasData ? "svg-hit-target cursor-pointer" : undefined}
                     onMouseEnter={(e) => {
                       setHoverIdx(idx);
                       tooltip.show(
@@ -1985,15 +2024,14 @@ function FailureTags({
   return (
     <div className="mt-1 flex flex-wrap items-center gap-1">
       {failure.status != null && failure.status > 0 && (
-        <Badge tone={statusTone} dot={false} className="mono-num !px-1.5 !py-0 !text-[11px]">
+        <Badge tone={statusTone} size="sm" className="mono-num">
           HTTP {failure.status}
         </Badge>
       )}
       {transport && (
         <Badge
           tone="danger"
-          dot={false}
-          className="!px-1.5 !py-0 !text-[11px]"
+          size="sm"
           title={transport.title}
         >
           {transport.text}
@@ -2053,20 +2091,20 @@ function ShortWindowTargetsTable({
   );
 
   return (
-    <div className="grid gap-2 border-t border-border pt-3">
-      <div className="flex flex-wrap items-center justify-between gap-2">
+    <div className="border-b border-border last:border-b-0">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-subtle px-4.5 py-2">
         <div className="flex flex-wrap items-center gap-2">
-          <h3 className="text-xs font-semibold text-foreground">
+          <h3 className="tabular-nums text-xs font-semibold text-foreground">
             子目标健康状态（{sorted.length}）
           </h3>
           {degradedCount > 0 && (
-            <Badge tone="warn" className="mono-num">
+            <Badge tone="warn" size="sm" className="mono-num">
               含 {degradedCount} 个降级目标
             </Badge>
           )}
         </div>
       </div>
-      <div className="table-scroll rounded-[7px] border border-border">
+      <div className="table-scroll">
         <table className="data-table">
           <thead>
             <tr>
@@ -2115,7 +2153,7 @@ function ShortWindowTargetsTable({
                     </code>
                   </td>
                   <td className="whitespace-nowrap">
-                    <Badge tone={t.degraded ? "warn" : "good"}>
+                    <Badge tone={t.degraded ? "warn" : "good"} size="sm">
                       {t.degraded ? "降级" : "正常"}
                     </Badge>
                   </td>
@@ -2135,7 +2173,7 @@ function ShortWindowTargetsTable({
                   </td>
                   <td className="whitespace-nowrap text-right">
                     <Link
-                      className="button button-quiet !min-h-7 !px-2 !py-0.5 !text-xs whitespace-nowrap"
+                      className="button button-quiet button-xs whitespace-nowrap"
                       to="/$category"
                       params={{ category: "observations" }}
                       search={buildDrillDownSearch({
@@ -2330,7 +2368,7 @@ function RuntimeDetailPanel({ kind, id }: { kind: "upstream" | "credential"; id:
   const actionControls = (
     <>
       <Link
-        className="button button-quiet !min-h-7.5 !px-2 !py-1 !text-xs"
+        className="button button-quiet button-sm"
         to="/$category"
         params={{ category: "analytics" }}
         search={analyticsSearch as never}
@@ -2338,7 +2376,7 @@ function RuntimeDetailPanel({ kind, id }: { kind: "upstream" | "credential"; id:
         <BarChart3 size={13} />查看统计
       </Link>
       <Link
-        className="button button-quiet !min-h-7.5 !px-2 !py-1 !text-xs"
+        className="button button-quiet button-sm"
         to="/$category"
         params={{ category: "observations" }}
         search={observationsSearch as never}
@@ -2346,18 +2384,18 @@ function RuntimeDetailPanel({ kind, id }: { kind: "upstream" | "credential"; id:
         <ListTree size={13} />查看明细
       </Link>
       <Button
-        variant={autoRefresh ? "default" : "outline"}
-        className="!min-h-7.5 !px-2 !py-1 !text-xs"
+        variant="outline"
+        size="sm"
         aria-pressed={autoRefresh}
         title={autoRefresh ? "每 15 秒自动刷新运行态，点击暂停" : "开启后每 15 秒自动刷新运行态"}
         onClick={() => setAutoRefresh((prev) => !prev)}
       >
-        <Activity size={13} className={autoRefresh ? "animate-pulse" : undefined} />
+        {autoRefresh ? <span className="live-dot" aria-hidden /> : <Activity size={13} />}
         {autoRefresh ? "自动刷新 15 秒" : "自动刷新"}
       </Button>
       <Button
         variant="outline"
-        className="!min-h-7.5 !px-2 !py-1 !text-xs"
+        size="sm"
         disabled={query.isFetching}
         onClick={() => void query.refetch()}
       >
@@ -2366,7 +2404,7 @@ function RuntimeDetailPanel({ kind, id }: { kind: "upstream" | "credential"; id:
       </Button>
       <Button
         variant="quiet"
-        className="!min-h-7.5 !px-2 !py-1 !text-xs"
+        size="sm"
         aria-expanded={isExpanded}
         onClick={() => setUserExpanded(isExpanded ? (completelyIdle ? null : false) : true)}
       >
@@ -2510,6 +2548,7 @@ function RuntimeDetailPanel({ kind, id }: { kind: "upstream" | "credential"; id:
               {cooldowns.length > 0 && (
                 <Confirm
                   dangerous={false}
+                  triggerSize="sm"
                   label={kind === "upstream" ? "解除全部" : "解除本凭据全部"}
                   confirmLabel="解除全部"
                   title={kind === "upstream" ? "解除该上游全部冷却与隔离" : "解除本凭据全部冷却与隔离"}
@@ -2525,13 +2564,17 @@ function RuntimeDetailPanel({ kind, id }: { kind: "upstream" | "credential"; id:
       }
     >
       {isExpanded && (
-        <div className="grid gap-3.5 p-4">
-          {query.error && <ErrorNotice error={query.error} reload={() => void query.refetch()} />}
+        <div className="min-w-0">
+          {query.error && (
+            <div className="border-b border-border p-4">
+              <ErrorNotice error={query.error} reload={() => void query.refetch()} />
+            </div>
+          )}
 
-          {/* 4 High-Information-Density Cards */}
-          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 xl:grid-cols-4">
-            {/* Card 1: 实时状态与并发 */}
-            <div className="flex min-w-0 flex-col justify-between gap-2.5 rounded-[8px] border border-border bg-muted/20 px-3.5 py-3">
+          {/* 4 High-Information-Density KPI Strip */}
+          <div className="grid grid-cols-1 divide-y divide-border border-b border-border sm:grid-cols-2 lg:grid-cols-4 lg:divide-x lg:divide-y-0">
+            {/* Metric 1: 实时状态与并发 */}
+            <div className="flex min-w-0 flex-col justify-between gap-2.5 px-4.5 py-3.5">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-medium text-muted-foreground">实时状态与并发</span>
                 <HealthStateBadge state={effectiveState} />
@@ -2553,8 +2596,8 @@ function RuntimeDetailPanel({ kind, id }: { kind: "upstream" | "credential"; id:
                   {waiting > 0 && (
                     <Badge
                       tone="warn"
-                      dot={false}
-                      className="mono-num !px-1.5 !py-0 !text-[11px]"
+                      size="sm"
+                      className="mono-num"
                       title="当前等待并发槽位的请求数；当单个请求同时监听多个候选上游的容量释放时，各上游排队数可能存在重叠计数。"
                     >
                       排队 {waiting}
@@ -2610,8 +2653,8 @@ function RuntimeDetailPanel({ kind, id }: { kind: "upstream" | "credential"; id:
               </div>
             </div>
 
-            {/* Card 2: 近 1 小时结果 */}
-            <div className="flex min-w-0 flex-col justify-between gap-2.5 rounded-[8px] border border-border bg-muted/20 px-3.5 py-3">
+            {/* Metric 2: 近 1 小时结果 */}
+            <div className="flex min-w-0 flex-col justify-between gap-2.5 px-4.5 py-3.5">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-medium text-muted-foreground">
                   {windowLabel ? `近 ${windowLabel}结果` : "近 1 小时结果"}
@@ -2655,8 +2698,8 @@ function RuntimeDetailPanel({ kind, id }: { kind: "upstream" | "credential"; id:
               </div>
             </div>
 
-            {/* Card 3: 响应延迟 (P50 / P95) */}
-            <div className="flex min-w-0 flex-col justify-between gap-2 rounded-[8px] border border-border bg-muted/20 px-3.5 py-3">
+            {/* Metric 3: 响应延迟 (P50 / P95) */}
+            <div className="flex min-w-0 flex-col justify-between gap-2 px-4.5 py-3.5">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-medium text-muted-foreground">响应延迟</span>
                 <span className="mono-num grid grid-cols-[3.6rem_3.6rem] gap-1 text-right text-[11px] text-muted-foreground">
@@ -2707,8 +2750,8 @@ function RuntimeDetailPanel({ kind, id }: { kind: "upstream" | "credential"; id:
               </div>
             </div>
 
-            {/* Card 4: 最近动态 */}
-            <div className="flex min-w-0 flex-col justify-between gap-2 rounded-[8px] border border-border bg-muted/20 px-3.5 py-3">
+            {/* Metric 4: 最近动态 */}
+            <div className="flex min-w-0 flex-col justify-between gap-2 px-4.5 py-3.5">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-medium text-muted-foreground">最近动态</span>
                 {entry?.last_call_at && (
@@ -2818,25 +2861,26 @@ function RuntimeDetailPanel({ kind, id }: { kind: "upstream" | "credential"; id:
 
           {/* Active Cooldowns & Suspensions */}
           {cooldowns.length > 0 && (
-            <div className="grid gap-2 border-t border-border pt-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-subtle px-4.5 py-2">
                 <div className="flex flex-wrap items-center gap-2">
-                  <h3 className="text-xs font-semibold text-foreground">
+                  <h3 className="tabular-nums text-xs font-semibold text-foreground">
                     {kind === "upstream" ? "当前冷却与隔离目标" : "当前冷却与隔离明细"}（{cooldowns.length}）
                   </h3>
                   {activeSuspensionCount > 0 && (
-                    <Badge tone="danger" dot={false} className="mono-num !text-[11px]">
+                    <Badge tone="danger" size="sm" className="mono-num">
                       <AlertTriangle size={10} />隔离 {activeSuspensionCount}
                     </Badge>
                   )}
                   {activeCooldownCount > 0 && (
-                    <Badge tone="warn" dot={false} className="mono-num !text-[11px]">
+                    <Badge tone="warn" size="sm" className="mono-num">
                       冷却 {activeCooldownCount}
                     </Badge>
                   )}
                 </div>
                 <Confirm
                   dangerous={false}
+                  triggerSize="xs"
                   label={kind === "upstream" ? "解除该上游全部" : "解除本凭据全部"}
                   confirmLabel="解除全部"
                   title={kind === "upstream" ? "解除该上游全部冷却与隔离" : "解除本凭据全部冷却与隔离"}
@@ -2845,7 +2889,7 @@ function RuntimeDetailPanel({ kind, id }: { kind: "upstream" | "credential"; id:
                   onConfirm={() => void clearAction.clearAll(kind, id)}
                 />
               </div>
-              <div className="table-scroll rounded-[7px] border border-border">
+              <div className="table-scroll">
                 <table className="data-table">
                   <thead>
                     <tr>
@@ -2882,17 +2926,15 @@ function RuntimeDetailPanel({ kind, id }: { kind: "upstream" | "credential"; id:
                       return (
                         <tr key={rowKey}>
                           <td>
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              <Badge tone={isSuspend ? "danger" : "warn"}>
+                            <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+                              <Badge tone={isSuspend ? "danger" : "warn"} size="sm">
                                 {isSuspend ? "隔离" : "冷却"}
                               </Badge>
-                              <Badge tone="neutral" dot={false}>
-                                {blockScopeLabel(scope)}
-                              </Badge>
+                              <span>· {blockScopeLabel(scope)}</span>
                               {!isSuspend && typeof item.level === "number" && Number.isInteger(item.level) && item.level > 0 && (
-                                <Badge tone="neutral" dot={false} className="mono-num" title={`连续失败冷却第 ${item.level} 级`}>
-                                  第 {item.level} 级
-                                </Badge>
+                                <span className="mono-num" title={`连续失败冷却第 ${item.level} 级`}>
+                                  · L{item.level}
+                                </span>
                               )}
                             </div>
                           </td>
@@ -2925,7 +2967,7 @@ function RuntimeDetailPanel({ kind, id }: { kind: "upstream" | "credential"; id:
                           <td>
                             <div className="grid gap-0.5">
                               <div>
-                                <Badge tone={triggerTone}>
+                                <Badge tone={triggerTone} size="sm">
                                   {cooldownTriggerLabel(item.trigger, item.trigger_status)}
                                 </Badge>
                               </div>
@@ -2940,7 +2982,7 @@ function RuntimeDetailPanel({ kind, id }: { kind: "upstream" | "credential"; id:
                           <td className="text-right">
                             <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
                               <Link
-                                className="button button-quiet !min-h-7 !px-2 !py-0.5 !text-xs whitespace-nowrap"
+                                className="button button-quiet button-xs whitespace-nowrap"
                                 to="/$category"
                                 params={{ category: "observations" }}
                                 search={buildDrillDownSearch({
@@ -2955,6 +2997,7 @@ function RuntimeDetailPanel({ kind, id }: { kind: "upstream" | "credential"; id:
                               </Link>
                               <Confirm
                                 dangerous={false}
+                                triggerSize="xs"
                                 label={isSuspend ? "解除隔离" : "解除冷却"}
                                 confirmLabel="确认解除"
                                 title={isSuspend ? "解除隔离" : "解除冷却"}

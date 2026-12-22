@@ -455,7 +455,7 @@ function httpStatusTone(status: number): "good" | "warn" | "danger" | "neutral" 
 }
 
 function responseModeLabel(mode?: string): { label: string; tone: "good" | "neutral" } | undefined {
-  if (mode === "sse") return { label: "SSE", tone: "good" };
+  if (mode === "sse") return { label: "SSE", tone: "neutral" };
   if (mode === "non_stream") return { label: "非流式", tone: "neutral" };
   if (mode === "none") return { label: "无响应", tone: "neutral" };
   return undefined;
@@ -656,7 +656,7 @@ function resolveReportedModelMismatch(item: Observation): string | undefined {
   return reported;
 }
 
-function UsageRingCell({ summary, observationState }: { summary?: ParsedUsageSummary; observationState?: string }) {
+function UsageSummaryCell({ summary, observationState }: { summary?: ParsedUsageSummary; observationState?: string }) {
   if (!summary) {
     if (observationState === "not_applicable") {
       return (
@@ -670,12 +670,15 @@ function UsageRingCell({ summary, observationState }: { summary?: ParsedUsageSum
     }
     return <span className="text-muted-foreground">—</span>;
   }
-  const circ = 2 * Math.PI * 11;
-  const denom = Math.max(1, summary.cacheRead + summary.freshInput + summary.output);
-  const cacheLen = (summary.cacheRead / denom) * circ;
-  const freshInLen = (summary.freshInput / denom) * circ;
-  const outLen = Math.max(0, circ - cacheLen - freshInLen);
   const cachePctText = formatCacheRate(summary.cachePct);
+  const regularOutput = Math.max(0, summary.output - summary.reasoning);
+  const segments = [
+    { key: "cache", value: summary.cacheRead, color: "var(--good-fg)" },
+    { key: "freshInput", value: summary.freshInput, color: "var(--runtime-ttft)" },
+    { key: "output", value: regularOutput, color: "var(--runtime-4xx)" },
+    { key: "reasoning", value: summary.reasoning, color: "var(--analytics-reasoning)" },
+  ].filter((seg) => seg.value > 0);
+  const segmentTotal = segments.reduce((acc, seg) => acc + seg.value, 0);
 
   const tooltip = [
     `总计 ${formatCount(summary.total)}`,
@@ -686,49 +689,45 @@ function UsageRingCell({ summary, observationState }: { summary?: ParsedUsageSum
   ].filter(Boolean).join(" · ");
 
   return (
-    <div className="flex items-center gap-2.5 mono-num" title={tooltip}>
-      <svg width="28" height="28" viewBox="0 0 28 28" className="shrink-0 -rotate-90" aria-hidden="true">
-        <circle cx="14" cy="14" r="11" fill="none" stroke="var(--muted)" strokeWidth="3.5" />
-        {cacheLen > 0 && (
-          <circle
-            cx="14" cy="14" r="11" fill="none" stroke="var(--good-fg)" strokeWidth="3.5"
-            strokeDasharray={`${cacheLen.toFixed(2)} ${circ.toFixed(2)}`} strokeDashoffset="0"
-          />
+    <div className="mono-num min-w-0 leading-tight" title={tooltip}>
+      <div className="flex flex-wrap items-baseline gap-1.5">
+        <strong className="text-[13px] font-semibold text-foreground">{formatCompactNumber(summary.total)}</strong>
+        {summary.cacheRead > 0 && (
+          <span className="text-good text-[11.5px] font-medium">
+            缓存 {cachePctText}
+          </span>
         )}
-        {freshInLen > 0 && (
-          <circle
-            cx="14" cy="14" r="11" fill="none" stroke="#3b82f6" strokeWidth="3.5"
-            strokeDasharray={`${freshInLen.toFixed(2)} ${circ.toFixed(2)}`} strokeDashoffset={(-cacheLen).toFixed(2)}
-          />
+        {summary.reasoning > 0 && (
+          <span className="text-[11.5px] font-medium" style={{ color: "var(--analytics-reasoning)" }}>
+            思考 {formatCompactNumber(summary.reasoning)}
+          </span>
         )}
-        {outLen > 0 && (
-          <circle
-            cx="14" cy="14" r="11" fill="none" stroke="#8b5cf6" strokeWidth="3.5"
-            strokeDasharray={`${outLen.toFixed(2)} ${circ.toFixed(2)}`} strokeDashoffset={(-(cacheLen + freshInLen)).toFixed(2)}
-          />
-        )}
-      </svg>
-      <div className="min-w-0 leading-tight">
-        <div className="flex flex-wrap items-baseline gap-1.5">
-          <strong className="text-[13px] font-semibold text-foreground">{formatCompactNumber(summary.total)}</strong>
-          {summary.cacheRead > 0 && (
-            <span className="text-[11.5px] font-medium" style={{ color: "var(--good-fg)" }}>
-              缓存 {cachePctText}
-            </span>
-          )}
-          {summary.reasoning > 0 && (
-            <span className="text-[11.5px] font-medium text-violet-600 dark:text-violet-400">
-              思考 {formatCompactNumber(summary.reasoning)}
-            </span>
-          )}
-        </div>
-        <div
-          className="mt-0.5 text-[11.5px] text-muted-foreground"
-          title={`输入 ${formatCount(summary.input)} · 输出 ${formatCount(summary.output)}`}
-        >
-          入 {formatCompactNumber(summary.input)} · 出 {formatCompactNumber(summary.output)}
-        </div>
       </div>
+      <div
+        className="mt-0.5 text-[11.5px] text-muted-foreground"
+        title={`输入 ${formatCount(summary.input)} · 输出 ${formatCount(summary.output)}`}
+      >
+        入 {formatCompactNumber(summary.input)} · 出 {formatCompactNumber(summary.output)}
+      </div>
+      {segmentTotal > 0 && (
+        <div
+          className="mt-1.5 flex h-[3px] w-28 gap-px overflow-hidden rounded-full bg-muted"
+          aria-hidden="true"
+        >
+          {segments.map((seg) => (
+            <span
+              key={seg.key}
+              className="block h-full min-w-[2px]"
+              style={{
+                flexGrow: (seg.value / segmentTotal) * 100,
+                flexShrink: 1,
+                flexBasis: 0,
+                background: seg.color,
+              }}
+            />
+          ))}
+        </div>
+      )}
     </div>
   );
 }
@@ -747,7 +746,7 @@ function ReasoningEffortBadge({
   if (!onToggle) {
     return (
       <span
-        className="mono-num inline-flex items-center rounded bg-violet-500/10 px-1.5 py-0.5 text-[11px] font-medium text-violet-700 dark:text-violet-300"
+        className="mono-num inline-flex items-center rounded border border-border bg-subtle px-1.5 py-0.5 text-[11px] font-medium text-[var(--fg-secondary)]"
         title={`推理等级：${trimmed}`}
       >
         {trimmed}
@@ -764,10 +763,10 @@ function ReasoningEffortBadge({
         onToggle(trimmed);
       }}
       className={
-        "mono-num inline-flex cursor-pointer items-center rounded px-1.5 py-0.5 text-[11px] font-medium transition-colors " +
+        "mono-num inline-flex cursor-pointer items-center rounded border px-1.5 py-0.5 text-[11px] font-medium transition-colors " +
         (active
-          ? "bg-primary/15 text-primary ring-1 ring-primary/45 hover:bg-primary/20"
-          : "bg-violet-500/10 text-violet-700 hover:bg-violet-500/20 hover:ring-1 hover:ring-violet-500/35 dark:text-violet-300 dark:hover:bg-violet-500/25")
+          ? "border-[var(--good-border)] bg-[var(--brand-soft)] text-good"
+          : "border-border bg-subtle text-[var(--fg-secondary)] hover:border-[var(--border-strong)] hover:text-foreground")
       }
     >
       {trimmed}
@@ -1828,7 +1827,7 @@ export function ObservationsPage() {
       description="按请求或上游尝试查看调用明细、进行中状态与错误诊断。"
       actions={<>
         <Link
-          className="button button-quiet !text-xs"
+          className="button button-quiet button-sm"
           to="/$category"
           params={{ category: "analytics" }}
           search={analyticsSearch as never}
@@ -1836,7 +1835,7 @@ export function ObservationsPage() {
           查看统计 <ArrowUpRight size={13} />
         </Link>
         <Link
-          className="button button-quiet !text-xs"
+          className="button button-quiet button-sm"
           to="/$category"
           params={{ category: "settings" }}
           search={{ tab: "retention" } as never}
@@ -1844,12 +1843,12 @@ export function ObservationsPage() {
           留存与清理 <ArrowUpRight size={13} />
         </Link>
         <Button
-          variant={autoRefresh ? "default" : "outline"}
+          variant="outline"
           aria-pressed={autoRefresh}
           title={autoRefresh ? "每 3 秒自动刷新列表与进行中状态，点击暂停" : "开启后每 3 秒自动刷新列表与进行中状态"}
           onClick={() => setAutoRefresh((prev) => !prev)}
         >
-          <Activity size={14} className={autoRefresh ? "animate-pulse" : undefined} />
+          {autoRefresh ? <span className="live-dot" aria-hidden /> : <Activity size={14} />}
           {autoRefresh ? "自动刷新 3 秒" : "自动刷新"}
         </Button>
         <RefreshButton
@@ -1864,33 +1863,33 @@ export function ObservationsPage() {
 
       {/* 筛选栏（置顶） */}
       <Panel>
-        <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-3 p-4">
+        <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-3 px-4.5 py-4">
           {/* 第 1 行：时间预设 + 视角切换 + 维度筛选开关 */}
           <div className="flex flex-wrap items-center justify-between gap-2.5">
-            <div className="catalog-controls" role="group" aria-label="快捷时间段">
+            <div className="view-switcher" role="group" aria-label="快捷时间段">
               {timePresets.map((preset) => {
                 const active = timeMode === preset.key;
                 return (
-                  <Button
+                  <button
                     key={preset.key}
-                    variant="outline"
+                    type="button"
+                    data-active={active}
                     aria-pressed={active}
-                    className={"!min-h-7.5 !px-2.5 !py-1 !text-xs" + (active ? " catalog-range-active" : "")}
                     onClick={() => applyTimePreset(preset)}
                   >
                     {preset.label}
-                  </Button>
+                  </button>
                 );
               })}
-              <Button
-                variant="outline"
+              <button
+                type="button"
+                data-active={timeMode === "custom"}
                 aria-expanded={showTimeDetails || timeMode === "custom"}
-                className={"!min-h-7.5 !px-2.5 !py-1 !text-xs" + (timeMode === "custom" ? " catalog-range-active" : "")}
                 onClick={() => setShowTimeDetails((prev) => !prev)}
               >
-                <CalendarClock size={13} />
+                <CalendarClock size={12} />
                 精确起止
-              </Button>
+              </button>
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
@@ -1915,14 +1914,14 @@ export function ObservationsPage() {
 
               <Button
                 variant={showFilters || activeDimensionFilterCount > 0 ? "default" : "outline"}
-                className="!min-h-7.5 !px-2.5 !py-1 !text-xs"
+                size="sm"
                 aria-expanded={showFilters}
                 onClick={() => setShowFilters((prev) => !prev)}
               >
                 <Filter size={13} />
                 维度筛选
                 {activeDimensionFilterCount > 0 && (
-                  <span className="mono-num ml-0.5 rounded-full bg-white/20 px-1.5 text-[11px]">
+                  <span className="button-count">
                     {activeDimensionFilterCount}
                   </span>
                 )}
@@ -2000,7 +1999,7 @@ export function ObservationsPage() {
             </div>
 
             {(hasActiveFilter(draft, timeMode, byAttempt) || hasActiveFilter(filters, appliedTimeMode, byAttempt) || onlyInFlight) && (
-              <Button variant="quiet" className="!min-h-7 !px-2 !py-0.5 !text-xs" onClick={resetAllFilters}>
+              <Button variant="quiet" size="xs" onClick={resetAllFilters}>
                 <RotateCcw size={12} />重置全部
               </Button>
             )}
@@ -2009,7 +2008,7 @@ export function ObservationsPage() {
           {/* 自定义精确起止时间 */}
           {(showTimeDetails || timeMode === "custom" || !!timeRangeError) && (
             <form
-              className="grid grid-cols-1 items-end gap-3 rounded-[8px] border border-border bg-muted/35 p-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]"
+              className="grid grid-cols-1 items-end gap-3 rounded-[8px] border border-border bg-subtle p-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]"
               onSubmit={(event) => {
                 event.preventDefault();
                 applyDraftFilters();
@@ -2050,7 +2049,7 @@ export function ObservationsPage() {
           {/* 可展开维度筛选 */}
           {showFilters && (
             <form
-              className="grid gap-3 rounded-[8px] border border-border bg-muted/25 p-3.5"
+              className="grid gap-3 rounded-[8px] border border-border bg-subtle p-3.5"
               onSubmit={(event) => {
                 event.preventDefault();
                 applyDraftFilters();
@@ -2252,7 +2251,7 @@ export function ObservationsPage() {
 
       {/* 汇总条 */}
       <Panel>
-        <div className="grid gap-3 p-4">
+        <div className="grid gap-3 px-4.5 py-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-2 text-xs">
               <span className="inline-flex items-center gap-1 text-[13px] font-semibold text-foreground">
@@ -2312,7 +2311,7 @@ export function ObservationsPage() {
               {availableGroups.length > 0 && (
                 <Button
                   variant="quiet"
-                  className="!min-h-7 !px-2 !py-0.5 !text-xs"
+                  size="xs"
                   aria-expanded={showStatsDetail}
                   onClick={() => setShowStatsDetail((prev) => !prev)}
                 >
@@ -2434,8 +2433,8 @@ export function ObservationsPage() {
                                 }
                                 onClick={() => toggleAttemptOutcome(item.outcome)}
                                 className={
-                                  `badge badge-${item.tone} mono-num cursor-pointer transition-all hover:brightness-95 dark:hover:brightness-110` +
-                                  (isActive ? " !border-primary ring-2 ring-primary/35 shadow-2xs" : "")
+                                  `badge badge-${item.tone} mono-num cursor-pointer transition-colors` +
+                                  (isActive ? " border-foreground/50 font-semibold" : "")
                                 }
                               >
                                 {item.label}
@@ -2518,7 +2517,7 @@ export function ObservationsPage() {
               )}
               <Button
                 variant="outline"
-                className="!min-h-7.5 !px-2.5 !py-1 !text-xs"
+                size="sm"
                 aria-expanded={showBreakdown}
                 onClick={() => setShowBreakdown((prev) => !prev)}
               >
@@ -2531,7 +2530,7 @@ export function ObservationsPage() {
             <>
               {statsQuery.isLoading && <Loading />}
               {statsQuery.error && (
-                <div className="p-4">
+                <div className="px-4.5 py-4">
                   <ErrorNotice error={statsQuery.error} reload={() => void statsQuery.refetch()} />
                 </div>
               )}
@@ -2650,11 +2649,7 @@ export function ObservationsPage() {
                             key={row.key || "__unclassified__"}
                             className={
                               (canDrillDown ? "cursor-pointer transition-colors " : "") +
-                              (isFocused
-                                ? "bg-primary/[0.06] hover:bg-primary/[0.10]"
-                                : canDrillDown
-                                  ? "hover:bg-muted/50"
-                                  : "")
+                              (isFocused ? "row-focused" : "")
                             }
                             title={canDrillDown ? (isFocused ? "点击取消按此项筛选" : "点击按此项筛选尝试") : undefined}
                             onClick={canDrillDown ? applyDrillDown : undefined}
@@ -2663,7 +2658,7 @@ export function ObservationsPage() {
                               <div className="flex flex-wrap items-center gap-1.5">
                                 {renderBreakdownObject()}
                                 {isFocused && (
-                                  <Badge tone="good" dot={false} className="!px-1.5 !py-0 !text-[10.5px]">
+                                  <Badge tone="good" size="sm">
                                     已聚焦
                                   </Badge>
                                 )}
@@ -2742,7 +2737,7 @@ export function ObservationsPage() {
                   : { background: "var(--good-bg)", color: "var(--good-fg)", borderColor: "var(--good-border)" }}
                 title={onlyInFlight ? "正在仅显示进行中请求，点击返回全部列表" : "点击仅查看进行中请求（不受时间范围与条数限制）"}
               >
-                <span className="badge-dot animate-pulse" aria-hidden="true" />
+                <span className="badge-dot" aria-hidden="true" />
                 {onlyInFlight ? `仅看进行中 ${formatCount(inFlightRequestCount)}` : `进行中 ${formatCount(inFlightRequestCount)}`}
               </button>
             ) : undefined
@@ -2751,12 +2746,12 @@ export function ObservationsPage() {
           {!onlyInFlight && query.isLoading && <Loading />}
           {onlyInFlight && inFlightQuery.isLoading && <Loading />}
           {!onlyInFlight && query.error && (
-            <div className="p-4">
+            <div className="px-4.5 py-4">
               <ErrorNotice error={query.error} reload={() => void refresh()} />
             </div>
           )}
           {onlyInFlight && inFlightQuery.error && (
-            <div className="p-4">
+            <div className="px-4.5 py-4">
               <ErrorNotice error={inFlightQuery.error} reload={() => void refresh()} />
             </div>
           )}
@@ -2844,30 +2839,28 @@ export function ObservationsPage() {
                           <td className="whitespace-nowrap">
                             <div className="grid gap-0.5">
                               <DateTime value={live.started_at} />
-                              <div className="inline-flex items-center gap-1">
-                                <button
-                                  type="button"
-                                  className="mono-num text-xs text-muted-foreground hover:text-foreground"
-                                  title={`点击复制完整请求 ID：#${live.id}`}
-                                  onClick={(event) => {
-                                    event.stopPropagation();
-                                    copyRequestId(live.id);
-                                  }}
-                                >
-                                  #{shortId}
-                                </button>
-                                <button
-                                  type="button"
-                                  aria-label={`复制请求 ID #${live.id}`}
-                                  className="inline-flex items-center text-muted-foreground hover:text-foreground"
-                                  onClick={(event) => {
-                                    event.stopPropagation();
-                                    copyRequestId(live.id);
-                                  }}
+                              <button
+                                type="button"
+                                className="group/id mono-num inline-flex w-fit items-center gap-1 text-xs text-muted-foreground transition-colors hover:text-foreground"
+                                title={`点击复制完整请求 ID：#${live.id}`}
+                                aria-label={`复制请求 ID #${live.id}`}
+                                onClick={(event) => {
+                                  event.stopPropagation();
+                                  copyRequestId(live.id);
+                                }}
+                              >
+                                <span>#{shortId}</span>
+                                <span
+                                  className={
+                                    "inline-flex items-center transition-opacity " +
+                                    (copiedId === live.id
+                                      ? "opacity-100 text-good"
+                                      : "opacity-0 group-hover/id:opacity-100 group-focus-visible/id:opacity-100")
+                                  }
                                 >
                                   {copiedId === live.id ? <Check size={11} /> : <Copy size={11} />}
-                                </button>
-                              </div>
+                                </span>
+                              </button>
                             </div>
                           </td>
                           <td className="whitespace-nowrap">
@@ -2905,22 +2898,10 @@ export function ObservationsPage() {
                                   </span>
                                 )}
                               </div>
-                              <div className="flex flex-wrap items-center gap-1.5 text-xs" title={opParts.fullLabel}>
-                                {opParts.protocolLabel && (
-                                  <span className="rounded bg-muted px-1.5 py-0.5 text-[11px] font-medium text-foreground">
-                                    {opParts.protocolLabel}
-                                  </span>
-                                )}
-                                <span className="text-muted-foreground">{opParts.shortOp}</span>
-                                {ca?.response_mode === "sse" && (
-                                  <span
-                                    className="inline-flex items-center rounded px-1.5 py-0.5 text-[11px] font-medium"
-                                    style={{ background: "var(--good-bg)", color: "var(--good-fg)" }}
-                                    title="流式响应（SSE）"
-                                  >
-                                    SSE
-                                  </span>
-                                )}
+                              <div className="flex flex-wrap items-center gap-1 text-xs text-muted-foreground" title={opParts.fullLabel}>
+                                {[opParts.protocolLabel, opParts.shortOp, ca?.response_mode === "sse" ? "SSE" : undefined]
+                                  .filter(Boolean)
+                                  .join(" · ")}
                               </div>
                             </div>
                           </td>
@@ -3002,30 +2983,28 @@ export function ObservationsPage() {
                         <td className="whitespace-nowrap">
                           <div className="grid gap-0.5">
                             <DateTime value={item.started_at} />
-                            <div className="inline-flex items-center gap-1">
-                              <button
-                                type="button"
-                                className="mono-num text-xs text-muted-foreground hover:text-foreground"
-                                title={`点击复制完整请求 ID：#${item.id}`}
-                                onClick={(event) => {
-                                  event.stopPropagation();
-                                  copyRequestId(item.id);
-                                }}
-                              >
-                                #{shortId}
-                              </button>
-                              <button
-                                type="button"
-                                aria-label={`复制请求 ID #${item.id}`}
-                                className="inline-flex items-center text-muted-foreground hover:text-foreground"
-                                onClick={(event) => {
-                                  event.stopPropagation();
-                                  copyRequestId(item.id);
-                                }}
+                            <button
+                              type="button"
+                              className="group/id mono-num inline-flex w-fit items-center gap-1 text-xs text-muted-foreground transition-colors hover:text-foreground"
+                              title={`点击复制完整请求 ID：#${item.id}`}
+                              aria-label={`复制请求 ID #${item.id}`}
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                copyRequestId(item.id);
+                              }}
+                            >
+                              <span>#{shortId}</span>
+                              <span
+                                className={
+                                  "inline-flex items-center transition-opacity " +
+                                  (copiedId === item.id
+                                    ? "opacity-100 text-good"
+                                    : "opacity-0 group-hover/id:opacity-100 group-focus-visible/id:opacity-100")
+                                }
                               >
                                 {copiedId === item.id ? <Check size={11} /> : <Copy size={11} />}
-                              </button>
-                            </div>
+                              </span>
+                            </button>
                           </div>
                         </td>
                         <td className="whitespace-nowrap">
@@ -3062,27 +3041,15 @@ export function ObservationsPage() {
                                 </span>
                               )}
                             </div>
-                            <div className="flex flex-wrap items-center gap-1.5 text-xs" title={opParts.fullLabel}>
-                              {opParts.protocolLabel && (
-                                <span className="rounded bg-muted px-1.5 py-0.5 text-[11px] font-medium text-foreground">
-                                  {opParts.protocolLabel}
-                                </span>
-                              )}
-                              <span className="text-muted-foreground">{opParts.shortOp}</span>
-                              {primaryAttempt?.response_mode === "sse" && (
-                                <span
-                                  className="inline-flex items-center rounded px-1.5 py-0.5 text-[11px] font-medium"
-                                  style={{ background: "var(--good-bg)", color: "var(--good-fg)" }}
-                                  title="流式响应（SSE）"
-                                >
-                                  SSE
-                                </span>
-                              )}
+                            <div className="flex flex-wrap items-center gap-1 text-xs text-muted-foreground" title={opParts.fullLabel}>
+                              {[opParts.protocolLabel, opParts.shortOp, primaryAttempt?.response_mode === "sse" ? "SSE" : undefined]
+                                .filter(Boolean)
+                                .join(" · ")}
                             </div>
                           </div>
                         </td>
                         <td className="whitespace-nowrap">
-                          <UsageRingCell
+                          <UsageSummaryCell
                             summary={usageSummary}
                             observationState={primaryAttempt?.report?.observation}
                           />
@@ -3218,7 +3185,7 @@ export function ObservationsPage() {
                   : { background: "var(--good-bg)", color: "var(--good-fg)", borderColor: "var(--good-border)" }}
                 title={onlyInFlight ? "正在仅显示进行中上游尝试，点击返回全部列表" : "点击仅查看进行中上游尝试（不受时间范围与条数限制）"}
               >
-                <span className="badge-dot animate-pulse" aria-hidden="true" />
+                <span className="badge-dot" aria-hidden="true" />
                 {onlyInFlight ? `仅看进行中 ${formatCount(inFlightAttemptCount)}` : `进行中 ${formatCount(inFlightAttemptCount)}`}
               </button>
             ) : undefined
@@ -3227,12 +3194,12 @@ export function ObservationsPage() {
           {!onlyInFlight && attempts.isLoading && <Loading />}
           {onlyInFlight && inFlightQuery.isLoading && <Loading />}
           {!onlyInFlight && attempts.error && (
-            <div className="p-4">
+            <div className="px-4.5 py-4">
               <ErrorNotice error={attempts.error} reload={() => void attempts.refetch()} />
             </div>
           )}
           {onlyInFlight && inFlightQuery.error && (
-            <div className="p-4">
+            <div className="px-4.5 py-4">
               <ErrorNotice error={inFlightQuery.error} reload={() => void inFlightQuery.refetch()} />
             </div>
           )}
@@ -3359,8 +3326,8 @@ export function ObservationsPage() {
                               />
                             </div>
                           </td>
-                          <td className="whitespace-nowrap">
-                            {modeInfo ? <Badge tone={modeInfo.tone} dot={false}>{modeInfo.label}</Badge> : <span className="text-muted-foreground">—</span>}
+                          <td className="whitespace-nowrap text-xs text-muted-foreground">
+                            {modeInfo ? modeInfo.label : "—"}
                           </td>
                           <td className="mono-num whitespace-nowrap text-xs text-muted-foreground">
                             <div>
@@ -3455,8 +3422,8 @@ export function ObservationsPage() {
                               />
                             </div>
                           </td>
-                          <td className="whitespace-nowrap">
-                            {modeInfo ? <Badge tone={modeInfo.tone} dot={false}>{modeInfo.label}</Badge> : <span className="text-muted-foreground">—</span>}
+                          <td className="whitespace-nowrap text-xs text-muted-foreground">
+                            {modeInfo ? modeInfo.label : "—"}
                           </td>
                           <td className="mono-num whitespace-nowrap text-xs text-muted-foreground">
                             <div>
@@ -3486,7 +3453,8 @@ export function ObservationsPage() {
                             {completed.has_diagnostic_text ? (
                               <Button
                                 variant="quiet"
-                                className="!min-h-7 !px-2 !py-0.5 !text-xs text-primary"
+                                size="xs"
+                                className="text-primary"
                                 onClick={() => jumpToRequest(req.id)}
                               >
                                 查看诊断
@@ -3576,8 +3544,8 @@ export function ObservationsPage() {
                           )}
                         </div>
                       </td>
-                      <td className="whitespace-nowrap">
-                        {modeInfo ? <Badge tone={modeInfo.tone} dot={false}>{modeInfo.label}</Badge> : <span className="text-muted-foreground">—</span>}
+                      <td className="whitespace-nowrap text-xs text-muted-foreground">
+                        {modeInfo ? modeInfo.label : "—"}
                       </td>
                       <td className="mono-num whitespace-nowrap text-xs text-muted-foreground">
                         {item.ttfb_ms != null || item.ttft_ms != null || totalMs != null || tpsLabel ? (
@@ -3713,7 +3681,7 @@ function PaginationBar({
         <div className="inline-flex items-center gap-1.5">
           <Button
             variant="outline"
-            className="!min-h-7.5 !px-2 !py-1 !text-xs"
+            size="sm"
             disabled={page <= 1 || busy}
             onClick={onFirst}
           >
@@ -3721,7 +3689,7 @@ function PaginationBar({
           </Button>
           <Button
             variant="outline"
-            className="!min-h-7.5 !px-2.5 !py-1 !text-xs"
+            size="sm"
             disabled={page <= 1 || busy}
             onClick={onPrev}
           >
@@ -3729,7 +3697,7 @@ function PaginationBar({
           </Button>
           <Button
             variant="outline"
-            className="!min-h-7.5 !px-2.5 !py-1 !text-xs"
+            size="sm"
             disabled={!hasNext || busy}
             onClick={onNext}
           >

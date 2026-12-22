@@ -2,7 +2,7 @@ import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useNavigate, useRouterState } from "@tanstack/react-router";
 import {
   Activity, ArrowUpRight, CalendarClock, ChevronDown, ChevronUp,
-  CircleAlert, Clock3, Filter, Gauge, Globe, RotateCcw,
+  CircleAlert, Clock3, Filter, Globe, RotateCcw,
   X, ZoomOut,
 } from "lucide-react";
 import {
@@ -209,7 +209,7 @@ const LATENCY_METRIC_META: Record<
     label: "流式速率（tok/s）",
     shortLabel: "流式速率",
     title: "流式输出速率（Token/秒）",
-    color: "#0ea5e9",
+    color: "var(--analytics-tps)",
     isAttemptMetric: true,
   },
 };
@@ -1049,9 +1049,6 @@ export function AnalyticsPage() {
       : DEFAULT_LATENCY_CAP_MS;
   const fullReqSummary = data?.summary.requests;
   const fullAttSummary = data?.summary.attempts;
-  const scrubCardClass = hoveredPoint
-    ? "ring-1 ring-primary/35 border-primary/40 transition-shadow"
-    : "transition-shadow";
 
   const avgAttemptsMeta = useMemo(() => {
     if (!activeReqSummary || !activeAttSummary) return { value: "—", title: undefined as string | undefined };
@@ -1092,19 +1089,19 @@ export function AnalyticsPage() {
           <>
             <Button
               variant="quiet"
-              className="!text-xs"
+              size="sm"
               title="携带当前时间范围与生效筛选查看明细"
               onClick={() => drillDownToObservations({})}
             >
               查看明细 <ArrowUpRight size={13} />
             </Button>
             <Button
-              variant={autoRefresh ? "default" : "outline"}
+              variant="outline"
               aria-pressed={autoRefresh}
               title={autoRefresh ? "每 30 秒自动刷新统计分析，点击暂停" : "开启后每 30 秒自动刷新统计分析"}
               onClick={() => setAutoRefresh((prev) => !prev)}
             >
-              <Activity size={14} className={autoRefresh ? "animate-pulse" : undefined} />
+              {autoRefresh ? <span className="live-dot" aria-hidden /> : <Activity size={14} />}
               {autoRefresh ? "自动刷新 30 秒" : "自动刷新"}
             </Button>
             <RefreshButton
@@ -1118,40 +1115,42 @@ export function AnalyticsPage() {
       <div className="section-stack">
         {/* 顶部控制条 */}
         <Panel>
-          <div className="grid gap-3 p-4">
+          <div className="grid gap-3 px-4.5 py-4">
             <div className="flex flex-wrap items-center justify-between gap-2.5">
               {/* 时间预设与撤销缩放 */}
-              <div className="catalog-controls" role="group" aria-label="统计时间范围">
-                {timePresets.map((preset) => {
-                  const active = timeMode === preset.key;
-                  return (
-                    <Button
-                      key={preset.key}
-                      variant="outline"
-                      aria-pressed={active}
-                      className={"!min-h-7.5 !px-2.5 !py-1 !text-xs" + (active ? " catalog-range-active" : "")}
-                      onClick={() => {
-                        setTimeMode(preset.key);
-                        setNowAnchor(Date.now());
-                        setZoomUndoStack([]);
-                      }}
-                    >
-                      {preset.label}
-                    </Button>
-                  );
-                })}
-                <Button
-                  variant="outline"
-                  aria-pressed={timeMode === "custom"}
-                  className={"!min-h-7.5 !px-2.5 !py-1 !text-xs" + (timeMode === "custom" ? " catalog-range-active" : "")}
-                  onClick={() => setTimeMode("custom")}
-                >
-                  <CalendarClock size={13} />自定义
-                </Button>
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="view-switcher" role="group" aria-label="统计时间范围">
+                  {timePresets.map((preset) => {
+                    const active = timeMode === preset.key;
+                    return (
+                      <button
+                        key={preset.key}
+                        type="button"
+                        data-active={active}
+                        aria-pressed={active}
+                        onClick={() => {
+                          setTimeMode(preset.key);
+                          setNowAnchor(Date.now());
+                          setZoomUndoStack([]);
+                        }}
+                      >
+                        {preset.label}
+                      </button>
+                    );
+                  })}
+                  <button
+                    type="button"
+                    data-active={timeMode === "custom"}
+                    aria-pressed={timeMode === "custom"}
+                    onClick={() => setTimeMode("custom")}
+                  >
+                    <CalendarClock size={12} />自定义
+                  </button>
+                </div>
                 {zoomUndoStack.length > 0 && (
                   <Button
                     variant="outline"
-                    className="!min-h-7.5 !px-2.5 !py-1 !text-xs border-primary/45 text-primary"
+                    size="sm"
                     title="恢复至拖拽缩放前的时间范围与步长"
                     onClick={handleUndoZoom}
                   >
@@ -1202,14 +1201,14 @@ export function AnalyticsPage() {
 
                 <Button
                   variant={showFilters || activeFilterCount > 0 ? "default" : "outline"}
-                  className="!min-h-7.5 !px-2.5 !py-1 !text-xs"
+                  size="sm"
                   aria-expanded={showFilters}
                   onClick={() => setShowFilters((prev) => !prev)}
                 >
                   <Filter size={13} />
                   维度筛选
                   {activeFilterCount > 0 && (
-                    <span className="mono-num ml-0.5 rounded-full bg-white/20 px-1.5 text-[11px]">{activeFilterCount}</span>
+                    <span className="button-count">{activeFilterCount}</span>
                   )}
                   {showFilters ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
                 </Button>
@@ -1218,7 +1217,7 @@ export function AnalyticsPage() {
 
             {/* 自定义起止时间 */}
             {timeMode === "custom" && (
-              <div className="grid grid-cols-1 items-start gap-3 rounded-[8px] border border-border bg-muted/35 p-3 sm:grid-cols-2">
+              <div className="grid grid-cols-1 items-start gap-3 rounded-[8px] border border-border bg-subtle p-3 sm:grid-cols-2">
                 <Field label="开始时间（本地）" error={timeOrderError ? "开始时间不能晚于结束时间。" : undefined}>
                   <input
                     type="datetime-local"
@@ -1245,7 +1244,7 @@ export function AnalyticsPage() {
             {/* 可展开维度筛选 */}
             {showFilters && (
               <form
-                className="grid gap-3 rounded-[8px] border border-border bg-muted/25 p-3.5"
+                className="grid gap-3 rounded-[8px] border border-border bg-subtle p-3.5"
                 onSubmit={(e) => {
                   e.preventDefault();
                   applyFilterSubmit();
@@ -1406,8 +1405,7 @@ export function AnalyticsPage() {
                 {effectiveScope !== "both" && (
                   <Badge
                     tone="neutral"
-                    dot={false}
-                    className="!px-2 !py-0 !text-[11px]"
+                    size="sm"
                     title={effectiveScope === "request" ? "当前筛选条件作用于请求维度" : "当前筛选条件作用于上游尝试维度"}
                   >
                     {effectiveScope === "request" ? "按请求统计" : "按尝试统计"}
@@ -1459,7 +1457,8 @@ export function AnalyticsPage() {
               {retentionNotice.canSwitchTo1h && (
                 <Button
                   variant="outline"
-                  className="!min-h-6.5 shrink-0 !px-2 !py-0.5 !text-xs"
+                  size="xs"
+                  className="shrink-0"
                   onClick={() => setSeriesStep("1h")}
                 >
                   切换为 1 小时粒度
@@ -1482,37 +1481,32 @@ export function AnalyticsPage() {
             className={"section-stack transition-opacity" + (isUpdating ? " opacity-70" : "")}
             aria-busy={isUpdating || undefined}
           >
-            {/* 板块 1：核心汇总卡片（含固定单行悬停快照提示条，高度恒定 0 抖动） */}
-            <div className="grid gap-2">
+            {/* 板块 1：核心汇总指标带（单 Panel 扁平分区，顶部单行悬停快照提示） */}
+            <Panel>
               <div
                 className={
-                  "flex h-7 items-center justify-between gap-2 rounded-[8px] border px-3 text-xs transition-colors " +
-                  (hoveredPoint
-                    ? "border-primary/40 bg-[var(--brand-soft)] text-foreground"
-                    : "border-transparent bg-transparent px-0.5 text-muted-foreground")
+                  "flex min-h-9 items-center justify-between gap-2 border-b border-border px-4.5 py-2 text-xs transition-colors " +
+                  (hoveredPoint ? "bg-subtle text-foreground" : "text-muted-foreground")
                 }
                 aria-live="polite"
               >
                 {hoveredPoint ? (
                   <div className="flex min-w-0 items-center gap-2 truncate">
-                    <span className="size-1.5 shrink-0 rounded-full" style={{ background: "var(--brand)" }} />
+                    <span className="live-dot" aria-hidden />
                     <span className="mono-num truncate font-medium text-foreground">
-                      <strong className="font-semibold" style={{ color: "var(--good-fg)" }}>时段快照：</strong>
+                      <strong className="font-semibold text-good">时段快照：</strong>
                       {formatBucketRangeShort(hoveredPoint.start, hoveredPoint.end, activeDataTzMode)}
-                      <span className="ml-1.5 font-sans font-normal text-muted-foreground">· 移出图表恢复区间总计</span>
                     </span>
                   </div>
                 ) : (
-                  <div className="flex min-w-0 items-center gap-1.5 truncate">
-                    <span className="truncate">统计概览</span>
-                  </div>
+                  <span className="truncate font-medium text-foreground">统计概览</span>
                 )}
               </div>
 
-              <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2 xl:grid-cols-4">
-                {/* 卡片 1：请求总量 */}
+              <div className="grid grid-cols-1 divide-y divide-border md:grid-cols-2 md:max-xl:[&>*:nth-child(even)]:border-l md:max-xl:[&>*:nth-child(even)]:border-border md:max-xl:[&>*:nth-child(2)]:border-t-0 xl:grid-cols-4 xl:divide-x xl:divide-y-0">
+                {/* 指标 1：请求总量 */}
                 <MetricCard
-                  className={scrubCardClass}
+                  variant="flat"
                   label={
                     <span className="inline-flex min-w-0 flex-col">
                       <span className="whitespace-nowrap">请求总量</span>
@@ -1529,23 +1523,23 @@ export function AnalyticsPage() {
                   action={
                     <Badge
                       tone={activeReqSummary.total === 0 ? "neutral" : activeReqSummary.failed > 0 ? "warn" : "good"}
-                      dot={false}
-                      className="mono-num tabular-nums whitespace-nowrap"
+                      size="sm"
+                      className="mono-num whitespace-nowrap"
                     >
                       一次成功 {formatPct(activeReqSummary.first_try_ok, activeReqSummary.total - activeReqSummary.canceled)}
                     </Badge>
                   }
-                  value={<span className="tabular-nums whitespace-nowrap">{formatCount(activeReqSummary.total)}</span>}
+                  value={<span className="whitespace-nowrap">{formatCount(activeReqSummary.total)}</span>}
                   sub={
                     <div className="grid gap-2">
-                      <div className="mono-num tabular-nums flex h-[1.375rem] flex-nowrap items-center gap-x-2 overflow-hidden whitespace-nowrap text-[11.5px]">
-                        <span style={{ color: "var(--good-fg)" }}>成功 {formatCount(activeReqSummary.ok)}</span>
-                        <span style={{ color: activeReqSummary.failed > 0 ? "var(--danger-fg)" : "var(--muted-fg)" }}>
+                      <div className="mono-num flex h-[1.375rem] flex-nowrap items-center gap-x-2 overflow-hidden whitespace-nowrap text-[11.5px]">
+                        <span className="text-good">成功 {formatCount(activeReqSummary.ok)}</span>
+                        <span className={activeReqSummary.failed > 0 ? "text-danger" : "text-muted-foreground"}>
                           失败 {formatCount(activeReqSummary.failed)}
                         </span>
                         <span className="text-muted-foreground">取消 {formatCount(activeReqSummary.canceled)}</span>
                       </div>
-                      <div className="mono-num tabular-nums flex h-[1.25rem] flex-nowrap items-center justify-between gap-1 overflow-hidden border-t border-border pt-2 whitespace-nowrap text-[11px] text-muted-foreground">
+                      <div className="mono-num flex h-[1.25rem] flex-nowrap items-center justify-between gap-1 overflow-hidden border-t border-border pt-2 whitespace-nowrap text-[11px] text-muted-foreground">
                         <span className="shrink-0">重试 {formatCount(activeReqSummary.retried_requests)}</span>
                         <span className="truncate">
                           重试成功 {activeReqSummary.retried_requests > 0
@@ -1557,9 +1551,9 @@ export function AnalyticsPage() {
                   }
                 />
 
-                {/* 卡片 2：上游尝试成功率 */}
+                {/* 指标 2：上游尝试成功率 */}
                 <MetricCard
-                  className={scrubCardClass}
+                  variant="flat"
                   label={
                     <span className="inline-flex min-w-0 flex-col">
                       <span className="whitespace-nowrap">上游尝试成功率</span>
@@ -1584,48 +1578,43 @@ export function AnalyticsPage() {
                               ? "warn"
                               : "good"
                       }
-                      dot={false}
-                      className="mono-num tabular-nums whitespace-nowrap"
+                      size="sm"
+                      className="mono-num whitespace-nowrap"
                     >
                       总尝试 {formatCount(activeAttSummary.total)}
                     </Badge>
                   }
-                  value={<span className="tabular-nums whitespace-nowrap">{formatSuccessRate(activeAttSummary.outcomes) ?? "—"}</span>}
+                  value={<span className="whitespace-nowrap">{formatSuccessRate(activeAttSummary.outcomes) ?? "—"}</span>}
                   sub={
                     <div className="grid gap-2">
                       <div
-                        className="mono-num tabular-nums flex min-h-[1.375rem] flex-wrap items-center gap-1 text-[10.5px]"
+                        className="mono-num flex min-h-[1.375rem] flex-wrap items-center gap-x-2 gap-y-0.5 text-[11.5px]"
                         title={`2xx：${formatCount(activeAttSummary.outcomes.success_2xx)} · 429：${formatCount(activeAttSummary.outcomes.rate_limited_429)} · 其他 4xx：${formatCount(activeAttSummary.outcomes.client_4xx)} · 5xx/传输：${formatCount(activeAttSummary.outcomes.server_or_transport)} · 取消：${formatCount(activeAttSummary.outcomes.canceled)}`}
                       >
                         {activeAttSummary.total === 0 ? (
-                          <span className="rounded bg-muted/70 px-1.5 py-0.5 text-muted-foreground">
-                            暂无上游尝试
-                          </span>
+                          <span className="text-muted-foreground">暂无上游尝试</span>
                         ) : (
                           <>
-                            <span className="shrink-0 rounded px-1.5 py-0.5" style={{ background: "var(--good-bg)", color: "var(--good-fg)" }}>
+                            <span className="shrink-0 text-good">
                               2xx {formatCount(activeAttSummary.outcomes.success_2xx)}
                             </span>
                             {activeAttSummary.outcomes.rate_limited_429 > 0 && (
-                              <span className="shrink-0 rounded px-1 py-0.5" style={{ background: "var(--warn-bg)", color: "var(--warn-fg)" }}>
+                              <span className="shrink-0 text-warn">
                                 429 {formatCount(activeAttSummary.outcomes.rate_limited_429)}
                               </span>
                             )}
                             {activeAttSummary.outcomes.client_4xx > 0 && (
-                              <span className="shrink-0 rounded px-1 py-0.5" style={{ background: "var(--warn-bg)", color: "var(--warn-fg)" }}>
+                              <span className="shrink-0 text-warn">
                                 4xx {formatCount(activeAttSummary.outcomes.client_4xx)}
                               </span>
                             )}
                             {activeAttSummary.outcomes.server_or_transport > 0 && (
-                              <span
-                                className="shrink-0 rounded px-1 py-0.5"
-                                style={{ background: "var(--danger-bg)", color: "var(--danger-fg)" }}
-                              >
+                              <span className="shrink-0 text-danger">
                                 5xx/传输 {formatCount(activeAttSummary.outcomes.server_or_transport)}
                               </span>
                             )}
                             {activeAttSummary.outcomes.canceled > 0 && (
-                              <span className="shrink-0 rounded bg-muted px-1 py-0.5 text-muted-foreground">
+                              <span className="shrink-0 text-muted-foreground">
                                 取消 {formatCount(activeAttSummary.outcomes.canceled)}
                               </span>
                             )}
@@ -1633,12 +1622,12 @@ export function AnalyticsPage() {
                               activeAttSummary.outcomes.client_4xx === 0 &&
                               activeAttSummary.outcomes.server_or_transport === 0 &&
                               activeAttSummary.outcomes.canceled === 0 && (
-                                <span className="truncate text-[11px] text-muted-foreground/80">无异常状态</span>
+                                <span className="truncate text-muted-foreground">无异常状态</span>
                               )}
                           </>
                         )}
                       </div>
-                      <div className="mono-num tabular-nums flex h-[1.25rem] flex-nowrap items-center justify-between gap-1 overflow-hidden border-t border-border pt-2 whitespace-nowrap text-[11px] text-muted-foreground">
+                      <div className="mono-num flex h-[1.25rem] flex-nowrap items-center justify-between gap-1 overflow-hidden border-t border-border pt-2 whitespace-nowrap text-[11px] text-muted-foreground">
                         <span className="shrink-0">平均尝试/请求</span>
                         <span className="shrink-0 text-foreground" title={avgAttemptsMeta.title}>
                           {avgAttemptsMeta.value}
@@ -1648,19 +1637,10 @@ export function AnalyticsPage() {
                   }
                 />
 
-                {/* 卡片 3：Token 用量摘要（按统计口径分组，与 effectiveScope 对齐） */}
+                {/* 指标 3：Token 用量摘要（按统计口径分组，与 effectiveScope 对齐） */}
                 <MetricCard
-                  className={scrubCardClass}
-                  label={
-                    <span className="inline-flex flex-wrap items-center gap-1.5">
-                      <span className="whitespace-nowrap">Token 用量</span>
-                      {effectiveScope === "attempt" && (
-                        <span className="rounded border border-border bg-muted/70 px-1.5 py-px text-[10px] font-normal whitespace-nowrap text-muted-foreground">
-                          按尝试统计
-                        </span>
-                      )}
-                    </span>
-                  }
+                  variant="flat"
+                  label="Token 用量"
                   title={activeCardTokenMetrics ? `总计 ${formatCount(activeCardTokenMetrics.total)} Token` : undefined}
                   action={
                     availableGroups.length > 1 ? (
@@ -1678,21 +1658,21 @@ export function AnalyticsPage() {
                         onChange={setSelectedSemantics}
                       />
                     ) : activeSemantics ? (
-                      <Badge tone="neutral" dot={false} className="!text-[11px] whitespace-nowrap">
+                      <Badge tone="neutral" size="sm" className="whitespace-nowrap">
                         {usageSemanticsLabels[activeSemantics] ?? activeSemantics}
                       </Badge>
                     ) : undefined
                   }
-                  value={<span className="tabular-nums whitespace-nowrap">{activeCardTokenMetrics ? formatCompactNumber(activeCardTokenMetrics.total) : "—"}</span>}
+                  value={<span className="whitespace-nowrap">{activeCardTokenMetrics ? formatCompactNumber(activeCardTokenMetrics.total) : "—"}</span>}
                   sub={
                     <div className="grid gap-2">
-                      <div className="mono-num tabular-nums flex h-[1.375rem] flex-nowrap items-center gap-x-2 overflow-hidden whitespace-nowrap text-[11.5px] text-muted-foreground">
+                      <div className="mono-num flex h-[1.375rem] flex-nowrap items-center gap-x-2 overflow-hidden whitespace-nowrap text-[11.5px] text-muted-foreground">
                         {activeCardTokenMetrics ? (
                           <>
                             <span className="shrink-0">输入 <strong className="text-foreground">{formatCompactNumber(activeCardTokenMetrics.totalInput)}</strong></span>
                             <span className="shrink-0">输出 <strong className="text-foreground">{formatCompactNumber(activeCardTokenMetrics.output)}</strong></span>
                             {activeCardTokenMetrics.reasoning > 0 && (
-                              <span className="truncate" style={{ color: "var(--analytics-rose)" }}>
+                              <span className="truncate" style={{ color: "var(--analytics-reasoning)" }}>
                                 思考 {formatCompactNumber(activeCardTokenMetrics.reasoning)}
                               </span>
                             )}
@@ -1701,10 +1681,10 @@ export function AnalyticsPage() {
                           <span className="truncate">暂无 Token 用量</span>
                         )}
                       </div>
-                      <div className="mono-num tabular-nums flex h-[1.25rem] flex-nowrap items-center justify-between gap-1 overflow-hidden border-t border-border pt-2 whitespace-nowrap text-[11px] text-muted-foreground">
+                      <div className="mono-num flex h-[1.25rem] flex-nowrap items-center justify-between gap-1 overflow-hidden border-t border-border pt-2 whitespace-nowrap text-[11px] text-muted-foreground">
                         <span className="truncate">
                           缓存{" "}
-                          <strong style={{ color: activeCardTokenMetrics && activeCardTokenMetrics.cacheRead > 0 ? "var(--good-fg)" : undefined }}>
+                          <strong className={activeCardTokenMetrics && activeCardTokenMetrics.cacheRead > 0 ? "text-good" : undefined}>
                             {activeCardTokenMetrics
                               ? activeCardTokenMetrics.cacheRead > 0
                                 ? `${formatCompactNumber(activeCardTokenMetrics.cacheRead)}（${activeCardTokenMetrics.cachePct.toFixed(1)}%）`
@@ -1722,7 +1702,7 @@ export function AnalyticsPage() {
                   }
                 />
 
-                {/* 卡片 4：延迟与流式速率（严格单行不折行，防悬停高度跳动） */}
+                {/* 指标 4：延迟与流式速率（无独立边框阴影，与前三项对齐） */}
                 {(() => {
                   const capLabel = formatDurationMs(latencyCapMs);
                   const capRowHint = (p50?: number, p95?: number) =>
@@ -1738,31 +1718,24 @@ export function AnalyticsPage() {
                       ? Boolean(reqDurCapHint || ttfbCapHint || ttftCapHint)
                       : Boolean(ttfbCapHint || ttftCapHint || attDurCapHint);
                   return (
-                    <div
-                      className={
-                        "flex min-w-0 flex-col justify-between gap-2 rounded-[10px] border border-border bg-card px-4 py-3.5 " +
-                        scrubCardClass
-                      }
-                      style={{ boxShadow: "var(--card-shadow)" }}
-                    >
+                    <div className="flex min-w-0 flex-col justify-between gap-2 px-4.5 py-3.5">
                       <div className="flex min-w-0 flex-nowrap items-center justify-between gap-2 whitespace-nowrap">
-                        <span className="shrink-0 text-xs font-medium text-muted-foreground">延迟与流式速率</span>
                         <span
-                          className="truncate rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground"
+                          className="shrink-0 text-xs font-medium text-muted-foreground"
                           title={
                             anyCardCapped
                               ? `P50 / P95 由直方图估算（部分分位已触及上限 ${capLabel}），均值为精确计算`
                               : `P50 / P95 由直方图估算（上限 ${capLabel}），均值为精确计算`
                           }
                         >
-                          P50 / P95 · 均值
+                          延迟与流式速率
                         </span>
                       </div>
-                      <div className="mono-num tabular-nums grid gap-1 text-[11px]">
+                      <div className="mono-num grid gap-1 text-[11px]">
                         {effectiveScope === "request" ? (
                           <>
                             <div
-                              className="flex h-[1.35rem] flex-nowrap items-center justify-between gap-1.5 overflow-hidden rounded-[5px] bg-muted/55 px-1.5 -mx-1.5 whitespace-nowrap"
+                              className="flex h-[1.35rem] flex-nowrap items-center justify-between gap-1.5 overflow-hidden rounded-[5px] bg-subtle px-1.5 -mx-1.5 whitespace-nowrap"
                               title={reqDurCapHint}
                             >
                               <span className="inline-flex shrink-0 items-center gap-1 font-medium text-foreground">
@@ -1852,9 +1825,8 @@ export function AnalyticsPage() {
                           </>
                         )}
                       </div>
-                      <div className="mono-num tabular-nums flex h-[1.25rem] flex-nowrap items-center justify-between gap-1 overflow-hidden border-t border-border pt-2 whitespace-nowrap text-[11px] text-muted-foreground">
-                        <span className="inline-flex shrink-0 items-center gap-1">
-                          <Gauge size={12} aria-hidden />
+                      <div className="mono-num flex h-[1.25rem] flex-nowrap items-center justify-between gap-1 overflow-hidden border-t border-border pt-2 whitespace-nowrap text-[11px] text-muted-foreground">
+                        <span className="shrink-0">
                           有效流式速率
                           {effectiveScope === "request" && (
                             <span className="text-[10px] opacity-75">（全局）</span>
@@ -1868,7 +1840,7 @@ export function AnalyticsPage() {
                   );
                 })()}
               </div>
-            </div>
+            </Panel>
 
             {/* 板块 2：交互式趋势总览图表 */}
             <Panel
@@ -2047,27 +2019,30 @@ export function AnalyticsPage() {
               title="故障与重试归因"
               description="统计重试效果与错误分布，点击错误项可查看失败明细。"
               actions={
-                <Badge tone={data.errors.total > 0 ? "danger" : "good"} dot={false} className="mono-num">
+                <Badge tone={data.errors.total > 0 ? "danger" : "good"} className="mono-num">
                   错误事件 {formatCount(data.errors.total)}
                 </Badge>
               }
             >
-              <div className="grid grid-cols-1 gap-4 p-4 lg:grid-cols-12">
-                {/* 左侧 5 列：重试指标 + 四类错误分布 */}
-                <div className="flex min-w-0 flex-col gap-3.5 lg:col-span-5">
-                  <div className="grid grid-cols-3 gap-2">
+              <div className="grid grid-cols-1 divide-y divide-border lg:grid-cols-12 lg:divide-x lg:divide-y-0">
+                {/* 左侧 5 列：重试指标（平面 divide-x） + 四类错误分布（平面 divide-y） */}
+                <div className="flex min-w-0 flex-col divide-y divide-border lg:col-span-5">
+                  <div className="grid grid-cols-3 divide-x divide-border">
                     <MetricCard
+                      variant="flat"
                       size="compact"
                       label={effectiveScope === "attempt" ? "一次成功率（全局）" : "一次成功率"}
                       tone="good"
                       value={formatPct(fullReqSummary.first_try_ok, fullReqSummary.total - fullReqSummary.canceled)}
                     />
                     <MetricCard
+                      variant="flat"
                       size="compact"
                       label={effectiveScope === "attempt" ? "重试触发率（全局）" : "重试触发率"}
                       value={formatPct(fullReqSummary.retried_requests, fullReqSummary.total)}
                     />
                     <MetricCard
+                      variant="flat"
                       size="compact"
                       label={effectiveScope === "attempt" ? "重试恢复率（全局）" : "重试恢复率"}
                       value={
@@ -2078,21 +2053,29 @@ export function AnalyticsPage() {
                     />
                   </div>
 
-                  <div className="grid gap-1.5">
-                    <div className="text-xs font-medium text-muted-foreground">四类错误分布</div>
-                    <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-2">
+                  <div className="flex flex-1 flex-col">
+                    <div className="border-b border-border bg-subtle px-4.5 py-2 text-xs font-medium text-muted-foreground">
+                      四类错误分布
+                    </div>
+                    <div className="divide-y divide-border">
                       {(["gateway", "upstream", "transport", "policy"] as AnalyticsErrorKind[]).map((kind) => {
                         const count = data.errors.by_kind[kind] ?? 0;
                         const meta = errorKindMeta[kind];
                         return (
                           <div
                             key={kind}
-                            className="flex items-center justify-between rounded-[7px] border border-border bg-card px-3 py-2 text-xs"
+                            className="flex items-center justify-between gap-3 px-4.5 py-2.5 text-xs"
                           >
                             <span className="text-muted-foreground">{meta.label}</span>
                             <strong
-                              className="mono-num"
-                              style={count > 0 ? { color: meta.tone === "danger" ? "var(--danger-fg)" : "var(--warn-fg)" } : undefined}
+                              className={
+                                "mono-num " +
+                                (count > 0
+                                  ? meta.tone === "danger"
+                                    ? "text-danger"
+                                    : "text-warn"
+                                  : "font-normal text-muted-foreground")
+                              }
                             >
                               {formatCount(count)}
                             </strong>
@@ -2103,34 +2086,41 @@ export function AnalyticsPage() {
                   </div>
                 </div>
 
-                {/* 右侧 7 列：错误原因 Top N */}
+                {/* 右侧 7 列：错误原因 Top N 简洁表格 */}
                 <div className="min-w-0 lg:col-span-7">
                   {data.errors.items.length === 0 ? (
-                    <div className="flex h-full min-h-28 flex-col items-center justify-center gap-2 rounded-[8px] border border-border bg-muted/20 px-4 py-6 text-center text-xs text-muted-foreground">
+                    <Empty>
                       <span>当前筛选时段内暂无错误归因记录</span>
                       {activeFilterCount > 0 && (
-                        <Button variant="outline" className="!min-h-7 !px-2.5 !py-0.5 !text-xs" onClick={resetFilters}>
+                        <Button variant="outline" size="xs" className="ml-2" onClick={resetFilters}>
                           <RotateCcw size={12} />清空筛选
                         </Button>
                       )}
-                    </div>
+                    </Empty>
                   ) : (
-                    <div className="grid gap-1.5">
-                      {(() => {
-                        const maxErr = Math.max(1, ...data.errors.items.map((x) => x.count));
-                        return data.errors.items.slice(0, 12).map((err, idx) => {
-                          const meta = resolveErrorKindMeta(err.kind);
-                          const pct = Math.max(3, Math.round((err.count / maxErr) * 100));
-                          const upName = err.upstream_id
-                            ? (upstreamMap.get(err.upstream_id) ? nameOf(upstreamMap.get(err.upstream_id)!) : `上游 #${err.upstream_id}`)
-                            : undefined;
-                          return (
-                            <button
-                              key={`${err.kind}:${err.code}:${err.upstream_id ?? ""}:${err.model ?? ""}:${idx}`}
-                              type="button"
-                              className="group relative flex w-full items-center justify-between gap-2 overflow-hidden rounded-[7px] border border-border bg-card px-3 py-2 text-left text-xs transition-colors hover:border-[var(--border-strong)] hover:bg-muted/40"
-                              title="点击查看对应失败明细"
-                              onClick={() => {
+                    <div className="table-scroll">
+                      <table className="data-table">
+                        <thead>
+                          <tr>
+                            <th scope="col">类型</th>
+                            <th scope="col">错误码与关联对象</th>
+                            <th scope="col" className="min-w-[8rem] text-right">次数 / 占比</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {(() => {
+                            const maxErr = Math.max(1, ...data.errors.items.map((x) => x.count));
+                            const totalErr = data.errors.total > 0
+                              ? data.errors.total
+                              : data.errors.items.reduce((acc, x) => acc + x.count, 0);
+                            return data.errors.items.slice(0, 12).map((err, idx) => {
+                              const meta = resolveErrorKindMeta(err.kind);
+                              const barPct = Math.max(3, Math.round((err.count / maxErr) * 100));
+                              const sharePct = formatPct(err.count, totalErr);
+                              const upName = err.upstream_id
+                                ? (upstreamMap.get(err.upstream_id) ? nameOf(upstreamMap.get(err.upstream_id)!) : `上游 #${err.upstream_id}`)
+                                : undefined;
+                              const handleDrill = () => {
                                 if (err.upstream_id) {
                                   drillDownToObservations({
                                     view: "attempt",
@@ -2144,31 +2134,65 @@ export function AnalyticsPage() {
                                     outcome: "failed",
                                   });
                                 }
-                              }}
-                            >
-                              <span
-                                aria-hidden="true"
-                                className="pointer-events-none absolute inset-y-0 left-0 opacity-20 transition-opacity group-hover:opacity-30"
-                                style={{
-                                  width: `${pct}%`,
-                                  background: meta.tone === "danger" ? "var(--danger-fg)" : "var(--warn-fg)",
-                                }}
-                              />
-                              <div className="relative flex min-w-0 flex-wrap items-center gap-1.5">
-                                <Badge tone={meta.tone} dot={false} className="!px-1.5 !py-0 !text-[11px]">
-                                  {meta.label}
-                                </Badge>
-                                <code className="truncate font-semibold text-foreground">{err.code}</code>
-                                {upName && <span className="text-[11px] text-muted-foreground">· {upName}</span>}
-                                {err.model && <span className="mono-num text-[11px] text-muted-foreground">· {err.model}</span>}
-                              </div>
-                              <span className="mono-num relative shrink-0 font-semibold text-foreground">
-                                {formatCount(err.count)}
-                              </span>
-                            </button>
-                          );
-                        });
-                      })()}
+                              };
+                              return (
+                                <tr
+                                  key={`${err.kind}:${err.code}:${err.upstream_id ?? ""}:${err.model ?? ""}:${idx}`}
+                                  className="cursor-pointer"
+                                  title="点击查看对应失败明细"
+                                  onClick={handleDrill}
+                                >
+                                  <td className="whitespace-nowrap text-xs font-medium">
+                                    <span
+                                      className={
+                                        meta.tone === "danger"
+                                          ? "text-danger"
+                                          : meta.tone === "warn"
+                                            ? "text-warn"
+                                            : "text-muted-foreground"
+                                      }
+                                    >
+                                      {meta.label}
+                                    </span>
+                                  </td>
+                                  <td className="min-w-0">
+                                    <button
+                                      type="button"
+                                      className="flex max-w-full flex-wrap items-center gap-x-1.5 gap-y-0.5 text-left text-xs transition-colors hover:text-primary"
+                                      title="点击查看对应失败明细"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        handleDrill();
+                                      }}
+                                    >
+                                      <code className="truncate font-semibold text-foreground">{err.code}</code>
+                                      {upName && <span className="text-muted-foreground">· {upName}</span>}
+                                      {err.model && <span className="mono-num text-muted-foreground">· {err.model}</span>}
+                                    </button>
+                                  </td>
+                                  <td className="whitespace-nowrap">
+                                    <div className="grid gap-1">
+                                      <div className="mono-num flex items-baseline justify-end gap-2 text-xs">
+                                        <strong className="text-foreground">{formatCount(err.count)}</strong>
+                                        <span className="text-[11px] text-muted-foreground">{sharePct}</span>
+                                      </div>
+                                      <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
+                                        <div
+                                          className="h-full rounded-full"
+                                          style={{
+                                            width: `${barPct}%`,
+                                            background: meta.tone === "danger" ? "var(--danger-fg)" : "var(--warn-fg)",
+                                          }}
+                                        />
+                                      </div>
+                                    </div>
+                                  </td>
+                                </tr>
+                              );
+                            });
+                          })()}
+                        </tbody>
+                      </table>
                     </div>
                   )}
                 </div>
@@ -2552,8 +2576,8 @@ function TrendChart({
       const base: LegendItem[] = [
         { key: "freshInput", label: "新增输入", color: "var(--runtime-ttft)", kind: "swatch" },
         { key: "cacheRead", label: "缓存命中", color: "var(--good-fg)", kind: "swatch" },
-        { key: "output", label: "常规输出", color: "var(--runtime-duration)", kind: "swatch" },
-        { key: "reasoning", label: "思考输出", color: "var(--analytics-rose)", kind: "swatch" },
+        { key: "output", label: "常规输出", color: "var(--runtime-4xx)", kind: "swatch" },
+        { key: "reasoning", label: "思考输出", color: "var(--analytics-reasoning)", kind: "swatch" },
       ];
       if (hasAnyCache) {
         base.push({ key: "cachePct", label: "缓存命中率 %", color: "var(--analytics-cache)", kind: "dashed" });
@@ -2561,7 +2585,7 @@ function TrendChart({
       return base;
     }
     if (activeLatencyMetric === "tps") {
-      return [{ key: "tps", label: "有效流式速率（tok/s）", color: "#0ea5e9", kind: "line" }];
+      return [{ key: "tps", label: "有效流式速率（tok/s）", color: "var(--analytics-tps)", kind: "line" }];
     }
     return [
       { key: "range", label: "P50–P95 区间", color: activeLatencyMeta.color, kind: "range" },
@@ -2569,7 +2593,7 @@ function TrendChart({
       {
         key: "avg",
         label: "精确均值",
-        color: "var(--foreground)",
+        color: "var(--fg-secondary)",
         kind: latencyRenderMode === "band" ? "dashed" : latencyRenderMode === "compact" ? "dot" : "diamond",
       },
     ];
@@ -2635,8 +2659,8 @@ function TrendChart({
       const candidates = [
         { key: "freshInput", count: row.freshInput, color: "var(--runtime-ttft)" },
         { key: "cacheRead", count: row.cacheRead, color: "var(--good-fg)" },
-        { key: "output", count: row.output, color: "var(--runtime-duration)" },
-        { key: "reasoning", count: row.reasoning, color: "var(--analytics-rose)" },
+        { key: "output", count: row.output, color: "var(--runtime-4xx)" },
+        { key: "reasoning", count: row.reasoning, color: "var(--analytics-reasoning)" },
       ];
       const segs = candidates.filter((c) => !hiddenKeys.has(c.key) && c.count > 0);
       const total = segs.reduce((acc, s) => acc + s.count, 0);
@@ -2941,7 +2965,7 @@ function TrendChart({
               </div>
               <div className="flex justify-between gap-3">
                 <span className="inline-flex items-center gap-1.5 text-muted-foreground">
-                  <span className="inline-block size-2 rounded-[2px]" style={{ background: "var(--runtime-duration)" }} />
+                  <span className="inline-block size-2 rounded-[2px]" style={{ background: "var(--runtime-4xx)" }} />
                   常规输出
                 </span>
                 <span>{formatCount(row.output)}</span>
@@ -2949,10 +2973,10 @@ function TrendChart({
               {row.reasoning > 0 && (
                 <div className="flex justify-between gap-3">
                   <span className="inline-flex items-center gap-1.5 text-muted-foreground">
-                    <span className="inline-block size-2 rounded-[2px]" style={{ background: "var(--analytics-rose)" }} />
+                    <span className="inline-block size-2 rounded-[2px]" style={{ background: "var(--analytics-reasoning)" }} />
                     思考输出
                   </span>
-                  <span style={{ color: "var(--analytics-rose)" }}>{formatCount(row.reasoning)}</span>
+                  <span style={{ color: "var(--analytics-reasoning)" }}>{formatCount(row.reasoning)}</span>
                 </div>
               )}
               <div className="mt-0.5 flex justify-between gap-3 border-t border-border pt-1">
@@ -2977,7 +3001,7 @@ function TrendChart({
             <div className="grid gap-1">
               <div className="flex justify-between gap-3">
                 <span className="text-muted-foreground">有效流式速率</span>
-                <strong style={{ color: tps != null ? "#0ea5e9" : undefined }}>
+                <strong style={{ color: tps != null ? "var(--analytics-tps)" : undefined }}>
                   {formatTokensPerSec(tps) ?? "无流式样本"}
                 </strong>
               </div>
@@ -3190,7 +3214,7 @@ function TrendChart({
       <Empty>
         <span>当前筛选时段内暂无趋势数据</span>
         {hasActiveFilters && (
-          <Button variant="outline" className="ml-2 !min-h-7 !px-2.5 !py-0.5 !text-xs" onClick={onResetFilters}>
+          <Button variant="outline" size="xs" className="ml-2" onClick={onResetFilters}>
             <RotateCcw size={12} />清空筛选
           </Button>
         )}
@@ -3218,76 +3242,49 @@ function TrendChart({
     mode !== "latency" && stackedSeriesPerBucket.some((b) => b.total > 0);
 
   return (
-    <div className="grid min-w-0 gap-2.5 p-4">
-      {/* Sub-header row: Latency metric selector / Scope badge + interaction hint */}
-      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-        <div className="flex flex-wrap items-center gap-2">
-          {mode === "latency" ? (
-            <>
-              <div className="view-switcher" role="tablist" aria-label="延迟与速率指标">
-                {latencyMetricChoices.map((mKey) => {
-                  const meta = LATENCY_METRIC_META[mKey];
-                  const isAct = activeLatencyMetric === mKey;
-                  return (
-                    <button
-                      key={mKey}
-                      type="button"
-                      role="tab"
-                      aria-selected={isAct}
-                      data-active={isAct}
-                      title={meta.title}
-                      className="!px-2.5 !py-0.5 !text-xs"
-                      onClick={() => {
-                        setSelectedLatencyMetric(mKey);
-                        hideTooltip();
-                      }}
-                    >
-                      <span
-                        aria-hidden
-                        className="inline-block size-1.5 rounded-full"
-                        style={{ background: meta.color, opacity: isAct ? 1 : 0.45 }}
-                      />
-                      {meta.label}
-                    </button>
-                  );
-                })}
-              </div>
-              {effectiveScope === "request" && activeLatencyMeta.isAttemptMetric && (
-                <Badge
-                  tone="neutral"
-                  dot={false}
-                  className="!text-[11px]"
-                  title="当前仅筛选了请求模型 / 配置 / 接口操作，此处仍显示全局尝试统计"
-                >
-                  全局尝试
-                </Badge>
-              )}
-              {effectiveScope === "request" && !activeLatencyMeta.isAttemptMetric && (
-                <Badge tone="good" dot={false} className="!text-[11px]">
-                  按请求统计
-                </Badge>
-              )}
-            </>
-          ) : (
-            <>
-              {isDimensionStacked && breakdownSeries ? (
-                <Badge tone="neutral" dot={false} className="!text-[11px]">
-                  {breakdownSeries.scope === "attempt" ? "按尝试统计" : "按请求统计"} · Top {breakdownSeries.top_keys.length}
-                  {breakdownSeries.has_other ? " + 其他" : ""}
-                </Badge>
-              ) : mode === "requests" ? (
-                <Badge tone={useRequestScopeBars ? "good" : "neutral"} dot={false} className="!text-[11px]">
-                  {useRequestScopeBars ? "按请求统计" : "按尝试统计"}
-                </Badge>
-              ) : (
-                <Badge tone="neutral" dot={false} className="!text-[11px]">
-                  {effectiveScope === "attempt" ? "按尝试统计" : effectiveScope === "request" ? "按请求统计" : "Token 构成"}
-                </Badge>
-              )}
-            </>
-          )}
+    <div className="grid min-w-0 gap-2.5 px-4.5 py-4">
+      {/* Sub-header row: Latency metric selector (only in latency mode) */}
+      {mode === "latency" && (
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="view-switcher" role="tablist" aria-label="延迟与速率指标">
+              {latencyMetricChoices.map((mKey) => {
+                const meta = LATENCY_METRIC_META[mKey];
+                const isAct = activeLatencyMetric === mKey;
+                return (
+                  <button
+                    key={mKey}
+                    type="button"
+                    role="tab"
+                    aria-selected={isAct}
+                    data-active={isAct}
+                    title={meta.title}
+                    onClick={() => {
+                      setSelectedLatencyMetric(mKey);
+                      hideTooltip();
+                    }}
+                  >
+                    <span
+                      aria-hidden
+                      className="inline-block size-1.5 rounded-full"
+                      style={{ background: meta.color, opacity: isAct ? 1 : 0.45 }}
+                    />
+                    {meta.label}
+                  </button>
+                );
+              })}
+            </div>
+            {effectiveScope === "request" && activeLatencyMeta.isAttemptMetric && (
+              <span
+                className="text-xs text-muted-foreground"
+                title="当前仅筛选了请求模型 / 配置 / 接口操作，此处仍显示全局尝试统计"
+              >
+                全局尝试
+              </span>
+            )}
+          </div>
         </div>
-      </div>
+      )}
 
       {/* Clickable Legend Row */}
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
@@ -3309,14 +3306,14 @@ function TrendChart({
                     aria-hidden
                     className="inline-block h-2.5 w-3 rounded-[2px] border"
                     style={{
-                      background: `color-mix(in srgb, ${item.color} 30%, transparent)`,
-                      borderColor: item.color,
+                      background: `color-mix(in srgb, ${item.color} 18%, transparent)`,
+                      borderColor: `color-mix(in srgb, ${item.color} 45%, transparent)`,
                     }}
                   />
                 ) : item.kind === "line" ? (
                   <span
                     aria-hidden
-                    className="inline-block h-[2.5px] w-3 rounded-full"
+                    className="inline-block h-[2px] w-3 rounded-full"
                     style={{ background: item.color }}
                   />
                 ) : item.kind === "dashed" ? (
@@ -3327,18 +3324,18 @@ function TrendChart({
                       y1="4"
                       y2="4"
                       stroke={item.color}
-                      strokeWidth="2"
+                      strokeWidth="1.6"
                       strokeDasharray="3 2"
                       strokeLinecap="round"
                     />
                   </svg>
                 ) : item.kind === "diamond" ? (
                   <svg aria-hidden width="10" height="10" viewBox="0 0 10 10" className="shrink-0">
-                    <polygon points="5,1 9,5 5,9 1,5" fill={item.color} />
+                    <polygon points="5,1.2 8.8,5 5,8.8 1.2,5" fill={item.color} />
                   </svg>
                 ) : item.kind === "dot" ? (
                   <svg aria-hidden width="10" height="10" viewBox="0 0 10 10" className="shrink-0">
-                    <circle cx="5" cy="5" r="3" fill={item.color} />
+                    <circle cx="5" cy="5" r="2.6" fill={item.color} />
                   </svg>
                 ) : (
                   <span
@@ -3563,7 +3560,7 @@ function TrendChart({
             );
           })()}
 
-          {/* Latency Distribution Sub-view (Single Metric Independent Y-Axis) */}
+          {/* Latency Distribution Sub-view (3-tier adaptive: standard / compact / band) */}
           {mode === "latency" && activeLatencyMetric !== "tps" && (() => {
             const renderCappedTopCap = (cx: number, yTop: number, width: number, isHov: boolean) => {
               const half = width >= 8 ? width / 2 + 1.5 : Math.max(width / 2 + 1, 2.8);
@@ -3574,7 +3571,7 @@ function TrendChart({
                   y1={yTop}
                   y2={yTop}
                   stroke="var(--warn-fg)"
-                  strokeWidth={isHov ? 2.2 : 1.8}
+                  strokeWidth={isHov ? 2.1 : 1.7}
                   strokeDasharray={width >= 8 ? "2.6 1.8" : "2 1.4"}
                   strokeLinecap="round"
                 />
@@ -3665,9 +3662,10 @@ function TrendChart({
                                 height={barH}
                                 rx="2"
                                 fill={activeLatencyMeta.color}
-                                fillOpacity="0.30"
+                                fillOpacity="0.22"
                                 stroke={activeLatencyMeta.color}
-                                strokeWidth="1.2"
+                                strokeOpacity="0.72"
+                                strokeWidth="1.1"
                               />
                               {p95Capped && renderCappedTopCap(cx, barTop, 6, hoveredIdx === runStart)}
                             </>
@@ -3676,7 +3674,7 @@ function TrendChart({
                             <circle
                               cx={cx}
                               cy={yP50}
-                              r="3"
+                              r="2.9"
                               fill={activeLatencyMeta.color}
                               stroke="var(--card)"
                               strokeWidth="1.2"
@@ -3684,8 +3682,8 @@ function TrendChart({
                           )}
                           {showLatencyAvg && stat.avg != null && (
                             <polygon
-                              points={`${cx},${toY(stat.avg) - 3} ${cx + 3},${toY(stat.avg)} ${cx},${toY(stat.avg) + 3} ${cx - 3},${toY(stat.avg)}`}
-                              fill="var(--foreground)"
+                              points={`${cx},${toY(stat.avg) - 2.8} ${cx + 2.8},${toY(stat.avg)} ${cx},${toY(stat.avg) + 2.8} ${cx - 2.8},${toY(stat.avg)}`}
+                              fill="var(--fg-secondary)"
                               stroke="var(--card)"
                               strokeWidth="1"
                             />
@@ -3727,13 +3725,13 @@ function TrendChart({
                       <g key={`hd-run-${runStart}`}>
                         {showLatencyRange && (
                           <>
-                            <path d={bandPath} fill={activeLatencyMeta.color} fillOpacity="0.22" />
+                            <path d={bandPath} fill={activeLatencyMeta.color} fillOpacity="0.16" />
                             <path
                               d={upperEdge}
                               fill="none"
                               stroke={activeLatencyMeta.color}
-                              strokeWidth="1.15"
-                              strokeOpacity="0.58"
+                              strokeWidth="1"
+                              strokeOpacity="0.48"
                             />
                           </>
                         )}
@@ -3742,7 +3740,7 @@ function TrendChart({
                             d={p50Path}
                             fill="none"
                             stroke={activeLatencyMeta.color}
-                            strokeWidth="2.1"
+                            strokeWidth="1.8"
                             strokeLinejoin="round"
                             strokeLinecap="round"
                           />
@@ -3751,10 +3749,10 @@ function TrendChart({
                           <path
                             d={avgPath}
                             fill="none"
-                            stroke="var(--foreground)"
-                            strokeWidth="1.4"
+                            stroke="var(--fg-secondary)"
+                            strokeWidth="1.25"
                             strokeDasharray="3 3"
-                            strokeOpacity="0.72"
+                            strokeOpacity="0.65"
                           />
                         )}
                       </g>
@@ -3762,7 +3760,7 @@ function TrendChart({
                   })}
 
                   {/* High-density hover vertical indicator + P95 / P50 / Avg markers */}
-                  {hoveredIdx != null && !brush?.isDragging && (() => {
+                  {hoveredIdx != null && !brush?.isDragging && hoveredIdx >= 0 && hoveredIdx < n && (() => {
                     const stat = latencyStats[hoveredIdx];
                     const cx = centerX(hoveredIdx);
                     const p95Capped = stat != null && isLatencyCapped(stat.p95, latencyCapMs);
@@ -3774,36 +3772,36 @@ function TrendChart({
                           y1={PAD.top}
                           y2={yZero}
                           stroke="var(--border-strong)"
-                          strokeWidth="1.2"
+                          strokeWidth="1.1"
                           strokeDasharray="2 2"
                         />
                         {stat && showLatencyRange && (
                           <circle
                             cx={cx}
                             cy={toY(stat.p95)}
-                            r="3.6"
+                            r="3.3"
                             fill="var(--card)"
                             stroke={p95Capped ? "var(--warn-fg)" : activeLatencyMeta.color}
-                            strokeWidth="1.8"
+                            strokeWidth="1.6"
                           />
                         )}
                         {stat && showLatencyP50 && (
                           <circle
                             cx={cx}
                             cy={toY(stat.p50)}
-                            r="4.2"
+                            r="3.8"
                             fill={activeLatencyMeta.color}
                             stroke="var(--card)"
-                            strokeWidth="1.6"
+                            strokeWidth="1.5"
                           />
                         )}
                         {stat && showLatencyAvg && stat.avg != null && (() => {
                           const yA = toY(stat.avg);
-                          const r = 4;
+                          const r = 3.6;
                           return (
                             <polygon
                               points={`${cx},${yA - r} ${cx + r},${yA} ${cx},${yA + r} ${cx - r},${yA}`}
-                              fill="var(--foreground)"
+                              fill="var(--fg-secondary)"
                               stroke="var(--card)"
                               strokeWidth="1.3"
                             />
@@ -3817,9 +3815,9 @@ function TrendChart({
             }
 
             if (latencyRenderMode === "compact") {
-              /* Compact range-bar mode (6px <= stepX < 14px): slim bars, crisp P50 ticks, subtle Avg dots, hover crosshair */
-              const dotR = Math.max(1.7, Math.min(2.3, compactBoxW * 0.28));
-              const singleDotR = Math.max(2.1, Math.min(2.8, compactBoxW * 0.34));
+              /* Compact range-bar mode (6px <= stepX < 14px): slim stems, crisp P50 ticks, subtle Avg dots, hover crosshair */
+              const dotR = Math.max(1.6, Math.min(2.1, compactBoxW * 0.26));
+              const singleDotR = Math.max(2.0, Math.min(2.6, compactBoxW * 0.32));
               const barRx = compactBoxW >= 6 ? 1.8 : 1.1;
 
               return (
@@ -3833,7 +3831,7 @@ function TrendChart({
                       y1={PAD.top}
                       y2={yZero}
                       stroke="var(--border-strong)"
-                      strokeWidth="1.15"
+                      strokeWidth="1.1"
                       strokeDasharray="2 2"
                     />
                   )}
@@ -3860,14 +3858,14 @@ function TrendChart({
                                 y1={yP50}
                                 y2={yP50}
                                 stroke={activeLatencyMeta.color}
-                                strokeWidth={isHov ? 1.8 : 1.3}
+                                strokeWidth={isHov ? 1.7 : 1.25}
                                 strokeLinecap="round"
-                                opacity="0.82"
+                                opacity="0.8"
                               />
                               <circle
                                 cx={cx}
                                 cy={yP50}
-                                r={isHov ? 3.8 : singleDotR}
+                                r={isHov ? 3.6 : singleDotR}
                                 fill={activeLatencyMeta.color}
                                 stroke="var(--card)"
                                 strokeWidth={isHov ? 1.5 : 1}
@@ -3879,10 +3877,10 @@ function TrendChart({
                             <circle
                               cx={cx}
                               cy={toY(stat.avg)}
-                              r={isHov ? 3.8 : dotR}
-                              fill="var(--foreground)"
+                              r={isHov ? 3.5 : dotR}
+                              fill="var(--fg-secondary)"
                               stroke="var(--card)"
-                              strokeWidth={isHov ? 1.5 : 1}
+                              strokeWidth={isHov ? 1.4 : 0.9}
                             />
                           )}
                         </g>
@@ -3910,9 +3908,9 @@ function TrendChart({
                             x2={cx}
                             y1={yAvg}
                             y2={barTop}
-                            stroke="var(--foreground)"
-                            strokeWidth={isHov ? 1.2 : 0.9}
-                            opacity={isHov ? 0.8 : 0.48}
+                            stroke="var(--fg-secondary)"
+                            strokeWidth={isHov ? 1.15 : 0.85}
+                            opacity={isHov ? 0.8 : 0.45}
                           />
                         )}
                         {showLatencyAvg && showLatencyRange && yAvg != null && yAvg > barBottom && (
@@ -3921,9 +3919,9 @@ function TrendChart({
                             x2={cx}
                             y1={barBottom}
                             y2={yAvg}
-                            stroke="var(--foreground)"
-                            strokeWidth={isHov ? 1.2 : 0.9}
-                            opacity={isHov ? 0.8 : 0.48}
+                            stroke="var(--fg-secondary)"
+                            strokeWidth={isHov ? 1.15 : 0.85}
+                            opacity={isHov ? 0.8 : 0.45}
                           />
                         )}
 
@@ -3936,9 +3934,10 @@ function TrendChart({
                               height={barH}
                               rx={barRx}
                               fill={activeLatencyMeta.color}
-                              fillOpacity={isHov ? 0.44 : 0.30}
+                              fillOpacity={isHov ? 0.34 : 0.20}
                               stroke={activeLatencyMeta.color}
-                              strokeWidth={isHov ? 1.5 : 1}
+                              strokeOpacity={isHov ? 0.9 : 0.65}
+                              strokeWidth={isHov ? 1.35 : 0.95}
                             />
                             {p95Capped && renderCappedTopCap(cx, barTop, compactBoxW, isHov)}
                           </>
@@ -3951,7 +3950,7 @@ function TrendChart({
                             y1={yP50}
                             y2={yP50}
                             stroke={activeLatencyMeta.color}
-                            strokeWidth={isHov ? 2.3 : 1.75}
+                            strokeWidth={isHov ? 2.2 : 1.7}
                             strokeLinecap="round"
                           />
                         )}
@@ -3960,10 +3959,11 @@ function TrendChart({
                           <circle
                             cx={cx}
                             cy={yAvg}
-                            r={isHov ? 3.8 : dotR}
-                            fill="var(--foreground)"
+                            r={isHov ? 3.5 : dotR}
+                            fill="var(--fg-secondary)"
+                            fillOpacity={isHov ? 1 : 0.85}
                             stroke="var(--card)"
-                            strokeWidth={isHov ? 1.5 : 0.9}
+                            strokeWidth={isHov ? 1.4 : 0.9}
                           />
                         )}
                       </g>
@@ -3973,7 +3973,7 @@ function TrendChart({
               );
             }
 
-            /* Standard density mode (stepX >= 14px): P50-P95 floating rounded bars + bold P50 + faint dashed trend + Avg diamond */
+            /* Standard density mode (stepX >= 14px): P50-P95 floating rounded bars + bold P50 + subtle dashed trend + Avg diamond */
             return (
               <g>
                 {capReferenceLine}
@@ -3987,11 +3987,11 @@ function TrendChart({
                       d={p50TrendPath}
                       fill="none"
                       stroke={activeLatencyMeta.color}
-                      strokeWidth="1.5"
+                      strokeWidth="1.35"
                       strokeDasharray="3 3"
                       strokeLinecap="round"
                       strokeLinejoin="round"
-                      opacity="0.42"
+                      strokeOpacity="0.28"
                     />
                   ) : null;
                 })()}
@@ -4018,27 +4018,28 @@ function TrendChart({
                               y1={yP50}
                               y2={yP50}
                               stroke={activeLatencyMeta.color}
-                              strokeWidth="1.7"
+                              strokeWidth="1.6"
                               strokeLinecap="round"
-                              opacity="0.78"
+                              opacity="0.75"
                             />
                             <circle
                               cx={cx}
                               cy={yP50}
-                              r={isHov ? 4.6 : 3.4}
+                              r={isHov ? 4.4 : 3.2}
                               fill={activeLatencyMeta.color}
                               stroke="var(--card)"
-                              strokeWidth="1.5"
+                              strokeWidth="1.4"
                             />
                             {p50Capped && renderCappedTopCap(cx, Math.max(PAD.top, yP50 - (isHov ? 5.5 : 4.5)), standardBoxW, isHov)}
                           </>
                         )}
                         {!showLatencyP50 && !showLatencyRange && showLatencyAvg && stat.avg != null && (
                           <polygon
-                            points={`${cx},${toY(stat.avg) - 4} ${cx + 4},${toY(stat.avg)} ${cx},${toY(stat.avg) + 4} ${cx - 4},${toY(stat.avg)}`}
-                            fill="var(--foreground)"
+                            points={`${cx},${toY(stat.avg) - (isHov ? 4.1 : 3.2)} ${cx + (isHov ? 4.1 : 3.2)},${toY(stat.avg)} ${cx},${toY(stat.avg) + (isHov ? 4.1 : 3.2)} ${cx - (isHov ? 4.1 : 3.2)},${toY(stat.avg)}`}
+                            fill="var(--fg-secondary)"
+                            fillOpacity={isHov ? 1 : 0.85}
                             stroke="var(--card)"
-                            strokeWidth="1.3"
+                            strokeWidth="1.2"
                           />
                         )}
                       </g>
@@ -4053,7 +4054,7 @@ function TrendChart({
                     : Math.max(PAD.top, Math.min(yZero - 4, yP50 - 4));
                   const barBottom = barTop + barH;
                   const yAvg = stat.avg != null ? toY(stat.avg) : undefined;
-                  const diamondR = isHov ? 4.3 : 3.3;
+                  const diamondR = isHov ? 4.1 : 2.9;
                   const p95Capped = isLatencyCapped(stat.p95, latencyCapMs);
 
                   return (
@@ -4068,9 +4069,9 @@ function TrendChart({
                           x2={cx}
                           y1={yAvg}
                           y2={barTop}
-                          stroke="var(--foreground)"
-                          strokeWidth="1.2"
-                          opacity="0.65"
+                          stroke="var(--fg-secondary)"
+                          strokeWidth={isHov ? 1.25 : 1.05}
+                          opacity={isHov ? 0.8 : 0.52}
                         />
                       )}
                       {showLatencyAvg && showLatencyRange && yAvg != null && yAvg > barBottom && (
@@ -4079,9 +4080,9 @@ function TrendChart({
                           x2={cx}
                           y1={barBottom}
                           y2={yAvg}
-                          stroke="var(--foreground)"
-                          strokeWidth="1.2"
-                          opacity="0.65"
+                          stroke="var(--fg-secondary)"
+                          strokeWidth={isHov ? 1.25 : 1.05}
+                          opacity={isHov ? 0.8 : 0.52}
                         />
                       )}
 
@@ -4095,9 +4096,10 @@ function TrendChart({
                             height={barH}
                             rx="2.5"
                             fill={activeLatencyMeta.color}
-                            fillOpacity={isHov ? 0.42 : 0.30}
+                            fillOpacity={isHov ? 0.32 : 0.20}
                             stroke={activeLatencyMeta.color}
-                            strokeWidth={isHov ? 1.7 : 1.35}
+                            strokeOpacity={isHov ? 0.92 : 0.68}
+                            strokeWidth={isHov ? 1.55 : 1.2}
                           />
                           {p95Capped && renderCappedTopCap(cx, barTop, standardBoxW, isHov)}
                         </>
@@ -4111,7 +4113,7 @@ function TrendChart({
                           y1={yP50}
                           y2={yP50}
                           stroke={activeLatencyMeta.color}
-                          strokeWidth={isHov ? 2.8 : 2.4}
+                          strokeWidth={isHov ? 2.6 : 2.2}
                           strokeLinecap="round"
                         />
                       )}
@@ -4120,9 +4122,10 @@ function TrendChart({
                       {showLatencyAvg && yAvg != null && (
                         <polygon
                           points={`${cx},${yAvg - diamondR} ${cx + diamondR},${yAvg} ${cx},${yAvg + diamondR} ${cx - diamondR},${yAvg}`}
-                          fill="var(--foreground)"
+                          fill="var(--fg-secondary)"
+                          fillOpacity={isHov ? 1 : 0.85}
                           stroke="var(--card)"
-                          strokeWidth="1.3"
+                          strokeWidth={isHov ? 1.3 : 1.15}
                         />
                       )}
                     </g>
@@ -4132,7 +4135,7 @@ function TrendChart({
             );
           })()}
 
-          {/* Streaming Tokens/sec (tps) Sub-view */}
+          {/* Streaming Tokens/sec (tps) Sub-view (dual-density: discrete bars + line / high-density area + line) */}
           {mode === "latency" && activeLatencyMetric === "tps" && (
             !showTpsLine ? (
               <text
@@ -4155,7 +4158,7 @@ function TrendChart({
                 当前时段内暂无有效流式速率样本（仅统计含流式生成耗时的样本）
               </text>
             ) : highDensityTps ? (
-              /* High density (stepX < 10px): contiguous area fill + crisp line */
+              /* High density (stepX < 10px): contiguous ultra-light area fill + crisp line */
               <g>
                 {collectContiguousRuns(tpsValues).map(([runStart, runEnd]) => {
                   if (runStart === runEnd) {
@@ -4166,8 +4169,8 @@ function TrendChart({
                         key={`tps-single-${runStart}`}
                         cx={cx}
                         cy={y}
-                        r={hoveredIdx === runStart ? 4.6 : 3.2}
-                        fill="#0ea5e9"
+                        r={hoveredIdx === runStart ? 4.2 : 3}
+                        fill="var(--analytics-tps)"
                         stroke="var(--card)"
                         strokeWidth="1.5"
                       />
@@ -4182,19 +4185,19 @@ function TrendChart({
                   const areaPath = `${linePath} L${centerX(runEnd).toFixed(1)},${yZero.toFixed(1)} L${centerX(runStart).toFixed(1)},${yZero.toFixed(1)} Z`;
                   return (
                     <g key={`tps-run-${runStart}`}>
-                      <path d={areaPath} fill="#0ea5e9" fillOpacity="0.18" />
+                      <path d={areaPath} fill="var(--analytics-tps)" fillOpacity="0.08" />
                       <path
                         d={linePath}
                         fill="none"
-                        stroke="#0ea5e9"
-                        strokeWidth="2.1"
+                        stroke="var(--analytics-tps)"
+                        strokeWidth="1.8"
                         strokeLinejoin="round"
                         strokeLinecap="round"
                       />
                     </g>
                   );
                 })}
-                {hoveredIdx != null && !brush?.isDragging && (
+                {hoveredIdx != null && !brush?.isDragging && hoveredIdx >= 0 && hoveredIdx < n && (
                   <g pointerEvents="none">
                     <line
                       x1={centerX(hoveredIdx)}
@@ -4202,24 +4205,24 @@ function TrendChart({
                       y1={PAD.top}
                       y2={yZero}
                       stroke="var(--border-strong)"
-                      strokeWidth="1.2"
+                      strokeWidth="1"
                       strokeDasharray="2 2"
                     />
                     {tpsValues[hoveredIdx] != null && (
                       <circle
                         cx={centerX(hoveredIdx)}
                         cy={toY(tpsValues[hoveredIdx]!)}
-                        r="4.5"
-                        fill="#0ea5e9"
+                        r="4"
+                        fill="var(--analytics-tps)"
                         stroke="var(--card)"
-                        strokeWidth="1.8"
+                        strokeWidth="1.6"
                       />
                     )}
                   </g>
                 )}
               </g>
             ) : (() => {
-              /* Standard / compact bar density (stepX >= 10px): soft rounded bars + top connecting line */
+              /* Low/medium density (stepX >= 10px): discrete translucent bars + crisp connecting top line */
               const tpsRuns = collectContiguousRuns(tpsValues);
               const tpsBarRx = barW >= 7 ? 3 : 1.6;
               return (
@@ -4239,10 +4242,11 @@ function TrendChart({
                         width={barW}
                         height={h}
                         rx={tpsBarRx}
-                        fill="#0ea5e9"
-                        fillOpacity={isHov ? 0.45 : 0.28}
-                        stroke="#0ea5e9"
-                        strokeWidth={isHov ? 1.6 : stepX < 16 ? 1.0 : 1.25}
+                        fill="var(--analytics-tps)"
+                        fillOpacity={isHov ? 0.28 : 0.16}
+                        stroke="var(--analytics-tps)"
+                        strokeOpacity={isHov ? 0.85 : 0.48}
+                        strokeWidth={isHov ? 1.4 : stepX < 16 ? 0.9 : 1.1}
                         style={{ opacity, transition: "opacity 110ms ease" }}
                       />
                     );
@@ -4253,11 +4257,11 @@ function TrendChart({
                       <path
                         d={lineD}
                         fill="none"
-                        stroke="#0ea5e9"
-                        strokeWidth={stepX < 16 ? 1.7 : 2}
+                        stroke="var(--analytics-tps)"
+                        strokeWidth="1.8"
                         strokeLinecap="round"
                         strokeLinejoin="round"
-                        opacity="0.88"
+                        opacity="0.92"
                       />
                     ) : null;
                   })()}
@@ -4265,17 +4269,16 @@ function TrendChart({
                     if (val == null) return null;
                     const isHov = hoveredIdx === idx;
                     const isIsolated = tpsRuns.some(([s, e]) => s === idx && e === idx);
-                    if (!isHov && !isIsolated && stepX < 16) return null;
-                    const baseR = isIsolated ? 2.8 : stepX < 22 ? 2.2 : 3;
+                    if (!isHov && !isIsolated) return null;
                     return (
                       <circle
                         key={`tps-dot-${idx}`}
                         cx={centerX(idx)}
                         cy={toY(val)}
-                        r={isHov ? 4.5 : baseR}
-                        fill="#0ea5e9"
+                        r={isHov ? 4.2 : 3}
+                        fill="var(--analytics-tps)"
                         stroke="var(--card)"
-                        strokeWidth={isHov ? 1.6 : 1.3}
+                        strokeWidth={isHov ? 1.6 : 1.4}
                       />
                     );
                   })}
@@ -4284,20 +4287,11 @@ function TrendChart({
             })()
           )}
 
-          {/* Brush-to-Zoom Selection Overlay */}
+          {/* Brush-to-Zoom Selection Overlay (SVG shading & borders; label rendered as HTML overlay below) */}
           {brush?.isDragging && brushLeftIdx >= 0 && brushRightIdx >= 0 && (() => {
             const x1 = PAD.left + brushLeftIdx * stepX;
             const x2 = PAD.left + (brushRightIdx + 1) * stepX;
             const selW = Math.max(4, x2 - x1);
-            const label =
-              brushSpanCount >= 2
-                ? `${formatBucketRangeShort(series[brushLeftIdx].start, series[brushRightIdx].end, tzMode)} · 松开缩放`
-                : "继续拖动选择至少 2 个时段";
-            const approxW = Math.min(plotW - 12, Math.max(130, label.length * 7.2 + 20));
-            const midX = Math.max(
-              PAD.left + approxW / 2 + 4,
-              Math.min(W - PAD.right - approxW / 2 - 4, x1 + selW / 2),
-            );
             return (
               <g pointerEvents="none">
                 <rect
@@ -4306,30 +4300,10 @@ function TrendChart({
                   width={selW}
                   height={plotH}
                   fill="var(--brand)"
-                  fillOpacity="0.16"
+                  fillOpacity="0.14"
                 />
-                <line x1={x1} x2={x1} y1={PAD.top} y2={yZero} stroke="var(--brand)" strokeWidth="1.6" />
-                <line x1={x2} x2={x2} y1={PAD.top} y2={yZero} stroke="var(--brand)" strokeWidth="1.6" />
-                <rect
-                  x={midX - approxW / 2}
-                  y={PAD.top + 6}
-                  width={approxW}
-                  height={22}
-                  rx="6"
-                  fill="var(--elevated)"
-                  stroke="var(--brand)"
-                  strokeWidth="1"
-                />
-                <text
-                  x={midX}
-                  y={PAD.top + 20.5}
-                  textAnchor="middle"
-                  fill="var(--foreground)"
-                  fontSize="10.5"
-                  className="mono-num"
-                >
-                  {label}
-                </text>
+                <line x1={x1} x2={x1} y1={PAD.top} y2={yZero} stroke="var(--brand)" strokeWidth="1.5" />
+                <line x1={x2} x2={x2} y1={PAD.top} y2={yZero} stroke="var(--brand)" strokeWidth="1.5" />
               </g>
             );
           })()}
@@ -4424,6 +4398,35 @@ function TrendChart({
           })}
         </svg>
 
+        {brush?.isDragging && brushLeftIdx >= 0 && brushRightIdx >= 0 && (() => {
+          const x1 = PAD.left + brushLeftIdx * stepX;
+          const x2 = PAD.left + (brushRightIdx + 1) * stepX;
+          const midX = (x1 + x2) / 2;
+          const pct = Math.max(0, Math.min(100, ((midX - PAD.left) / Math.max(1, plotW)) * 100));
+          const label =
+            brushSpanCount >= 2
+              ? `${formatBucketRangeShort(series[brushLeftIdx].start, series[brushRightIdx].end, tzMode)} · 松开缩放`
+              : "继续拖动选择至少 2 个时段";
+          return (
+            <div
+              className="pointer-events-none absolute z-10"
+              style={{ left: PAD.left + 4, right: PAD.right + 4, top: PAD.top + 6 }}
+            >
+              <div
+                className="mono-num absolute top-0 max-w-full truncate whitespace-nowrap rounded-[var(--radius-sm)] border px-2.5 py-0.5 text-[11px] leading-5 text-foreground shadow-sm"
+                style={{
+                  left: `${pct.toFixed(2)}%`,
+                  transform: `translateX(-${pct.toFixed(2)}%)`,
+                  background: "var(--elevated)",
+                  borderColor: "var(--brand)",
+                }}
+              >
+                {label}
+              </div>
+            </div>
+          );
+        })()}
+
         <FloatingPortalTooltip anchor={tooltipAnchor} />
       </div>
     </div>
@@ -4472,7 +4475,7 @@ function BreakdownTable({
       <Empty>
         <span>当前筛选条件下暂无该维度的排行数据</span>
         {hasActiveFilters && (
-          <Button variant="outline" className="ml-2 !min-h-7 !px-2.5 !py-0.5 !text-xs" onClick={onResetFilters}>
+          <Button variant="outline" size="xs" className="ml-2" onClick={onResetFilters}>
             <RotateCcw size={12} />清空筛选
           </Button>
         )}
@@ -4564,7 +4567,7 @@ function BreakdownTable({
             return (
               <tr
                 key={item.key || "__empty__"}
-                style={isFocused ? { background: "color-mix(in srgb, var(--brand-soft) 65%, transparent)" } : undefined}
+                className={isFocused ? "row-focused" : undefined}
               >
                 <td>
                   <div className="flex min-w-0 flex-wrap items-center gap-1.5">
@@ -4582,7 +4585,7 @@ function BreakdownTable({
                       renderDimensionLabel(item.key)
                     )}
                     {isFocused && (
-                      <Badge tone="good" dot={false} className="!px-1.5 !py-0 !text-[10.5px]">
+                      <Badge tone="good" size="sm">
                         已聚焦
                       </Badge>
                     )}
@@ -4649,7 +4652,7 @@ function BreakdownTable({
                           </span>
                         )}
                         {usage.reasoning > 0 && (
-                          <span className="text-[11px]" style={{ color: "var(--analytics-rose)" }}>
+                          <span className="text-[11px]" style={{ color: "var(--analytics-reasoning)" }}>
                             思考 {formatCompactNumber(usage.reasoning)}
                           </span>
                         )}
@@ -4727,14 +4730,15 @@ function BreakdownTable({
                 )}
                 <td className="whitespace-nowrap text-right">
                   {clickable ? (
-                    <button
-                      type="button"
-                      className="button button-quiet !min-h-7 !px-2 !py-0.5 !text-xs whitespace-nowrap"
+                    <Button
+                      variant="quiet"
+                      size="xs"
+                      className="whitespace-nowrap"
                       title="查看该对象的原始记录"
                       onClick={() => onDrillDown(item)}
                     >
                       查看明细 <ArrowUpRight size={12} />
-                    </button>
+                    </Button>
                   ) : (
                     <span className="text-xs text-muted-foreground">—</span>
                   )}

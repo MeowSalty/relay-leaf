@@ -192,7 +192,7 @@ function DrawerReasoningBadge({ value }: { value?: string }) {
   if (!trimmed) return null;
   return (
     <span
-      className="mono-num inline-flex items-center rounded bg-violet-500/10 px-1.5 py-0.5 text-[11px] font-medium text-violet-700 dark:text-violet-300"
+      className="mono-num inline-flex items-center rounded-[4px] border border-border bg-subtle px-1.5 py-0 text-[11px] font-medium text-[var(--fg-secondary)]"
       title={`推理等级：${trimmed}`}
     >
       {trimmed}
@@ -289,7 +289,7 @@ function BlurredTextGate({
   if (revealed) {
     if (loading) {
       return (
-        <div className="flex items-center gap-2 rounded-[7px] border border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
+        <div className="flex items-center gap-2 rounded-[var(--radius-sm)] border border-border bg-subtle px-3 py-2 text-xs text-muted-foreground">
           <Loader2 size={13} className="animate-spin" />
           <span>正在加载诊断文本…</span>
         </div>
@@ -297,7 +297,7 @@ function BlurredTextGate({
     }
     if (error) {
       return (
-        <div className="rounded-[7px] border border-border p-2">
+        <div className="rounded-[var(--radius-sm)] border border-border p-2">
           <ErrorNotice error={error} reload={onRetry} />
         </div>
       );
@@ -308,7 +308,7 @@ function BlurredTextGate({
           <div className="flex flex-wrap items-center justify-between gap-2 text-[11.5px] text-muted-foreground">
             <span className="inline-flex items-center gap-1.5">
               <span>诊断文本（已隐藏敏感信息）</span>
-              {truncated && <Badge tone="neutral" dot={false}>已截断</Badge>}
+              {truncated && <Badge tone="neutral" size="sm">已截断</Badge>}
             </span>
             <div className="flex items-center gap-1">
               <button
@@ -344,12 +344,12 @@ function BlurredTextGate({
               </button>
             </div>
           </div>
-          <pre className="json-view !max-h-56 whitespace-pre-wrap break-words">{text}</pre>
+          <pre className="json-view max-h-56 whitespace-pre-wrap break-words">{text}</pre>
         </div>
       );
     }
     return (
-      <p className="rounded-[7px] border border-border/80 bg-muted/35 px-2.5 py-1.5 text-xs text-muted-foreground">
+      <p className="rounded-[var(--radius-sm)] border border-border/80 bg-subtle px-2.5 py-1.5 text-xs text-muted-foreground">
         {diagnosticTextEmptyReason(textState)}
       </p>
     );
@@ -359,21 +359,19 @@ function BlurredTextGate({
     <button
       type="button"
       onClick={onReveal}
-      className="group relative block w-full overflow-hidden rounded-[7px] border border-border bg-muted/45 px-3 py-2.5 text-left transition-colors hover:border-foreground/35 focus-visible:outline-2 focus-visible:outline-offset-2"
+      className="group relative block w-full overflow-hidden rounded-[var(--radius-sm)] border border-border bg-subtle px-3 py-2.5 text-left transition-colors hover:border-[var(--border-strong)] focus-visible:outline-2 focus-visible:outline-offset-2"
       aria-label="点击加载并显示诊断文本，内容可能包含业务敏感信息"
     >
       <div
         aria-hidden="true"
-        className="pointer-events-none select-none font-mono text-[11.5px] leading-5 text-muted-foreground/75 blur-[4.5px]"
+        className="pointer-events-none select-none font-mono text-[11.5px] leading-5 whitespace-pre-wrap break-all text-muted-foreground opacity-45 blur-[4px]"
       >
         {fakePreview}
       </div>
-      <div className="absolute inset-0 flex items-center justify-center bg-card/55 px-3 backdrop-blur-[1px] transition-colors group-hover:bg-card/40">
-        <span className="inline-flex items-center gap-1.5 rounded-full border border-border bg-card/95 px-3 py-1 text-xs font-medium text-foreground shadow-2xs">
-          <Lock size={12} className="shrink-0 text-muted-foreground" />
-          <span>点击加载诊断文本</span>
-          <span className="hidden text-[11px] font-normal text-muted-foreground sm:inline">· 可能含业务敏感内容</span>
-          <Eye size={12} className="shrink-0 text-primary" />
+      <div className="absolute inset-0 flex items-center justify-center px-3">
+        <span className="inline-flex items-center gap-1.5 rounded-[var(--radius-sm)] border border-border bg-card/95 px-2.5 py-1 text-xs font-medium text-foreground transition-colors group-hover:border-[var(--border-strong)] group-hover:bg-[var(--elevated)]">
+          <Lock size={12} className="shrink-0 text-muted-foreground" aria-hidden />
+          <span>查看诊断文本 · 含敏感内容</span>
         </span>
       </div>
     </button>
@@ -605,7 +603,7 @@ function UnifiedUsageSection({
             </Badge>
           )}
           {!!usageViews.unclassified && (
-            <Badge tone="warn" dot={false}>
+            <Badge tone="warn" size="sm" className="tabular-nums">
               {usageViews.unclassified} 次口径待核实
             </Badge>
           )}
@@ -650,7 +648,7 @@ function UnifiedUsageSection({
               {formatNumberDisplay(outputVal?.value)}
             </div>
             {parseNumericValue(reasoningVal) > 0 && (
-              <div className="mono-num mt-0.5 text-[11px] text-violet-600 dark:text-violet-400">
+              <div className="mono-num mt-0.5 text-[11px]" style={{ color: "var(--analytics-reasoning)" }}>
                 思考 {formatNumberDisplay(reasoningVal?.value)}
               </div>
             )}
@@ -676,7 +674,7 @@ function UnifiedUsageSection({
               {sameAsDelivery ? (
                 <>
                   <div className="mt-0.5 text-[12.5px] font-medium text-foreground">与交付一致</div>
-                  <div className="mt-0.5 text-[11px] text-muted-foreground">
+                  <div className="tabular-nums mt-0.5 text-[11px] text-muted-foreground">
                     {groupAllIncompleteNote ? `共 ${attemptCount} 次 · 其余无记录` : `共 ${attemptCount} 次尝试`}
                   </div>
                 </>
@@ -685,7 +683,7 @@ function UnifiedUsageSection({
                   <div className="mono-num mt-0.5 text-[13.5px] font-semibold text-foreground">
                     {formatNumberDisplay((singleGroupCounters.total ?? singleGroupCounters.total_count)?.value)}
                   </div>
-                  <div className="mt-0.5 text-[11px] text-muted-foreground">
+                  <div className="tabular-nums mt-0.5 text-[11px] text-muted-foreground">
                     共 {attemptCount} 次尝试汇总
                   </div>
                 </>
@@ -713,7 +711,7 @@ function UnifiedUsageSection({
               {(!isSingleSameAsDelivery || hasDelivery) && (
                 <div className="flex flex-wrap items-center justify-between gap-2 text-[11.5px] text-muted-foreground">
                   {!isSingleSameAsDelivery ? (
-                    <span>
+                    <span className="tabular-nums">
                       {sameAsDelivery
                         ? `实际交付（#${delivery?.attempt ?? "?"}）与全部 ${attemptCount} 次尝试小计一致${groupAllIncompleteNote ? "（其余尝试无用量记录）" : ""}。`
                         : hasDifference
@@ -739,7 +737,7 @@ function UnifiedUsageSection({
                     <tr>
                       <th scope="col">统计项</th>
                       {hasDelivery && (
-                        <th scope="col" className="text-right">
+                        <th scope="col" className="tabular-nums text-right">
                           {sameAsDelivery ? "统计值" : `实际交付（#${delivery?.attempt ?? "?"}）`}
                         </th>
                       )}
@@ -812,7 +810,7 @@ function UnifiedUsageSection({
 
           {groups.length > 1 && (
             <div className="grid gap-2">
-              <p className="text-[11.5px] text-muted-foreground">
+              <p className="tabular-nums text-[11.5px] text-muted-foreground">
                 本次请求涉及 {groups.length} 种统计口径（不同接口计费口径不同，不合并相加）：
               </p>
               {groups.map((group) => {
@@ -1074,7 +1072,7 @@ export function RequestDetailDrawer({
     <>
       <div
         aria-hidden="true"
-        className="fixed inset-0 z-40 bg-black/30 backdrop-blur-[1px]"
+        className="fixed inset-0 z-40 bg-black/30"
         onClick={onClose}
       />
       <aside
@@ -1124,7 +1122,8 @@ export function RequestDetailDrawer({
             </div>
             <Button
               variant="outline"
-              className="!min-h-7.5 shrink-0 !px-2.5 !py-1 !text-xs"
+              size="sm"
+              className="shrink-0"
               aria-label="关闭详情"
               onClick={onClose}
             >
@@ -1176,7 +1175,7 @@ export function RequestDetailDrawer({
               >
                 <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
                   <span
-                    className="badge-dot animate-pulse"
+                    className="badge-dot"
                     style={{ color: inFlight.stage === "waiting_capacity" ? "var(--warn-fg)" : "var(--good-fg)" }}
                     aria-hidden="true"
                   />
@@ -1219,7 +1218,7 @@ export function RequestDetailDrawer({
             {diagnosticsByAttempt.requestLevel.length > 0 && (
               <section aria-label="请求级诊断" className="grid gap-2 rounded-[8px] border border-border bg-muted/20 p-3.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h3 className="text-xs font-semibold text-foreground">
+                  <h3 className="tabular-nums text-xs font-semibold text-foreground">
                     请求级诊断（{diagnosticsByAttempt.requestLevel.length}）
                   </h3>
                 </div>
@@ -1250,7 +1249,7 @@ export function RequestDetailDrawer({
             <section aria-label="执行链路" className="grid gap-2">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-2">
-                  <h3 className="text-xs font-semibold text-foreground">
+                  <h3 className="tabular-nums text-xs font-semibold text-foreground">
                     执行链路（{timelineEntries.length}）
                   </h3>
                   {timelineEntries.length > 1 && (
@@ -1266,7 +1265,7 @@ export function RequestDetailDrawer({
                     onClick={allRevealed ? hideAllText : revealAllText}
                   >
                     {allRevealed ? <EyeOff size={12} /> : <Eye size={12} />}
-                    <span>{allRevealed ? "全部重新遮盖" : `全部加载诊断文本（${totalTextableCount}）`}</span>
+                    <span className="tabular-nums">{allRevealed ? "全部重新遮盖" : `全部加载诊断文本（${totalTextableCount}）`}</span>
                   </button>
                 )}
               </div>
@@ -1337,12 +1336,6 @@ export function RequestDetailDrawer({
                       && entry.attempt.has_diagnostic_text
                       && attemptDiags.length === 0;
 
-                    const cardBg = isActive
-                      ? "color-mix(in srgb, var(--good-bg) 35%, transparent)"
-                      : isDelivered
-                        ? "var(--brand-soft)"
-                        : "var(--subtle)";
-
                     return (
                       <div key={`${entry.kind}:${entry.ordinal}`} className="grid">
                         {idx > 0 && (
@@ -1357,8 +1350,10 @@ export function RequestDetailDrawer({
                         )}
 
                         <article
-                          className="grid gap-2.5 rounded-[8px] border border-border p-3.5"
-                          style={{ background: cardBg }}
+                          className={
+                            "grid gap-2.5 overflow-hidden rounded-[var(--radius-md)] border border-border p-3.5 " +
+                            (isDelivered || isActive ? "bg-card" : "bg-subtle")
+                          }
                         >
                           {/* Row 1: Ordinal + Primary Badges + Status */}
                           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1410,7 +1405,7 @@ export function RequestDetailDrawer({
 
                           {/* Row 2: Compact Timing Strip */}
                           {hasTiming && (
-                            <div className="mono-num flex flex-wrap items-center gap-x-3 gap-y-1 rounded-[6px] border border-border/70 bg-card/75 px-2.5 py-1.5 text-xs text-muted-foreground">
+                            <div className="mono-num flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-border/70 pt-2 text-xs text-muted-foreground">
                               {ttfbMs != null && (
                                 <span>TTFB <strong className="text-foreground">{formatDurationMs(ttfbMs)}</strong></span>
                               )}
