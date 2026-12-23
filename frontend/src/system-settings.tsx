@@ -23,7 +23,7 @@ import { isCategoryPathname, parseLocalToISO, readQueryParam, toLocalDateTimeInp
 import { useOperation } from "./resources";
 import {
   Badge, Button, Confirm, DateTime, Empty, ErrorNotice, Field, HelpTip, Loading, PageHeader,
-  Panel, RefreshButton, UnsavedChangesGuard, parseConflictDetails, translateErrorMessage,
+  Panel, RefreshButton, UnsavedChangesGuard, translateErrorMessage,
 } from "./ui";
 
 type SettingsTab = "runtime" | "retention" | "routing";
@@ -794,10 +794,10 @@ export function SystemSettingsPage() {
   function fieldError(path: string): string | undefined {
     if (clientError?.field === path) return clientError.message;
     if (serverProblem?.field === path) {
-      const parsed = parseConflictDetails(serverProblem.details);
-      if (parsed?.reason === "env_locked") {
-        return parsed.env
-          ? `该项已由环境变量 ${parsed.env} 锁定，不可在线修改。`
+      const details = serverProblem.details;
+      if (details?.reason === "env_locked") {
+        return details.env
+          ? `该项已由环境变量 ${details.env} 锁定，不可在线修改。`
           : "该项已由环境变量锁定，不可在线修改。";
       }
       return translateErrorMessage(serverProblem.message) || "该项取值无效，请检查后重试。";
@@ -1218,12 +1218,12 @@ export function SystemSettingsPage() {
           <div className="notice notice-warn">
             <CircleAlert size={16} />
             <div>
-              <strong>已读取服务端最新设置，当前页面仍保留您的未保存草稿</strong>
-              <p>如需采用服务端最新设置，请确认放弃本地未保存草稿。</p>
+              <strong>已读取服务端最新设置，当前页面仍保留您的未保存修改</strong>
+              <p>如需采用服务端最新设置，请确认放弃本地未保存修改。</p>
               <div className="mt-2.5">
                 <Confirm
-                  label="放弃草稿并载入最新设置"
-                  title="放弃当前未保存草稿"
+                  label="放弃修改并载入最新设置"
+                  title="放弃当前未保存修改"
                   description="当前页面的未保存设置将被丢弃，并替换为服务端最新配置。"
                   confirmLabel="放弃并载入"
                   dangerous={false}
@@ -1649,7 +1649,7 @@ export function SystemSettingsPage() {
                             <strong className="text-[13px]">自动清理 Models.dev 孤立缓存</strong>
                             <EnvLockBadge env={envLocks["cleanup.catalog_orphan_cleanup"]} />
                           </div>
-                          <p className="text-xs text-muted-foreground">自动删除目录缓存中不再使用的旧快照和孤立临时文件。</p>
+                          <p className="text-xs text-muted-foreground">自动删除目录缓存中不再使用的旧缓存文件和孤立临时文件。</p>
                         </div>
                         <input
                           type="checkbox"
@@ -1715,17 +1715,17 @@ export function SystemSettingsPage() {
                       <div className="kv-cell">
                         <span className="kv-label">尝试明细条数</span>
                         <span className="kv-value">
-                          {(storage.tables.attempt_observations_total ?? 0).toLocaleString("en-US")} 条
+                          {storage.tables.attempt_observations_total.toLocaleString("en-US")} 条
                         </span>
                         <span className="kv-sub">单次上游尝试记录</span>
                       </div>
                       <div className="kv-cell">
                         <span className="kv-label">汇总统计条数</span>
                         <span className="kv-value">
-                          {((storage.tables.rollup_request_rows ?? 0) + (storage.tables.rollup_attempt_rows ?? 0) + (storage.tables.rollup_error_rows ?? 0)).toLocaleString("en-US")} 条
+                          {(storage.tables.rollup_request_rows + storage.tables.rollup_attempt_rows + storage.tables.rollup_error_rows).toLocaleString("en-US")} 条
                         </span>
                         <span className="kv-sub">
-                          请求 {(storage.tables.rollup_request_rows ?? 0).toLocaleString("en-US")} · 尝试 {(storage.tables.rollup_attempt_rows ?? 0).toLocaleString("en-US")} · 错误 {(storage.tables.rollup_error_rows ?? 0).toLocaleString("en-US")}
+                          请求 {storage.tables.rollup_request_rows.toLocaleString("en-US")} · 尝试 {storage.tables.rollup_attempt_rows.toLocaleString("en-US")} · 错误 {storage.tables.rollup_error_rows.toLocaleString("en-US")}
                         </span>
                       </div>
                     </div>
@@ -1909,7 +1909,7 @@ export function SystemSettingsPage() {
                             </Badge>
                           )}
                         </div>
-                        <p className="text-xs text-muted-foreground">删除本地不再使用的旧目录快照与临时文件。</p>
+                        <p className="text-xs text-muted-foreground">删除本地不再使用的旧目录缓存文件与临时文件。</p>
                       </div>
                       <Confirm
                         dangerous={false}
@@ -2094,7 +2094,7 @@ export function SystemSettingsPage() {
               <>
                 <Panel
                   title="模型目录自动同步"
-                  description="控制 Models.dev 基准目录与上游凭据模型目录的后台刷新策略。"
+                  description="控制 Models.dev 目录与上游凭据模型目录的后台刷新策略。"
                 >
                   <div className="form">
                     <label className={saveOp.busy || Boolean(envLocks["catalog.models_dev_auto_update"]) ? "toggle-card" : "toggle-card cursor-pointer"}>
@@ -2124,7 +2124,7 @@ export function SystemSettingsPage() {
                         envLock={envLocks["catalog.models_dev_refresh_interval_sec"]}
                         error={fieldError("catalog.models_dev_refresh_interval_sec")}
                         disabled={saveOp.busy}
-                        hint={draft.catalog.models_dev_auto_update ? "后台定时检查并更新本地基准目录的周期。" : "当前已关闭自动更新，重新开启后按此间隔执行。"}
+                        hint={draft.catalog.models_dev_auto_update ? "后台定时检查并更新本地目录的周期。" : "当前已关闭自动更新，重新开启后按此间隔执行。"}
                         onChange={(models_dev_refresh_interval_sec) => updateGroup("catalog", { models_dev_refresh_interval_sec })}
                       />
 

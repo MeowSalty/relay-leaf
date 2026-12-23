@@ -4,7 +4,7 @@ import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type Keyb
 import { createPortal } from "react-dom";
 import {
   formatDurationMs, formatSuccessRate, formatTokensPerSec,
-  type Credential, type HealthTier, type Protocol, type RuntimeCredential, type RuntimeUpstream,
+  type Credential, type Protocol, type RuntimeCredential, type RuntimeUpstream,
   type Upstream, type UsageCounter, type UsageGroup, type UsageSemantics,
 } from "./api";
 import {
@@ -161,7 +161,7 @@ const LATENCY_AXIS_BASE_STEPS_MS: readonly number[] = [
   3_600_000,
 ];
 
-export interface LatencyAxisResult {
+interface LatencyAxisResult {
   yMax: number;
   ticks: number[];
 }
@@ -282,6 +282,14 @@ export function readQueryParam(params: URLSearchParams, key: string): string {
   return trimmed;
 }
 
+export function readNormalizedIdParam(params: URLSearchParams, key: string): string {
+  let val = readQueryParam(params, key);
+  while (val.length >= 2 && val.startsWith("\"") && val.endsWith("\"")) {
+    val = val.slice(1, -1).trim();
+  }
+  return val;
+}
+
 export const DEFAULT_NUMERIC_ID_SEARCH_KEYS: ReadonlySet<string> = new Set([
   "caller_id",
   "request_profile_id",
@@ -290,6 +298,19 @@ export const DEFAULT_NUMERIC_ID_SEARCH_KEYS: ReadonlySet<string> = new Set([
 ]);
 
 const POSITIVE_INT_ID_RE = /^[1-9]\d*$/;
+
+export function hasQuotedNumericSearchParam(
+  params: URLSearchParams,
+  numericIdKeys: ReadonlySet<string> = DEFAULT_NUMERIC_ID_SEARCH_KEYS,
+): boolean {
+  for (const key of numericIdKeys) {
+    const raw = params.get(key);
+    if (raw && raw.startsWith("\"") && raw.endsWith("\"") && POSITIVE_INT_ID_RE.test(raw.slice(1, -1))) {
+      return true;
+    }
+  }
+  return false;
+}
 
 export function isCategoryPathname(pathname: string, category: string): boolean {
   const segments = pathname.replace(/^\/admin(?=\/|$)/, "").split("/").filter(Boolean);
@@ -321,12 +342,6 @@ export function buildRouterSearchParams(
     }
   }
   return out;
-}
-
-export function healthTone(tier?: HealthTier | string): "good" | "warn" | "danger" {
-  if (tier === "suspended") return "danger";
-  if (tier === "degraded") return "warn";
-  return "good";
 }
 
 type PopoverRect = {
@@ -386,7 +401,7 @@ export interface FilterSelectOption {
   dividerBefore?: boolean;
 }
 
-export interface FilterSelectProps {
+interface FilterSelectProps {
   ariaLabel: string;
   value: string;
   options: readonly FilterSelectOption[];
@@ -620,7 +635,7 @@ export function FilterSelect({
   );
 }
 
-export interface FilterComboboxProps {
+interface FilterComboboxProps {
   ariaLabel?: string;
   value: string;
   suggestions: readonly string[];
@@ -830,7 +845,7 @@ export function FilterCombobox({
   );
 }
 
-export interface ResourceIdFilterProps<T extends Item> {
+interface ResourceIdFilterProps<T extends Item> {
   label: string;
   allLabel: string;
   manualOptionLabel: string;
@@ -927,7 +942,7 @@ export function ResourceIdFilter<T extends Item>({
 
 export type MetricTone = "neutral" | "good" | "warn" | "danger";
 
-export interface MetricCardProps {
+interface MetricCardProps {
   label: ReactNode;
   value: ReactNode;
   sub?: ReactNode;
@@ -1014,7 +1029,7 @@ export function MetricCard({
 
 export type HealthViewMode = "upstream" | "credential";
 
-export interface RuntimeHealthComparisonTableProps {
+interface RuntimeHealthComparisonTableProps {
   mode: HealthViewMode;
   upstreams: RuntimeUpstream[];
   credentials: RuntimeCredential[];

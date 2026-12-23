@@ -122,21 +122,6 @@ export function Checkbox({ label, checked, onChange }: { label: ReactNode; check
   return <label className="checkbox"><input type="checkbox" checked={checked} onChange={(event) => onChange(event.target.checked)} />{label}</label>;
 }
 
-export function lines(text: string) {
-  return text.split("\n").filter((line) => line !== "");
-}
-
-export function StringRows({ value, onChange }: { value: string[]; onChange: (value: string[]) => void }) {
-  const [text, setText] = useState(() => value.join("\n"));
-  useEffect(() => {
-    setText((previous) => JSON.stringify(lines(previous)) === JSON.stringify(value) ? previous : value.join("\n"));
-  }, [value]);
-  return <textarea rows={3} value={text} onChange={(event) => {
-    setText(event.target.value);
-    onChange(lines(event.target.value));
-  }} />;
-}
-
 export function Badge({ children, tone = "neutral", dot = false, size = "default", className = "", title }: {
   children: ReactNode;
   tone?: "neutral" | "good" | "warn" | "danger";
@@ -196,18 +181,12 @@ export function MutationNotice({ data, onDismiss }: { data?: MutationResult; onD
         {job && <ApplicationBadge application={job.application} />}
       </div>
       {data.id && <div className="mt-1.5 flex items-center gap-1.5 text-xs">对象编号 <IdPill id={data.id} /></div>}
-      {data.upstream_id && !data.gateway_key_id && <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-xs">
+      {data.upstream_id && <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-xs">
         <span>已创建上游</span> <IdPill id={data.upstream_id} />
         {!!data.credential_ids?.length && <>
           <span>· 所属凭据</span>
           {data.credential_ids.map((credId) => <IdPill key={credId} id={credId} />)}
         </>}
-      </div>}
-      {data.gateway_key_id && <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-xs">
-        <span>上游</span> <IdPill id={data.upstream_id ?? ""} />
-        <span>· 凭据</span> <IdPill id={data.credential_id ?? ""} />
-        <span>· 请求配置</span> <IdPill id={data.request_profile_id ?? ""} />
-        <span>· 网关 Key</span> <IdPill id={data.gateway_key_id} />
       </div>}
       {data.restriction && <ul className="mt-2 grid gap-1 text-xs">
         <li>{data.restriction.installed
@@ -278,14 +257,7 @@ export function SecretValue({ value, label = "密钥", copiedMessage = "已复�
   </div>;
 }
 
-export type ConflictDetails = ProblemDetails;
-
-export function parseConflictDetails(details: unknown): ConflictDetails | undefined {
-  if (!details || typeof details !== "object" || Array.isArray(details)) return undefined;
-  return details as ConflictDetails;
-}
-
-export function hasConflictRefs(details?: ConflictDetails): boolean {
+export function hasConflictRefs(details?: ProblemDetails): boolean {
   return !!(
     details?.gateway_key_ids?.length ||
     details?.upstream_ids?.length ||
@@ -327,7 +299,6 @@ const exactMessageTranslations: Record<string, string> = {
   "invalid administrator account input": "用户名或密码格式不符合要求（用户名限 1–128 字符，不含首尾空格或特殊控制符）",
   "request origin is not permitted": "请求来源不受信任，请通过正确的管理台地址访问",
   "database commit outcome is unknown": "连接中断，无法确认是否保存成功",
-  "database commit outcome unknown": "连接中断，无法确认是否保存成功",
   "current result cannot be verified": "暂时无法核实当前状态，请稍后重试",
   "request profile is referenced by gateway keys": "无法删除此请求配置：仍有网关 Key 正在使用",
   "target label is already used in the selected dimensions": "目标标签在所选范围内已被使用，标签改名不支持直接合并已有标签",
@@ -355,20 +326,7 @@ const exactMessageTranslations: Record<string, string> = {
   "invalid policy configuration: referenced policy does not exist": "引用的策略不存在或已被删除",
   "invalid policy configuration: policy_bindings cannot be null": "策略挂接列表格式无效",
   "invalid outbound proxy configuration": "出站代理配置有误，请检查代理地址与认证信息",
-  "invalid proxy configuration": "出站代理配置有误，请检查代理地址与认证信息",
-  "invalid outbound proxy url": "代理地址无效：仅支持 http://、https://、socks5://，须含主机名和端口，且不能内嵌账号密码或路径",
-  "invalid proxy url": "代理地址无效：仅支持 http://、https://、socks5://，须含主机名和端口，且不能内嵌账号密码或路径",
-  "invalid outbound proxy authentication": "代理认证配置有误：HTTP/HTTPS 用户名不能含冒号；SOCKS5 填密码时须同时填用户名（不超过 255 字节）",
-  "invalid proxy authentication": "代理认证配置有误：HTTP/HTTPS 用户名不能含冒号；SOCKS5 填密码时须同时填用户名（不超过 255 字节）",
-  "invalid proxy_id": "出站代理编号格式无效",
-  "referenced outbound proxy does not exist": "所选出站代理不存在或已被删除",
-  "referenced proxy does not exist": "所选出站代理不存在或已被删除",
   "outbound proxy does not exist": "该出站代理不存在或已被删除",
-  "proxy does not exist": "该出站代理不存在或已被删除",
-  "outbound proxy password is not set": "当前出站代理未设置密码",
-  "proxy password is not set": "当前出站代理未设置密码",
-  "outbound proxy is still referenced": "无法删除此出站代理：仍有上游接入正在使用",
-  "proxy is still referenced": "无法删除此出站代理：仍有上游接入正在使用",
   "outbound proxy is referenced by upstreams": "无法删除此出站代理：仍有上游接入正在使用",
   "upstream does not exist": "该上游接入不存在或已被删除",
   "upstream credential does not exist": "该上游凭据不存在或已被删除",
@@ -376,14 +334,10 @@ const exactMessageTranslations: Record<string, string> = {
   "gateway key does not exist": "该网关 Key 不存在或已被删除",
   "policy does not exist": "该策略不存在或已被删除",
   "policy is still referenced": "无法删除此策略：仍有配置正在挂接使用",
-  "model does not exist": "该公开模型不存在或已被删除",
   "public model or rule does not exist": "该公开模型或匹配规则不存在，或已被删除",
   "public model request name is already registered": "该公开请求名已被其他公开模型占用，请更换名称",
   "session capacity exceeded": "当前登录会话数已达上限，请稍后再试",
-  "admin token does not exist": "该管理令牌不存在或已被删除",
-  "management token does not exist": "该管理令牌不存在或已被删除",
-  "invalid admin token input": "管理令牌参数有误，请检查名称、权限范围与有效期",
-  "invalid management token input": "管理令牌参数有误，请检查名称、权限范围与有效期",
+  "administrator API token does not exist": "该管理令牌不存在或已被删除",
 };
 
 export function translateErrorMessage(message?: string): string {
@@ -452,21 +406,21 @@ export function translateProblem(error: Error, problem?: Problem, overrideMessag
     };
   }
 
-  const parsed = parseConflictDetails(problem.details);
-  if (problem.code === "catalog_fetch_failed" && parsed?.kind && catalogFailureLabels[parsed.kind]) {
-    return { title: catalogFailureLabels[parsed.kind](parsed.upstream_status) };
+  const details = problem.details;
+  if (problem.code === "catalog_fetch_failed" && details?.kind && catalogFailureLabels[details.kind]) {
+    return { title: catalogFailureLabels[details.kind](details.upstream_status) };
   }
-  if (problem.code === "invalid_input" && parsed?.reason === "env_locked") {
+  if (problem.code === "invalid_input" && details?.reason === "env_locked") {
     return {
-      title: parsed.env
-        ? `该项已由环境变量 ${parsed.env} 锁定，不可在线修改`
+      title: details.env
+        ? `该项已由环境变量 ${details.env} 锁定，不可在线修改`
         : inputReasonLabels.env_locked,
     };
   }
-  if (problem.code === "invalid_input" && parsed?.reason && inputReasonLabels[parsed.reason]) {
-    return { title: inputReasonLabels[parsed.reason] };
+  if (problem.code === "invalid_input" && details?.reason && inputReasonLabels[details.reason]) {
+    return { title: inputReasonLabels[details.reason] };
   }
-  const hasRefs = hasConflictRefs(parsed);
+  const hasRefs = hasConflictRefs(details);
   if (problem.code === "conflict" && hasRefs) {
     return {
       title: "无法删除：仍有其他配置正在引用",
@@ -500,7 +454,7 @@ export function translateProblem(error: Error, problem?: Problem, overrideMessag
   return { title: problem.message || error.message };
 }
 
-export function ConflictReferenceLinks({ details, onNavigate }: { details: ConflictDetails; onNavigate?: () => void }) {
+export function ConflictReferenceLinks({ details, onNavigate }: { details: ProblemDetails; onNavigate?: () => void }) {
   const groups: { category: ResourceCategory; label: string; ids?: string[] }[] = [
     { category: "gateway-keys", label: "网关 Key：", ids: details.gateway_key_ids },
     { category: "request-profiles", label: "请求配置：", ids: details.request_profile_ids },
@@ -521,11 +475,11 @@ export function ErrorNotice({ error, reload, message, showDetails = true, onDism
 }) {
   const problem = error instanceof APIError ? error.problem : undefined;
   const unknown = problem?.code === "commit_unknown";
-  const parsed = parseConflictDetails(problem?.details);
-  const hasStructuredRefs = hasConflictRefs(parsed);
+  const details = problem?.details;
+  const hasStructuredRefs = hasConflictRefs(details);
   const hasKnownReason = !!(
-    (parsed?.reason && inputReasonLabels[parsed.reason]) ||
-    (parsed?.kind && catalogFailureLabels[parsed.kind])
+    (details?.reason && inputReasonLabels[details.reason]) ||
+    (details?.kind && catalogFailureLabels[details.kind])
   );
   const { title, hint } = translateProblem(error, problem, message);
 
@@ -535,7 +489,7 @@ export function ErrorNotice({ error, reload, message, showDetails = true, onDism
       <strong>{title}</strong>
       {hint && <p>{hint}</p>}
       {problem?.line && <p className="mono-num text-xs font-medium">源码位置：第 {problem.line} 行，第 {problem.column ?? 1} 列</p>}
-      {parsed && hasStructuredRefs && <ConflictReferenceLinks details={parsed} />}
+      {details && hasStructuredRefs && <ConflictReferenceLinks details={details} />}
       {(problem?.field || (showDetails && problem?.details != null && !hasStructuredRefs && !hasKnownReason)) && (
         <details className="mt-2 text-xs">
           <summary className="cursor-pointer text-muted-foreground hover:text-foreground">查看技术详情</summary>
@@ -569,7 +523,7 @@ export function UnsavedChangesGuard({ dirty }: { dirty: boolean }) {
       <AlertDialog.Content className="dialog-content">
         <AlertDialog.Title className="text-base font-semibold">放弃未保存的修改？</AlertDialog.Title>
         <AlertDialog.Description className="mt-2 text-[13px] leading-relaxed text-muted-foreground">
-          当前页面仍有尚未保存的配置草稿。如果现在离开此页面，未保存的修改将会丢失。
+          当前页面仍有尚未保存的配置修改。如果现在离开此页面，未保存的修改将会丢失。
         </AlertDialog.Description>
         <div className="dialog-actions">
           <AlertDialog.Cancel asChild><Button variant="outline" onClick={() => blocker.reset()}>继续编辑</Button></AlertDialog.Cancel>

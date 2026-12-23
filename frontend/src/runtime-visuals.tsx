@@ -28,11 +28,11 @@ import {
 // Unified Effective Health Semantics
 // ---------------------------------------------------------------------------
 
-export type EffectiveHealthState = "suspended" | "degraded" | "normal" | "idle";
+type EffectiveHealthState = "suspended" | "degraded" | "normal" | "idle";
 
 export type RuntimeHealthFilter = "all" | "unhealthy" | "cooling" | "active" | "idle";
 
-export type RuntimeEntryMetrics = Pick<
+type RuntimeEntryMetrics = Pick<
   RuntimeUpstream,
   | "health_tier"
   | "active_suspensions"
@@ -44,7 +44,7 @@ export type RuntimeEntryMetrics = Pick<
   | "window"
 >;
 
-export const effectiveHealthMeta: Record<
+const effectiveHealthMeta: Record<
   EffectiveHealthState,
   { label: string; tone: "danger" | "warn" | "good" | "neutral"; title: string }
 > = {
@@ -86,7 +86,7 @@ export function resolveEffectiveHealthState(
   return hasTrafficOrSignal ? "normal" : "idle";
 }
 
-export function isRuntimeCompletelyIdle(
+function isRuntimeCompletelyIdle(
   entry?: RuntimeUpstream | RuntimeCredential,
   cooldownsCount = 0,
 ): boolean {
@@ -335,7 +335,7 @@ function formatAxisCount(val: number): string {
   return String(Math.round(val));
 }
 
-export interface StackedSegmentLayout {
+interface StackedSegmentLayout {
   key: string;
   color: string;
   topOffset: number;
@@ -486,7 +486,7 @@ function normalizeBuckets12(buckets?: RuntimeBucket[]): (RuntimeBucket | null)[]
 // Portal Floating Tooltip (immune to overflow-x-auto clipping)
 // ---------------------------------------------------------------------------
 
-export interface TooltipAnchor {
+interface TooltipAnchor {
   rect: DOMRect;
   content: ReactNode;
 }
@@ -2247,8 +2247,11 @@ function useClearCooldowns() {
     running.current = true;
     setBusy(true);
     try {
-      const body = kind === "upstream" ? { upstream_id: id } : { credential_id: id };
-      const res = await clearCooldowns(body);
+      const res = await clearCooldowns(
+        kind === "upstream"
+          ? { scope: "upstream", upstream_id: id }
+          : { scope: "credential", credential_id: id },
+      );
       const scopeText = kind === "upstream" ? `上游 #${id}` : `凭据 #${id}`;
       toast.success(
         res.cleared > 0
@@ -2357,7 +2360,7 @@ function RuntimeDetailPanel({ kind, id }: { kind: "upstream" | "credential"; id:
   const panelHelpText =
     kind === "upstream"
       ? `统计当前进程近 ${windowLabel || "1 小时"}的真实请求表现，重启后重置，不发送主动探测。`
-      : `统计当前进程近 ${windowLabel || "1 小时"}的真实请求表现，重启后重置，只读展示不影响下方草稿。`;
+      : `统计当前进程近 ${windowLabel || "1 小时"}的真实请求表现，重启后重置，只读展示不影响下方未保存修改。`;
   const panelTitleNode = (
     <span className="inline-flex items-center gap-1.5">
       {panelTitle}

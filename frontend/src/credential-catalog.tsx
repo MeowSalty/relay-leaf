@@ -206,13 +206,13 @@ export function CredentialCatalogFields({ id, family, access, savedAccess, onCha
   const candidates = usesDraft ? draft : stored;
   const candidateList = candidates.data?.models;
 
-  // Prefer fresh candidate preview when explicitly fetched in draft/preview, otherwise stored snapshot D.
+  // Prefer a freshly fetched candidate preview over the stored catalog snapshot.
   const directory = candidateList ?? saved?.models;
   const savedIDs = useMemo(() => new Set(saved?.models ?? empty), [saved?.models]);
   const candidateIDs = useMemo(() => new Set(candidateList ?? empty), [candidateList]);
   const directoryIDs = useMemo(() => new Set(directory ?? empty), [directory]);
 
-  // Unified single-table model universe (no duplicate stacked tables!)
+  // Combined model list across catalog directory, stored snapshot, manual entries, and selections.
   const rows = useMemo(
     () => [...new Set([...(directory ?? empty), ...(saved?.models ?? empty), ...manual, ...selected])],
     [directory, saved?.models, manual, selected],

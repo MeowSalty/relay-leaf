@@ -544,7 +544,7 @@ function BatchCatalogPicker({
         </Empty>
       )}
       {items.length > 0 && (
-        <div className="catalog-picker-chips" role="group" aria-label="Models.dev 目录候选模型">
+        <div className="flex flex-wrap gap-1.5" role="group" aria-label="Models.dev 目录候选模型">
           {items.map((entry) => {
             const active = selectedCatalogIDs.has(entry.id);
             return (
@@ -553,7 +553,7 @@ function BatchCatalogPicker({
                 type="button"
                 aria-pressed={active}
                 data-active={active || undefined}
-                className="catalog-picker-chip"
+                className="choice-chip"
                 onClick={() => onToggle(entry)}
               >
                 {active ? <Check size={13} /> : <Plus size={13} />}
@@ -1156,7 +1156,7 @@ function RuleFields({ value, onChange }: { value: ModelRule; onChange: (value: M
         <Field label="匹配方式" hint={value.mode === "regex" ? "使用 RE2 正则语法（不支持前瞻/回溯）" : undefined}>
           <select
             value={value.mode}
-            onChange={(event) => onChange({ ...value, mode: event.target.value })}
+            onChange={(event) => onChange({ ...value, mode: event.target.value as ModelRule["mode"] })}
           >
             {Object.entries(matchLabels).map(([key, label]) => (
               <option key={key} value={key}>{label}</option>
@@ -1966,7 +1966,7 @@ export const policyResource: Resource<"policies", PolicyDraft, PolicyReference> 
   initial: initialPolicy,
   Editor: PolicyFields,
   Additional: PolicyReferencesPanel,
-  create: ({ display_name, source }): PolicyInput => ({ display_name, source }),
+  create: ({ display_name, source }): PolicyInput => ({ display_name, source: source ?? "" }),
   patch: (before, after, marks): PolicyEdit => {
     const display_name = change(before.display_name, after.display_name, marks.display_name);
     const source = change(before.source ?? "", after.source ?? "", marks.source);

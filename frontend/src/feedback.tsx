@@ -3,25 +3,21 @@ import { Link } from "@tanstack/react-router";
 import { ArrowUpRight, CircleAlert, RefreshCw, Save } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { APIError, type MutationResult } from "./api";
-import { InlineSecretField, SecretInput, type InlineSecretFieldProps, type SecretInputProps } from "./secret-field";
-import { toast, ToastViewport, type ToastAction, type ToastInput, type ToastTone } from "./toast";
+import { toast, ToastViewport, type ToastAction, type ToastTone } from "./toast";
 import {
   Button, ConflictReferenceLinks, Confirm, applicationLabels,
-  hasConflictRefs, parseConflictDetails, translateProblem,
+  hasConflictRefs, translateProblem,
 } from "./ui";
 
-export {
-  InlineSecretField, SecretInput, toast, ToastViewport,
-  type InlineSecretFieldProps, type SecretInputProps, type ToastAction, type ToastInput, type ToastTone,
-};
+export { toast, ToastViewport };
 
-export type BlockingProblemKind = "commit_unknown" | "edit_baseline" | "conflict_refs";
+type BlockingProblemKind = "commit_unknown" | "edit_baseline" | "conflict_refs";
 
 export function classifyBlockingProblem(error?: Error): BlockingProblemKind | null {
   if (!(error instanceof APIError)) return null;
   if (error.problem.code === "commit_unknown") return "commit_unknown";
   if (error.problem.code === "edit_baseline") return "edit_baseline";
-  if (error.problem.code === "conflict" && hasConflictRefs(parseConflictDetails(error.problem.details))) {
+  if (error.problem.code === "conflict" && hasConflictRefs(error.problem.details)) {
     return "conflict_refs";
   }
   return null;
@@ -156,7 +152,7 @@ export function ProblemModal({
   const kind = classifyBlockingProblem(error);
   if (!open || !kind || !(error instanceof APIError)) return null;
 
-  const parsed = parseConflictDetails(error.problem.details);
+  const details = error.problem.details;
 
   const hasDraftChoice = Boolean(onReloadKeepDraft || onReloadDiscardDraft);
   let title = titleOverride ?? "";
@@ -196,9 +192,9 @@ export function ProblemModal({
             </div>
           </div>
 
-          {kind === "conflict_refs" && parsed && (
+          {kind === "conflict_refs" && details && (
             <div className="mt-3 max-h-60 overflow-y-auto rounded-[8px] border border-border bg-muted/40 p-3">
-              <ConflictReferenceLinks details={parsed} onNavigate={onDismiss} />
+              <ConflictReferenceLinks details={details} onNavigate={onDismiss} />
             </div>
           )}
 
@@ -230,7 +226,7 @@ export function ProblemModal({
                 <Button variant="quiet" onClick={onDismiss}>留在本页</Button>
                 {onReloadKeepDraft && (
                   <Button variant="outline" onClick={() => { onDismiss(); onReloadKeepDraft(); }}>
-                    <RefreshCw size={14} />刷新并保留草稿
+                    <RefreshCw size={14} />刷新并保留修改
                   </Button>
                 )}
                 {onReloadDiscardDraft ? (

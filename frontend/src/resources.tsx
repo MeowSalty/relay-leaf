@@ -3,18 +3,19 @@ import { Link } from "@tanstack/react-router";
 import { Activity, ArrowUpRight, ChevronRight, Plus, RotateCcw, Save, Search, Trash2 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import {
-  APIError, asMarks, createResource, credentialDetailQuery, deleteResource, isRestrictableCategory,
+  APIError, createResource, credentialDetailQuery, deleteResource, isRestrictableCategory,
   patchResource, proxiesQuery, resourceDetailPath, resourceDetailQuery, resourceListQuery,
   runtimeHealthQuery, setResourceState, upstreamCredentialsQuery, upstreamDetailQuery,
-  type Detail, type Marks, type MutationResult, type Problem, type ResourceCategory,
-  type ResourceCreateBodyMap, type ResourcePatchBodyMap, type ResourceReferenceMap,
+  type Detail, type GatewayKey, type Marks, type MutationResult, type Problem, type Profile,
+  type Protocol, type ResourceCategory, type ResourceCreateBodyMap, type ResourcePatchBodyMap,
+  type ResourceReferenceMap,
 } from "./api";
 import {
   CredentialCoverageMatrix, CredentialFields, GatewayKeyFields, ProfileFields, UpstreamFields, concreteAuthFullLabel,
   credentialBindingSummary, credentialPayload, effectiveAuthentication, hasNonEmptyModelConfig, keyPayload, nameOf, newCredential, newKey,
   newProfile, newUpstream, patchCredential, patchKey, patchProfile, patchUpstream, profilePayload,
   protocols, upstreamPayload,
-  type Credential, type GatewayKey, type Item, type Profile, type Protocol, type Upstream,
+  type Credential, type Item, type Upstream,
 } from "./configuration";
 import {
   FloatingSaveBar, ProblemModal, classifyBlockingProblem, notifyError, notifyMutation, toast,
@@ -31,7 +32,6 @@ import {
 import { modelResource, NewModelsPage, policyResource } from "./models-policy";
 import { proxyResource } from "./proxies";
 
-export type { ResourceCategory };
 export const resourceNames: Record<ResourceCategory, { title: string; noun: string; description: string; idColumnTitle?: string }> = {
   upstreams: { title: "上游接入", noun: "上游接入", description: "按原生接口管理出站连接地址、运行限制及所属凭据。" },
   proxies: { title: "出站代理", noun: "出站代理", description: "维护可复用的 HTTP/HTTPS/SOCKS5 出站代理，供上游接入按需选用。" },
@@ -43,7 +43,7 @@ export const resourceNames: Record<ResourceCategory, { title: string; noun: stri
     description: "创建客户端调用所需的网关 Key 并绑定请求配置；编号即观测中的调用方 ID。",
     idColumnTitle: "编号（调用方 ID）",
   },
-  models: { title: "公开模型", noun: "公开模型", description: "维护客户端请求名、Models.dev 基准关联与上游模型匹配规则。" },
+  models: { title: "公开模型", noun: "公开模型", description: "维护客户端请求名、Models.dev 目录关联与上游模型匹配规则。" },
   policies: { title: "策略脚本", noun: "策略", description: "维护可挂接到请求配置、上游与凭据的 Starlark 请求/响应策略脚本。" },
 };
 
@@ -70,10 +70,8 @@ export interface Resource<
   create: (value: T) => ResourceCreateBodyMap[C];
   patch: (before: T, after: T, marks: Marks) => ResourcePatchBodyMap[C];
   getEnabled?: (item: T) => boolean | undefined;
-  canDelete?: boolean;
   BeforeForm?: (props: { id: string }) => ReactNode;
   Additional?: (props: { item: T; marks: Marks; references?: R[]; reload: () => Promise<void> }) => ReactNode;
-  BeforeList?: () => ReactNode;
   ToolbarExtra?: () => ReactNode;
   label?: (item: T) => string;
   searchText?: (item: T) => string[];
@@ -82,7 +80,7 @@ export interface Resource<
 function toDetail<T extends Item, R>(raw: { item: unknown; marks: Marks; references?: unknown }): Detail<T, R> {
   return {
     item: raw.item as T,
-    marks: asMarks(raw.marks),
+    marks: raw.marks,
     references: Array.isArray(raw.references) ? (raw.references as R[]) : undefined,
   };
 }
@@ -432,7 +430,7 @@ function CredentialWorkspace({ upstreamId, initial, active: workspaceActive = tr
             {summary.text}
           </span>
           <br />
-          <span className="mono-num">#{item.id}</span> · {item.enabled === true ? "启用" : item.enabled === false ? "停用" : "状态未知"}
+          <span className="mono-num">#{item.id}</span> · {item.enabled ? "启用" : "停用"}
           {item.material_hint && <> · <code className="text-[11px]">{item.material_hint}</code></>}
           {entry?.dirty && <span className="text-warn"> · 未保存</span>}
         </>,
@@ -484,7 +482,7 @@ function InterfaceCredentials({ family, upstream, items, onOpenCredentials }: {
     ) : (
       <div className="grid gap-2.5">
         {bound && bound.length > 0 ? (
-          <ul className="interface-credential-list grid gap-2">
+          <ul className="grid gap-2">
             {bound.map((item) => {
               const res = effectiveAuthentication(upstream, item, family);
               const access = item.model_access?.[family];
@@ -520,7 +518,7 @@ function InterfaceCredentials({ family, upstream, items, onOpenCredentials }: {
         {dormant && dormant.length > 0 && (
           <div className="grid gap-1.5 rounded-[7px] border border-dashed border-border bg-muted/35 px-3 py-2">
             <span className="text-xs font-medium text-muted-foreground">已解绑（保留已配模型）</span>
-            <ul className="interface-credential-list grid gap-1.5 opacity-85">
+            <ul className="grid gap-1.5 opacity-85">
               {dormant.map((item) => (
                 <li key={item.id} className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
                   <Link className="font-medium text-muted-foreground break-all hover:text-foreground" to="/$category/$id"
@@ -655,7 +653,6 @@ function ResourceList<C extends ResourceCategory, T extends Item, R = ResourceRe
       <RefreshButton busy={query.isFetching || (isRuntimeCategory && runtimeQuery.isFetching)} onClick={handleRefresh} />
       <Link className="button button-default" to="/$category/$id" params={{ category, id: "new" }}><Plus size={15} />新建{names.noun}</Link>
     </>} />
-    {resource.BeforeList && <resource.BeforeList />}
     <Panel>
       <div className="table-toolbar">
         <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2.5">
@@ -1127,7 +1124,7 @@ function ResourceForm<C extends ResourceCategory, T extends Item, R = ResourceRe
         />
       ) : !deleted && (() => {
         const validateHidden = category === "request-profiles" || credential;
-        const form = <form id={formID} className={credential ? "credential-form" : "form"}
+        const form = <form id={formID} className={credential ? undefined : "form"}
           noValidate={validateHidden} onSubmit={(event) => {
             event.preventDefault();
             if (document.activeElement instanceof HTMLElement && document.activeElement.dataset.tagInput === "true") return;
@@ -1148,7 +1145,7 @@ function ResourceForm<C extends ResourceCategory, T extends Item, R = ResourceRe
         return credential ? form : <Panel title={id ? "配置详情" : "基本设置"}>{form}</Panel>;
       })()}
       {id && !deleted && resource.Additional && baseline.marks && <resource.Additional item={baseline.item} marks={baseline.marks} references={baseline.references} reload={() => updateBaseline(true)} />}
-      {id && !deleted && (resource.getEnabled || resource.canDelete !== false) && <Panel title={resource.getEnabled ? "日常启停与危险操作" : "危险操作"}>
+      {id && !deleted && <Panel title={resource.getEnabled ? "日常启停与危险操作" : "危险操作"}>
         <div className="lifecycle-bar">
           {resource.getEnabled ? <div className="lifecycle-group">
             <span className="text-xs font-semibold">日常启停：</span>
@@ -1175,7 +1172,7 @@ function ResourceForm<C extends ResourceCategory, T extends Item, R = ResourceRe
               disabled={!maySubmit}
               onConfirm={() => setEnabled(false, true)}
             />}
-            {resource.canDelete !== false && <Confirm
+            <Confirm
               dangerous
               label={<><Trash2 size={14} />删除{names.noun}</>}
               title={"永久删除" + names.noun}
@@ -1192,7 +1189,7 @@ function ResourceForm<C extends ResourceCategory, T extends Item, R = ResourceRe
                 },
                 (err, meta) => handleOperationError(err, meta, "删除" + names.noun + "失败"),
               )}
-            />}
+            />
           </div>
         </div>
       </Panel>}

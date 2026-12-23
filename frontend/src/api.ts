@@ -9,7 +9,7 @@ type Schema<K extends keyof components["schemas"]> = components["schemas"][K];
 // RFC 9457 Problem Details & Core Error Types
 // ---------------------------------------------------------------------------
 
-export type ProblemCode = Schema<"Problem">["code"] | "network";
+type ProblemCode = Schema<"Problem">["code"] | "network";
 export type ProblemDetails = Schema<"ProblemDetails">;
 
 export type Problem = {
@@ -35,10 +35,8 @@ export class APIError extends Error {
 // ---------------------------------------------------------------------------
 
 export type Application = Schema<"OperationResult">["application"];
-export type Outcome = Schema<"OperationResult">;
-export type RestrictionResult = Schema<"RestrictionResult">;
-export type RestrictionStateBody = Schema<"RestrictionStateBody">;
-export type RestrictionStateRequest = Schema<"RestrictionStateRequestInput">;
+type Outcome = Schema<"OperationResult">;
+type RestrictionResult = Schema<"RestrictionResult">;
 export type CreatedIDBody = Schema<"CreatedIDBody">;
 export type ResultBody = Schema<"ResultBody">;
 
@@ -47,27 +45,15 @@ export interface MutationResult {
   id?: string;
   material?: string;
   restriction?: RestrictionResult;
-  gateway_key_id?: string;
   upstream_id?: string;
-  credential_id?: string;
   credential_ids?: string[];
-  request_profile_id?: string;
   added_condition_ids?: string[];
 }
 
-export type Account = Schema<"AdminAccount">;
-export type CreateAccountInput = Schema<"CreateAccountBodyInput">;
-export type AccountStateInput = Schema<"AccountStateBodyInput">;
-export type SessionLoginInput = Schema<"SessionLoginBodyInput">;
-export type ChangePasswordInput = Schema<"ChangePasswordBodyInput">;
 export type AdminTokenScope = "read" | "config:write";
 export type AdminToken = Schema<"AdminToken">;
-export type AdminTokenCreateInput = Schema<"CreateAdminTokenBodyInput">;
 export type AdminTokenCreateResult = Schema<"AdminTokenCreatedBody">;
-export type AdminTokenRevokeResult = Schema<"AdminTokenRevokedBody">;
-export type AdminTokenCurrent = Schema<"AdminTokenCurrentBody">;
 export type Session = Schema<"SessionView">;
-export type Status = Schema<"StatusBody">;
 
 // ---------------------------------------------------------------------------
 // Shared Config Primitives, Marks & Generic Detail / Change Helpers
@@ -76,10 +62,6 @@ export type Status = Schema<"StatusBody">;
 export type Protocol = Schema<"CatalogMatch">["native_interface"];
 export type PolicyOwnerKind = "request_profile" | "upstream" | "credential";
 export type Marks = { [key: string]: string | Marks };
-
-export function asMarks(raw: unknown): Marks {
-  return raw && typeof raw === "object" ? (raw as Marks) : {};
-}
 
 export interface Detail<T, R = PolicyReference, M extends Marks = Marks> {
   item: T;
@@ -106,152 +88,99 @@ export function change<T>(original: T, value: T, mark: string | Marks | undefine
 
 // Policies
 export type PolicyBinding = Schema<"PolicyBinding">;
-export type PolicyBindingInput = Schema<"PolicyBindingInput">;
-export type PolicyReferenceView = Schema<"PolicyReferenceView">;
-export type PolicyReference = PolicyReferenceView;
+export type PolicyReference = Schema<"PolicyReferenceView">;
 export type PolicySummary = Schema<"PolicySummary">;
 export type PolicySource = Schema<"PolicySource">;
-export type PolicyEditMarks = Schema<"PolicyEditMarks">;
-export type PolicyDetail = Schema<"PolicyDetailBody">;
-export type PolicyInput = Schema<"PolicyInputBody">;
-export type PolicyEdit = Schema<"PolicyEditInput">;
+export type PolicyInput = Schema<"PolicyInput">;
+export type PolicyEdit = Schema<"PolicyEdit">;
 
 // Upstreams
-export type UpstreamItem = Schema<"UpstreamItem">;
-export type Upstream = UpstreamItem;
+export type Upstream = Schema<"UpstreamItem">;
 export type UpstreamConnection = Schema<"UpstreamConnection">;
 export type UpstreamConnectionInput = Schema<"UpstreamConnectionInput">;
-export type UpstreamConnectionEdit = Schema<"UpstreamConnectionEditInput">;
-export type UpstreamConnectionMarks = Schema<"UpstreamConnectionMarks">;
-export type EffectiveConnection = Schema<"EffectiveConnection">;
+export type UpstreamConnectionEdit = Schema<"UpstreamConnectionEdit">;
 export type UpstreamRuntime = Schema<"UpstreamRuntime">;
-export type UpstreamConfig = Schema<"UpstreamConfigInput">;
-export type UpstreamEdit = Schema<"UpstreamEditInput">;
-export type UpstreamEditMarks = Schema<"UpstreamEditMarks">;
-export type UpstreamDetail = Schema<"UpstreamDetailBody">;
+export type UpstreamConfig = Schema<"UpstreamConfig">;
+export type UpstreamEdit = Schema<"UpstreamEdit">;
 
 // Credentials
 export type UpstreamAuth = Schema<"UpstreamAuth">;
-export type UpstreamAuthInput = Schema<"UpstreamAuthInput">;
 export type UpstreamAuthMode = Schema<"UpstreamAuth">["mode"];
-export type EffectiveUpstreamAuth = Schema<"EffectiveUpstreamAuth">;
 export type CatalogFilter = Schema<"CatalogFilter">;
-export type CatalogFilterInput = Schema<"CatalogFilterInput">;
 export type ModelAccess = Schema<"ModelAccess">;
 export type ModelAccessInput = Schema<"ModelAccessInput">;
-export type CredentialItem = Schema<"CredentialItem">;
-export type Credential = CredentialItem;
-export type CredentialInput = Schema<"CredentialInputBody">;
-export type CredentialEditInput = Schema<"CredentialEditInputBody">;
-export type CredentialEditMarks = Schema<"UpstreamCredentialEditMarks">;
-export type CredentialDetail = Schema<"CredentialDetailBody">;
+export type Credential = Schema<"CredentialItem">;
+export type CredentialInput = Schema<"CredentialInput">;
+export type CredentialEditInput = Schema<"CredentialEditInput">;
 
 // Request Profiles
-export type TargetLabels = Schema<"TargetLabelInput">;
-export type TargetLabelsInput = Schema<"TargetLabelInputBody">;
+export type TargetLabels = Schema<"TargetLabelView">;
+export type TargetLabelsInput = Schema<"TargetLabelInput">;
 export type TargetConditionView = Schema<"TargetConditionView">;
-export type TargetConditionViewInput = Schema<"TargetConditionViewInput">;
-export type TargetConditionAddInput = Schema<"TargetConditionAddInput">;
-export type TargetConditionPatchInput = Schema<"TargetConditionPatchInput">;
-export type TargetConditionMarks = Schema<"TargetConditionMarks">;
-export type TargetObjectEditInput = Schema<"TargetObjectEditInput">;
+export type TargetConditionAdd = Schema<"TargetConditionAdd">;
+export type TargetConditionPatch = Schema<"TargetConditionPatch">;
+export type TargetObjectEdit = Schema<"TargetObjectEdit">;
 export type TargetRangeView = Schema<"TargetRangeView">;
-export type TargetRangeViewInput = Schema<"TargetRangeViewInput">;
-export type TargetSelectionView = Schema<"TargetSelectionView">;
-export type TargetSelectionViewInput = Schema<"TargetSelectionViewInput">;
-export type TargetDimension = NonNullable<Schema<"TargetConditionAddInput">["dimension"]>;
-export type TargetEffect = NonNullable<Schema<"TargetConditionAddInput">["effect"]>;
-export type ModelListMode = "public_and_passthrough_models" | "public_only" | "disabled";
+export type TargetDimension = Schema<"TargetConditionAdd">["dimension"];
+export type TargetEffect = Schema<"TargetConditionAdd">["effect"];
+export type ModelListMode = NonNullable<Schema<"Routing">["model_list_mode"]>;
 export type NativePassthroughMode = Schema<"ProfileView">["native_passthrough_mode"];
-export type CapacityWaitMode = "reject" | "wait_when_exhausted" | "wait_highest_priority";
-export type RetryRuleMode = "failover_only" | "same_target_only" | "failover_first" | "same_target_first";
+export type CapacityWaitMode = NonNullable<Schema<"Routing">["capacity_wait_mode"]>;
+export type RetryRuleMode = Schema<"RetryRule">["mode"];
 export type RetryRule = Schema<"RetryRule">;
-export type RetryRuleInput = Schema<"RetryRuleInput">;
 export type Routing = Schema<"Routing">;
-export type RoutingInput = Schema<"RoutingInput">;
 export type SessionSource = Schema<"Source">;
-export type SessionSourceInput = Schema<"SourceInput">;
-export type ProfileView = Schema<"ProfileView">;
-export type Profile = ProfileView;
-export type ProfileCreateRequest = Schema<"ProfileCreateRequestInput">;
-export type ProfilePatchRequest = Schema<"ProfilePatchRequestInput">;
-export type ProfilePatchResult = Schema<"ProfilePatchBody">;
+export type Profile = Schema<"ProfileView">;
+export type ProfileCreateRequest = Schema<"ProfileCreateRequest">;
+export type ProfilePatchRequest = Schema<"ProfilePatchRequest">;
 export type ProfileEditMarks = Schema<"RequestProfileEditMarks">;
-export type ProfileDetail = Schema<"ProfileDetailBody">;
-export type RequestProfileReference = Schema<"RequestProfileReference">;
 
 // Gateway Keys
 export type GatewayKey = Schema<"GatewayKey">;
-export type GatewayKeyCreateRequest = Schema<"NewGatewayKeyInput">;
-export type GatewayKeyCreatedResult = Schema<"GatewayKeyCreatedBody">;
-export type GatewayKeyPatchRequest = Schema<"GatewayKeyPatchBodyInput">;
-export type GatewayKeyEditMarks = Schema<"GatewayKeyEditMarks">;
-export type GatewayKeyDetail = Schema<"GatewayKeyDetailBody">;
+export type GatewayKeyCreateRequest = Schema<"NewGatewayKey">;
+export type GatewayKeyPatchRequest = Schema<"GatewayKeyPatchBody">;
 
 // Outbound Proxies
 export type OutboundProxy = Schema<"OutboundProxy">;
-export type OutboundProxySummary = Schema<"OutboundProxySummary">;
 export type OutboundProxyReference = Schema<"OutboundProxyReference">;
-export type OutboundProxyInput = Schema<"OutboundProxyInputBody">;
-export type OutboundProxyEdit = Schema<"OutboundProxyEditInput">;
-export type OutboundProxyEditMarks = Schema<"OutboundProxyEditMarks">;
-export type OutboundProxyDetail = Schema<"ProxyDetailBody">;
+export type OutboundProxyInput = Schema<"OutboundProxyInput">;
+export type OutboundProxyEdit = Schema<"OutboundProxyEdit">;
 
 // Public Models & Rules
 export type PublicModel = Schema<"PublicModel">;
 export type ModelRule = Schema<"ModelRule">;
-export type ModelRuleMatch = Schema<"ModelMatchInput">;
-export type ModelRuleMarks = Schema<"ModelRuleMarks">;
-export type NewPublicModel = Schema<"NewPublicModelInput">;
-export type ModelEdit = Schema<"ModelEditInput">;
-export type NewModelRule = Schema<"NewModelRuleInput">;
-export type ModelRuleEdit = Schema<"ModelRuleEditInput">;
-export type PublicModelMarks = Schema<"PublicModelMarks">;
-export type ModelDetail = Schema<"ModelDetailBody">;
+export type ModelRuleMatch = Schema<"ModelMatch">;
+export type NewPublicModel = Schema<"NewPublicModel">;
+export type ModelEdit = Schema<"ModelEdit">;
+export type ModelRuleEdit = Schema<"ModelRuleEdit">;
 
 // Catalog & Upstream Model Discovery
 export type CatalogEntry = Schema<"CatalogEntry">;
 export type CatalogCandidate = Schema<"CatalogCandidate">;
-export type CatalogMatch = Schema<"CatalogMatch">;
-export type CatalogBody = Schema<"CatalogBody">;
 export type CatalogSnapshot = Schema<"CredentialCatalogModelsBody">;
-export type CatalogRefreshStatus = Schema<"CatalogStatus">;
 export type FilterPreview = Schema<"CatalogFilterPreview">;
-export type UpstreamCatalogPreview = Schema<"UpstreamCatalogPreviewInput">;
+export type UpstreamCatalogPreview = Schema<"UpstreamCatalogPreview">;
 export type UpstreamModelsPreviewResult = Schema<"UpstreamModelsPreviewBody">;
-export type UpstreamFilterPreviewRequest = Schema<"UpstreamFilterPreviewRequestInput">;
-export type RefreshCredentialModelsRequest = Schema<"RefreshCredentialModelsRequestInput">;
+export type UpstreamFilterPreviewRequest = Schema<"UpstreamFilterPreviewRequest">;
 export type RefreshCredentialModelsResult = Schema<"RefreshCredentialModelsBody">;
 
 // Composite Config Operations & Labels
 export type Qualification = Schema<"UpstreamAccessQualification">;
-export type QualificationGap = Schema<"UpstreamAccessGap">;
-export type QualificationGapReason = "unbound" | "missing_upstream_default" | "invalid_bearer_material";
-export type UpstreamAccessRequest = Schema<"UpstreamAccessRequestInput">;
 export type UpstreamAccessResult = Schema<"UpstreamAccessCreatedBody">;
-export type MinimalAccessRequest = Schema<"MinimalAccessRequestInput">;
-export type MinimalAccessResult = Schema<"MinimalAccessCreatedBody">;
-export type ReplaceCredentialReference = Schema<"ReplaceCredentialReferenceInput">;
-export type ReplaceCredentialRequest = Schema<"ReplaceCredentialRequestInput">;
-export type LabelRenameRequest = Schema<"LabelRenameRequestInput">;
+export type LabelRenameRequest = Schema<"LabelRenameRequest">;
 export type LabelRenameLocation = Schema<"LabelRenameLocation">;
 export type LabelRenamePreview = Schema<"LabelRenamePreviewBody">;
 
-// Publication & Secrets
+// Publication
 export type Publication = Schema<"Publication">;
-export type PublicationList = Schema<"PublicationListBody">;
-export type SecretMaterial = Schema<"SecretMaterialBody">;
-export type SecretPassword = Schema<"SecretPasswordBody">;
 
 // ---------------------------------------------------------------------------
 // Domain Enumerations (UI Lookup / Filter Unions)
 // ---------------------------------------------------------------------------
 
 export type HealthTier = "normal" | "degraded" | "suspended";
-export type RuntimeScope = "current_process";
-export type CooldownKind = "cooldown" | "suspend";
-export type CooldownScope = "target" | "credential" | "upstream";
-export type CooldownTrigger =
+type CooldownScope = "target" | "credential" | "upstream";
+type CooldownTrigger =
   | "status_429"
   | "status_5xx"
   | "status_4xx"
@@ -289,21 +218,8 @@ export type InFlightPhase =
   | "delivering";
 
 export type AttemptState = "started" | "ended" | "incomplete" | "transport_failure";
-export type AttemptSendingState = "unknown" | "not_sent" | "sent";
-export type ResponseMode = "sse" | "non_stream" | "none";
-export type DeliveryState = "none" | "committed" | "partial" | "unknown";
 export type UsageCompleteness = "complete" | "unfinalized" | "partial" | "unknown" | "null";
 export type ObservationState = "observed" | "partial" | "unknown" | "missing" | "not_applicable";
-export type AttemptTerminal =
-  | "completed"
-  | "failed"
-  | "incomplete"
-  | "cancelled"
-  | "queued"
-  | "in_progress"
-  | "done"
-  | "stopped"
-  | "error";
 export type TransportError = "connect" | "write" | "timeout" | "response" | "other";
 export type TransportErrorDetail =
   | "proxy_auth"
@@ -317,8 +233,6 @@ export type TransportErrorDetail =
   | "first_byte_timeout"
   | "attempt_timeout"
   | "idle_timeout";
-export type RequestModelState = "available" | "missing" | "invalid" | "ambiguous" | "unavailable";
-export type RequestAuthState = "accepted" | "rejected";
 export type UsageSemantics =
   | "openai_generation"
   | "openai/responses_compact"
@@ -333,7 +247,6 @@ export type UsageSemantics =
   | "gemini/count_tokens"
   | "gemini/embeddings";
 export type CoverageGapReason = "queue_full" | "save_failed" | "encoding_failed";
-export type DiagnosticSource = "policy" | "upstream";
 export type DiagnosticCategory =
   | "budget"
   | "invalid_output"
@@ -350,13 +263,7 @@ export type DiagnosticWindow =
   | "attempt_result"
   | "response"
   | "failover";
-export type DiagnosticTextState =
-  | "disabled"
-  | "unavailable"
-  | "recorded"
-  | "omitted"
-  | "policy_excluded"
-  | "saved";
+export type DiagnosticTextState = NonNullable<Schema<"Diagnostic">["text_state"]>;
 export type GroupByDimension = "upstream" | "credential" | "wire_model" | "caller" | "reasoning_effort";
 export type RequestOutcomeFilter = "" | "ok" | "failed" | "canceled";
 export type AttemptOutcomeFilter =
@@ -394,7 +301,6 @@ export type GatewayErrorCode =
   | "upstream_error"
   | "unexpected_response_content_type";
 export type AnalyticsSeriesStep = "auto" | "5m" | "1h" | "day";
-export type AnalyticsResolution = "5m" | "1h";
 export type AnalyticsBreakdownDimension =
   | "caller"
   | "model"
@@ -405,64 +311,37 @@ export type AnalyticsBreakdownDimension =
   | "operation"
   | "reasoning_effort";
 export type AnalyticsErrorKind = "gateway" | "upstream" | "transport" | "policy";
-export type LogLevel = "debug" | "info" | "warn" | "error";
+export type LogLevel = Schema<"RuntimeLogLevelRequest">["level"];
 
 // ---------------------------------------------------------------------------
 // Observations, Diagnostics & Analytics Types (Schema-Backed)
 // ---------------------------------------------------------------------------
 
-export type UsageSubtotal = Schema<"Subtotal">;
-export type UsageCounterDetail = Schema<"Counter">;
+type UsageSubtotal = Schema<"Subtotal">;
+type UsageCounterDetail = Schema<"Counter">;
 export type UsageCounter = Partial<UsageSubtotal & UsageCounterDetail>;
-export type Usage = Schema<"Usage">;
 export type UsageGroup = Schema<"UsageGroup">;
 export type UsageViews = Schema<"UsageViews">;
 export type DeliveryFact = Schema<"Delivery">;
 export type DiagnosticItem = Schema<"Diagnostic">;
 
-export type AttemptReport = Schema<"Report">;
 export type ObservationAttempt = Schema<"ObservationAttempt">;
-export type SavedAttempt = Schema<"SavedAttempt">;
-export type Attempt = SavedAttempt;
-export type ObservationRequest = Schema<"ObservationRequestView">;
-export type Observation = ObservationRequest;
+export type Attempt = Schema<"SavedAttempt">;
+export type Observation = Schema<"ObservationRequestView">;
 
 export type CoverageGap = Schema<"ObservationGap">;
 export type ObservationCoverage = Schema<"ObservationCoverage">;
 export type ObservationStats = Schema<"ObservationStats">;
 export type ObservationStatsResponse = Schema<"ObservationStatsBody">;
-export type AttemptBreakdownItem = Schema<"AttemptBreakdownItem">;
-export type AttemptBreakdown = Schema<"AttemptBreakdown">;
 export type AttemptStatsResponse = Schema<"AttemptStatsBody">;
-export type ObservationsListResponse = Schema<"ObservationsListBody">;
-export type AttemptsListResponse = Schema<"AttemptsListBody">;
-export type ObservationDiagnosticsResponse = Schema<"ObservationDiagnosticsBody">;
-export type InFlightDiagnosticsResponse = Schema<"InFlightDiagnosticsBody">;
 
-export type AnalyticsDurationSummary = Schema<"AnalyticsDurationStats">;
-export type AnalyticsLatencySummary = Schema<"AnalyticsLatencyStats">;
-export type AnalyticsOutcomeCounts = Schema<"AnalyticsOutcomeCounts">;
-export type AnalyticsRequestStats = Schema<"AnalyticsRequestSummary">;
-export type AnalyticsAttemptStats = Schema<"AnalyticsAttemptSummary">;
-export type AnalyticsSummary = Schema<"AnalyticsSummary">;
 export type AnalyticsSeriesPoint = Schema<"AnalyticsSeriesPoint">;
 export type AnalyticsBreakdownSeriesBucket = Schema<"AnalyticsBreakdownSeriesBucket">;
-export type AnalyticsBreakdownSeriesPoint = Schema<"AnalyticsBreakdownSeriesPoint">;
 export type AnalyticsBreakdownSeries = Schema<"AnalyticsBreakdownSeries">;
-export type AnalyticsBreakdown = Schema<"AnalyticsBreakdown">;
 export type AnalyticsBreakdownItem = Schema<"AnalyticsBreakdownItem">;
-export type AnalyticsErrorsByKind = Schema<"AnalyticsErrorsByKind">;
-export type AnalyticsErrors = Schema<"AnalyticsErrors">;
-export type AnalyticsErrorItem = Schema<"AnalyticsErrorItem">;
-export type AnalyticsRetentionInfo = Schema<"AnalyticsRetention">;
-export type ObservationAnalyticsResponse = Schema<"ObservationAnalyticsBody">;
 
-export type ClearObservationsScope = NonNullable<Schema<"ClearObservationsRequestInput">["scope"]>;
-export interface ClearObservationsBody {
-  scope: ClearObservationsScope;
-  until: string;
-  include_rollups?: boolean;
-}
+export type ClearObservationsScope = Schema<"ClearObservationsRequest">["scope"];
+export type ClearObservationsRequest = Schema<"ClearObservationsRequest">;
 export type ClearObservationsResult = Schema<"ClearObservationsBody">;
 
 // ---------------------------------------------------------------------------
@@ -470,62 +349,35 @@ export type ClearObservationsResult = Schema<"ClearObservationsBody">;
 // ---------------------------------------------------------------------------
 
 export type OutcomeCounts = Schema<"OutcomeCounts">;
-export type LatencySummary = Schema<"LatencySummary">;
-export type RuntimeWindow = Schema<"HealthWindow">;
 export type RuntimeBucket = Schema<"HealthBucket">;
-export type ShortWindowSummary = Schema<"ShortWindowSummary">;
 export type ShortWindowTarget = Schema<"ShortWindowTarget">;
 export type RuntimeFailureSummary = Schema<"RuntimeFailureSummary">;
 export type RuntimeUpstream = Schema<"UpstreamHealth">;
 export type RuntimeCredential = Schema<"CredentialHealth">;
 export type ActiveCooldown = Schema<"ActiveCooldown">;
-export type RuntimeHealth = Schema<"RuntimeHealth">;
 
 export type InFlightAttempt = Schema<"InFlightAttempt">;
 export type InFlightCompletedAttempt = Schema<"InFlightCompletedAttempt">;
 export type InFlightRequest = Schema<"InFlightRequest">;
-export type InFlightSnapshot = Schema<"InFlightSnapshot">;
 
 export type ClearCooldownBody = Schema<"ClearCooldownBody">;
 export type ClearCooldownsResult = Schema<"ClearCooldownsResponseBody">;
 
 export type RuntimeLogging = Schema<"LogStatus">;
-export interface SetRuntimeLogLevelInput {
-  level: LogLevel;
-  duration_sec?: number;
-}
+export type RuntimeLogLevelRequest = Schema<"RuntimeLogLevelRequest">;
 export type SetRuntimeLogLevelResponse = Schema<"RuntimeLogLevelBody">;
 
 // ---------------------------------------------------------------------------
 // System Settings, Overview & Maintenance Types (Schema-Backed)
 // ---------------------------------------------------------------------------
 
-export type ObservationSettings = Schema<"ObservationSettings">;
-export type CleanupSettings = Schema<"CleanupSettings">;
-export type CatalogSettings = Schema<"CatalogSettings">;
-export type HealthSettings = Schema<"HealthSettings">;
-export type LifetimesSettings = Schema<"LifetimesSettings">;
 export type SystemSettings = Schema<"SystemSettings">;
 export type SystemSettingsGroupKey = keyof SystemSettings;
-export type SystemSettingsMarks = Schema<"SystemSettingsMarks">;
-export type ObservationRetentionState = Schema<"ObservationRetentionState">;
-export type RetentionState = ObservationRetentionState;
 export type SystemSettingsResponse = Schema<"SystemSettingsBody">;
-export type SystemSettingsPatch = Schema<"SystemSettingsPatchInput">;
+export type SystemSettingsPatch = Schema<"SystemSettingsPatch">;
 export type SystemSettingsPatchResponse = Schema<"SystemSettingsPatchBody">;
 
-export type ObservationQueueStats = Schema<"ObservationQueueStats">;
-export type MemoryOverview = Schema<"MemoryOverview">;
-export type SystemRuntimeOverview = Schema<"SystemRuntimeOverview">;
-export type TableStorageStats = Schema<"TableStorageStats">;
-export type SQLiteStorageStats = Schema<"SQLiteStorageStats">;
-export type PostgresStorageStats = Schema<"PostgresStorageStats">;
-export type CatalogCacheStats = Schema<"CatalogCacheStats">;
-export type SystemStorageOverview = Schema<"StorageOverview">;
-export type SystemMaintenanceOverview = Schema<"MaintenanceStats">;
-export type SystemOverview = Schema<"SystemOverviewBody">;
-
-export type MaintenanceCleanupAction = NonNullable<Schema<"MaintenanceCleanupRequestInput">["action"]>;
+export type MaintenanceCleanupAction = Schema<"MaintenanceCleanupRequest">["action"];
 export type MaintenanceCleanupResult = Schema<"MaintenanceCleanupResult">;
 
 // ---------------------------------------------------------------------------
@@ -711,7 +563,7 @@ async function requestPath<P extends keyof paths, M extends PathMethod<P>>(
 // 1. Session, Status & Accounts
 // ---------------------------------------------------------------------------
 
-export function getSession(signal?: AbortSignal): Promise<Session> {
+function getSession(signal?: AbortSignal): Promise<Session> {
   return requestPath("get", "/session", { signal });
 }
 
@@ -727,7 +579,7 @@ export const sessionQuery = queryOptions({
   },
 });
 
-export function loginSession(body: { username: string; password: string }): Promise<Session> {
+export function loginSession(body: Schema<"SessionLoginBody">): Promise<Session> {
   return requestPath("post", "/session", { body });
 }
 
@@ -735,15 +587,11 @@ export function logoutSession(): Promise<void> {
   return requestPath("delete", "/session");
 }
 
-export function changeSessionPassword(body: {
-  current_password: string;
-  new_password: string;
-  revoke_tokens?: boolean;
-}): Promise<ResultBody> {
+export function changeSessionPassword(body: Schema<"ChangePasswordBody">): Promise<ResultBody> {
   return requestPath("post", "/session/password", { body });
 }
 
-export function getStatus(signal?: AbortSignal): Promise<Status> {
+function getStatus(signal?: AbortSignal): Promise<Schema<"StatusBody">> {
   return requestPath("get", "/status", { signal });
 }
 
@@ -770,11 +618,11 @@ export function accountsQuery() {
   });
 }
 
-export function createAccount(body: { username: string; password: string }): Promise<CreatedIDBody> {
+export function createAccount(body: Schema<"CreateAccountBody">): Promise<CreatedIDBody> {
   return requestPath("post", "/accounts", { body });
 }
 
-export function setAccountState(id: string, body: { enabled: boolean }): Promise<ResultBody> {
+export function setAccountState(id: string, body: Schema<"AccountStateBody">): Promise<ResultBody> {
   return requestPath("post", "/accounts/{id}/state", { params: { id }, body });
 }
 
@@ -790,19 +638,11 @@ export function adminTokensQuery() {
   });
 }
 
-export function getCurrentAdminToken(signal?: AbortSignal): Promise<AdminTokenCurrent> {
-  return requestPath("get", "/admin-tokens/current", { signal });
-}
-
-export function createAdminToken(body: {
-  display_name: string;
-  scopes: AdminTokenScope[];
-  expires_at?: string | null;
-}): Promise<AdminTokenCreateResult> {
+export function createAdminToken(body: Schema<"CreateAdminTokenBody">): Promise<AdminTokenCreateResult> {
   return requestPath("post", "/admin-tokens", { body });
 }
 
-export function revokeAdminToken(id: string): Promise<AdminTokenRevokeResult> {
+export function revokeAdminToken(id: string): Promise<Schema<"AdminTokenRevokedBody">> {
   return requestPath("post", "/admin-tokens/{id}/revoke", { params: { id } });
 }
 
@@ -823,7 +663,7 @@ export type ResourceCategory =
   | "models"
   | "policies";
 
-export type RestrictableCategory = "upstreams" | "credentials" | "gateway-keys";
+type RestrictableCategory = "upstreams" | "credentials" | "gateway-keys";
 
 export function isRestrictableCategory(category: ResourceCategory): category is RestrictableCategory {
   return category === "upstreams" || category === "credentials" || category === "gateway-keys";
@@ -831,35 +671,15 @@ export function isRestrictableCategory(category: ResourceCategory): category is 
 
 type ConstrainedMap<K extends string, V, T extends Record<K, V>> = T;
 
-export interface ResourceListItemMap {
-  upstreams: UpstreamItem;
-  proxies: OutboundProxySummary;
-  credentials: CredentialItem;
-  "request-profiles": ProfileView;
+interface ResourceListItemMap {
+  upstreams: Upstream;
+  proxies: Schema<"OutboundProxySummary">;
+  credentials: Credential;
+  "request-profiles": Profile;
   "gateway-keys": GatewayKey;
   models: PublicModel;
   policies: PolicySummary;
 }
-
-export interface ResourceDetailItemMap {
-  upstreams: UpstreamItem;
-  proxies: OutboundProxy;
-  credentials: CredentialItem;
-  "request-profiles": ProfileView;
-  "gateway-keys": GatewayKey;
-  models: PublicModel;
-  policies: PolicySource;
-}
-
-export type ResourceEditMarksMap = ConstrainedMap<ResourceCategory, Marks, {
-  upstreams: UpstreamEditMarks;
-  proxies: OutboundProxyEditMarks;
-  credentials: CredentialEditMarks;
-  "request-profiles": ProfileEditMarks;
-  "gateway-keys": GatewayKeyEditMarks;
-  models: PublicModelMarks;
-  policies: PolicyEditMarks;
-}>;
 
 export interface ResourceReferenceMap {
   upstreams: never;
@@ -868,17 +688,17 @@ export interface ResourceReferenceMap {
   "request-profiles": never;
   "gateway-keys": never;
   models: never;
-  policies: PolicyReferenceView;
+  policies: PolicyReference;
 }
 
-export type ResourceDetailBodyMap = ConstrainedMap<ResourceCategory, { item: unknown; marks: Marks }, {
-  upstreams: UpstreamDetail;
-  proxies: OutboundProxyDetail;
-  credentials: CredentialDetail;
-  "request-profiles": ProfileDetail;
-  "gateway-keys": GatewayKeyDetail;
-  models: ModelDetail;
-  policies: PolicyDetail;
+type ResourceDetailBodyMap = ConstrainedMap<ResourceCategory, { item: unknown; marks: Marks }, {
+  upstreams: Schema<"UpstreamDetailBody">;
+  proxies: Schema<"ProxyDetailBody">;
+  credentials: Schema<"CredentialDetailBody">;
+  "request-profiles": Schema<"ProfileDetailBody">;
+  "gateway-keys": Schema<"GatewayKeyDetailBody">;
+  models: Schema<"ModelDetailBody">;
+  policies: Schema<"PolicyDetailBody">;
 }>;
 
 export interface ResourceCreateBodyMap {
@@ -891,12 +711,12 @@ export interface ResourceCreateBodyMap {
   policies: PolicyInput;
 }
 
-export type ResourceCreateResultMap = ConstrainedMap<ResourceCategory, MutationResult, {
+type ResourceCreateResultMap = ConstrainedMap<ResourceCategory, MutationResult, {
   upstreams: CreatedIDBody;
   proxies: CreatedIDBody;
   credentials: CreatedIDBody;
   "request-profiles": CreatedIDBody;
-  "gateway-keys": GatewayKeyCreatedResult;
+  "gateway-keys": Schema<"GatewayKeyCreatedBody">;
   models: CreatedIDBody;
   policies: CreatedIDBody;
 }>;
@@ -911,11 +731,11 @@ export interface ResourcePatchBodyMap {
   policies: PolicyEdit;
 }
 
-export type ResourcePatchResultMap = ConstrainedMap<ResourceCategory, MutationResult, {
+type ResourcePatchResultMap = ConstrainedMap<ResourceCategory, MutationResult, {
   upstreams: ResultBody;
   proxies: ResultBody;
   credentials: ResultBody;
-  "request-profiles": ProfilePatchResult;
+  "request-profiles": Schema<"ProfilePatchBody">;
   "gateway-keys": ResultBody;
   models: ResultBody;
   policies: ResultBody;
@@ -1052,8 +872,8 @@ export function deleteResource(category: ResourceCategory, id: string): Promise<
 export function setResourceState(
   category: RestrictableCategory,
   id: string,
-  body: { baseline: string; enabled: boolean; abort?: boolean },
-): Promise<RestrictionStateBody> {
+  body: Schema<"RestrictionStateRequest">,
+): Promise<Schema<"RestrictionStateBody">> {
   switch (category) {
     case "upstreams":
       return requestPath("post", "/upstreams/{id}/state", { params: { id }, body });
@@ -1073,12 +893,8 @@ export const modelsQuery = () => resourceListQuery("models");
 export const policiesQuery = () => resourceListQuery("policies");
 
 export const upstreamDetailQuery = (id: string) => resourceDetailQuery("upstreams", id);
-export const proxyDetailQuery = (id: string) => resourceDetailQuery("proxies", id);
 export const credentialDetailQuery = (id: string) => resourceDetailQuery("credentials", id);
 export const requestProfileDetailQuery = (id: string) => resourceDetailQuery("request-profiles", id);
-export const gatewayKeyDetailQuery = (id: string) => resourceDetailQuery("gateway-keys", id);
-export const modelDetailQuery = (id: string) => resourceDetailQuery("models", id);
-export const policyDetailQuery = (id: string) => resourceDetailQuery("policies", id);
 
 export function upstreamCredentialsQuery(upstreamId: string) {
   return queryOptions({
@@ -1093,15 +909,15 @@ export function upstreamCredentialsQuery(upstreamId: string) {
 // 4. Secrets
 // ---------------------------------------------------------------------------
 
-export function getCredentialSecret(id: string, signal?: AbortSignal): Promise<SecretMaterial> {
+export function getCredentialSecret(id: string, signal?: AbortSignal): Promise<Schema<"SecretMaterialBody">> {
   return requestPath("get", "/credentials/{id}/secret", { params: { id }, signal });
 }
 
-export function getGatewayKeySecret(id: string, signal?: AbortSignal): Promise<SecretMaterial> {
+export function getGatewayKeySecret(id: string, signal?: AbortSignal): Promise<Schema<"SecretMaterialBody">> {
   return requestPath("get", "/gateway-keys/{id}/secret", { params: { id }, signal });
 }
 
-export function getProxySecret(id: string, signal?: AbortSignal): Promise<SecretPassword> {
+export function getProxySecret(id: string, signal?: AbortSignal): Promise<Schema<"SecretPasswordBody">> {
   return requestPath("get", "/proxies/{id}/secret", { params: { id }, signal });
 }
 
@@ -1109,13 +925,13 @@ export function getProxySecret(id: string, signal?: AbortSignal): Promise<Secret
 // 5. Catalog, Models & Rules
 // ---------------------------------------------------------------------------
 
-export interface CatalogQueryParams {
+interface CatalogQueryParams {
   q?: string;
   limit?: string | number;
   base_id?: string;
 }
 
-export function getCatalog(params?: CatalogQueryParams, signal?: AbortSignal): Promise<CatalogBody> {
+export function getCatalog(params?: CatalogQueryParams, signal?: AbortSignal): Promise<Schema<"CatalogBody">> {
   const query: { q?: string; limit?: string; base_id?: string } = {};
   if (params?.q !== undefined && params.q !== "") query.q = params.q;
   if (params?.limit !== undefined && params.limit !== "") query.limit = String(params.limit);
@@ -1155,7 +971,7 @@ export function previewUpstreamFilter(
   return requestPath("post", "/upstream-models/filter-preview", { body, readOnly: true, signal });
 }
 
-export function getCredentialCatalogModels(
+function getCredentialCatalogModels(
   id: string,
   nativeInterface: Protocol,
   signal?: AbortSignal,
@@ -1171,18 +987,6 @@ export function credentialCatalogModelsQuery(id: string, nativeInterface: Protoc
   return queryOptions({
     queryKey: ["resources", `/credentials/${encodeURIComponent(id)}/catalog-models`, nativeInterface] as const,
     queryFn: ({ signal }) => getCredentialCatalogModels(id, nativeInterface, signal),
-  });
-}
-
-export function getCredentialCatalogStatus(
-  id: string,
-  nativeInterface: Protocol,
-  signal?: AbortSignal,
-): Promise<CatalogRefreshStatus> {
-  return requestPath("get", "/credentials/{id}/catalog-status", {
-    params: { id },
-    query: { native_interface: nativeInterface },
-    signal,
   });
 }
 
@@ -1217,7 +1021,7 @@ export function patchModel(id: string, body: ModelEdit): Promise<ResultBody> {
   return requestPath("patch", "/models/{id}", { params: { id }, body });
 }
 
-export function createModelRule(modelId: string, body: NewModelRule): Promise<CreatedIDBody> {
+export function createModelRule(modelId: string, body: Schema<"NewModelRule">): Promise<CreatedIDBody> {
   return requestPath("post", "/models/{id}/rules", { params: { id: modelId }, body });
 }
 
@@ -1242,7 +1046,7 @@ export function deleteModelRule(modelId: string, ruleId: string): Promise<Result
 // 6. Composite Config Operations & Labels
 // ---------------------------------------------------------------------------
 
-export function getCredentialQualification(
+function getCredentialQualification(
   id: string,
   signal?: AbortSignal,
 ): Promise<Qualification> {
@@ -1256,23 +1060,19 @@ export function credentialQualificationQuery(id: string) {
   });
 }
 
-export function createUpstreamAccess(body: UpstreamAccessRequest): Promise<UpstreamAccessResult> {
+export function createUpstreamAccess(body: Schema<"UpstreamAccessRequest">): Promise<UpstreamAccessResult> {
   return requestPath("post", "/upstream-access", { body });
-}
-
-export function createMinimalAccess(body: MinimalAccessRequest): Promise<MinimalAccessResult> {
-  return requestPath("post", "/minimal-access", { body });
 }
 
 export function replaceCredential(
   id: string,
-  body: ReplaceCredentialRequest,
+  body: Schema<"ReplaceCredentialRequest">,
 ): Promise<CreatedIDBody> {
   return requestPath("post", "/credentials/{id}/replace", { params: { id }, body });
 }
 
 export function previewLabelRename(
-  body: LabelRenameRequest,
+  body: Schema<"LabelRenamePreviewRequest">,
   signal?: AbortSignal,
 ): Promise<LabelRenamePreview> {
   return requestPath("post", "/labels/rename-preview", { body, readOnly: true, signal });
@@ -1286,7 +1086,7 @@ export function renameLabels(body: LabelRenameRequest): Promise<ResultBody> {
 // 7. Observations, Analytics & Diagnostics
 // ---------------------------------------------------------------------------
 
-export interface ObservationsListParams {
+interface ObservationsListParams {
   since?: string;
   until?: string;
   caller_id?: string;
@@ -1299,7 +1099,7 @@ export interface ObservationsListParams {
   cursor?: string;
 }
 
-export interface ObservationStatsParams {
+interface ObservationStatsParams {
   view: "delivery" | "all";
   since?: string;
   until?: string;
@@ -1309,10 +1109,9 @@ export interface ObservationStatsParams {
   model?: string;
   reasoning_effort?: string;
   outcome?: RequestOutcomeFilter | string;
-  limit?: string | number;
 }
 
-export interface ObservationAttemptsListParams {
+interface ObservationAttemptsListParams {
   since?: string;
   until?: string;
   caller_id?: string;
@@ -1325,7 +1124,7 @@ export interface ObservationAttemptsListParams {
   cursor?: string;
 }
 
-export interface ObservationAttemptStatsParams {
+interface ObservationAttemptStatsParams {
   since?: string;
   until?: string;
   caller_id?: string;
@@ -1357,7 +1156,7 @@ export interface ObservationAnalyticsParams {
 export function listObservations(
   params: ObservationsListParams = {},
   signal?: AbortSignal,
-): Promise<ObservationsListResponse> {
+): Promise<Schema<"ObservationsListBody">> {
   const query: NonNullable<paths["/observations"]["get"]["parameters"]["query"]> = {};
   if (params.since) query.since = params.since;
   if (params.until) query.until = params.until;
@@ -1387,14 +1186,13 @@ export function getObservationStats(
   if (params.model?.trim()) query.model = params.model.trim();
   if (params.reasoning_effort?.trim()) query.reasoning_effort = params.reasoning_effort.trim();
   if (params.outcome?.trim()) query.outcome = params.outcome.trim();
-  if (params.limit !== undefined && params.limit !== "") query.limit = String(params.limit);
   return requestPath("get", "/observations/stats", { query, signal });
 }
 
 export function listObservationAttempts(
   params: ObservationAttemptsListParams = {},
   signal?: AbortSignal,
-): Promise<AttemptsListResponse> {
+): Promise<Schema<"AttemptsListBody">> {
   const query: NonNullable<paths["/observations/attempts"]["get"]["parameters"]["query"]> = {};
   if (params.since) query.since = params.since;
   if (params.until) query.until = params.until;
@@ -1426,10 +1224,10 @@ export function getObservationAttemptStats(
   return requestPath("get", "/observations/attempts/stats", { query, signal });
 }
 
-export function getObservationAnalytics(
+function getObservationAnalytics(
   params: ObservationAnalyticsParams,
   signal?: AbortSignal,
-): Promise<ObservationAnalyticsResponse> {
+): Promise<Schema<"ObservationAnalyticsBody">> {
   const query: NonNullable<paths["/observations/analytics"]["get"]["parameters"]["query"]> = {};
   if (params.since) query.since = params.since;
   if (params.until) query.until = params.until;
@@ -1463,7 +1261,7 @@ export function getObservationDiagnostics(
   id: string,
   options?: { text?: boolean },
   signal?: AbortSignal,
-): Promise<ObservationDiagnosticsResponse> {
+): Promise<Schema<"ObservationDiagnosticsBody">> {
   return requestPath("get", "/observations/{id}/diagnostics", {
     params: { id },
     query: options?.text ? { text: "true" } : undefined,
@@ -1471,8 +1269,8 @@ export function getObservationDiagnostics(
   });
 }
 
-export function clearObservations(body: ClearObservationsBody): Promise<ClearObservationsResult> {
-  const payload: Schema<"ClearObservationsRequestInput"> = {
+export function clearObservations(body: ClearObservationsRequest): Promise<ClearObservationsResult> {
+  const payload: ClearObservationsRequest = {
     scope: body.scope,
     until: body.until,
     ...(body.scope === "main" && body.include_rollups ? { include_rollups: true } : {}),
@@ -1498,10 +1296,7 @@ export interface RuntimeHealthQueryOptions {
   includeBuckets?: boolean;
 }
 
-export function runtimeHealthQuery(opts?: string | RuntimeHealthQueryOptions) {
-  const options: RuntimeHealthQueryOptions = typeof opts === "string"
-    ? { upstreamId: opts }
-    : (opts ?? {});
+export function runtimeHealthQuery(options: RuntimeHealthQueryOptions = {}) {
   const upstreamId = options.upstreamId?.trim() || "";
   const credentialId = options.credentialId?.trim() || "";
   const includeBuckets = Boolean(options.includeBuckets);
@@ -1509,7 +1304,7 @@ export function runtimeHealthQuery(opts?: string | RuntimeHealthQueryOptions) {
   const query: NonNullable<paths["/runtime/health"]["get"]["parameters"]["query"]> = {};
   if (upstreamId) query.upstream_id = upstreamId;
   if (credentialId) query.credential_id = credentialId;
-  if (includeBuckets) query.include_buckets = "1";
+  if (includeBuckets) query.include_buckets = "true";
 
   return queryOptions({
     queryKey: [
@@ -1522,7 +1317,7 @@ export function runtimeHealthQuery(opts?: string | RuntimeHealthQueryOptions) {
   });
 }
 
-export interface InFlightQueryParams {
+interface InFlightQueryParams {
   caller_id?: string;
   upstream_id?: string;
   credential_id?: string;
@@ -1553,21 +1348,13 @@ export function runtimeInFlightQuery(params: InFlightQueryParams = {}) {
 
 export function fetchRuntimeInFlightDiagnostics(
   id: string,
-  options?: boolean | { text?: boolean },
+  options?: { text?: boolean },
   signal?: AbortSignal,
-): Promise<InFlightDiagnosticsResponse> {
-  const includeText = typeof options === "boolean" ? options : Boolean(options?.text);
+): Promise<Schema<"InFlightDiagnosticsBody">> {
   return requestPath("get", "/runtime/in-flight/{id}/diagnostics", {
     params: { id },
-    query: includeText ? { text: "true" } : undefined,
+    query: options?.text ? { text: "true" } : undefined,
     signal,
-  });
-}
-
-export function runtimeInFlightDiagnosticsQuery(id: string, includeText = false) {
-  return queryOptions({
-    queryKey: ["runtime-in-flight-diagnostics", id, includeText] as const,
-    queryFn: ({ signal }) => fetchRuntimeInFlightDiagnostics(id, { text: includeText }, signal),
   });
 }
 
@@ -1578,13 +1365,14 @@ function isProtocol(value: string | undefined): value is Protocol {
 export function clearBodyForCooldown(item: ActiveCooldown): ClearCooldownBody {
   const scope = item.scope || "target";
   if (scope === "upstream") {
-    return { upstream_id: item.upstream_id };
+    return { scope: "upstream", upstream_id: item.upstream_id };
   }
   if (scope === "credential" && item.credential_id) {
-    return { credential_id: item.credential_id };
+    return { scope: "credential", credential_id: item.credential_id };
   }
   if (item.credential_id && isProtocol(item.native_interface) && item.version && item.operation) {
     return {
+      scope: "target",
       credential_id: item.credential_id,
       native_interface: item.native_interface,
       version: item.version,
@@ -1593,9 +1381,9 @@ export function clearBodyForCooldown(item: ActiveCooldown): ClearCooldownBody {
     };
   }
   if (item.credential_id) {
-    return { credential_id: item.credential_id };
+    return { scope: "credential", credential_id: item.credential_id };
   }
-  return { upstream_id: item.upstream_id };
+  return { scope: "upstream", upstream_id: item.upstream_id };
 }
 
 export function clearCooldowns(body: ClearCooldownBody): Promise<ClearCooldownsResult> {
@@ -1603,12 +1391,12 @@ export function clearCooldowns(body: ClearCooldownBody): Promise<ClearCooldownsR
 }
 
 export function setRuntimeLogLevel(
-  input: SetRuntimeLogLevelInput,
+  input: RuntimeLogLevelRequest,
 ): Promise<SetRuntimeLogLevelResponse> {
   return requestPath("post", "/runtime/log-level", { body: input });
 }
 
-export function getSystemSettings(signal?: AbortSignal): Promise<SystemSettingsResponse> {
+function getSystemSettings(signal?: AbortSignal): Promise<SystemSettingsResponse> {
   return requestPath("get", "/system/settings", { signal });
 }
 
@@ -1623,7 +1411,7 @@ export function patchSystemSettings(
   return requestPath("patch", "/system/settings", { body: patch });
 }
 
-export function getSystemOverview(signal?: AbortSignal): Promise<SystemOverview> {
+function getSystemOverview(signal?: AbortSignal): Promise<Schema<"SystemOverviewBody">> {
   return requestPath("get", "/system/overview", { signal });
 }
 
@@ -1711,18 +1499,6 @@ export function formatSuccessRate(w?: OutcomeCounts): string | null {
   if (denom <= 0) return null;
   const pct = (w.success_2xx / denom) * 100;
   return `${pct >= 99.95 ? "100" : pct.toFixed(1).replace(/\.0$/, "")}%`;
-}
-
-export function healthTierLabel(tier?: HealthTier | string): string {
-  switch (tier) {
-    case "degraded":
-      return "降级";
-    case "suspended":
-      return "已隔离";
-    case "normal":
-    default:
-      return "正常";
-  }
 }
 
 export function blockScopeLabel(scope?: CooldownScope | string): string {

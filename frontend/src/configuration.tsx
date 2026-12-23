@@ -6,32 +6,25 @@ import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type R
 import {
   change, credentialsQuery, getCredentialSecret, getGatewayKeySecret, policiesQuery, proxiesQuery,
   resourceListQuery, upstreamDetailQuery, upstreamsQuery,
-  type CapacityWaitMode, type CatalogFilter, type Credential as ApiCredential, type CredentialEditInput,
-  type CredentialInput, type EffectiveConnection, type EffectiveUpstreamAuth, type GatewayKey,
-  type GatewayKeyCreateRequest, type GatewayKeyPatchRequest, type Marks, type ModelAccess,
-  type ModelAccessInput, type ModelListMode, type NativePassthroughMode, type PolicyBinding,
-  type ProblemDetails, type Profile, type ProfileCreateRequest, type ProfilePatchRequest, type Protocol,
-  type RetryRule, type RetryRuleMode, type Routing, type RoutingInput, type SessionSource,
-  type TargetConditionAddInput, type TargetConditionPatchInput, type TargetConditionView,
+  type CapacityWaitMode, type Credential as ApiCredential, type CredentialEditInput,
+  type CredentialInput, type GatewayKey, type GatewayKeyCreateRequest, type GatewayKeyPatchRequest,
+  type Marks, type ModelAccess, type ModelAccessInput, type ModelListMode, type NativePassthroughMode,
+  type PolicyBinding, type ProblemDetails, type Profile, type ProfileCreateRequest,
+  type ProfilePatchRequest, type Protocol, type RetryRule, type RetryRuleMode, type Routing,
+  type SessionSource, type TargetConditionAdd, type TargetConditionPatch, type TargetConditionView,
   type TargetDimension, type TargetEffect, type TargetLabels, type TargetLabelsInput,
-  type TargetObjectEditInput, type TargetRangeView, type TransportError, type Upstream as ApiUpstream,
-  type UpstreamAuth, type UpstreamAuthInput, type UpstreamAuthMode, type UpstreamConfig,
-  type UpstreamConnection, type UpstreamConnectionEdit, type UpstreamConnectionInput, type UpstreamEdit,
-  type UpstreamRuntime,
+  type TargetObjectEdit, type TargetRangeView, type TransportError, type Upstream as ApiUpstream,
+  type UpstreamAuth, type UpstreamAuthMode, type UpstreamConfig, type UpstreamConnection,
+  type UpstreamConnectionEdit, type UpstreamConnectionInput, type UpstreamEdit, type UpstreamRuntime,
 } from "./api";
 import { InlineSecretField, SecretInput } from "./secret-field";
-import { Badge, Button, Checkbox, Confirm, Field, HelpTip, IdPill, parseConflictDetails, translateErrorMessage } from "./ui";
+import { Badge, Button, Checkbox, Confirm, Field, HelpTip, IdPill, translateErrorMessage } from "./ui";
 import { CredentialCatalogFields } from "./credential-catalog";
 
 export const protocols: Record<Protocol, string> = {
   openai: "OpenAI",
   anthropic: "Anthropic",
   gemini: "Gemini",
-};
-export type {
-  CapacityWaitMode, CatalogFilter, EffectiveConnection, GatewayKey, ModelAccess, ModelListMode,
-  NativePassthroughMode, PolicyBinding, Profile, Protocol, RetryRule, RetryRuleMode, Routing,
-  SessionSource, UpstreamRuntime,
 };
 const families = Object.keys(protocols) as Protocol[];
 export const endpointPaths: Record<Protocol, Record<string, string>> = {
@@ -82,16 +75,14 @@ export interface Item {
   id: string;
   display_name?: string | null;
 }
-export type PolicyBound = { policy_bindings?: PolicyBinding[] };
-export type ConfigItem = Item & { labels?: string[]; enabled?: boolean };
-export type Authentication = UpstreamAuth;
+type ConfigItem = Item & { labels?: string[]; enabled?: boolean };
+type Authentication = UpstreamAuth;
 export type ConcreteAuthentication = Omit<UpstreamAuth, "mode"> & { mode: Exclude<UpstreamAuthMode, "inherit"> };
 export type EffectiveAuthenticationIssue =
   | "missing_upstream_connection"
   | "missing_upstream_default"
   | "invalid_bearer_material";
-export type EffectiveAuthentication = EffectiveUpstreamAuth;
-export type Connection = Omit<UpstreamConnection, "base_url"> & {
+type Connection = Omit<UpstreamConnection, "base_url"> & {
   base_url: string | null;
 };
 export type Upstream = Omit<ApiUpstream, "connections" | "proxy_id"> & {
@@ -102,7 +93,7 @@ export type Credential = ApiCredential & {
   material?: string;
 };
 
-export const standardDefaultAuthentication: Record<Protocol, ConcreteAuthentication> = {
+const standardDefaultAuthentication: Record<Protocol, ConcreteAuthentication> = {
   openai: { mode: "bearer" },
   anthropic: { mode: "header", header_name: "x-api-key", prefix: "" },
   gemini: { mode: "header", header_name: "x-goog-api-key", prefix: "" },
@@ -117,13 +108,13 @@ const reservedAuthenticationHeaders = new Set([
   "x-goog-user-project",
 ]);
 
-export function normalizeConcreteAuthentication(auth?: Authentication | null): ConcreteAuthentication | null {
+function normalizeConcreteAuthentication(auth?: Authentication | null): ConcreteAuthentication | null {
   if (!auth || auth.mode === "inherit") return null;
   if (auth.mode === "bearer") return { mode: "bearer" };
   return { mode: "header", header_name: auth.header_name ?? "", prefix: auth.prefix ?? "" };
 }
 
-export function normalizeAuthentication(auth?: Authentication | null): Authentication | null {
+function normalizeAuthentication(auth?: Authentication | null): Authentication | null {
   if (!auth) return null;
   if (auth.mode === "inherit") return { mode: "inherit" };
   return normalizeConcreteAuthentication(auth);
@@ -151,7 +142,7 @@ export function hasBearerMaterialWhitespace(material?: string): boolean {
   return !!material && /[ \t]/.test(material);
 }
 
-export function concreteAuthShortLabel(auth?: Authentication | null): string {
+function concreteAuthShortLabel(auth?: Authentication | null): string {
   if (!auth || auth.mode === "inherit") return "未设默认认证";
   if (auth.mode === "bearer") return "Bearer";
   return auth.header_name?.trim() || "自定义 Header";
@@ -165,7 +156,7 @@ export function concreteAuthFullLabel(auth?: Authentication | null): string {
   return `Header: ${name}${prefix}`;
 }
 
-export type ResolvedInterfaceAuth = {
+type ResolvedInterfaceAuth = {
   bound: boolean;
   inherited: boolean;
   resolved: boolean;
@@ -267,7 +258,7 @@ export function effectiveAuthentication(
     }
 
     if (savedEff) {
-      if (savedEff.resolved && savedEff.mode && savedEff.mode !== "inherit") {
+      if (savedEff.resolved && savedEff.mode) {
         const concrete: ConcreteAuthentication = savedEff.mode === "bearer"
           ? { mode: "bearer" }
           : { mode: "header", header_name: savedEff.header_name ?? "", prefix: savedEff.prefix ?? "" };
@@ -385,7 +376,7 @@ export function effectiveAuthentication(
   };
 }
 
-export type CredentialBindingSummary = {
+type CredentialBindingSummary = {
   boundCount: number;
   resolvedCount: number;
   issueCount: number;
@@ -447,14 +438,11 @@ export function credentialBindingSummary(credential: Credential, upstream?: Upst
   };
 }
 
-export function credentialAuthenticationCount(credential: Credential, upstream?: Upstream) {
-  return credentialBindingSummary(credential, upstream).resolvedCount;
-}
-export type Labels = TargetLabels;
-export type Condition = TargetConditionView;
-export type Selection = TargetRangeView;
-export type Dimension = TargetDimension;
-export type Effect = TargetEffect;
+type Labels = TargetLabels;
+type Condition = TargetConditionView;
+type Selection = TargetRangeView;
+type Dimension = TargetDimension;
+type Effect = TargetEffect;
 const transportFailures: Record<TransportError, string> = {
   connect: "连接建立失败",
   timeout: "连接或响应超时",
@@ -509,12 +497,12 @@ const retryModeOptions: { value: RetryRuleMode; label: string }[] = [
   { value: "same_target_only", label: "仅同上游重试（不切换其他候选）" },
 ];
 
-export function effectiveRetryMode(routing?: Routing): RetryRuleMode {
+function effectiveRetryMode(routing?: Routing): RetryRuleMode {
   return isRetryRuleMode(routing?.retry_mode) ? routing.retry_mode : "failover_only";
 }
 
 export const dimensions = { upstream: "上游接入", credential: "上游凭据" } as const;
-export const effects = { allow: "允许条件", exclude: "排除条件" } as const;
+const effects = { allow: "允许条件", exclude: "排除条件" } as const;
 const dimensionKeys = Object.keys(dimensions) as Dimension[];
 const effectKeys = Object.keys(effects) as Effect[];
 
@@ -640,7 +628,7 @@ export function patchUpstream(original: Upstream, edited: Upstream, marks: Marks
     const later = edited.connections?.[family];
     const familyMarks = nested(nested(marks, "connections"), family);
     const base_url = change<string | null>(earlier?.base_url ?? null, later?.base_url ?? null, familyMarks.base_url);
-    const default_authentication = change<UpstreamAuthInput | null>(
+    const default_authentication = change<UpstreamAuth | null>(
       normalizeConcreteAuthentication(earlier?.default_authentication),
       normalizeConcreteAuthentication(later?.default_authentication),
       familyMarks.default_authentication,
@@ -667,7 +655,7 @@ export function patchUpstream(original: Upstream, edited: Upstream, marks: Marks
 }
 
 export function credentialPayload(value: Credential, includeUpstream = true): CredentialInput {
-  const authentication: Record<string, UpstreamAuthInput> = {};
+  const authentication: Record<string, UpstreamAuth> = {};
   for (const family of families) {
     const normalized = normalizeAuthentication(value.authentication?.[family]);
     if (normalized) authentication[family] = normalized;
@@ -682,7 +670,7 @@ export function credentialPayload(value: Credential, includeUpstream = true): Cr
     priority: value.priority,
     authentication,
     model_access: accessPayload(value.model_access),
-    ...(value.material ? { material: value.material } : {}),
+    material: value.material ?? "",
   };
 }
 
@@ -707,7 +695,7 @@ export function patchCredential(original: Credential, edited: Credential, marks:
 
   const authentication: NonNullable<CredentialEditInput["authentication"]> = {};
   for (const family of families) {
-    const authChange = change<UpstreamAuthInput | null>(
+    const authChange = change<UpstreamAuth | null>(
       normalizeAuthentication(original.authentication?.[family]),
       normalizeAuthentication(edited.authentication?.[family]),
       nested(marks, "authentication")[family],
@@ -726,9 +714,9 @@ export function patchCredential(original: Credential, edited: Credential, marks:
   return patch;
 }
 
-export function modelAccessPayload({ mode, models, catalog_path, catalog_filter, catalog_exclude, auto_update, response_scope }: ModelAccess): ModelAccessInput {
+export function modelAccessPayload({ models, catalog_path, catalog_filter, catalog_exclude, auto_update, response_scope }: ModelAccess): ModelAccessInput {
   return {
-    mode, models: models ?? [], catalog_path, catalog_filter, response_scope,
+    models: models ?? [], catalog_path, catalog_filter, response_scope,
     ...(catalog_filter ? { catalog_exclude, auto_update } : {}),
   };
 }
@@ -772,7 +760,7 @@ function normalizeRetryRule(rule: RetryRule): RetryRule {
   return normalized;
 }
 
-function routingPayload(routing?: Routing): RoutingInput {
+function routingPayload(routing?: Routing): Routing {
   if (!routing) return {};
   let next: Routing = routing;
   if (next.model_list_mode === "public_and_passthrough_models") {
@@ -828,10 +816,29 @@ function routingPayload(routing?: Routing): RoutingInput {
   return next;
 }
 
+function conditionInput(condition: Condition) {
+  return {
+    object_mode: condition.object_mode,
+    object_ids: condition.object_ids ?? [],
+    labels: condition.labels,
+  };
+}
+
 export function profilePayload(value: Profile): ProfileCreateRequest {
   return {
     display_name: value.display_name,
-    target_selection: value.target_selection,
+    target_selection: {
+      upstream: {
+        allow_mode: value.target_selection.upstream.allow_mode,
+        allow: (value.target_selection.upstream.allow ?? []).map(conditionInput),
+        exclude: (value.target_selection.upstream.exclude ?? []).map(conditionInput),
+      },
+      credential: {
+        allow_mode: value.target_selection.credential.allow_mode,
+        allow: (value.target_selection.credential.allow ?? []).map(conditionInput),
+        exclude: (value.target_selection.credential.exclude ?? []).map(conditionInput),
+      },
+    },
     native_passthrough_mode: value.native_passthrough_mode || "disabled",
     policy_bindings: normalizePolicyBindings(value.policy_bindings),
     routing: routingPayload(value.routing),
@@ -846,8 +853,10 @@ export function profileConditions(profile: Profile) {
 export function patchProfile(original: Profile, edited: Profile, marks: Marks): ProfilePatchRequest {
   const earlier = profileConditions(original);
   const later = profileConditions(edited);
-  const getObjects = (condition: Condition): TargetObjectEditInput => ({ mode: condition.object_mode, ids: condition.object_ids ?? [] });
-  const add: TargetConditionAddInput[] = later.filter(({ input }) => !input.id);
+  const getObjects = (condition: Condition): TargetObjectEdit => ({ mode: condition.object_mode, ids: condition.object_ids ?? [] });
+  const add: TargetConditionAdd[] = later
+    .filter(({ input }) => !input.id)
+    .map(({ dimension, effect, input }) => ({ dimension, effect, input: conditionInput(input) }));
   const deleted = earlier.flatMap(({ input }) =>
     input.id && !later.some((entry) => entry.input.id === input.id) ? [input.id] : []);
   const edit: NonNullable<ProfilePatchRequest["edit_conditions"]> = {};
@@ -855,10 +864,10 @@ export function patchProfile(original: Profile, edited: Profile, marks: Marks): 
     const old = earlier.find((entry) => entry.input.id && entry.input.id === input.id)?.input;
     if (!old || !input.id) continue;
     const conditionMarks = nested(nested(marks, "conditions"), input.id);
-    const objects = change<TargetObjectEditInput>(getObjects(old), getObjects(input), conditionMarks.objects);
+    const objects = change<TargetObjectEdit>(getObjects(old), getObjects(input), conditionMarks.objects);
     const labels = change<TargetLabelsInput | null>(old.labels, input.labels, conditionMarks.labels);
     if (objects || labels) {
-      const conditionPatch: TargetConditionPatchInput = {};
+      const conditionPatch: TargetConditionPatch = {};
       if (objects) conditionPatch.objects = objects;
       if (labels) conditionPatch.labels = labels;
       edit[input.id] = conditionPatch;
@@ -942,7 +951,7 @@ const commonHttpStatusNotes: Record<number, string> = {
 const presetStatusCodes = [429, 500, 502, 503, 504];
 
 /**
- * Structured HTTP Status Code Tag Pills Input (Fixes Bug B1: no more "429 NaN" corruption!).
+ * Structured HTTP status code tag pills input (400–599).
  */
 function StatusCodeTagsInput({ label, hint, value, onChange }: {
   label: string;
@@ -1108,13 +1117,13 @@ function ProtocolDetails({ name, summary, children, anchor, initialOpen }: {
   </details>;
 }
 
-export function effectiveBaseURL(value: Upstream, family: Protocol) {
+function effectiveBaseURL(value: Upstream, family: Protocol) {
   const connection = value.connections?.[family];
   if (!connection || connection.base_url === null) return "";
   return connection.base_url || value.default_base_url || "";
 }
 
-export type FieldProblem = { field?: string; message?: string; line?: number; column?: number; code?: string; details?: ProblemDetails | unknown };
+type FieldProblem = { field?: string; message?: string; line?: number; column?: number; code?: string; details?: ProblemDetails };
 
 export function UpstreamFields({ value, onChange, interfaceCredentials, section, fieldPrefix = "", problem }: EditorProps<Upstream> & {
   interfaceCredentials?: (family: Protocol) => ReactNode;
@@ -1138,7 +1147,7 @@ export function UpstreamFields({ value, onChange, interfaceCredentials, section,
   const proxyFieldName = normalizedPrefix + "proxy_id";
   const activeProblem = problem && problem !== dismissedProblem ? problem : undefined;
   const proxyProblemMatch = activeProblem?.field === proxyFieldName;
-  const proxyReason = parseConflictDetails(activeProblem?.details)?.reason;
+  const proxyReason = activeProblem?.details?.reason;
   const proxyError = proxyProblemMatch
     ? (proxyReason === "proxy_not_found"
       ? "所选出站代理不存在或已被删除，请重新选择网络出口。"
@@ -1510,7 +1519,7 @@ function UpstreamRuntimeFields({ value, onChange }: EditorProps<UpstreamRuntime>
   </fieldset>;
 }
 
-export function ResourcePicker({ category, label, value, onChange }: EditorProps<string> & {
+function ResourcePicker({ category, label, value, onChange }: EditorProps<string> & {
   category: "upstreams" | "request-profiles";
   label: string;
 }) {
@@ -1541,7 +1550,7 @@ function parsePolicyBindingError(field?: string, prefix = ""): { listError: bool
   return { listError: false };
 }
 
-export function PolicyBindingsEditor({
+function PolicyBindingsEditor({
   value,
   onChange,
   fieldPrefix = "",
@@ -1910,7 +1919,7 @@ export function CredentialFields({ value, saved, onChange, hideUpstream = false,
       authentication: withKey(value.authentication, family, { mode: "inherit" }),
       model_access: existingAccess
         ? value.model_access
-        : withKey(value.model_access, family, { mode: "discovery", models: [] }),
+        : withKey(value.model_access, family, { models: [] }),
     });
     selectInterface(family);
   }
@@ -1921,7 +1930,7 @@ export function CredentialFields({ value, saved, onChange, hideUpstream = false,
     const nextAccess = { ...(value.model_access ?? {}) };
     for (const family of unboundUpstreamConfigured) {
       nextAuth[family] = { mode: "inherit" };
-      if (!nextAccess[family]) nextAccess[family] = { mode: "discovery", models: [] };
+      if (!nextAccess[family]) nextAccess[family] = { models: [] };
     }
     onChange({ ...value, authentication: nextAuth, model_access: nextAccess });
     if (!selected || !value.authentication?.[selected]) {
@@ -2142,7 +2151,7 @@ export function CredentialFields({ value, saved, onChange, hideUpstream = false,
           onChange({
             ...value,
             authentication: withKey(value.authentication, family, nextAuth),
-            model_access: access ? value.model_access : withKey(value.model_access, family, { mode: "discovery", models: [] }),
+            model_access: access ? value.model_access : withKey(value.model_access, family, { models: [] }),
           });
         }
         function updateAccess(modelAccess: ModelAccess | undefined) {
@@ -2541,7 +2550,7 @@ export function CredentialCoverageMatrix({
 }
 
 /**
- * Visual Multi-Object Capsule Selector for Request Profile Conditions (Replaces blind numeric ID entry — U2).
+ * Visual multi-object selector for request profile conditions.
  */
 function ResourceMultiPicker({ target, label, value, onChange }: {
   target: "upstreams" | "credentials";
@@ -2824,7 +2833,7 @@ function ConditionFields({ value, onChange, dimension }: EditorProps<Condition> 
 }
 
 /**
- * Structured Object -> Weight / Priority Row Editor (Fixes Bug B5: replaces fragile `1=10` textarea!).
+ * Structured object weight/priority override row editor.
  */
 function ObjectNumberMapEditor({ target, label, kindLabel, min, max = 1_000_000, showShare = false, values, onChange }: {
   target: "upstreams" | "credentials";
@@ -3174,13 +3183,13 @@ export function ProfileFields({ value, saved, onChange, problem }: EditorProps<P
                         {effects[effect]}{effect === "allow" && selection.allow_mode === "all" ? "（当前为全部允许，无需配置）" : ""}
                       </h4>
                       <Button variant="outline" size="xs" onClick={() => updateSelection(dimension, property(selection, effect, [
-                        ...list, { object_mode: "ids", object_ids: [], labels: null },
+                        ...list, { id: "", object_mode: "ids", object_ids: [], labels: null },
                       ]))}>
                         <Plus size={12} />添加{effects[effect]}
                       </Button>
                     </div>
                     {list.map((condition, index, conditions) => (
-                      <div className="condition" key={condition.id ?? index}>
+                      <div className="condition" key={condition.id || index}>
                         <div className="flex items-center justify-between text-xs">
                           <span className="font-semibold">
                             {effects[effect]} {condition.id ? <IdPill id={condition.id} /> : `（新条件 #${index + 1}）`}
@@ -3877,12 +3886,6 @@ function RoutingFields({
           )}
         </div>
         <SessionSources value={value.session_sources ?? []} onChange={(session_sources) => onChange({ ...value, session_sources })} />
-        {!value.session_sources?.length && (
-          <Field label="会话标识 Header（可选）" hint="未配置上方「会话标识提取规则」时生效，例如 X-Session-Id。">
-            <input className="max-w-sm font-mono" placeholder="例如 X-Session-Id" value={value.session_header ?? ""}
-              onChange={(event) => onChange({ ...value, session_header: event.target.value || undefined })} />
-          </Field>
-        )}
       </div>
     </section>
   </>;
@@ -4282,7 +4285,7 @@ function SessionSources({ value, onChange }: EditorProps<SessionSource[]>) {
     [ordered[index], ordered[next]] = [ordered[next], ordered[index]];
     onChange(ordered);
   }
-  return <ProtocolDetails name="会话标识提取规则" summary={value.length ? `已配置 ${value.length} 条规则` : "未配置（使用下方简写 Header）"}>
+  return <ProtocolDetails name="会话标识提取规则" summary={value.length ? `已配置 ${value.length} 条规则` : "未配置"}>
     <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
       <span>按顺序从请求中提取会话标识，用于驱动多轮对话粘性。</span>
       <HelpTip text="按从上到下的顺序读取：某项缺失时继续检查下一项；若已读到值但格式无效，则停止回退。填写相同「共享组」的规则共用同一会话命名空间。" />

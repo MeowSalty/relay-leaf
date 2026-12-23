@@ -22,8 +22,9 @@ import {
 import { nameOf } from "./configuration";
 import {
   ALL_OPERATION_OPTIONS, FilterCombobox, FilterSelect, MetricCard, REASONING_EFFORT_OPTIONS,
-  ResourceIdFilter, buildSearchParams, computeLatencyAxis, formatCompactNumber, formatCount,
-  formatOperationShort, formatPct, isCategoryPathname, pad2, parseLocalToISO, parseSemanticGroup,
+  ResourceIdFilter, buildRouterSearchParams, buildSearchParams, computeLatencyAxis,
+  formatCompactNumber, formatCount, formatOperationShort, formatPct, hasQuotedNumericSearchParam,
+  isCategoryPathname, pad2, parseLocalToISO, parseSemanticGroup, readNormalizedIdParam,
   readQueryParam, toLocalDateTimeInput, usageSemanticsLabels,
   type FilterSelectOption, type SemanticTokenMetrics,
 } from "./observability-shared";
@@ -280,41 +281,13 @@ interface ParsedAnalyticsUrlState {
   filters: AnalyticsFilters;
 }
 
-const POSITIVE_INT_RE = /^[1-9]\d*$/;
-const NUMERIC_ID_SEARCH_KEYS = new Set([
-  "caller_id",
-  "request_profile_id",
-  "upstream_id",
-  "credential_id",
-]);
-
-function readNormalizedIdParam(params: URLSearchParams, key: string): string {
-  let val = readQueryParam(params, key);
-  while (val.length >= 2 && val.startsWith("\"") && val.endsWith("\"")) {
-    val = val.slice(1, -1).trim();
-  }
-  return val;
-}
-
-function toRouterSearchParams(record: Record<string, string>): Record<string, string | number> {
-  const out: Record<string, string | number> = {};
-  for (const [k, v] of Object.entries(record)) {
-    if (NUMERIC_ID_SEARCH_KEYS.has(k) && POSITIVE_INT_RE.test(v)) {
-      out[k] = Number(v);
-    } else {
-      out[k] = v;
-    }
-  }
-  return out;
-}
-
 function parseInitialAnalyticsState(searchStr: string): ParsedAnalyticsUrlState {
   const params = new URLSearchParams(searchStr.startsWith("?") ? searchStr.slice(1) : searchStr);
   const rawRange = readQueryParam(params, "range").toLowerCase();
   const parsedSince = parseLocalDateInputFromQuery(readQueryParam(params, "since"));
   const parsedUntil = parseLocalDateInputFromQuery(readQueryParam(params, "until"));
 
-  const rawStep = (readQueryParam(params, "step") || readQueryParam(params, "series_step")).toLowerCase();
+  const rawStep = readQueryParam(params, "step").toLowerCase();
   const seriesStep: AnalyticsSeriesStep = validSeriesSteps.has(rawStep as AnalyticsSeriesStep)
     ? (rawStep as AnalyticsSeriesStep)
     : "auto";
@@ -661,16 +634,13 @@ export function AnalyticsPage() {
     const nextKey = canonicalSearchKey(desiredSearch);
     const currentKey = canonicalSearchKey(buildCanonicalAnalyticsSearch(parseInitialAnalyticsState(searchStr)));
     const urlParams = new URLSearchParams(searchStr.startsWith("?") ? searchStr.slice(1) : searchStr);
-    const hasQuotedNumericId = Array.from(NUMERIC_ID_SEARCH_KEYS).some((k) => {
-      const raw = urlParams.get(k);
-      return Boolean(raw && raw.startsWith("\"") && raw.endsWith("\"") && POSITIVE_INT_RE.test(raw.slice(1, -1)));
-    });
+    const hasQuotedNumericId = hasQuotedNumericSearchParam(urlParams);
     if (nextKey === currentKey && !hasQuotedNumericId) return;
     internalSyncKeyRef.current = nextKey;
     void navigate({
       to: "/$category",
       params: { category: "analytics" },
-      search: toRouterSearchParams(desiredSearch) as never,
+      search: buildRouterSearchParams(desiredSearch) as never,
       replace: true,
       resetScroll: false,
     });
@@ -994,7 +964,7 @@ export function AnalyticsPage() {
       appliedFilters.wire_model.trim(),
     );
     const view = overrides.view ?? (hasAttemptFilter ? "attempt" : "request");
-    const search = buildSearchParams({
+    const search = buildRouterSearchParams({
       since: overrides.since ?? sinceISO,
       until: overrides.until ?? untilISO,
       view,
@@ -1011,7 +981,7 @@ export function AnalyticsPage() {
     void navigate({
       to: "/$category",
       params: { category: "observations" },
-      search: toRouterSearchParams(search) as never,
+      search: search as never,
     });
   }
 

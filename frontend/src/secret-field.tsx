@@ -76,7 +76,7 @@ function makeFakeSecretNoise(seed: string): string {
 }
 
 export interface InlineSecretFieldProps {
-  /** 唯一主体键（如 resource:id:fingerprint），变化时立即清空内存明文并取消在途请求 */
+  /** 唯一主体键（如 resource:id:fingerprint），变化时立即清空内存明文并取消进行中的请求 */
   subjectKey: string;
   /** 面板是否处于可见激活态；变为 false（如切换并列凭据或标签页）时立即清空内存明文 */
   active?: boolean;
@@ -174,7 +174,7 @@ export function InlineSecretField({
     }
   }, [markedForClear, draftValue]);
 
-  // 组件卸载时取消在途请求与计时器，确保明文不回写、不残留
+  // 组件卸载时取消进行中的请求与计时器，确保明文不回写、不残留
   useEffect(() => () => {
     tokenRef.current += 1;
     if (copyTimerRef.current !== undefined) {

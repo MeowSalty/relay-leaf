@@ -23,7 +23,6 @@
   --rail-w: 216px;
   --radius-sm: 6px;
   --radius-md: 8px;
-  --radius-full: 9999px;
 
   /* Warm paper sandstone neutrals */
   --background: #f6f5f1;
@@ -278,7 +277,6 @@
   .surface-heading { @apply flex flex-wrap items-center justify-between gap-2 border-b border-border px-4.5 py-3; }
   .surface-heading h2 { @apply inline-flex items-center gap-1.5 text-[14px] font-semibold; }
   .surface-heading p { @apply mt-0.5 text-xs leading-5 text-muted-foreground; }
-  .surface-body { @apply grid min-w-0 gap-4 px-4.5 py-4; }
   .row-focused {
     background: color-mix(in srgb, var(--brand-soft) 60%, transparent);
   }
@@ -592,7 +590,7 @@
 
   .credential-layout { @apply grid min-w-0 gap-5 lg:grid-cols-[minmax(11rem,.26fr)_minmax(0,1fr)]; }
   .credential-index { @apply min-w-0 lg:border-r lg:border-border lg:pr-4; }
-  .credential-index-heading, .credential-editor-heading, .credential-catalog-heading, .catalog-source, .catalog-model-head {
+  .credential-index-heading, .credential-editor-heading, .credential-catalog-heading, .catalog-source {
     @apply flex min-w-0 flex-wrap items-center justify-between gap-2;
   }
   .credential-index-heading, .credential-editor-heading { @apply mb-3; }
@@ -675,8 +673,7 @@
   .credential-auth-row { @apply items-end justify-between; }
   .credential-auth-row .field { @apply w-full max-w-64; }
   .credential-auth-fields { @apply grid min-w-0 gap-3; }
-  .credential-auth-empty, .credential-auth-confirm { @apply grid min-w-0 justify-items-start gap-2 text-[13px]; }
-  .credential-auth-confirm { @apply rounded-[7px] bg-muted p-3; }
+  .credential-auth-empty { @apply grid min-w-0 justify-items-start gap-2 text-[13px]; }
   .credential-advanced summary { @apply w-fit text-[13px] font-medium text-primary; }
   .credential-advanced > div { @apply mt-3; }
   .credential-catalog { @apply gap-3; }
@@ -693,7 +690,6 @@
     background: var(--subtle);
   }
   .catalog-exclusions { @apply grid min-w-0 gap-2 border-y border-border py-2; }
-  .catalog-model-head { @apply border-t border-border pt-2; }
   .catalog-input-line { @apply grid min-w-0 items-center gap-2 sm:grid-cols-[minmax(0,1fr)_auto]; }
   .catalog-combobox { @apply relative min-w-0; }
   .catalog-combobox-input-wrap { @apply relative flex items-center; }
@@ -711,30 +707,11 @@
   }
   .catalog-combobox-option[data-active=true] { @apply bg-muted; }
   .catalog-combobox-empty { @apply px-3 py-2.5 text-xs text-muted-foreground; }
-  .catalog-picker-chips { @apply flex flex-wrap gap-1.5; }
-  .catalog-picker-chip {
-    @apply inline-flex max-w-full items-center gap-1.5 border border-border bg-card px-2.5 py-1 text-xs text-foreground transition-colors hover:border-foreground/40;
-    border-radius: var(--radius-sm);
-  }
-  .catalog-picker-chip[data-active=true] {
-    background: var(--muted);
-    color: var(--foreground);
-    border-color: var(--border-strong);
-    font-weight: 600;
-  }
   .operation-fields { @apply grid gap-3 border-t border-border pt-3; }
   .operation-group { @apply grid min-w-0 gap-2.5 rounded-[8px] border border-border p-3; background: var(--subtle); }
   .operation-group-head { @apply flex flex-wrap items-center justify-between gap-2 border-b border-border/70 pb-2 text-xs; }
   .operation-field { @apply grid min-w-0 items-start gap-x-3 gap-y-1 md:grid-cols-[minmax(12rem,.68fr)_minmax(0,1.32fr)]; }
   .operation-field input:disabled { @apply bg-muted/60 text-muted-foreground opacity-70; }
-  .catalog-list { @apply gap-3; }
-  .catalog-list legend { @apply mb-2; }
-  .catalog-rows { @apply divide-y divide-border border-y border-border; }
-  .catalog-rows li { @apply flex min-w-0 flex-wrap items-center justify-between gap-x-3 px-3 py-1.5; }
-  .catalog-rows code { @apply min-w-0 break-all py-0.5 text-xs; }
-  .catalog-model { @apply flex min-w-0 flex-wrap items-center gap-x-2; }
-  .catalog-label { @apply rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground; }
-  .catalog-row-actions { @apply flex min-w-0 max-w-full flex-wrap items-center gap-x-3; }
   .interface-credentials { @apply grid min-w-0 gap-2 border-t border-border pt-3; }
   .interface-credentials h3 { @apply font-medium; }
   .interface-credentials li { @apply flex flex-wrap items-center gap-x-2 gap-y-1; }
@@ -1116,7 +1093,6 @@
   .heading-row h1 { font-size: 19px; }
   .form-grid { grid-template-columns: 1fr; }
   .form > .field > select { max-width: none; }
-  .catalog-rows li { padding-inline: 8px; }
   .credential-interface-tabs { gap: .75rem; }
   .credential-interface-tab { min-height: 38px; }
   .credential-auth-row .field { max-width: none; }

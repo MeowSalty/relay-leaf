@@ -1075,12 +1075,13 @@ export interface components {
         AccountListBody: {
             items: components["schemas"]["AdminAccount"][];
         };
-        AccountStateBodyInput: {
-            enabled?: boolean | null;
+        AccountStateBody: {
+            enabled: boolean;
         };
         ActiveCooldown: {
             credential_id?: string;
-            kind: string;
+            /** @enum {string} */
+            kind: "cooldown" | "suspend";
             /** Format: int64 */
             level?: number;
             native_interface?: string;
@@ -1088,7 +1089,8 @@ export interface components {
             reason?: string;
             /** Format: int64 */
             remaining_ms: number;
-            scope: string;
+            /** @enum {string} */
+            scope: "upstream" | "credential" | "target";
             trigger: string;
             /** Format: int64 */
             trigger_status?: number;
@@ -1116,7 +1118,7 @@ export interface components {
             last_used_at?: string;
             /** Format: date-time */
             revoked_at?: string;
-            scopes: string[];
+            scopes: ("read" | "config:write")[];
             token_prefix: string;
         };
         AdminTokenCreatedBody: {
@@ -1381,13 +1383,8 @@ export interface components {
         CatalogFilter: {
             exclude?: string;
             include?: string;
-            mode: string;
-            selected?: string[];
-        };
-        CatalogFilterInput: {
-            exclude?: string;
-            include?: string;
-            mode?: string;
+            /** @enum {string} */
+            mode: "all" | "selected" | "regex";
             selected?: string[];
         };
         CatalogFilterPreview: {
@@ -1397,7 +1394,8 @@ export interface components {
             matched_models?: string[];
             /** Format: int64 */
             matched_total?: number;
-            state: string;
+            /** @enum {string} */
+            state: "absent" | "available";
         };
         CatalogMatch: {
             credential_id: string;
@@ -1424,11 +1422,12 @@ export interface components {
             last_attempt_at?: string;
             /** Format: date-time */
             last_success_at?: string;
-            state: string;
+            /** @enum {string} */
+            state: "unknown" | "current" | "refresh_failed";
         };
-        ChangePasswordBodyInput: {
-            current_password?: string;
-            new_password?: string;
+        ChangePasswordBody: {
+            current_password: string;
+            new_password: string;
             revoke_tokens?: boolean;
         };
         CleanupSettings: {
@@ -1451,26 +1450,42 @@ export interface components {
             /** Format: int64 */
             responses_cleanup_interval_sec?: number;
         };
-        ClearCooldownBody: {
-            /** @enum {string} */
+        ClearCooldownAll: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
             scope: "all";
-        } | {
-            /** @enum {string} */
-            scope?: "upstream";
-            upstream_id: string;
-        } | {
+        };
+        ClearCooldownBody: components["schemas"]["ClearCooldownAll"] | components["schemas"]["ClearCooldownUpstream"] | components["schemas"]["ClearCooldownCredential"] | components["schemas"]["ClearCooldownTarget"];
+        ClearCooldownCredential: {
             credential_id: string;
-            /** @enum {string} */
-            scope?: "credential";
-        } | {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            scope: "credential";
+        };
+        ClearCooldownTarget: {
             credential_id: string;
             /** @enum {string} */
             native_interface: "openai" | "anthropic" | "gemini";
             operation: string;
-            /** @enum {string} */
-            scope?: "target";
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            scope: "target";
             version: string;
             wire_model: string;
+        };
+        ClearCooldownUpstream: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            scope: "upstream";
+            upstream_id: string;
         };
         ClearCooldownsResponseBody: {
             /** Format: int64 */
@@ -1481,12 +1496,12 @@ export interface components {
             physical_complete: boolean;
             result: components["schemas"]["OperationResult"];
         };
-        ClearObservationsRequestInput: {
+        ClearObservationsRequest: {
             include_rollups?: boolean;
             /** @enum {string} */
-            scope?: "main" | "text" | "rollup";
+            scope: "main" | "text" | "rollup";
             /** Format: date-time */
-            until?: string;
+            until: string;
         };
         Counter: {
             /** Format: int64 */
@@ -1495,14 +1510,14 @@ export interface components {
             source: string;
             value: string;
         };
-        CreateAccountBodyInput: {
-            password?: string;
-            username?: string;
+        CreateAccountBody: {
+            password: string;
+            username: string;
         };
-        CreateAdminTokenBodyInput: {
-            display_name?: string;
+        CreateAdminTokenBody: {
+            display_name: string;
             expires_at?: string | null;
-            scopes?: string[];
+            scopes: ("read" | "config:write")[];
         };
         CreatedIDBody: {
             id: string;
@@ -1512,7 +1527,8 @@ export interface components {
             models: string[];
             refresh: components["schemas"]["CatalogStatus"];
             snapshot_id?: string;
-            state: string;
+            /** @enum {string} */
+            state: "absent" | "available";
             /** Format: int64 */
             total?: number;
         };
@@ -1520,11 +1536,11 @@ export interface components {
             item: components["schemas"]["CredentialItem"];
             marks: components["schemas"]["UpstreamCredentialEditMarks"];
         };
-        CredentialEditInputBody: {
+        CredentialEditInput: {
             authentication?: {
                 [key: string]: {
                     baseline: string;
-                    value?: components["schemas"]["UpstreamAuthInput"] | null;
+                    value?: components["schemas"]["UpstreamAuth"] | null;
                 };
             };
             concurrency_limit?: {
@@ -1589,15 +1605,15 @@ export interface components {
             waiting_capacity: number;
             window: components["schemas"]["HealthWindow"];
         };
-        CredentialInputBody: {
+        CredentialInput: {
             authentication?: {
-                [key: string]: components["schemas"]["UpstreamAuthInput"];
+                [key: string]: components["schemas"]["UpstreamAuth"];
             };
             /** Format: int64 */
             concurrency_limit?: number;
             display_name?: string | null;
             labels?: string[];
-            material?: string;
+            material: string;
             model_access?: {
                 [key: string]: components["schemas"]["ModelAccessInput"];
             };
@@ -1656,11 +1672,13 @@ export interface components {
             position?: number;
             revision?: string;
             scope?: string;
-            source?: string;
+            /** @enum {string} */
+            source?: "policy" | "upstream";
             /** Format: int64 */
             status?: number;
             text?: string;
-            text_state?: string;
+            /** @enum {string} */
+            text_state?: "disabled" | "omitted" | "policy_excluded" | "recorded" | "unavailable";
             truncated?: boolean;
             window?: string;
         };
@@ -1674,9 +1692,10 @@ export interface components {
         EffectiveUpstreamAuth: {
             header_name?: string;
             inherited: boolean;
-            issue?: string;
             /** @enum {string} */
-            mode?: "inherit" | "bearer" | "header";
+            issue?: "missing_upstream_connection" | "missing_upstream_default" | "invalid_bearer_material";
+            /** @enum {string} */
+            mode?: "bearer" | "header";
             prefix?: string;
             resolved: boolean;
         };
@@ -1701,7 +1720,7 @@ export interface components {
             enabled: string;
             request_profile_id: string;
         };
-        GatewayKeyPatchBodyInput: {
+        GatewayKeyPatchBody: {
             display_name?: {
                 baseline: string;
                 value?: string | null;
@@ -1913,12 +1932,18 @@ export interface components {
             locations: components["schemas"]["LabelRenameLocation"][];
             scope_baseline: string;
         };
-        LabelRenameRequestInput: {
+        LabelRenamePreviewRequest: {
             /** @enum {string} */
-            dimension?: "upstream" | "credential" | "both";
-            from?: string;
-            scope_baseline?: string;
-            to?: string;
+            dimension: "upstream" | "credential" | "both";
+            from: string;
+            to: string;
+        };
+        LabelRenameRequest: {
+            /** @enum {string} */
+            dimension: "upstream" | "credential" | "both";
+            from: string;
+            scope_baseline: string;
+            to: string;
         };
         LatencySummary: {
             /** Format: int64 */
@@ -1966,11 +1991,14 @@ export interface components {
         };
         LogStatus: {
             add_source: boolean;
-            current_level: string;
-            format: string;
+            /** @enum {string} */
+            current_level: "debug" | "info" | "warn" | "error";
+            /** @enum {string} */
+            format: "text" | "json";
             /** Format: date-time */
             revert_at?: string;
-            startup_level: string;
+            /** @enum {string} */
+            startup_level: "debug" | "info" | "warn" | "error";
         };
         MaintenanceAdminTokensResult: {
             /**
@@ -1992,9 +2020,9 @@ export interface components {
             /** Format: int64 */
             freed_bytes: number;
         };
-        MaintenanceCleanupRequestInput: {
+        MaintenanceCleanupRequest: {
             /** @enum {string} */
-            action?: "observations_trim" | "response_bindings" | "admin_tokens" | "catalog_orphans" | "sqlite_compact";
+            action: "observations_trim" | "response_bindings" | "admin_tokens" | "catalog_orphans" | "sqlite_compact";
         };
         MaintenanceCleanupResult: components["schemas"]["MaintenanceObservationsTrimResult"] | components["schemas"]["MaintenanceResponseBindingsResult"] | components["schemas"]["MaintenanceAdminTokensResult"] | components["schemas"]["MaintenanceCatalogOrphansResult"] | components["schemas"]["MaintenanceSQLiteCompactResult"];
         MaintenanceObservationsTrimResult: {
@@ -2080,29 +2108,27 @@ export interface components {
             result: components["schemas"]["OperationResult"];
             upstream_id: string;
         };
-        MinimalAccessRequestInput: {
-            credential?: components["schemas"]["CredentialInputBody"];
+        MinimalAccessRequest: {
+            credential: components["schemas"]["CredentialInput"];
             gateway_key_display_name?: string | null;
             /** @enum {string} */
             native_passthrough_mode?: "disabled" | "credential_models" | "any";
             request_profile_display_name?: string | null;
-            upstream?: components["schemas"]["UpstreamConfigInput"];
+            upstream: components["schemas"]["UpstreamConfig"];
         };
         ModelAccess: {
             auto_update?: boolean;
             catalog_exclude?: string[];
             catalog_filter?: components["schemas"]["CatalogFilter"];
             catalog_path?: string;
-            mode: string;
             models: string[];
             response_scope?: string;
         };
         ModelAccessInput: {
             auto_update?: boolean;
             catalog_exclude?: string[];
-            catalog_filter?: components["schemas"]["CatalogFilterInput"];
+            catalog_filter?: components["schemas"]["CatalogFilter"];
             catalog_path?: string;
-            mode?: string;
             models?: string[];
             response_scope?: string;
         };
@@ -2110,7 +2136,7 @@ export interface components {
             item: components["schemas"]["PublicModel"];
             marks: components["schemas"]["PublicModelMarks"];
         };
-        ModelEditInput: {
+        ModelEdit: {
             catalog_id?: {
                 baseline: string;
                 value?: string | null;
@@ -2131,48 +2157,51 @@ export interface components {
         ModelListBody: {
             items: components["schemas"]["PublicModel"][];
         };
-        ModelMatchInput: {
+        ModelMatch: {
             ignore_case?: boolean;
-            mode?: string;
-            pattern?: string;
+            /** @enum {string} */
+            mode: "exact" | "contains" | "regex";
+            pattern: string;
         };
         ModelRule: {
             enabled: boolean;
             id?: string;
             ignore_case: boolean;
-            mode: string;
+            /** @enum {string} */
+            mode: "exact" | "contains" | "regex";
             pattern: string;
         };
-        ModelRuleEditInput: {
+        ModelRuleEdit: {
             enabled?: {
                 baseline: string;
                 value: boolean;
             };
             match?: {
                 baseline: string;
-                value: components["schemas"]["ModelMatchInput"];
+                value: components["schemas"]["ModelMatch"];
             };
         };
         ModelRuleMarks: {
             enabled: string;
             match: string;
         };
-        NewGatewayKeyInput: {
+        NewGatewayKey: {
             display_name?: string | null;
-            request_profile_id?: string;
+            request_profile_id: string;
         };
-        NewModelRuleInput: {
+        NewModelRule: {
             enabled?: boolean | null;
             ignore_case?: boolean;
-            mode?: string;
-            pattern?: string;
+            /** @enum {string} */
+            mode: "exact" | "contains" | "regex";
+            pattern: string;
         };
-        NewPublicModelInput: {
+        NewPublicModel: {
             catalog_id?: string | null;
             display_name?: string | null;
             follow_catalog?: boolean;
-            request_name?: string;
-            rules?: components["schemas"]["NewModelRuleInput"][];
+            request_name: string;
+            rules?: components["schemas"]["NewModelRule"][];
         };
         ObservationAnalyticsBody: {
             breakdown: components["schemas"]["AnalyticsBreakdown"];
@@ -2337,7 +2366,7 @@ export interface components {
             url: string;
             username: string | null;
         };
-        OutboundProxyEditInput: {
+        OutboundProxyEdit: {
             display_name?: {
                 baseline: string;
                 value?: string | null;
@@ -2361,10 +2390,10 @@ export interface components {
             url: string;
             username: string;
         };
-        OutboundProxyInputBody: {
+        OutboundProxyInput: {
             display_name?: string | null;
             password?: string | null;
-            url?: string;
+            url: string;
             username?: string | null;
         };
         OutboundProxyReference: {
@@ -2402,7 +2431,7 @@ export interface components {
         };
         PolicyBindingInput: {
             enabled?: boolean;
-            policy_id?: string;
+            policy_id: string;
             recovery_memory?: boolean;
         };
         PolicyDetailBody: {
@@ -2410,7 +2439,7 @@ export interface components {
             marks: components["schemas"]["PolicyEditMarks"];
             references: components["schemas"]["PolicyReferenceView"][];
         };
-        PolicyEditInput: {
+        PolicyEdit: {
             display_name?: {
                 baseline: string;
                 value?: string | null;
@@ -2424,9 +2453,9 @@ export interface components {
             display_name: string;
             source: string;
         };
-        PolicyInputBody: {
+        PolicyInput: {
             display_name?: string | null;
-            source?: string;
+            source: string;
         };
         PolicyListBody: {
             items: components["schemas"]["PolicySummary"][];
@@ -2435,7 +2464,8 @@ export interface components {
             display_name?: string;
             enabled: boolean;
             owner_id: string;
-            owner_kind: string;
+            /** @enum {string} */
+            owner_kind: "upstream" | "credential" | "request_profile";
             /** Format: int64 */
             position: number;
             recovery_memory: boolean;
@@ -2494,13 +2524,13 @@ export interface components {
             /** Format: int64 */
             upstream_status?: number;
         };
-        ProfileCreateRequestInput: {
+        ProfileCreateRequest: {
             display_name?: string | null;
             /** @enum {string} */
             native_passthrough_mode?: "disabled" | "credential_models" | "any";
             policy_bindings?: components["schemas"]["PolicyBindingInput"][];
-            routing?: components["schemas"]["RoutingInput"];
-            target_selection?: components["schemas"]["TargetSelectionViewInput"] | null;
+            routing?: components["schemas"]["Routing"];
+            target_selection: components["schemas"]["TargetSelectionInput"];
         };
         ProfileDetailBody: {
             item: components["schemas"]["ProfileView"];
@@ -2510,8 +2540,8 @@ export interface components {
             added_condition_ids: string[];
             result: components["schemas"]["OperationResult"];
         };
-        ProfilePatchRequestInput: {
-            add_conditions?: components["schemas"]["TargetConditionAddInput"][];
+        ProfilePatchRequest: {
+            add_conditions?: components["schemas"]["TargetConditionAdd"][];
             credential_allow_mode?: {
                 baseline: string;
                 /** @enum {string} */
@@ -2523,7 +2553,7 @@ export interface components {
                 value?: string | null;
             };
             edit_conditions?: {
-                [key: string]: components["schemas"]["TargetConditionPatchInput"];
+                [key: string]: components["schemas"]["TargetConditionPatch"];
             };
             native_passthrough_mode?: {
                 baseline: string;
@@ -2536,7 +2566,7 @@ export interface components {
             };
             routing?: {
                 baseline: string;
-                value: components["schemas"]["RoutingInput"];
+                value: components["schemas"]["Routing"];
             };
             upstream_allow_mode?: {
                 baseline: string;
@@ -2583,7 +2613,8 @@ export interface components {
         };
         Publication: {
             active: boolean;
-            application: string;
+            /** @enum {string} */
+            application: "applied" | "failed";
             message?: string;
             request_profile_id: string;
         };
@@ -2594,19 +2625,19 @@ export interface components {
             models: string[];
             result?: components["schemas"]["OperationResult"];
         };
-        RefreshCredentialModelsRequestInput: {
+        RefreshCredentialModelsRequest: {
             adopt_catalog?: boolean;
             /** @enum {string} */
-            native_interface?: "openai" | "anthropic" | "gemini";
+            native_interface: "openai" | "anthropic" | "gemini";
         };
-        ReplaceCredentialReferenceInput: {
-            condition_id?: string;
-            objects_baseline?: string;
-            request_profile_id?: string;
+        ReplaceCredentialReference: {
+            condition_id: string;
+            objects_baseline: string;
+            request_profile_id: string;
         };
-        ReplaceCredentialRequestInput: {
-            credential?: components["schemas"]["CredentialInputBody"];
-            references?: components["schemas"]["ReplaceCredentialReferenceInput"][];
+        ReplaceCredentialRequest: {
+            credential: components["schemas"]["CredentialInput"];
+            references?: components["schemas"]["ReplaceCredentialReference"][];
         };
         Report: {
             issue?: string;
@@ -2645,31 +2676,23 @@ export interface components {
             restriction: components["schemas"]["RestrictionResult"];
             result: components["schemas"]["OperationResult"];
         };
-        RestrictionStateRequestInput: {
+        RestrictionStateRequest: {
             abort?: boolean;
-            baseline?: string;
-            enabled?: boolean | null;
+            baseline: string;
+            enabled: boolean;
         };
         ResultBody: {
             result: components["schemas"]["OperationResult"];
         };
         RetryRule: {
-            mode: string;
+            /** @enum {string} */
+            mode: "failover_only" | "same_target_only" | "failover_first" | "same_target_first";
             /** Format: int64 */
             same_target_max_attempts?: number;
             /** Format: int64 */
             same_target_retry_delay_ms?: number;
             statuses?: number[];
-            transport_errors?: string[];
-        };
-        RetryRuleInput: {
-            mode?: string;
-            /** Format: int64 */
-            same_target_max_attempts?: number;
-            /** Format: int64 */
-            same_target_retry_delay_ms?: number;
-            statuses?: number[];
-            transport_errors?: string[];
+            transport_errors?: ("connect" | "write" | "timeout" | "response" | "other")[];
         };
         Routing: {
             allow_model_independent?: boolean;
@@ -2677,7 +2700,8 @@ export interface components {
             allow_retries?: boolean;
             /** Format: int64 */
             capacity_wait_max_queue?: number;
-            capacity_wait_mode?: string;
+            /** @enum {string} */
+            capacity_wait_mode?: "reject" | "wait_when_exhausted" | "wait_highest_priority";
             /** Format: int64 */
             capacity_wait_timeout_ms?: number;
             credential_priorities?: {
@@ -2687,15 +2711,17 @@ export interface components {
                 [key: string]: number;
             };
             dynamic_tiering?: boolean;
-            failover_duplicate_transport_errors?: string[];
+            failover_duplicate_transport_errors?: ("connect" | "write" | "timeout" | "response" | "other")[];
             failover_statuses?: number[];
-            failover_transport_errors?: string[];
+            failover_transport_errors?: ("connect" | "write" | "timeout" | "response" | "other")[];
             /** Format: int64 */
             max_attempts?: number;
-            model_list_mode?: string;
+            /** @enum {string} */
+            model_list_mode?: "disabled" | "public_only" | "public_and_passthrough_models";
             /** Format: int64 */
             non_stream_timeout_sec?: number;
-            retry_mode?: string;
+            /** @enum {string} */
+            retry_mode?: "failover_only" | "same_target_only" | "failover_first" | "same_target_first";
             retry_rules?: components["schemas"]["RetryRule"][];
             /** Format: int64 */
             same_target_max_attempts?: number;
@@ -2703,62 +2729,9 @@ export interface components {
             same_target_retry_delay_ms?: number;
             save_policy_error_text?: boolean;
             save_upstream_error_text?: boolean;
-            selection?: string;
-            session_header?: string;
+            /** @enum {string} */
+            selection?: "weighted" | "priority";
             session_sources?: components["schemas"]["Source"][];
-            soft_affinity?: boolean;
-            /** Format: int64 */
-            sse_keepalive_interval_sec?: number;
-            sse_keepalive_precommit?: boolean;
-            /** Format: int64 */
-            sse_keepalive_precommit_delay_sec?: number;
-            /** Format: int64 */
-            stream_first_byte_timeout_sec?: number;
-            /** Format: int64 */
-            stream_idle_timeout_sec?: number;
-            track_responses?: boolean;
-            upstream_priorities?: {
-                [key: string]: number;
-            };
-            upstream_weights?: {
-                [key: string]: number;
-            };
-        };
-        RoutingInput: {
-            allow_model_independent?: boolean;
-            allow_possible_duplicate?: boolean;
-            allow_retries?: boolean;
-            /** Format: int64 */
-            capacity_wait_max_queue?: number;
-            capacity_wait_mode?: string;
-            /** Format: int64 */
-            capacity_wait_timeout_ms?: number;
-            credential_priorities?: {
-                [key: string]: number;
-            };
-            credential_weights?: {
-                [key: string]: number;
-            };
-            dynamic_tiering?: boolean;
-            failover_duplicate_transport_errors?: string[];
-            failover_statuses?: number[];
-            failover_transport_errors?: string[];
-            /** Format: int64 */
-            max_attempts?: number;
-            model_list_mode?: string;
-            /** Format: int64 */
-            non_stream_timeout_sec?: number;
-            retry_mode?: string;
-            retry_rules?: components["schemas"]["RetryRuleInput"][];
-            /** Format: int64 */
-            same_target_max_attempts?: number;
-            /** Format: int64 */
-            same_target_retry_delay_ms?: number;
-            save_policy_error_text?: boolean;
-            save_upstream_error_text?: boolean;
-            selection?: string;
-            session_header?: string;
-            session_sources?: components["schemas"]["SourceInput"][];
             soft_affinity?: boolean;
             /** Format: int64 */
             sse_keepalive_interval_sec?: number;
@@ -2797,7 +2770,8 @@ export interface components {
             credentials: components["schemas"]["CredentialHealth"][];
             /** Format: int64 */
             in_flight_total: number;
-            scope: string;
+            /** @enum {string} */
+            scope: "current_process";
             /** Format: date-time */
             started_at: string;
             upstreams: components["schemas"]["UpstreamHealth"][];
@@ -2809,10 +2783,11 @@ export interface components {
         RuntimeLogLevelBody: {
             logging: components["schemas"]["LogStatus"];
         };
-        RuntimeLogLevelRequestInput: {
+        RuntimeLogLevelRequest: {
             /** Format: int64 */
             duration_sec?: number;
-            level?: string;
+            /** @enum {string} */
+            level: "debug" | "info" | "warn" | "error";
         };
         SQLiteStorageStats: {
             auto_vacuum: string;
@@ -2866,9 +2841,9 @@ export interface components {
         SecretPasswordBody: {
             password: string;
         };
-        SessionLoginBodyInput: {
-            password?: string;
-            username?: string;
+        SessionLoginBody: {
+            password: string;
+            username: string;
         };
         SessionView: {
             account: components["schemas"]["AdminAccount"];
@@ -2904,14 +2879,9 @@ export interface components {
         Source: {
             group?: string;
             id: string;
-            kind: string;
+            /** @enum {string} */
+            kind: "header" | "query" | "json";
             name: string;
-        };
-        SourceInput: {
-            group?: string;
-            id?: string;
-            kind?: string;
-            name?: string;
         };
         StatusBody: {
             /** @enum {string} */
@@ -2938,7 +2908,8 @@ export interface components {
         SystemRuntimeOverview: {
             build_date: string;
             commit: string;
-            db_engine: string;
+            /** @enum {string} */
+            db_engine: "sqlite" | "postgres";
             go_version: string;
             logging: components["schemas"]["LogStatus"];
             memory: components["schemas"]["MemoryOverview"];
@@ -2972,17 +2943,7 @@ export interface components {
             lifetimes: string;
             observation: string;
         };
-        SystemSettingsPatchBody: {
-            defaults: components["schemas"]["SystemSettings"];
-            env_locks: {
-                [key: string]: string;
-            };
-            item: components["schemas"]["SystemSettings"];
-            marks: components["schemas"]["SystemSettingsMarks"];
-            result: components["schemas"]["OperationResult"];
-            retention_state: components["schemas"]["ObservationRetentionState"];
-        };
-        SystemSettingsPatchInput: {
+        SystemSettingsPatch: {
             catalog?: {
                 baseline: string;
                 value: components["schemas"]["CatalogSettingsInput"];
@@ -3003,6 +2964,16 @@ export interface components {
                 baseline: string;
                 value: components["schemas"]["ObservationSettingsInput"];
             };
+        };
+        SystemSettingsPatchBody: {
+            defaults: components["schemas"]["SystemSettings"];
+            env_locks: {
+                [key: string]: string;
+            };
+            item: components["schemas"]["SystemSettings"];
+            marks: components["schemas"]["SystemSettingsMarks"];
+            result: components["schemas"]["OperationResult"];
+            retention_state: components["schemas"]["ObservationRetentionState"];
         };
         TableStorageStats: {
             /** Format: int64 */
@@ -3028,55 +2999,60 @@ export interface components {
             /** Format: int64 */
             rollup_request_rows: number;
         };
-        TargetConditionAddInput: {
+        TargetConditionAdd: {
             /** @enum {string} */
-            dimension?: "upstream" | "credential";
+            dimension: "upstream" | "credential";
             /** @enum {string} */
-            effect?: "allow" | "exclude";
-            input?: components["schemas"]["TargetConditionViewInput"];
+            effect: "allow" | "exclude";
+            input: components["schemas"]["TargetConditionInput"];
+        };
+        TargetConditionInput: {
+            labels?: components["schemas"]["TargetLabelInput"] | null;
+            object_ids?: string[];
+            /** @enum {string} */
+            object_mode?: "none" | "ids" | "by_upstream";
         };
         TargetConditionMarks: {
             labels: string;
             objects: string;
         };
-        TargetConditionPatchInput: {
+        TargetConditionPatch: {
             labels?: {
                 baseline: string;
-                value?: components["schemas"]["TargetLabelInputBody"] | null;
+                value?: components["schemas"]["TargetLabelInput"] | null;
             };
             objects?: {
                 baseline: string;
-                value: components["schemas"]["TargetObjectEditInput"];
+                value: components["schemas"]["TargetObjectEdit"];
             };
         };
         TargetConditionView: {
-            id?: string;
-            labels: components["schemas"]["TargetLabelInput"] | null;
+            id: string;
+            labels: components["schemas"]["TargetLabelView"] | null;
             object_ids: string[];
             /** @enum {string} */
             object_mode: "none" | "ids" | "by_upstream";
         };
-        TargetConditionViewInput: {
-            id?: string;
-            labels?: components["schemas"]["TargetLabelInputBody"] | null;
-            object_ids?: string[];
-            /** @enum {string} */
-            object_mode?: "none" | "ids" | "by_upstream";
-        };
         TargetLabelInput: {
-            /** @enum {string} */
-            mode: "all" | "any";
-            values: string[];
-        };
-        TargetLabelInputBody: {
             /** @enum {string} */
             mode?: "all" | "any";
             values?: string[];
         };
-        TargetObjectEditInput: {
+        TargetLabelView: {
+            /** @enum {string} */
+            mode: "all" | "any";
+            values: string[];
+        };
+        TargetObjectEdit: {
             ids?: string[];
             /** @enum {string} */
-            mode?: "none" | "ids" | "by_upstream";
+            mode: "none" | "ids" | "by_upstream";
+        };
+        TargetRangeInput: {
+            allow?: components["schemas"]["TargetConditionInput"][];
+            /** @enum {string} */
+            allow_mode?: "all" | "matching";
+            exclude?: components["schemas"]["TargetConditionInput"][];
         };
         TargetRangeView: {
             allow: components["schemas"]["TargetConditionView"][];
@@ -3084,19 +3060,13 @@ export interface components {
             allow_mode: "all" | "matching";
             exclude: components["schemas"]["TargetConditionView"][];
         };
-        TargetRangeViewInput: {
-            allow?: components["schemas"]["TargetConditionViewInput"][];
-            /** @enum {string} */
-            allow_mode?: "all" | "matching";
-            exclude?: components["schemas"]["TargetConditionViewInput"][];
+        TargetSelectionInput: {
+            credential?: components["schemas"]["TargetRangeInput"];
+            upstream?: components["schemas"]["TargetRangeInput"];
         };
         TargetSelectionView: {
             credential: components["schemas"]["TargetRangeView"];
             upstream: components["schemas"]["TargetRangeView"];
-        };
-        TargetSelectionViewInput: {
-            credential?: components["schemas"]["TargetRangeViewInput"];
-            upstream?: components["schemas"]["TargetRangeViewInput"];
         };
         UpstreamAccessCreatedBody: {
             credential_ids: string[];
@@ -3107,19 +3077,22 @@ export interface components {
             upstream_id: string;
         };
         UpstreamAccessGap: {
-            kind: string;
+            /** @enum {string} */
+            kind: "endpoint" | "authentication";
             /** @enum {string} */
             native_interface: "openai" | "anthropic" | "gemini";
-            reason?: string;
+            /** @enum {string} */
+            reason?: "unbound" | "missing_upstream_default" | "invalid_bearer_material";
         };
         UpstreamAccessQualification: {
             gaps: components["schemas"]["UpstreamAccessGap"][];
             request_profiles: components["schemas"]["RequestProfileReference"][];
-            state: string;
+            /** @enum {string} */
+            state: "known" | "unknown";
         };
-        UpstreamAccessRequestInput: {
-            credentials?: components["schemas"]["CredentialInputBody"][];
-            upstream?: components["schemas"]["UpstreamConfigInput"];
+        UpstreamAccessRequest: {
+            credentials: components["schemas"]["CredentialInput"][];
+            upstream: components["schemas"]["UpstreamConfig"];
         };
         UpstreamAuth: {
             header_name?: string;
@@ -3127,14 +3100,8 @@ export interface components {
             mode: "inherit" | "bearer" | "header";
             prefix?: string;
         };
-        UpstreamAuthInput: {
-            header_name?: string;
-            /** @enum {string} */
-            mode?: "inherit" | "bearer" | "header";
-            prefix?: string;
-        };
-        UpstreamCatalogPreviewInput: {
-            authentication?: components["schemas"]["UpstreamAuthInput"];
+        UpstreamCatalogPreview: {
+            authentication?: components["schemas"]["UpstreamAuth"];
             base_url?: string;
             catalog_path?: string;
             material?: string;
@@ -3142,7 +3109,7 @@ export interface components {
             native_interface?: "openai" | "anthropic" | "gemini";
             proxy_id?: string | null;
         };
-        UpstreamConfigInput: {
+        UpstreamConfig: {
             connections?: {
                 [key: string]: components["schemas"]["UpstreamConnectionInput"];
             };
@@ -3160,14 +3127,14 @@ export interface components {
                 [key: string]: string;
             };
         };
-        UpstreamConnectionEditInput: {
+        UpstreamConnectionEdit: {
             base_url?: {
                 baseline: string;
                 value?: string | null;
             };
             default_authentication?: {
                 baseline: string;
-                value?: components["schemas"]["UpstreamAuthInput"] | null;
+                value?: components["schemas"]["UpstreamAuth"] | null;
             };
             endpoints?: {
                 [key: string]: {
@@ -3178,7 +3145,7 @@ export interface components {
         };
         UpstreamConnectionInput: {
             base_url?: string;
-            default_authentication?: components["schemas"]["UpstreamAuthInput"];
+            default_authentication?: components["schemas"]["UpstreamAuth"];
             endpoints?: {
                 [key: string]: string;
             };
@@ -3208,9 +3175,9 @@ export interface components {
             item: components["schemas"]["UpstreamItem"];
             marks: components["schemas"]["UpstreamEditMarks"];
         };
-        UpstreamEditInput: {
+        UpstreamEdit: {
             connections?: {
-                [key: string]: components["schemas"]["UpstreamConnectionEditInput"];
+                [key: string]: components["schemas"]["UpstreamConnectionEdit"];
             };
             default_base_url?: {
                 baseline: string;
@@ -3249,13 +3216,13 @@ export interface components {
             proxy_id: string;
             runtime_settings: string;
         };
-        UpstreamFilterPreviewRequestInput: {
+        UpstreamFilterPreviewRequest: {
             credential_id?: string;
             include_models?: boolean;
-            model_access?: components["schemas"]["ModelAccessInput"];
+            model_access: components["schemas"]["ModelAccessInput"];
             models?: string[];
             /** @enum {string} */
-            native_interface?: "openai" | "anthropic" | "gemini";
+            native_interface: "openai" | "anthropic" | "gemini";
             snapshot_id?: string;
         };
         UpstreamHealth: {
@@ -3392,7 +3359,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["CreateAccountBodyInput"];
+                "application/json": components["schemas"]["CreateAccountBody"];
             };
         };
         responses: {
@@ -3427,7 +3394,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["AccountStateBodyInput"];
+                "application/json": components["schemas"]["AccountStateBody"];
             };
         };
         responses: {
@@ -3489,7 +3456,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["CreateAdminTokenBodyInput"];
+                "application/json": components["schemas"]["CreateAdminTokenBody"];
             };
         };
         responses: {
@@ -3715,7 +3682,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["CredentialInputBody"];
+                "application/json": components["schemas"]["CredentialInput"];
             };
         };
         responses: {
@@ -3812,7 +3779,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["CredentialEditInputBody"];
+                "application/json": components["schemas"]["CredentialEditInput"];
             };
         };
         responses: {
@@ -3946,7 +3913,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["RefreshCredentialModelsRequestInput"];
+                "application/json": components["schemas"]["RefreshCredentialModelsRequest"];
             };
         };
         responses: {
@@ -3981,7 +3948,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["ReplaceCredentialRequestInput"];
+                "application/json": components["schemas"]["ReplaceCredentialRequest"];
             };
         };
         responses: {
@@ -4047,7 +4014,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["RestrictionStateRequestInput"];
+                "application/json": components["schemas"]["RestrictionStateRequest"];
             };
         };
         responses: {
@@ -4109,7 +4076,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["NewGatewayKeyInput"];
+                "application/json": components["schemas"]["NewGatewayKey"];
             };
         };
         responses: {
@@ -4206,7 +4173,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["GatewayKeyPatchBodyInput"];
+                "application/json": components["schemas"]["GatewayKeyPatchBody"];
             };
         };
         responses: {
@@ -4272,7 +4239,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["RestrictionStateRequestInput"];
+                "application/json": components["schemas"]["RestrictionStateRequest"];
             };
         };
         responses: {
@@ -4305,7 +4272,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["LabelRenameRequestInput"];
+                "application/json": components["schemas"]["LabelRenameRequest"];
             };
         };
         responses: {
@@ -4338,7 +4305,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["LabelRenameRequestInput"];
+                "application/json": components["schemas"]["LabelRenamePreviewRequest"];
             };
         };
         responses: {
@@ -4371,7 +4338,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["MinimalAccessRequestInput"];
+                "application/json": components["schemas"]["MinimalAccessRequest"];
             };
         };
         responses: {
@@ -4433,7 +4400,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["NewPublicModelInput"];
+                "application/json": components["schemas"]["NewPublicModel"];
             };
         };
         responses: {
@@ -4530,7 +4497,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["ModelEditInput"];
+                "application/json": components["schemas"]["ModelEdit"];
             };
         };
         responses: {
@@ -4565,7 +4532,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["NewModelRuleInput"];
+                "application/json": components["schemas"]["NewModelRule"];
             };
         };
         responses: {
@@ -4633,7 +4600,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["ModelRuleEditInput"];
+                "application/json": components["schemas"]["ModelRuleEdit"];
             };
         };
         responses: {
@@ -4872,7 +4839,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["ClearObservationsRequestInput"];
+                "application/json": components["schemas"]["ClearObservationsRequest"];
             };
         };
         responses: {
@@ -4917,8 +4884,6 @@ export interface operations {
                 reasoning_effort?: string;
                 /** @description Filter by request outcome (ok, failed, canceled) */
                 outcome?: string;
-                /** @description Optional validated limit (1..200, default 100) */
-                limit?: string;
             };
             header?: never;
             path?: never;
@@ -5019,7 +4984,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["PolicyInputBody"];
+                "application/json": components["schemas"]["PolicyInput"];
             };
         };
         responses: {
@@ -5116,7 +5081,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["PolicyEditInput"];
+                "application/json": components["schemas"]["PolicyEdit"];
             };
         };
         responses: {
@@ -5178,7 +5143,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["OutboundProxyInputBody"];
+                "application/json": components["schemas"]["OutboundProxyInput"];
             };
         };
         responses: {
@@ -5275,7 +5240,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["OutboundProxyEditInput"];
+                "application/json": components["schemas"]["OutboundProxyEdit"];
             };
         };
         responses: {
@@ -5397,7 +5362,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["ProfileCreateRequestInput"];
+                "application/json": components["schemas"]["ProfileCreateRequest"];
             };
         };
         responses: {
@@ -5494,7 +5459,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["ProfilePatchRequestInput"];
+                "application/json": components["schemas"]["ProfilePatchRequest"];
             };
         };
         responses: {
@@ -5558,7 +5523,7 @@ export interface operations {
                 upstream_id?: string;
                 /** @description Filter health detail by credential ID */
                 credential_id?: string;
-                /** @description Include 5m time buckets (1, true, 0, false) */
+                /** @description Include 5m time buckets (true or false) */
                 include_buckets?: string;
             };
             header?: never;
@@ -5671,7 +5636,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["RuntimeLogLevelRequestInput"];
+                "application/json": components["schemas"]["RuntimeLogLevelRequest"];
             };
         };
         responses: {
@@ -5733,7 +5698,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["SessionLoginBodyInput"];
+                "application/json": components["schemas"]["SessionLoginBody"];
             };
         };
         responses: {
@@ -5793,7 +5758,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["ChangePasswordBodyInput"];
+                "application/json": components["schemas"]["ChangePasswordBody"];
             };
         };
         responses: {
@@ -5855,7 +5820,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["MaintenanceCleanupRequestInput"];
+                "application/json": components["schemas"]["MaintenanceCleanupRequest"];
             };
         };
         responses: {
@@ -5946,7 +5911,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["SystemSettingsPatchInput"];
+                "application/json": components["schemas"]["SystemSettingsPatch"];
             };
         };
         responses: {
@@ -5979,7 +5944,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["UpstreamAccessRequestInput"];
+                "application/json": components["schemas"]["UpstreamAccessRequest"];
             };
         };
         responses: {
@@ -6012,7 +5977,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["UpstreamFilterPreviewRequestInput"];
+                "application/json": components["schemas"]["UpstreamFilterPreviewRequest"];
             };
         };
         responses: {
@@ -6045,7 +6010,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["UpstreamCatalogPreviewInput"];
+                "application/json": components["schemas"]["UpstreamCatalogPreview"];
             };
         };
         responses: {
@@ -6107,7 +6072,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["UpstreamConfigInput"];
+                "application/json": components["schemas"]["UpstreamConfig"];
             };
         };
         responses: {
@@ -6204,7 +6169,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["UpstreamEditInput"];
+                "application/json": components["schemas"]["UpstreamEdit"];
             };
         };
         responses: {
@@ -6270,7 +6235,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["RestrictionStateRequestInput"];
+                "application/json": components["schemas"]["RestrictionStateRequest"];
             };
         };
         responses: {

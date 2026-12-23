@@ -23,8 +23,9 @@ import { toast } from "./feedback";
 import {
   ALL_OPERATION_OPTIONS, DEFAULT_NUMERIC_ID_SEARCH_KEYS, FilterCombobox, FilterSelect, MetricCard,
   REASONING_EFFORT_OPTIONS, ResourceIdFilter, buildRouterSearchParams, buildSearchParams,
-  formatCacheRate, formatCompactNumber, formatCount, formatOperationShort, isCategoryPathname,
-  parseOperationParts, parseSemanticGroup, readQueryParam, toLocalDateTimeInput,
+  formatCacheRate, formatCompactNumber, formatCount, formatOperationShort,
+  hasQuotedNumericSearchParam, isCategoryPathname, parseLocalToISO, parseOperationParts,
+  parseSemanticGroup, readNormalizedIdParam, readQueryParam, toLocalDateTimeInput,
   usageSemanticsLabels, type FilterSelectOption, type SemanticTokenMetrics,
 } from "./observability-shared";
 import { RequestDetailDrawer, type DrawerHelpers } from "./request-detail-drawer";
@@ -135,28 +136,28 @@ function createPresetFilters(presetKey: TimePresetKey, base?: Partial<Filters>):
   };
 }
 
-function toISOOrEmpty(localValue: string): string {
-  if (!localValue) return "";
-  const parsed = new Date(localValue);
-  return Number.isNaN(parsed.getTime()) ? "" : parsed.toISOString();
-}
-
 function normalizeLimit(raw: string): string {
   const num = Number(raw);
   if (!Number.isFinite(num)) return "50";
   return String(Math.min(200, Math.max(1, Math.trunc(num))));
 }
 
-function observationFilterParams(filters: Filters, cursor?: string) {
+function observationStatsFilterParams(filters: Filters) {
   return {
-    since: toISOOrEmpty(filters.since) || undefined,
-    until: toISOOrEmpty(filters.until) || undefined,
+    since: parseLocalToISO(filters.since) || undefined,
+    until: parseLocalToISO(filters.until) || undefined,
     caller_id: filters.caller_id.trim() || undefined,
     request_profile_id: filters.request_profile_id.trim() || undefined,
     operation: filters.operation.trim() || undefined,
     model: filters.model.trim() || undefined,
     reasoning_effort: filters.reasoning_effort.trim() || undefined,
     outcome: filters.outcome.trim() || undefined,
+  };
+}
+
+function observationFilterParams(filters: Filters, cursor?: string) {
+  return {
+    ...observationStatsFilterParams(filters),
     limit: normalizeLimit(filters.limit),
     cursor,
   };
@@ -164,8 +165,8 @@ function observationFilterParams(filters: Filters, cursor?: string) {
 
 function attemptStatsFilterParams(filters: Filters) {
   return {
-    since: toISOOrEmpty(filters.since) || undefined,
-    until: toISOOrEmpty(filters.until) || undefined,
+    since: parseLocalToISO(filters.since) || undefined,
+    until: parseLocalToISO(filters.until) || undefined,
     caller_id: filters.caller_id.trim() || undefined,
     upstream_id: filters.upstream_id.trim() || undefined,
     credential_id: filters.credential_id.trim() || undefined,
@@ -473,26 +474,11 @@ function attemptTotalMs(attempt: Pick<ObservationAttempt, "started_at" | "finish
   return durationMsBetween(attempt.started_at, attempt.finished_at);
 }
 
-function extractAttemptOutputTokens(usage: unknown): number | undefined {
-  if (!usage || typeof usage !== "object" || Array.isArray(usage)) return undefined;
-  const obj = usage as Record<string, unknown>;
-  const counters = obj.counters;
-  if (counters && typeof counters === "object" && !Array.isArray(counters)) {
-    const outputCounter = (counters as Record<string, UsageCounter | undefined>).output;
-    if (outputCounter && !outputCounter.incomplete) {
-      const parsed = parseCounterNumber(outputCounter);
-      if (parsed > 0) return parsed;
-    }
-  }
-  for (const key of ["output_tokens", "completion_tokens", "candidatesTokenCount", "candidates_token_count"]) {
-    const val = obj[key];
-    if (typeof val === "number" && Number.isFinite(val) && val > 0) return val;
-    if (typeof val === "string") {
-      const parsed = Number(val);
-      if (Number.isFinite(parsed) && parsed > 0) return parsed;
-    }
-  }
-  return undefined;
+function extractAttemptOutputTokens(usage: Attempt["usage"]): number | undefined {
+  const outputCounter = usage?.counters?.output;
+  if (!outputCounter || outputCounter.incomplete) return undefined;
+  const parsed = parseCounterNumber(outputCounter);
+  return parsed > 0 ? parsed : undefined;
 }
 
 function computeDerivedTokensPerSec(attempt: ObservationAttempt): number | undefined {
@@ -866,7 +852,6 @@ function CallerIdentityCell({ callerId, keys }: { callerId?: string; keys?: Gate
   return <span className="mono-num whitespace-nowrap text-xs text-muted-foreground">网关 Key #{callerId}</span>;
 }
 
-const POSITIVE_INT_RE = /^[1-9]\d*$/;
 const OBSERVATION_NUMERIC_SEARCH_KEYS: ReadonlySet<string> = new Set([
   ...DEFAULT_NUMERIC_ID_SEARCH_KEYS,
   "in_flight",
@@ -882,14 +867,6 @@ type ActiveFilterChipKey =
   | "credential_id"
   | "wire_model"
   | "onlyInFlight";
-
-function readNormalizedIdParam(params: URLSearchParams, key: string): string {
-  let val = readQueryParam(params, key);
-  while (val.length >= 2 && val.startsWith("\"") && val.endsWith("\"")) {
-    val = val.slice(1, -1).trim();
-  }
-  return val;
-}
 
 function buildCanonicalObservationsSearch(state: {
   byAttempt: boolean;
@@ -911,8 +888,8 @@ function buildCanonicalObservationsSearch(state: {
   return buildSearchParams({
     view: state.byAttempt ? "attempt" : undefined,
     range: !isCustom && state.timeMode !== DEFAULT_TIME_PRESET ? state.timeMode : undefined,
-    since: isCustom ? toISOOrEmpty(state.customSince) || undefined : undefined,
-    until: isCustom ? toISOOrEmpty(state.customUntil) || undefined : undefined,
+    since: isCustom ? parseLocalToISO(state.customSince) || undefined : undefined,
+    until: isCustom ? parseLocalToISO(state.customUntil) || undefined : undefined,
     in_flight: state.onlyInFlight ? "1" : undefined,
     caller_id: state.caller_id,
     reasoning_effort: state.reasoning_effort,
@@ -970,7 +947,7 @@ function parseInitialStateFromSearch(searchStr: string): {
   const upstream_id = readNormalizedIdParam(params, "upstream_id");
   const credential_id = readNormalizedIdParam(params, "credential_id");
   const wire_model = readQueryParam(params, "wire_model");
-  const rawInFlight = (readQueryParam(params, "in_flight") || readQueryParam(params, "only_in_flight")).toLowerCase();
+  const rawInFlight = readQueryParam(params, "in_flight").toLowerCase();
   const onlyInFlight = rawInFlight === "1" || rawInFlight === "true";
 
   const hasAnyParam = Boolean(
@@ -1208,7 +1185,7 @@ export function ObservationsPage() {
       return;
     }
     if (appliedTimeOrderError) return;
-    if (appliedTimeMode === "custom" && !toISOOrEmpty(effectiveCustomSince) && !toISOOrEmpty(effectiveCustomUntil)) return;
+    if (appliedTimeMode === "custom" && !parseLocalToISO(effectiveCustomSince) && !parseLocalToISO(effectiveCustomUntil)) return;
     const nextKey = canonicalSearchKey(desiredSearch);
     const currentParsed = parseInitialStateFromSearch(searchStr);
     const currentKey = canonicalSearchKey(buildCanonicalObservationsSearch({
@@ -1228,10 +1205,7 @@ export function ObservationsPage() {
       wire_model: currentParsed.filters.wire_model,
     }));
     const urlParams = new URLSearchParams(searchStr.startsWith("?") ? searchStr.slice(1) : searchStr);
-    const hasQuotedNumericId = Array.from(OBSERVATION_NUMERIC_SEARCH_KEYS).some((k) => {
-      const raw = urlParams.get(k);
-      return Boolean(raw && raw.startsWith("\"") && raw.endsWith("\"") && POSITIVE_INT_RE.test(raw.slice(1, -1)));
-    });
+    const hasQuotedNumericId = hasQuotedNumericSearchParam(urlParams, OBSERVATION_NUMERIC_SEARCH_KEYS);
     if (nextKey === currentKey && !hasQuotedNumericId) return;
     internalSyncKeyRef.current = nextKey;
     void navigate({
@@ -1284,7 +1258,7 @@ export function ObservationsPage() {
     queryFn: ({ signal }) => {
       if (!byAttempt) {
         return getObservationStats({
-          ...observationFilterParams(filters),
+          ...observationStatsFilterParams(filters),
           view: statsView,
         }, signal);
       }
@@ -1429,7 +1403,7 @@ export function ObservationsPage() {
       : items.map((item) => ({ kind: "saved" as const, item }));
   const visibleInFlightRequests = requestRows.reduce((acc, row) => acc + (row.kind === "inflight" ? 1 : 0), 0);
 
-  const savedAttemptKeys = new Set(attemptItems.map((item) => `${item.request_id ?? ""}/${item.ordinal ?? ""}`));
+  const savedAttemptKeys = new Set(attemptItems.map((item) => `${item.request_id}/${item.ordinal}`));
   const seenLiveAttemptKeys = new Set<string>();
   const liveInFlightAttemptRows: Extract<AttemptListRow, { kind: "inflight_active" | "inflight_completed" }>[] = [];
   for (const req of rawInFlightItems) {
@@ -1467,10 +1441,10 @@ export function ObservationsPage() {
           const aTime = a.kind === "saved" ? a.item.started_at : a.attempt.started_at;
           const bTime = b.kind === "saved" ? b.item.started_at : b.attempt.started_at;
           const aKey = a.kind === "saved"
-            ? `${a.item.request_id ?? ""}/${String(a.item.ordinal ?? 0).padStart(4, "0")}`
+            ? `${a.item.request_id}/${String(a.item.ordinal).padStart(4, "0")}`
             : `${a.request.id}/${String(a.attempt.ordinal).padStart(4, "0")}`;
           const bKey = b.kind === "saved"
-            ? `${b.item.request_id ?? ""}/${String(b.item.ordinal ?? 0).padStart(4, "0")}`
+            ? `${b.item.request_id}/${String(b.item.ordinal).padStart(4, "0")}`
             : `${b.request.id}/${String(b.attempt.ordinal).padStart(4, "0")}`;
           return compareTimestampDesc(aTime, bTime, aKey, bKey);
         })
@@ -1809,8 +1783,8 @@ export function ObservationsPage() {
   const isAnalyticsPreset = appliedTimeMode === "1h" || appliedTimeMode === "24h" || appliedTimeMode === "7d";
   const analyticsSearch = buildRouterSearchParams({
     range: isAnalyticsPreset ? appliedTimeMode : undefined,
-    since: appliedTimeMode === "custom" || appliedTimeMode === "15m" ? toISOOrEmpty(filters.since) : undefined,
-    until: appliedTimeMode === "custom" || appliedTimeMode === "15m" ? toISOOrEmpty(filters.until) : undefined,
+    since: appliedTimeMode === "custom" || appliedTimeMode === "15m" ? parseLocalToISO(filters.since) : undefined,
+    until: appliedTimeMode === "custom" || appliedTimeMode === "15m" ? parseLocalToISO(filters.until) : undefined,
     caller_id: filters.caller_id,
     request_profile_id: !byAttempt ? filters.request_profile_id : undefined,
     operation: !byAttempt ? filters.operation : undefined,

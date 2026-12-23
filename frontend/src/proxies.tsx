@@ -8,7 +8,7 @@ import type { Resource } from "./resources";
 import { InlineSecretField, SecretInput } from "./secret-field";
 import { Badge, Empty, Field, Panel, ResourceReference, translateErrorMessage } from "./ui";
 
-export type ProxyDraft = Omit<OutboundProxy, "display_name" | "username"> & {
+type ProxyDraft = Omit<OutboundProxy, "display_name" | "username"> & {
   display_name?: string | null;
   username?: string | null;
   upstream_count?: number;
@@ -16,7 +16,7 @@ export type ProxyDraft = Omit<OutboundProxy, "display_name" | "username"> & {
   clear_password?: boolean;
 };
 
-export const newProxy: ProxyDraft = {
+const newProxy: ProxyDraft = {
   id: "",
   display_name: null,
   url: "",
@@ -24,7 +24,7 @@ export const newProxy: ProxyDraft = {
   password_set: false,
 };
 
-export function parseProxyProtocol(url: string): "HTTP" | "HTTPS" | "SOCKS5" | null {
+function parseProxyProtocol(url: string): "HTTP" | "HTTPS" | "SOCKS5" | null {
   const trimmed = url.trim().toLowerCase();
   if (trimmed.startsWith("https://")) return "HTTPS";
   if (trimmed.startsWith("http://")) return "HTTP";
@@ -60,7 +60,7 @@ function withPasswordState(
   return copy;
 }
 
-export function proxyPayload(value: ProxyDraft): OutboundProxyInput {
+function proxyPayload(value: ProxyDraft): OutboundProxyInput {
   return {
     display_name: value.display_name || null,
     url: value.url.trim(),
@@ -69,7 +69,7 @@ export function proxyPayload(value: ProxyDraft): OutboundProxyInput {
   };
 }
 
-export function patchProxy(before: ProxyDraft, after: ProxyDraft, marks: Marks): OutboundProxyEdit {
+function patchProxy(before: ProxyDraft, after: ProxyDraft, marks: Marks): OutboundProxyEdit {
   const display_name = change<string | null>(before.display_name || null, after.display_name || null, marks.display_name);
   const url = change(before.url, after.url.trim(), marks.url);
   const username = change<string | null>(before.username || null, after.username || null, marks.username);
@@ -333,7 +333,6 @@ export const proxyResource: Resource<"proxies", ProxyDraft, OutboundProxyReferen
   Additional: ProxyReferencesPanel,
   create: proxyPayload,
   patch: patchProxy,
-  canDelete: true,
   label: (item) => item.display_name?.trim() || item.url || "#" + item.id,
   searchText: (item) => [item.url, item.username ?? ""],
   Columns: [

@@ -99,7 +99,7 @@ function runtimeSortPriority(entry: RuntimeUpstream | RuntimeCredential, disable
 }
 
 function isPublicationIssue(item: Publication): boolean {
-  return item.application === "failed" || item.application === "pending";
+  return item.application === "failed";
 }
 
 function isPublicationAttention(item: Publication): boolean {
@@ -119,9 +119,8 @@ function matchesPublicationFilter(item: Publication, filter: PublicationFilter):
 
 function publicationSortPriority(item: Publication): number {
   if (item.application === "failed") return 0;
-  if (item.application === "pending") return 1;
-  if (!item.active) return 2;
-  return 3;
+  if (!item.active) return 1;
+  return 2;
 }
 
 const publicationStates = {
@@ -155,10 +154,7 @@ export function PublicationPage() {
   });
   const publication = useQuery({
     ...publicationQuery(),
-    refetchInterval: (query) => {
-      if (query.state.data?.items?.some((entry) => entry.application === "pending")) return 5000;
-      return autoRefresh ? 15_000 : false;
-    },
+    refetchInterval: autoRefresh ? 15_000 : false,
   });
   const runtimeHealth = useQuery({
     ...runtimeHealthQuery({ includeBuckets: true }),
@@ -389,14 +385,12 @@ export function PublicationPage() {
       active: 0,
     };
     let hasFailed = false;
-    let hasPending = false;
     for (const item of sortedPublications) {
       if (isPublicationAttention(item)) counts.attention++;
       if (item.application === "failed") hasFailed = true;
-      if (item.application === "pending") hasPending = true;
       if (item.active) counts.active++;
     }
-    return { counts, hasFailed, hasPending };
+    return { counts, hasFailed };
   }, [sortedPublications]);
 
   const filteredPublications = useMemo(
@@ -952,11 +946,7 @@ export function PublicationPage() {
               const active = publicationFilter === opt.key;
               const dotColor = !active && count > 0
                 ? opt.key === "attention"
-                  ? (publicationFilterSummary.hasFailed
-                      ? "var(--danger-fg)"
-                      : publicationFilterSummary.hasPending
-                        ? "var(--warn-fg)"
-                        : undefined)
+                  ? (publicationFilterSummary.hasFailed ? "var(--danger-fg)" : undefined)
                   : opt.key === "active"
                     ? "var(--good-fg)"
                     : undefined

@@ -174,7 +174,7 @@ function diagnosticKey(item: DiagnosticItem, index: number): string {
 }
 
 function canHaveDiagnosticText(item: DiagnosticItem): boolean {
-  return item.text_state === "recorded" || item.text_state === "saved" || Boolean(item.text);
+  return item.text_state === "recorded" || Boolean(item.text);
 }
 
 type DiagnosticsQueryResult = {
@@ -898,7 +898,7 @@ export function RequestDetailDrawer({
     enabled: Boolean(requestId) && inFlightHasDiagMeta && !textRequested,
     queryFn: async ({ signal }): Promise<DiagnosticsQueryResult> => {
       try {
-        const res = await fetchRuntimeInFlightDiagnostics(requestId, false, signal);
+        const res = await fetchRuntimeInFlightDiagnostics(requestId, { text: false }, signal);
         return { items: res.items ?? [] };
       } catch (err) {
         if (err instanceof APIError && err.status === 404) {
@@ -918,7 +918,7 @@ export function RequestDetailDrawer({
     queryFn: async ({ signal }): Promise<DiagnosticsQueryResult> => {
       if (isInFlight) {
         try {
-          const res = await fetchRuntimeInFlightDiagnostics(requestId, true, signal);
+          const res = await fetchRuntimeInFlightDiagnostics(requestId, { text: true }, signal);
           return { items: res.items ?? [] };
         } catch (err) {
           if (err instanceof APIError && err.status === 404) {
