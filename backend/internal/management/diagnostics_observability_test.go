@@ -75,7 +75,7 @@ func TestProfileSaveUpstreamErrorTextPatchAndInFlightDiagnosticsAPI(t *testing.T
 		t.Helper()
 		resp := adminCall(admin, http.MethodPost, "/upstream-access", `{
 			"upstream":{"connections":{"openai":{"base_url":"`+url+`","endpoints":{"v1/responses":"/v1/responses"}}}},
-			"credentials":[{"authentication":{"openai":{"mode":"bearer"}},"material":"`+upstreamSecret+`","model_access":{"openai":{"mode":"discovery","models":["gpt-4o"]}}}]
+			"credentials":[{"authentication":{"openai":{"mode":"bearer"}},"material":"`+upstreamSecret+`","model_access":{"openai":{"models":["gpt-4o"]}}}]
 		}`, cookie)
 		if resp.Code != http.StatusCreated {
 			t.Fatalf("create upstream failed: %d %s", resp.Code, resp.Body)

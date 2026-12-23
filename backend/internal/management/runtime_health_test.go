@@ -63,7 +63,7 @@ func TestRuntimeHealthCooldownClearAndGroupedAttemptStats(t *testing.T) {
 
 	created := adminCall(admin, http.MethodPost, "/minimal-access", `{
 "upstream":{"connections":{"anthropic":{"base_url":"`+upstream.URL+`/vendor","endpoints":{"v1/messages":"/messages"}}},"runtime_settings":{"cooldown_ms":60000,"cooldown_statuses":[429]}},
-"credential":{"authentication":{"anthropic":{"mode":"bearer"}},"material":"secret","model_access":{"anthropic":{"mode":"discovery","models":["wire"]}}},
+"credential":{"authentication":{"anthropic":{"mode":"bearer"}},"material":"secret","model_access":{"anthropic":{"models":["wire"]}}},
 "native_passthrough_mode":"any"}`, cookie)
 	if created.Code != http.StatusCreated {
 		t.Fatalf("minimal-access failed: %d %s", created.Code, created.Body)
@@ -136,7 +136,7 @@ func TestRuntimeHealthCooldownClearAndGroupedAttemptStats(t *testing.T) {
 	}
 
 	// Exact clear -> cleared: 1, repeat -> cleared: 0.
-	exactBody := `{"credential_id":"` + cfg.CredentialID + `","native_interface":"anthropic","version":"v1","operation":"messages","wire_model":"wire"}`
+	exactBody := `{"scope":"target","credential_id":"` + cfg.CredentialID + `","native_interface":"anthropic","version":"v1","operation":"messages","wire_model":"wire"}`
 	clearedResp := adminCall(admin, http.MethodPost, "/runtime/cooldowns/clear", exactBody, cookie)
 	if clearedResp.Code != http.StatusOK || !strings.Contains(clearedResp.Body.String(), `"cleared":1`) {
 		t.Fatalf("exact clear failed: %d %s", clearedResp.Code, clearedResp.Body)
@@ -168,12 +168,12 @@ func TestRuntimeHealthCooldownClearAndGroupedAttemptStats(t *testing.T) {
 	if disableSecond.Code != http.StatusOK {
 		t.Fatalf("disable second admin failed: %d %s", disableSecond.Code, disableSecond.Body)
 	}
-	revokedClear := adminCall(admin, http.MethodPost, "/runtime/cooldowns/clear", `{"upstream_id":"`+cfg.UpstreamID+`"}`, secondCookie)
+	revokedClear := adminCall(admin, http.MethodPost, "/runtime/cooldowns/clear", `{"scope":"upstream","upstream_id":"`+cfg.UpstreamID+`"}`, secondCookie)
 	if revokedClear.Code != http.StatusUnauthorized {
 		t.Fatalf("expected 401 for revoked admin session, got %d: %s", revokedClear.Code, revokedClear.Body)
 	}
 	// Cooldown must still be active after revoked attempt!
-	stillCooling := adminCall(admin, http.MethodPost, "/runtime/cooldowns/clear", `{"upstream_id":"`+cfg.UpstreamID+`"}`, cookie)
+	stillCooling := adminCall(admin, http.MethodPost, "/runtime/cooldowns/clear", `{"scope":"upstream","upstream_id":"`+cfg.UpstreamID+`"}`, cookie)
 	if stillCooling.Code != http.StatusOK || !strings.Contains(stillCooling.Body.String(), `"cleared":1`) {
 		t.Fatalf("expected active admin to clear 1 cooldown, got %d: %s", stillCooling.Code, stillCooling.Body)
 	}
@@ -280,7 +280,7 @@ func TestRuntimeInFlightEndpointLifecycle(t *testing.T) {
 
 	created := adminCall(admin, http.MethodPost, "/minimal-access", `{
 "upstream":{"connections":{"anthropic":{"base_url":"`+upstream.URL+`/vendor","endpoints":{"v1/messages":"/messages"}}}},
-"credential":{"authentication":{"anthropic":{"mode":"bearer"}},"material":"secret","model_access":{"anthropic":{"mode":"discovery","models":["wire"]}}},
+"credential":{"authentication":{"anthropic":{"mode":"bearer"}},"material":"secret","model_access":{"anthropic":{"models":["wire"]}}},
 "native_passthrough_mode":"any"}`, cookie)
 	if created.Code != http.StatusCreated {
 		t.Fatalf("minimal-access failed: %d %s", created.Code, created.Body)
@@ -454,7 +454,7 @@ func TestRuntimeCooldownsClearScopesAndAutoSuspend(t *testing.T) {
 
 	created := adminCall(admin, http.MethodPost, "/minimal-access", `{
 "upstream":{"connections":{"anthropic":{"base_url":"`+upstream.URL+`/vendor","endpoints":{"v1/messages":"/messages"}}},"runtime_settings":{"cooldown_ms":60000,"cooldown_statuses":[429]}},
-"credential":{"authentication":{"anthropic":{"mode":"bearer"}},"material":"secret","model_access":{"anthropic":{"mode":"discovery","models":["wire","wire2"]}}},
+"credential":{"authentication":{"anthropic":{"mode":"bearer"}},"material":"secret","model_access":{"anthropic":{"models":["wire","wire2"]}}},
 "native_passthrough_mode":"any"}`, cookie)
 	if created.Code != http.StatusCreated {
 		t.Fatalf("minimal-access failed: %d %s", created.Code, created.Body)
@@ -498,8 +498,11 @@ func TestRuntimeCooldownsClearScopesAndAutoSuspend(t *testing.T) {
 		t.Fatalf("expected credential short_window.tokens_per_sec > 0, got %+v", health.Credentials)
 	}
 
-	// 2. Scope mismatch / invalid scope payloads must return 400.
+	// 2. Scope mismatch / missing scope / invalid scope payloads must return 400.
 	invalidPayloads := []string{
+		`{"upstream_id":"` + cfg.UpstreamID + `"}`,
+		`{"credential_id":"` + cfg.CredentialID + `"}`,
+		`{"credential_id":"` + cfg.CredentialID + `","native_interface":"anthropic","version":"v1","operation":"messages","wire_model":"wire"}`,
 		`{"scope":"invalid","upstream_id":"` + cfg.UpstreamID + `"}`,
 		`{"scope":"credential","upstream_id":"` + cfg.UpstreamID + `"}`,
 		`{"scope":"upstream","credential_id":"` + cfg.CredentialID + `"}`,
@@ -522,7 +525,7 @@ func TestRuntimeCooldownsClearScopesAndAutoSuspend(t *testing.T) {
 		t.Fatalf("explicit scope=target clear failed: %d %s", clearTarget.Code, clearTarget.Body)
 	}
 
-	// 4. Trigger target cooldown (429 on wire) + credential suspend (401 on wire2), then clear by credential_id (explicit scope:"credential" & implicit scope:"").
+	// 4. Trigger target cooldown (429 on wire) + credential suspend (401 on wire2), then clear by explicit scope:"credential".
 	mode.Store(1)
 	callGateway("wire", http.StatusTooManyRequests)
 	mode.Store(2)
@@ -533,9 +536,9 @@ func TestRuntimeCooldownsClearScopesAndAutoSuspend(t *testing.T) {
 	if clearCred.Code != http.StatusOK || !strings.Contains(clearCred.Body.String(), `"cleared":2`) {
 		t.Fatalf("explicit scope=credential clear failed: %d %s", clearCred.Code, clearCred.Body)
 	}
-	// Idempotent repeat without explicit scope.
+	// Idempotent repeat with explicit scope:"credential".
 	clearCredAgain := adminCall(admin, http.MethodPost, "/runtime/cooldowns/clear",
-		`{"credential_id":"`+cfg.CredentialID+`"}`, cookie)
+		`{"scope":"credential","credential_id":"`+cfg.CredentialID+`"}`, cookie)
 	if clearCredAgain.Code != http.StatusOK || !strings.Contains(clearCredAgain.Body.String(), `"cleared":0`) {
 		t.Fatalf("idempotent credential clear failed: %d %s", clearCredAgain.Code, clearCredAgain.Body)
 	}
@@ -606,7 +609,7 @@ func TestRuntimeHealthQueryParamsWaitingAndEnhancedFields(t *testing.T) {
 	// Create upstream with concurrency_limit=1 and two credentials, plus a profile enabling capacity waiting.
 	created := adminCall(admin, http.MethodPost, "/minimal-access", `{
 "upstream":{"connections":{"anthropic":{"base_url":"`+upstream.URL+`/vendor","endpoints":{"v1/messages":"/messages"}}},"runtime_settings":{"concurrency_limit":1,"cooldown_ms":60000,"cooldown_statuses":[429]}},
-"credential":{"authentication":{"anthropic":{"mode":"bearer"}},"material":"secret-1","model_access":{"anthropic":{"mode":"discovery","models":["wire"]}}},
+"credential":{"authentication":{"anthropic":{"mode":"bearer"}},"material":"secret-1","model_access":{"anthropic":{"models":["wire"]}}},
 "native_passthrough_mode":"any"}`, cookie)
 	if created.Code != http.StatusCreated {
 		t.Fatalf("minimal-access failed: %d %s", created.Code, created.Body)
@@ -640,7 +643,7 @@ func TestRuntimeHealthQueryParamsWaitingAndEnhancedFields(t *testing.T) {
 		t.Fatalf("patch request profile failed: %d %s", patchProf.Code, patchProf.Body)
 	}
 
-	// Invalid query parameters must return 400 invalid_input.
+	// Invalid query parameters must return 400 invalid_input (include_buckets is strict "true"/"false").
 	for _, path := range []string{
 		"/runtime/health?upstream_id=0",
 		"/runtime/health?credential_id=abc",
@@ -649,6 +652,10 @@ func TestRuntimeHealthQueryParamsWaitingAndEnhancedFields(t *testing.T) {
 		"/runtime/health?include_buckets=yes",
 		"/runtime/health?include_buckets=2",
 		"/runtime/health?include_buckets=t",
+		"/runtime/health?include_buckets=1",
+		"/runtime/health?include_buckets=0",
+		"/runtime/health?include_buckets=TRUE",
+		"/runtime/health?include_buckets=False",
 	} {
 		if bad := adminCall(admin, http.MethodGet, path, "", cookie); bad.Code != http.StatusBadRequest {
 			t.Fatalf("expected 400 for %s, got %d: %s", path, bad.Code, bad.Body)
@@ -672,8 +679,9 @@ func TestRuntimeHealthQueryParamsWaitingAndEnhancedFields(t *testing.T) {
 	mode.Store(1)
 	callGateway(http.StatusTooManyRequests)
 
-	// Verify include_buckets=1 / TRUE vs 0 / False / empty.
-	for _, path := range []string{"/runtime/health?include_buckets=1", "/runtime/health?include_buckets=TRUE"} {
+	// Verify strict include_buckets=true vs false / empty.
+	{
+		path := "/runtime/health?include_buckets=true"
 		resp := adminCall(admin, http.MethodGet, path, "", cookie)
 		if resp.Code != http.StatusOK {
 			t.Fatalf("%s failed: %d %s", path, resp.Code, resp.Body)
@@ -689,7 +697,7 @@ func TestRuntimeHealthQueryParamsWaitingAndEnhancedFields(t *testing.T) {
 			t.Fatalf("%s should omit short_window_targets without id filter", path)
 		}
 	}
-	for _, path := range []string{"/runtime/health?include_buckets=0", "/runtime/health?include_buckets=False", "/runtime/health?include_buckets="} {
+	for _, path := range []string{"/runtime/health?include_buckets=false", "/runtime/health?include_buckets="} {
 		resp := adminCall(admin, http.MethodGet, path, "", cookie)
 		if resp.Code != http.StatusOK {
 			t.Fatalf("%s failed: %d %s", path, resp.Code, resp.Body)

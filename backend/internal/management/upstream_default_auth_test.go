@@ -115,7 +115,7 @@ func testUpstreamDefaultAuthAndCredentialInheritAPI(t *testing.T, config databas
 			t.Fatalf("credential detail leaked material: %s", body)
 		}
 		var doc struct {
-			Item  credentialItem                     `json:"item"`
+			Item  CredentialItem                       `json:"item"`
 			Marks database.UpstreamCredentialEditMarks `json:"marks"`
 		}
 		if err := json.Unmarshal([]byte(body), &doc); err != nil {
@@ -160,7 +160,7 @@ func testUpstreamDefaultAuthAndCredentialInheritAPI(t *testing.T, config databas
 	//    cred1 refresh-models on openai reports field connections.openai.default_authentication, reason missing_authentication;
 	//    AND cred1's HMAC marks remain unchanged so PATCH with old baseline succeeds!
 	var upDetail struct {
-		Item  upstreamItem               `json:"item"`
+		Item  UpstreamItem               `json:"item"`
 		Marks database.UpstreamEditMarks `json:"marks"`
 	}
 	if err := json.Unmarshal([]byte(call(http.MethodGet, "/upstreams/"+group.UpstreamID, "", http.StatusOK)), &upDetail); err != nil {

@@ -83,7 +83,7 @@ func testDailyUpstreamAccess(t *testing.T, config database.Config) {
 	requireText(call(http.MethodGet, "/publication", "", http.StatusOK), `"items":[]`)
 
 	upstreamInput := `"upstream":{"default_base_url":"` + upstream.URL + `/tenant","connections":{"anthropic":{"endpoints":{"v1/messages":"/messages","v1/count_tokens":""}},"gemini":{"base_url":"https://gemini.test","endpoints":{"v1beta/generate":"v1beta/models/{model}:generateContent"}}}}`
-	primary := `{"material":"fixture-token","authentication":{"anthropic":{"mode":"bearer"}},"model_access":{"anthropic":{"mode":"discovery","catalog_path":"catalog"}}}`
+	primary := `{"material":"fixture-token","authentication":{"anthropic":{"mode":"bearer"}},"model_access":{"anthropic":{"catalog_path":"catalog"}}}`
 	bad := `{` + upstreamInput + `,"credentials":[` + primary + `,{"material":"bad material","authentication":{"anthropic":{"mode":"bearer"}}}]}`
 	requireText(call(http.MethodPost, "/upstream-access", bad, http.StatusBadRequest), `"field":"credentials.1"`)
 	requireText(call(http.MethodGet, "/upstreams", "", http.StatusOK), `"items":[]`)
@@ -137,7 +137,7 @@ func testDailyUpstreamAccess(t *testing.T, config database.Config) {
 		call(http.MethodPatch, credentialPath, string(edit), status)
 		return detail.Marks.ModelAccess
 	}
-	access := database.ModelAccess{Mode: database.ModelAccessDiscovery, CatalogPath: "catalog"}
+	access := database.ModelAccess{CatalogPath: "catalog"}
 	editAccess(access, http.StatusOK)
 	if result := call(http.MethodPost, refreshPath, fetch, http.StatusOK); strings.Contains(result, `"result"`) {
 		t.Fatalf("read-only listing returned a save result: %s", result)

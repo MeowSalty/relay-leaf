@@ -109,7 +109,7 @@ type ReplaceCredentialReference struct {
 // ReplaceCredentialRequest is the request body for POST /credentials/{id}/replace.
 type ReplaceCredentialRequest struct {
 	Credential CredentialInput              `json:"credential"`
-	References []ReplaceCredentialReference `json:"references"`
+	References []ReplaceCredentialReference `json:"references" required:"false"`
 }
 
 // ReplaceCredentialInput combines path `{id}` with ReplaceCredentialRequest.
@@ -158,8 +158,8 @@ type GatewayKeyDetailResponse struct {
 
 // GatewayKeyPatchBody is the request body for PATCH /gateway-keys/{id}.
 type GatewayKeyPatchBody struct {
-	DisplayName      *database.FieldEdit[*string] `json:"display_name"`
-	RequestProfileID *database.FieldEdit[string]  `json:"request_profile_id"`
+	DisplayName      *database.FieldEdit[*string] `json:"display_name" required:"false"`
+	RequestProfileID *database.FieldEdit[string]  `json:"request_profile_id" required:"false"`
 }
 
 // UpdateGatewayKeyInput combines path `{id}` with GatewayKeyPatchBody.
@@ -172,9 +172,9 @@ type UpdateGatewayKeyInput struct {
 type MinimalAccessRequest struct {
 	Upstream                  database.UpstreamConfig        `json:"upstream"`
 	Credential                CredentialInput                `json:"credential"`
-	RequestProfileDisplayName *string                        `json:"request_profile_display_name"`
-	GatewayKeyDisplayName     *string                        `json:"gateway_key_display_name"`
-	NativePassthroughMode     database.NativePassthroughMode `json:"native_passthrough_mode"`
+	RequestProfileDisplayName *string                        `json:"request_profile_display_name" required:"false"`
+	GatewayKeyDisplayName     *string                        `json:"gateway_key_display_name" required:"false"`
+	NativePassthroughMode     database.NativePassthroughMode `json:"native_passthrough_mode" required:"false"`
 }
 
 // MinimalAccessInput wraps MinimalAccessRequest for Huma registration.
@@ -197,12 +197,24 @@ type MinimalAccessCreatedResponse struct {
 	Body MinimalAccessCreatedBody
 }
 
-// LabelRenameRequest is the request body for POST /labels/rename-preview and POST /labels/rename.
+// LabelRenamePreviewRequest is the request body for POST /labels/rename-preview.
+type LabelRenamePreviewRequest struct {
+	Dimension string `json:"dimension" enum:"upstream,credential,both"`
+	From      string `json:"from"`
+	To        string `json:"to"`
+}
+
+// LabelRenamePreviewInput wraps LabelRenamePreviewRequest for Huma registration.
+type LabelRenamePreviewInput struct {
+	Body LabelRenamePreviewRequest
+}
+
+// LabelRenameRequest is the request body for POST /labels/rename.
 type LabelRenameRequest struct {
 	Dimension string            `json:"dimension" enum:"upstream,credential,both"`
 	From      string            `json:"from"`
 	To        string            `json:"to"`
-	Baseline  database.EditMark `json:"scope_baseline,omitempty"`
+	Baseline  database.EditMark `json:"scope_baseline"`
 }
 
 // LabelRenameInput wraps LabelRenameRequest for Huma registration.
@@ -831,9 +843,9 @@ func (s *Server) createMinimalAccess(ctx context.Context, input *MinimalAccessIn
 	}}, nil
 }
 
-func parseLabelRenameRequest(body LabelRenameRequest) (database.LabelRename, error) {
-	rename := database.LabelRename{Source: body.From, Target: body.To}
-	switch body.Dimension {
+func parseLabelRenameRequest(dimension, from, to string) (database.LabelRename, error) {
+	rename := database.LabelRename{Source: from, Target: to}
+	switch dimension {
 	case "upstream":
 		rename.Scope = database.RenameUpstreamLabels
 	case "credential":
@@ -846,8 +858,8 @@ func parseLabelRenameRequest(body LabelRenameRequest) (database.LabelRename, err
 	return rename, nil
 }
 
-func (s *Server) previewLabelRename(ctx context.Context, input *LabelRenameInput) (*LabelRenamePreviewResponse, error) {
-	rename, err := parseLabelRenameRequest(input.Body)
+func (s *Server) previewLabelRename(ctx context.Context, input *LabelRenamePreviewInput) (*LabelRenamePreviewResponse, error) {
+	rename, err := parseLabelRenameRequest(input.Body.Dimension, input.Body.From, input.Body.To)
 	if err != nil {
 		return nil, err
 	}
@@ -874,7 +886,7 @@ func (s *Server) previewLabelRename(ctx context.Context, input *LabelRenameInput
 }
 
 func (s *Server) renameLabels(ctx context.Context, input *LabelRenameInput) (*ResultResponse, error) {
-	rename, err := parseLabelRenameRequest(input.Body)
+	rename, err := parseLabelRenameRequest(input.Body.Dimension, input.Body.From, input.Body.To)
 	if err != nil {
 		return nil, err
 	}

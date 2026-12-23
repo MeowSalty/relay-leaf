@@ -28,7 +28,7 @@ type PublicationListResponse struct {
 type RuntimeHealthInput struct {
 	UpstreamID     string `query:"upstream_id" doc:"Filter health detail by upstream ID"`
 	CredentialID   string `query:"credential_id" doc:"Filter health detail by credential ID"`
-	IncludeBuckets string `query:"include_buckets" doc:"Include 5m time buckets (1, true, 0, false)"`
+	IncludeBuckets string `query:"include_buckets" doc:"Include 5m time buckets (true or false)"`
 }
 
 // RuntimeHealthResponse wraps gateway.RuntimeHealth.
@@ -140,7 +140,7 @@ func (s *Server) getRuntimeHealth(_ context.Context, input *RuntimeHealthInput) 
 	if err != nil {
 		return nil, errInvalidInput
 	}
-	includeBuckets, err := parseOptionalFlexBool(input.IncludeBuckets)
+	includeBuckets, err := parseOptionalStrictBool(input.IncludeBuckets)
 	if err != nil {
 		return nil, errInvalidInput
 	}
@@ -227,19 +227,19 @@ func (s *Server) clearRuntimeCooldowns(ctx context.Context, input *ClearCooldown
 	switch {
 	case body.Scope == "all" && !hasUpstream && !hasCred && !hasTargetTuple:
 		selector.All = true
-	case hasUpstream && !hasCred && !hasTargetTuple && (body.Scope == "" || body.Scope == gateway.CooldownScopeUpstream):
+	case body.Scope == gateway.CooldownScopeUpstream && hasUpstream && !hasCred && !hasTargetTuple:
 		id, err := parseID(body.UpstreamID)
 		if err != nil {
 			return nil, errInvalidInput
 		}
 		selector.UpstreamID = id
-	case !hasUpstream && hasCred && !hasTargetTuple && (body.Scope == "" || body.Scope == gateway.CooldownScopeCredential):
+	case body.Scope == gateway.CooldownScopeCredential && !hasUpstream && hasCred && !hasTargetTuple:
 		id, err := parseID(body.CredentialID)
 		if err != nil {
 			return nil, errInvalidInput
 		}
 		selector.CredentialID = id
-	case !hasUpstream && hasCred && hasFullTargetTuple && (body.Scope == "" || body.Scope == gateway.CooldownScopeTarget):
+	case body.Scope == gateway.CooldownScopeTarget && !hasUpstream && hasCred && hasFullTargetTuple:
 		id, err := parseID(body.CredentialID)
 		if err != nil {
 			return nil, errInvalidInput

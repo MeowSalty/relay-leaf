@@ -27,8 +27,6 @@ type UpstreamItem struct {
 	EffectiveConnections map[database.NativeInterface]EffectiveConnection `json:"effective_connections"`
 }
 
-type upstreamItem = UpstreamItem
-
 func viewUpstream(upstream database.Upstream) (UpstreamItem, error) {
 	if upstream.Labels == nil {
 		upstream.Labels = []string{}
@@ -75,8 +73,6 @@ type CredentialItem struct {
 	MaterialHint            string                                                      `json:"material_hint,omitempty"`
 	MaterialFingerprint     string                                                      `json:"material_fingerprint"`
 }
-
-type credentialItem = CredentialItem
 
 func viewCredential(view database.UpstreamCredentialView) CredentialItem {
 	cred := view.UpstreamCredential

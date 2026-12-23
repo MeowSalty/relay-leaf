@@ -76,7 +76,7 @@ func TestAdminTokensHTTPScopeMatrixAndRedlines(t *testing.T) {
 
 	minRes := adminCall(admin, http.MethodPost, "/minimal-access", `{
 		"upstream":{"connections":{"openai":{"base_url":"https://api.example.com","endpoints":{"v1/responses":"/v1/responses"}}}},
-		"credential":{"authentication":{"openai":{"mode":"bearer"}},"material":"sk-upstream-secret-token-1234567890","model_access":{"openai":{"mode":"discovery","models":["gpt-test"]}}}
+		"credential":{"authentication":{"openai":{"mode":"bearer"}},"material":"sk-upstream-secret-token-1234567890","model_access":{"openai":{"models":["gpt-test"]}}}
 	}`, session)
 	if minRes.Code != http.StatusCreated {
 		t.Fatalf("create minimal-access: %d %s", minRes.Code, minRes.Body)
@@ -279,7 +279,7 @@ func TestAdminTokensHTTPScopeMatrixAndRedlines(t *testing.T) {
 		{http.MethodGet, "/runtime/health", ""},
 		{http.MethodGet, "/runtime/in-flight", ""},
 		{http.MethodGet, "/observations", ""},
-		{http.MethodPost, "/upstream-models/filter-preview", `{"native_interface":"openai","model_access":{"mode":"discovery","models":["gpt-test"]},"models":["gpt-test"]}`},
+		{http.MethodPost, "/upstream-models/filter-preview", `{"native_interface":"openai","model_access":{"models":["gpt-test"]},"models":["gpt-test"]}`},
 		{http.MethodPost, "/labels/rename-preview", `{"dimension":"upstream","from":"a","to":"b"}`},
 	}
 	for _, tc := range readAllowed {
@@ -307,7 +307,7 @@ func TestAdminTokensHTTPScopeMatrixAndRedlines(t *testing.T) {
 		{http.MethodPost, "/labels/rename", `{}`},
 		{http.MethodPost, "/catalog/refresh", `{}`},
 		{http.MethodPost, "/upstream-models/preview", `{}`},
-		{http.MethodPost, "/runtime/cooldowns/clear", `{"upstream_id":"` + minCreated.UpstreamID + `"}`},
+		{http.MethodPost, "/runtime/cooldowns/clear", `{"scope":"upstream","upstream_id":"` + minCreated.UpstreamID + `"}`},
 	}
 	for _, tc := range readDeniedWrites {
 		res := bearerCall(admin, tc.method, tc.path, tc.body, "Bearer "+readRaw, nil, nil)
@@ -326,14 +326,14 @@ func TestAdminTokensHTTPScopeMatrixAndRedlines(t *testing.T) {
 		{http.MethodGet, "/status", "", http.StatusOK},
 		{http.MethodGet, "/admin-tokens/current", "", http.StatusOK},
 		{http.MethodPost, "/credentials", `{"upstream_id":"` + minCreated.UpstreamID + `","material":"sk-write-only-created-1234567890"}`, http.StatusCreated},
-		{http.MethodPost, "/runtime/cooldowns/clear", `{"upstream_id":"` + minCreated.UpstreamID + `"}`, http.StatusOK},
+		{http.MethodPost, "/runtime/cooldowns/clear", `{"scope":"upstream","upstream_id":"` + minCreated.UpstreamID + `"}`, http.StatusOK},
 		{http.MethodGet, "/upstreams", "", http.StatusForbidden},
 		{http.MethodGet, "/credentials", "", http.StatusForbidden},
 		{http.MethodGet, "/gateway-keys", "", http.StatusForbidden},
 		{http.MethodGet, "/proxies", "", http.StatusForbidden},
 		{http.MethodGet, "/policies", "", http.StatusForbidden},
 		{http.MethodGet, "/observations", "", http.StatusForbidden},
-		{http.MethodPost, "/upstream-models/filter-preview", `{"native_interface":"openai","model_access":{"mode":"discovery","models":[]},"models":[]}`, http.StatusForbidden},
+		{http.MethodPost, "/upstream-models/filter-preview", `{"native_interface":"openai","model_access":{"models":[]},"models":[]}`, http.StatusForbidden},
 		{http.MethodPost, "/labels/rename-preview", `{"dimension":"upstream","from":"a","to":"b"}`, http.StatusForbidden},
 	} {
 		res := bearerCall(admin, tc.method, tc.path, tc.body, "Bearer "+writeRaw, nil, nil)

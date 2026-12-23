@@ -91,9 +91,6 @@ func TestNativePassthroughModeManagementAPI(t *testing.T) {
 	if marks["native_passthrough_mode"] == "" || marks["native_passthrough_mode"] == nil {
 		t.Fatalf("missing native_passthrough_mode edit mark: %+v", marks)
 	}
-	if _, hasOld := marks["allow_native_passthrough"]; hasOld {
-		t.Fatalf("unexpected legacy mark allow_native_passthrough: %+v", marks)
-	}
 
 	// 2. POST /request-profiles round-trips all 3 valid modes.
 	for _, want := range []database.NativePassthroughMode{

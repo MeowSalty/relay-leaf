@@ -52,7 +52,6 @@ type ObservationStatsInput struct {
 	Model            string `query:"model" doc:"Filter by requested model"`
 	ReasoningEffort  string `query:"reasoning_effort" doc:"Filter by reasoning effort"`
 	Outcome          string `query:"outcome" doc:"Filter by request outcome (ok, failed, canceled)"`
-	Limit            string `query:"limit" doc:"Optional validated limit (1..200, default 100)"`
 }
 
 // ObservationStatsBody is the response body for GET /observations/stats.
@@ -294,9 +293,6 @@ func (s *Server) listObservations(ctx context.Context, input *ObservationsListIn
 }
 
 func (s *Server) getObservationStats(ctx context.Context, input *ObservationStatsInput) (*ObservationStatsResponse, error) {
-	if input.View != "delivery" && input.View != "all" {
-		return nil, errInvalidInput
-	}
 	since, err := parseOptionalRFC3339(input.Since)
 	if err != nil {
 		return nil, err
@@ -313,10 +309,6 @@ func (s *Server) getObservationStats(ctx context.Context, input *ObservationStat
 	if err != nil {
 		return nil, err
 	}
-	limit, err := parseOptionalIntRange(input.Limit, 100, 1, 200)
-	if err != nil {
-		return nil, err
-	}
 	filter := database.ObservationQuery{
 		Since:            since,
 		Until:            until,
@@ -326,7 +318,7 @@ func (s *Server) getObservationStats(ctx context.Context, input *ObservationStat
 		Model:            input.Model,
 		ReasoningEffort:  input.ReasoningEffort,
 		Outcome:          input.Outcome,
-		Limit:            limit,
+		Limit:            100,
 	}
 	stats, err := s.store.RequestObservationStats(ctx, filter, input.View)
 	if err != nil {

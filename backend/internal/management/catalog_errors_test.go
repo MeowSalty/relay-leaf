@@ -109,7 +109,7 @@ func TestUpstreamCatalogProblems(t *testing.T) {
 	previewBody := func(base, path string) string {
 		return fmt.Sprintf(`{"native_interface":"openai","base_url":%q,"catalog_path":%q,"authentication":{"mode":"bearer"},"material":%q}`, base, path, material)
 	}
-	createSaved := func(t *testing.T, base string, connected, authenticated, filtered bool) database.UpstreamAccessIDs {
+	createSaved := func(t *testing.T, base string, connected, authenticated, filtered bool) database.UpstreamAccessGroup {
 		t.Helper()
 		config := database.UpstreamConfig{DefaultBaseURL: &base}
 		credential := database.NewUpstreamCredential{Material: material}
@@ -121,10 +121,10 @@ func TestUpstreamCatalogProblems(t *testing.T) {
 		}
 		if filtered {
 			credential.ModelAccess = map[database.NativeInterface]database.ModelAccess{
-				native: {Mode: database.ModelAccessDiscovery, CatalogFilter: &database.CatalogFilter{Mode: "all"}},
+				native: {CatalogFilter: &database.CatalogFilter{Mode: "all"}},
 			}
 		}
-		ids, err := store.CreateUpstreamAccess(ctx, config, credential)
+		ids, err := store.CreateUpstreamAccessGroup(ctx, config, []database.NewUpstreamCredential{credential})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -138,7 +138,7 @@ func TestUpstreamCatalogProblems(t *testing.T) {
 		return adminCall(admin, http.MethodPost, previewPath, previewBody(base, path), cookie)
 	}
 
-	id := createSaved(t, upstream.URL, true, true, true).CredentialID
+	id := createSaved(t, upstream.URL, true, true, true).CredentialIDs[0]
 	source, err := store.UpstreamCatalogSource(ctx, id, native)
 	if err != nil {
 		t.Fatal(err)
@@ -174,7 +174,7 @@ func TestUpstreamCatalogProblems(t *testing.T) {
 		}
 		want := details{Kind: "upstream_unreachable"}
 		check(t, preview(base, ""), 502, "catalog_fetch_failed", "", want)
-		check(t, refresh(createSaved(t, base, true, true, true).CredentialID, adoptBody), 502, "catalog_fetch_failed", "", want)
+		check(t, refresh(createSaved(t, base, true, true, true).CredentialIDs[0], adoptBody), 502, "catalog_fetch_failed", "", want)
 	})
 	t.Run("response_limit", func(t *testing.T) {
 		check(t, preview(upstream.URL, "/too-large"), 502, "catalog_fetch_failed", "", details{Kind: "response_too_large"})
@@ -193,22 +193,22 @@ func TestUpstreamCatalogProblems(t *testing.T) {
 		if err := store.SetRestriction(ctx, database.Restriction{Kind: database.RestrictUpstream, ID: disabledUpstream.UpstreamID, Baseline: upstreamMarks.Enabled}, false, nil); err != nil {
 			t.Fatal(err)
 		}
-		_, credentialMarks, err := store.GetUpstreamCredentialForEdit(ctx, disabledCredential.CredentialID)
+		_, credentialMarks, err := store.GetUpstreamCredentialForEdit(ctx, disabledCredential.CredentialIDs[0])
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := store.SetRestriction(ctx, database.Restriction{Kind: database.RestrictCredential, ID: disabledCredential.CredentialID, Baseline: credentialMarks.Enabled}, false, nil); err != nil {
+		if err := store.SetRestriction(ctx, database.Restriction{Kind: database.RestrictCredential, ID: disabledCredential.CredentialIDs[0], Baseline: credentialMarks.Enabled}, false, nil); err != nil {
 			t.Fatal(err)
 		}
 		for _, test := range []struct {
 			id            int64
 			field, reason string
 		}{
-			{missingConnection.CredentialID, "connections.openai", "missing_connection"},
-			{missingAuthentication.CredentialID, "authentication.openai", "missing_authentication"},
-			{missingFilter.CredentialID, "model_access.openai.catalog_filter", "missing_catalog_filter"},
-			{disabledUpstream.CredentialID, "upstream.enabled", "upstream_disabled"},
-			{disabledCredential.CredentialID, "enabled", "credential_disabled"},
+			{missingConnection.CredentialIDs[0], "connections.openai", "missing_connection"},
+			{missingAuthentication.CredentialIDs[0], "authentication.openai", "missing_authentication"},
+			{missingFilter.CredentialIDs[0], "model_access.openai.catalog_filter", "missing_catalog_filter"},
+			{disabledUpstream.CredentialIDs[0], "upstream.enabled", "upstream_disabled"},
+			{disabledCredential.CredentialIDs[0], "enabled", "credential_disabled"},
 		} {
 			check(t, refresh(test.id, adoptBody), 400, "invalid_input", test.field, details{Reason: test.reason})
 		}

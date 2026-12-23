@@ -136,7 +136,7 @@ func TestManagementStructuredLoggingAndRedaction(t *testing.T) {
 	// 4. Create minimal access (generates Gateway Key + saves upstream credential material)
 	minimalRes := adminCall(admin, http.MethodPost, "/minimal-access?leak="+querySecret, `{
 "upstream":{"connections":{"anthropic":{"base_url":"https://api.example.com/v1","endpoints":{"v1/messages":"/messages"}}}},
-"credential":{"authentication":{"anthropic":{"mode":"bearer"}},"material":"`+upstreamMaterial1+`","model_access":{"anthropic":{"mode":"discovery","models":["claude-test"]}}},
+"credential":{"authentication":{"anthropic":{"mode":"bearer"}},"material":"`+upstreamMaterial1+`","model_access":{"anthropic":{"models":["claude-test"]}}},
 "native_passthrough_mode":"any"}`, session)
 	if minimalRes.Code != http.StatusCreated {
 		t.Fatalf("minimal-access status = %d: %s", minimalRes.Code, minimalRes.Body)

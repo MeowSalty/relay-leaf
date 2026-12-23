@@ -58,7 +58,7 @@ type SystemRuntimeOverview struct {
 	StartedAt        time.Time                     `json:"started_at"`
 	UptimeSec        int64                         `json:"uptime_sec"`
 	GoVersion        string                        `json:"go_version"`
-	DBEngine         string                        `json:"db_engine"`
+	DBEngine         string                        `json:"db_engine" enum:"sqlite,postgres"`
 	Logging          logging.LogStatus             `json:"logging"`
 	ObservationQueue gateway.ObservationQueueStats `json:"observation_queue"`
 	Memory           gateway.MemoryOverview        `json:"memory"`
@@ -93,7 +93,7 @@ type MaintenanceCleanupResponse struct {
 
 // RuntimeLogLevelRequest is the request body for POST /runtime/log-level.
 type RuntimeLogLevelRequest struct {
-	Level       string `json:"level"`
+	Level       string `json:"level" enum:"debug,info,warn,error"`
 	DurationSec int    `json:"duration_sec,omitempty"`
 }
 

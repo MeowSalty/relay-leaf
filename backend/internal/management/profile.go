@@ -11,12 +11,18 @@ import (
 	"relay-leaf/backend/internal/gateway"
 )
 
+// TargetLabelView represents a saved label matcher on a request profile condition.
+type TargetLabelView struct {
+	Mode   database.TargetLabelMode `json:"mode"`
+	Values []string                 `json:"values"`
+}
+
 // TargetConditionView represents a target selection condition on a request profile.
 type TargetConditionView struct {
-	ID         int64                      `json:"id,string,omitempty"`
-	ObjectMode database.TargetObjectMode  `json:"object_mode"`
-	ObjectIDs  []string                   `json:"object_ids"`
-	Labels     *database.TargetLabelInput `json:"labels"`
+	ID         int64                     `json:"id,string"`
+	ObjectMode database.TargetObjectMode `json:"object_mode"`
+	ObjectIDs  []string                  `json:"object_ids"`
+	Labels     *TargetLabelView          `json:"labels"`
 }
 
 // TargetRangeView represents allow/exclude conditions for a single target dimension.
@@ -30,6 +36,26 @@ type TargetRangeView struct {
 type TargetSelectionView struct {
 	Upstream   TargetRangeView `json:"upstream"`
 	Credential TargetRangeView `json:"credential"`
+}
+
+// TargetConditionInput describes a target selection condition in create or patch requests.
+type TargetConditionInput struct {
+	ObjectMode database.TargetObjectMode  `json:"object_mode" required:"false"`
+	ObjectIDs  []string                   `json:"object_ids" required:"false"`
+	Labels     *database.TargetLabelInput `json:"labels" required:"false"`
+}
+
+// TargetRangeInput describes allow/exclude conditions for a single target dimension in requests.
+type TargetRangeInput struct {
+	AllowMode database.TargetAllowMode `json:"allow_mode" required:"false"`
+	Allow     []TargetConditionInput   `json:"allow" required:"false"`
+	Exclude   []TargetConditionInput   `json:"exclude" required:"false"`
+}
+
+// TargetSelectionInput describes upstream and credential target selection ranges in requests.
+type TargetSelectionInput struct {
+	Upstream   TargetRangeInput `json:"upstream" required:"false"`
+	Credential TargetRangeInput `json:"credential" required:"false"`
 }
 
 // ProfileView is the serialized representation of a request profile.
@@ -65,11 +91,11 @@ type ProfileDetailResponse struct {
 
 // ProfileCreateRequest is the request body for POST /request-profiles.
 type ProfileCreateRequest struct {
-	PolicyBindings        []database.PolicyBinding       `json:"policy_bindings"`
-	Routing               database.Routing               `json:"routing"`
-	DisplayName           *string                        `json:"display_name"`
-	TargetSelection       *TargetSelectionView           `json:"target_selection"`
-	NativePassthroughMode database.NativePassthroughMode `json:"native_passthrough_mode"`
+	PolicyBindings        []database.PolicyBinding       `json:"policy_bindings" required:"false"`
+	Routing               database.Routing               `json:"routing" required:"false"`
+	DisplayName           *string                        `json:"display_name" required:"false"`
+	TargetSelection       *TargetSelectionInput          `json:"target_selection" nullable:"false"`
+	NativePassthroughMode database.NativePassthroughMode `json:"native_passthrough_mode" required:"false"`
 }
 
 // ProfileCreateInput wraps ProfileCreateRequest for Huma registration.
@@ -81,32 +107,32 @@ type ProfileCreateInput struct {
 type TargetConditionAdd struct {
 	Dimension database.TargetDimension `json:"dimension"`
 	Effect    database.TargetEffect    `json:"effect"`
-	Input     TargetConditionView      `json:"input"`
+	Input     TargetConditionInput     `json:"input"`
 }
 
 // TargetObjectEdit is the value payload for patching a condition's object membership.
 type TargetObjectEdit struct {
 	Mode database.TargetObjectMode `json:"mode"`
-	IDs  []string                  `json:"ids"`
+	IDs  []string                  `json:"ids" required:"false"`
 }
 
 // TargetConditionPatch describes field edits to an existing condition on a request profile.
 type TargetConditionPatch struct {
-	Labels  *database.FieldEdit[*database.TargetLabelInput] `json:"labels"`
-	Objects *database.FieldEdit[TargetObjectEdit]           `json:"objects"`
+	Labels  *database.FieldEdit[*database.TargetLabelInput] `json:"labels" required:"false"`
+	Objects *database.FieldEdit[TargetObjectEdit]           `json:"objects" required:"false"`
 }
 
 // ProfilePatchRequest is the request body for PATCH /request-profiles/{id}.
 type ProfilePatchRequest struct {
-	PolicyBindings        *database.FieldEdit[[]database.PolicyBinding]       `json:"policy_bindings"`
-	Routing               *database.FieldEdit[database.Routing]               `json:"routing"`
-	DisplayName           *database.FieldEdit[*string]                        `json:"display_name"`
-	UpstreamAllowMode     *database.FieldEdit[database.TargetAllowMode]       `json:"upstream_allow_mode"`
-	CredentialAllowMode   *database.FieldEdit[database.TargetAllowMode]       `json:"credential_allow_mode"`
-	NativePassthroughMode *database.FieldEdit[database.NativePassthroughMode] `json:"native_passthrough_mode"`
-	AddConditions         []TargetConditionAdd                                `json:"add_conditions"`
-	EditConditions        map[int64]TargetConditionPatch                      `json:"edit_conditions"`
-	DeleteConditions      []string                                            `json:"delete_conditions"`
+	PolicyBindings        *database.FieldEdit[[]database.PolicyBinding]       `json:"policy_bindings" required:"false"`
+	Routing               *database.FieldEdit[database.Routing]               `json:"routing" required:"false"`
+	DisplayName           *database.FieldEdit[*string]                        `json:"display_name" required:"false"`
+	UpstreamAllowMode     *database.FieldEdit[database.TargetAllowMode]       `json:"upstream_allow_mode" required:"false"`
+	CredentialAllowMode   *database.FieldEdit[database.TargetAllowMode]       `json:"credential_allow_mode" required:"false"`
+	NativePassthroughMode *database.FieldEdit[database.NativePassthroughMode] `json:"native_passthrough_mode" required:"false"`
+	AddConditions         []TargetConditionAdd                                `json:"add_conditions" required:"false"`
+	EditConditions        map[int64]TargetConditionPatch                      `json:"edit_conditions" required:"false"`
+	DeleteConditions      []string                                            `json:"delete_conditions" required:"false"`
 }
 
 // ProfilePatchInput combines path `{id}` with ProfilePatchRequest.
@@ -276,15 +302,15 @@ func idsFromStrings(ids []string) ([]int64, error) {
 	return result, nil
 }
 
-func (input TargetConditionView) declaration() (database.TargetConditionInput, error) {
+func (input TargetConditionInput) declaration() (database.TargetConditionInput, error) {
 	ids, err := idsFromStrings(input.ObjectIDs)
 	return database.TargetConditionInput{ObjectMode: input.ObjectMode, ObjectIDs: ids, Labels: input.Labels}, err
 }
 
-func (input TargetRangeView) declaration() (database.NewTargetRange, error) {
+func (input TargetRangeInput) declaration() (database.NewTargetRange, error) {
 	result := database.NewTargetRange{AllowMode: input.AllowMode}
 	for _, entry := range []struct {
-		from []TargetConditionView
+		from []TargetConditionInput
 		to   *[]database.TargetConditionInput
 	}{{input.Allow, &result.Allow}, {input.Exclude, &result.Exclude}} {
 		for _, field := range entry.from {
@@ -388,11 +414,22 @@ func rangeView(value database.TargetRange) TargetRangeView {
 	}{{value.Allow, &result.Allow}, {value.Exclude, &result.Exclude}} {
 		*entry.to = make([]TargetConditionView, 0, len(entry.from))
 		for _, condition := range entry.from {
+			var labels *TargetLabelView
+			if condition.Labels != nil {
+				values := condition.Labels.Values
+				if values == nil {
+					values = []string{}
+				}
+				labels = &TargetLabelView{
+					Mode:   condition.Labels.Mode,
+					Values: values,
+				}
+			}
 			*entry.to = append(*entry.to, TargetConditionView{
 				ID:         condition.ID,
 				ObjectMode: condition.ObjectMode,
 				ObjectIDs:  stringsOfIDs(condition.ObjectIDs),
-				Labels:     condition.Labels,
+				Labels:     labels,
 			})
 		}
 	}

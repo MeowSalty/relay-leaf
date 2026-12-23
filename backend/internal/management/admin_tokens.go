@@ -37,7 +37,7 @@ type AdminTokenListResponse struct {
 type CreateAdminTokenBody struct {
 	DisplayName string   `json:"display_name"`
 	Scopes      []string `json:"scopes"`
-	ExpiresAt   *string  `json:"expires_at"`
+	ExpiresAt   *string  `json:"expires_at" required:"false"`
 }
 
 // CreateAdminTokenInput is the Huma input for POST /admin-tokens.

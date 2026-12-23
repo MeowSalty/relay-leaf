@@ -247,7 +247,7 @@ func TestProfileCapacityWaitRoundTripValidationAndInFlightVisibility(t *testing.
 			database.NativeOpenAI: {Mode: database.UpstreamAuthBearer},
 		},
 		ModelAccess: map[database.NativeInterface]database.ModelAccess{
-			database.NativeOpenAI: {Mode: database.ModelAccessDiscovery, Models: []string{"m1"}},
+			database.NativeOpenAI: {Models: []string{"m1"}},
 		},
 	}); err != nil {
 		t.Fatal(err)

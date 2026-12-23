@@ -9,11 +9,13 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/danielgtaylor/huma/v2"
 
 	"relay-leaf/backend/internal/gateway"
 	"relay-leaf/backend/internal/logging"
+	"relay-leaf/backend/internal/observation"
 )
 
 func assertProblemContentType(t *testing.T, res *httptest.ResponseRecorder) {
@@ -35,8 +37,8 @@ func decodeProblemResponse(t *testing.T, res *httptest.ResponseRecorder, wantSta
 	if err := json.Unmarshal(res.Body.Bytes(), &raw); err != nil {
 		t.Fatalf("decode problem JSON object failed: %v (body=%s)", err, res.Body.String())
 	}
-	if _, hasLegacyEnvelope := raw["error"]; hasLegacyEnvelope {
-		t.Fatalf("response used legacy nested error envelope instead of flat RFC 9457 Problem: %s", res.Body.String())
+	if _, hasNestedError := raw["error"]; hasNestedError {
+		t.Fatalf("response used nested error envelope instead of flat RFC 9457 Problem: %s", res.Body.String())
 	}
 	var prob Problem
 	if err := json.Unmarshal(res.Body.Bytes(), &prob); err != nil {
@@ -327,12 +329,28 @@ func TestNormalizedJSONShapes(t *testing.T) {
 	})
 
 	t.Run("uniform_observation_coverage_object", func(t *testing.T) {
+		ts := time.Now().UTC().Truncate(time.Second)
+		obsID := "obs-coverage-check"
+		obsRaw, err := json.Marshal(observation.Request{
+			ID:        obsID,
+			StartedAt: ts,
+			CallerID:  1,
+			Stage:     "delivery",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := store.SaveObservation(t.Context(), obsID, ts, 1, obsRaw); err != nil {
+			t.Fatal(err)
+		}
+
 		endpoints := []string{
 			"/observations",
 			"/observations/stats?view=delivery",
 			"/observations/attempts",
 			"/observations/attempts/stats",
 			"/observations/analytics",
+			"/observations/" + obsID + "/diagnostics",
 		}
 		for _, ep := range endpoints {
 			res := adminCall(admin, http.MethodGet, ep, "", session)

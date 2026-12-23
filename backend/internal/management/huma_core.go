@@ -25,6 +25,7 @@ import (
 	"relay-leaf/backend/internal/logging"
 	"relay-leaf/backend/internal/observation"
 	"relay-leaf/backend/internal/policy"
+	"relay-leaf/backend/internal/sessionkey"
 )
 
 const schemaRefPrefix = "#/components/schemas/"
@@ -190,6 +191,10 @@ func normalizeHumaLocation(loc string) string {
 	// PATCH fields report the same logical field path as domain validators.
 	loc = strings.ReplaceAll(loc, ".value.", ".")
 	loc = strings.TrimSuffix(loc, ".value")
+	// Primitive scope array items belong to the top-level `scopes` field.
+	if strings.HasPrefix(loc, "scopes.") {
+		return "scopes"
+	}
 	return loc
 }
 
@@ -236,7 +241,7 @@ type IDPathInput struct {
 // RestrictionStateRequest is the request body for POST /{upstreams,credentials,gateway-keys}/{id}/state.
 type RestrictionStateRequest struct {
 	Baseline database.EditMark `json:"baseline"`
-	Enabled  *bool             `json:"enabled"`
+	Enabled  *bool             `json:"enabled" nullable:"false"`
 	Abort    bool              `json:"abort,omitempty"`
 }
 
@@ -399,10 +404,9 @@ func registerOp[I, O any](
 	handler func(context.Context, *I) (*O, error),
 ) {
 	op = s.registerRoute(op, opt)
-	// Pre-build request body schema with relaxed `required` (cloning shared
-	// response schemas into named `<Name>Input` refs) while preserving
-	// `additionalProperties: false` and FieldEdit.baseline checks, BEFORE
-	// huma.Register captures `inSchema`.
+	// Pre-build request body schema so shared response/request structs clone
+	// into `<Name>Input` refs while request-only structs keep their canonical
+	// component schema names and `required` lists BEFORE huma.Register captures `inSchema`.
 	if f, ok := reflect.TypeFor[I]().FieldByName("Body"); ok {
 		reg := s.api.OpenAPI().Components.Schemas
 		if op.RequestBody == nil {
@@ -422,7 +426,7 @@ func registerOp[I, O any](
 			rawSchema := huma.SchemaFromField(reg, f, hint)
 			schema := rawSchema
 			if !isSchemaProviderType(f.Type) {
-				schema = makeRequestSchemaOptional(reg, rawSchema)
+				schema = adaptRequestSchema(reg, rawSchema)
 			}
 			op.RequestBody.Content["application/json"] = &huma.MediaType{Schema: schema}
 		}
@@ -749,22 +753,6 @@ var knownStringEnums = map[reflect.Type][]any{
 		string(database.NativeAnthropic),
 		string(database.NativeGemini),
 	},
-	reflect.TypeFor[database.NativeOperation](): {
-		string(database.OperationResponses),
-		string(database.OperationResponsesCompact),
-		string(database.OperationResponsesInputTokens),
-		string(database.OperationChatCompletions),
-		string(database.OperationEmbeddings),
-		string(database.OperationImagesGenerations),
-		string(database.OperationAudioSpeech),
-		string(database.OperationModerations),
-		string(database.OperationMessages),
-		string(database.OperationGenerate),
-		string(database.OperationStreamGenerateContent),
-		string(database.OperationCountTokens),
-		string(database.OperationEmbedContent),
-		string(database.OperationBatchEmbedContents),
-	},
 	reflect.TypeFor[database.NativePassthroughMode](): {
 		string(database.NativePassthroughDisabled),
 		string(database.NativePassthroughCredentialModels),
@@ -1049,8 +1037,8 @@ func patchStructSchema(r *managementRegistry, t reflect.Type, s *huma.Schema) {
 				}
 			}
 			// Allow explicit null on pointer-to-struct fields without omitempty/omitzero
-			// (e.g. TargetCondition.Labels *TargetLabelInput).
-			if f.Type.Kind() == reflect.Pointer && !hasJSONTagOption(rest, "omitempty") && !hasJSONTagOption(rest, "omitzero") {
+			// unless explicitly marked nullable:"false" (e.g. ProfileCreateRequest.TargetSelection).
+			if f.Type.Kind() == reflect.Pointer && !hasJSONTagOption(rest, "omitempty") && !hasJSONTagOption(rest, "omitzero") && f.Tag.Get("nullable") != "false" {
 				elem := f.Type.Elem()
 				if elem.Kind() == reflect.Struct && elem != timeType {
 					if prop, ok := s.Properties[name]; ok && prop != nil && prop.Ref != "" && len(prop.OneOf) == 0 {
@@ -1065,177 +1053,358 @@ func patchStructSchema(r *managementRegistry, t reflect.Type, s *huma.Schema) {
 					}
 				}
 			}
-		}
-	}
-	walk(t)
-	s.PrecomputeMessages()
-}
-
-// makeRequestSchemaOptional relaxes schema-level `required` on request body
-// schemas while registering cloned referenced schemas under clean `<OrigName>Input`
-// names in components/schemas so paths keep compact `$ref` pointers and
-// responses keep their exact `required` lists.
-func makeRequestSchemaOptional(reg huma.Registry, s *huma.Schema) *huma.Schema {
-	if s == nil {
-		return nil
-	}
-	return cloneOptionalSchema(reg, s, map[*huma.Schema]*huma.Schema{})
-}
-
-func cloneOptionalSchema(reg huma.Registry, orig *huma.Schema, seen map[*huma.Schema]*huma.Schema) *huma.Schema {
-	if orig == nil {
-		return nil
-	}
-	if orig.Ref != "" {
-		mr, _ := reg.(*managementRegistry)
-		if mr != nil && mr.customRefs[orig.Ref] {
-			return orig
-		}
-		if mr != nil {
-			if cachedRef, ok := mr.inputRefs[orig.Ref]; ok {
-				return &huma.Schema{Ref: cachedRef}
-			}
-		}
-		target := reg.SchemaFromRef(orig.Ref)
-		if target == nil {
-			return orig
-		}
-		if !schemaHasAnyRequired(reg, target, map[*huma.Schema]bool{}) {
-			return orig
-		}
-		regMap := reg.Map()
-		origName := strings.TrimPrefix(orig.Ref, schemaRefPrefix)
-		candidate := origName + "Input"
-		if strings.HasSuffix(origName, "Input") {
-			candidate = origName + "Body"
-		}
-		if _, exists := regMap[candidate]; exists {
-			base := candidate
-			for i := 2; ; i++ {
-				candidate = base + strconv.Itoa(i)
-				if _, taken := regMap[candidate]; !taken {
-					break
+			// Apply explicit field-level enum constraints for fixed-set strings and
+			// string arrays (including external database/gateway/observation types).
+			if enumVals, ok := structFieldEnums[structFieldKey{typ: typ, field: name}]; ok {
+				if prop, exists := s.Properties[name]; exists && prop != nil {
+					if prop.Type == huma.TypeArray && prop.Items != nil {
+						prop.Items.Enum = enumVals
+						prop.Items.PrecomputeMessages()
+					} else if prop.Type == huma.TypeString {
+						prop.Enum = enumVals
+						prop.PrecomputeMessages()
+					}
 				}
 			}
 		}
-		newRef := schemaRefPrefix + candidate
-		// Reserve name & mapping before recursing to guard against recursive types.
-		placeholder := &huma.Schema{}
-		regMap[candidate] = placeholder
-		if mr != nil {
-			mr.inputRefs[orig.Ref] = newRef
+	}
+	walk(t)
+	if req, ok := requestOnlyRequiredFields[t]; ok {
+		s.Required = append([]string(nil), req...)
+	}
+	s.PrecomputeMessages()
+}
+
+type structFieldKey struct {
+	typ   reflect.Type
+	field string
+}
+
+var structFieldEnums = map[structFieldKey][]any{
+	{reflect.TypeFor[database.EffectiveUpstreamAuth](), "mode"}: {
+		string(database.UpstreamAuthBearer),
+		string(database.UpstreamAuthHeader),
+	},
+	{reflect.TypeFor[database.EffectiveUpstreamAuth](), "issue"}: {
+		"missing_upstream_connection",
+		"missing_upstream_default",
+		"invalid_bearer_material",
+	},
+	{reflect.TypeFor[database.UpstreamAccessQualification](), "state"}: {
+		"known",
+		"unknown",
+	},
+	{reflect.TypeFor[database.UpstreamAccessGap](), "kind"}: {
+		"endpoint",
+		"authentication",
+	},
+	{reflect.TypeFor[database.UpstreamAccessGap](), "reason"}: {
+		"unbound",
+		"missing_upstream_default",
+		"invalid_bearer_material",
+	},
+	{reflect.TypeFor[database.AdminToken](), "scopes"}: {
+		database.AdminTokenScopeRead,
+		database.AdminTokenScopeConfigWrite,
+	},
+	{reflect.TypeFor[CreateAdminTokenBody](), "scopes"}: {
+		database.AdminTokenScopeRead,
+		database.AdminTokenScopeConfigWrite,
+	},
+	{reflect.TypeFor[logging.LogStatus](), "current_level"}: {
+		"debug",
+		"info",
+		"warn",
+		"error",
+	},
+	{reflect.TypeFor[logging.LogStatus](), "startup_level"}: {
+		"debug",
+		"info",
+		"warn",
+		"error",
+	},
+	{reflect.TypeFor[logging.LogStatus](), "format"}: {
+		logging.FormatText,
+		logging.FormatJSON,
+	},
+	{reflect.TypeFor[database.Routing](), "selection"}: {
+		"weighted",
+		"priority",
+	},
+	{reflect.TypeFor[database.Routing](), "retry_mode"}: {
+		database.RetryModeFailoverOnly,
+		database.RetryModeSameTargetOnly,
+		database.RetryModeFailoverFirst,
+		database.RetryModeSameTargetFirst,
+	},
+	{reflect.TypeFor[database.Routing](), "capacity_wait_mode"}: {
+		database.CapacityWaitModeReject,
+		database.CapacityWaitModeWaitWhenExhausted,
+		database.CapacityWaitModeWaitHighestPriority,
+	},
+	{reflect.TypeFor[database.Routing](), "model_list_mode"}: {
+		database.ModelListModeDisabled,
+		database.ModelListModePublicOnly,
+		database.ModelListModePublicAndPassthrough,
+	},
+	{reflect.TypeFor[database.Routing](), "failover_transport_errors"}: {
+		"connect",
+		"write",
+		"timeout",
+		"response",
+		"other",
+	},
+	{reflect.TypeFor[database.Routing](), "failover_duplicate_transport_errors"}: {
+		"connect",
+		"write",
+		"timeout",
+		"response",
+		"other",
+	},
+	{reflect.TypeFor[database.RetryRule](), "mode"}: {
+		database.RetryModeFailoverOnly,
+		database.RetryModeSameTargetOnly,
+		database.RetryModeFailoverFirst,
+		database.RetryModeSameTargetFirst,
+	},
+	{reflect.TypeFor[database.RetryRule](), "transport_errors"}: {
+		"connect",
+		"write",
+		"timeout",
+		"response",
+		"other",
+	},
+	{reflect.TypeFor[sessionkey.Source](), "kind"}: {
+		sessionkey.Header,
+		sessionkey.Query,
+		sessionkey.JSON,
+	},
+	{reflect.TypeFor[database.CatalogFilter](), "mode"}: {
+		"all",
+		"selected",
+		"regex",
+	},
+	{reflect.TypeFor[database.ModelMatch](), "mode"}: {
+		"exact",
+		"contains",
+		"regex",
+	},
+	{reflect.TypeFor[gateway.Publication](), "application"}: {
+		"applied",
+		"failed",
+	},
+	{reflect.TypeFor[observation.Diagnostic](), "source"}: {
+		"policy",
+		"upstream",
+	},
+	{reflect.TypeFor[observation.Diagnostic](), "text_state"}: {
+		"disabled",
+		"omitted",
+		"policy_excluded",
+		"recorded",
+		"unavailable",
+	},
+	{reflect.TypeFor[database.PolicyReference](), "owner_kind"}: {
+		"upstream",
+		"credential",
+		"request_profile",
+	},
+	{reflect.TypeFor[gateway.CatalogStatus](), "state"}: {
+		"unknown",
+		"current",
+		"refresh_failed",
+	},
+	{reflect.TypeFor[database.UpstreamCatalogModels](), "state"}: {
+		"absent",
+		"available",
+	},
+	{reflect.TypeFor[database.CatalogFilterPreview](), "state"}: {
+		"absent",
+		"available",
+	},
+	{reflect.TypeFor[gateway.ActiveCooldown](), "kind"}: {
+		gateway.CooldownKindCooldown,
+		gateway.CooldownKindSuspend,
+	},
+	{reflect.TypeFor[gateway.ActiveCooldown](), "scope"}: {
+		gateway.CooldownScopeUpstream,
+		gateway.CooldownScopeCredential,
+		gateway.CooldownScopeTarget,
+	},
+	{reflect.TypeFor[gateway.RuntimeHealth](), "scope"}: {
+		"current_process",
+	},
+}
+
+// requestOnlyRequiredFields sets exact schema `required` lists on request-only
+// structs defined in internal/database (or embedding them) whose Go struct tags
+// do not carry `required:"false"` / `omitempty`.
+var requestOnlyRequiredFields = map[reflect.Type][]string{
+	reflect.TypeFor[database.UpstreamConfig]():         nil,
+	reflect.TypeFor[database.UpstreamEdit]():           nil,
+	reflect.TypeFor[database.UpstreamConnectionEdit](): nil,
+	reflect.TypeFor[database.UpstreamCatalogPreview](): nil,
+	reflect.TypeFor[database.NewGatewayKey]():          {"request_profile_id"},
+	reflect.TypeFor[database.NewPublicModel]():         {"request_name"},
+	reflect.TypeFor[database.NewModelRule]():           {"mode", "pattern"},
+	reflect.TypeFor[database.ModelEdit]():              nil,
+	reflect.TypeFor[database.ModelRuleEdit]():          nil,
+	reflect.TypeFor[database.ModelMatch]():             {"mode", "pattern"},
+	reflect.TypeFor[database.OutboundProxyInput]():     {"url"},
+	reflect.TypeFor[database.OutboundProxyEdit]():      nil,
+	reflect.TypeFor[database.PolicyInput]():            {"source"},
+	reflect.TypeFor[database.PolicyEdit]():             nil,
+	reflect.TypeFor[database.SystemSettingsPatch]():    nil,
+	reflect.TypeFor[database.TargetLabelInput]():       nil,
+	reflect.TypeFor[CredentialInput]():                 {"material"},
+	reflect.TypeFor[CredentialEditInput]():             nil,
+}
+
+// sharedInputSchemas lists structs reused across both responses and requests
+// whose request-side `required` set is more permissive than the response-side
+// representation. Only these types are cloned into `<OrigName>Input`.
+var sharedInputSchemas = map[reflect.Type][]string{
+	reflect.TypeFor[database.UpstreamConnection]():  nil,
+	reflect.TypeFor[database.ModelAccess]():         nil,
+	reflect.TypeFor[database.PolicyBinding]():       {"policy_id"},
+	reflect.TypeFor[database.ObservationSettings](): nil,
+	reflect.TypeFor[database.CleanupSettings]():     nil,
+	reflect.TypeFor[database.CatalogSettings]():     nil,
+	reflect.TypeFor[database.HealthSettings]():      nil,
+	reflect.TypeFor[database.LifetimesSettings]():   nil,
+}
+
+// sharedIdenticalSchemas lists structs reused verbatim across responses and
+// requests (identical required fields and no nested sharedInputSchemas).
+var sharedIdenticalSchemas = map[reflect.Type]bool{
+	reflect.TypeFor[database.Routing]():         true,
+	reflect.TypeFor[database.RetryRule]():       true,
+	reflect.TypeFor[sessionkey.Source]():        true,
+	reflect.TypeFor[database.CatalogFilter]():   true,
+	reflect.TypeFor[database.UpstreamAuth]():    true,
+	reflect.TypeFor[database.UpstreamRuntime](): true,
+}
+
+// adaptRequestSchema rewrites references to shared response/request structs into
+// `<OrigName>Input` clones while keeping request-only structs under their
+// canonical schema names and exact `required` lists.
+func adaptRequestSchema(reg huma.Registry, s *huma.Schema) *huma.Schema {
+	if s == nil {
+		return nil
+	}
+	mr, _ := reg.(*managementRegistry)
+	return rewriteRequestRefs(mr, s, map[*huma.Schema]bool{})
+}
+
+func rewriteRequestRefs(mr *managementRegistry, s *huma.Schema, visited map[*huma.Schema]bool) *huma.Schema {
+	if s == nil || mr == nil {
+		return s
+	}
+	if s.Ref != "" {
+		if mr.customRefs[s.Ref] {
+			return s
 		}
-		cp := *target
-		seen[target] = &cp
-		applyOptionalClone(reg, target, &cp, seen)
-		regMap[candidate] = &cp
-		return &huma.Schema{Ref: newRef}
+		if cachedRef, ok := mr.inputRefs[s.Ref]; ok {
+			return &huma.Schema{Ref: cachedRef}
+		}
+		origType := mr.TypeFromRef(s.Ref)
+		if origType != nil && sharedIdenticalSchemas[origType] {
+			return s
+		}
+		target := mr.SchemaFromRef(s.Ref)
+		if target == nil {
+			return s
+		}
+		if inputReq, needsClone := sharedInputSchemas[origType]; needsClone {
+			origName := strings.TrimPrefix(s.Ref, schemaRefPrefix)
+			candidate := origName + "Input"
+			newRef := schemaRefPrefix + candidate
+			// Reserve mapping before recursing to guard against recursive types.
+			mr.schemas[candidate] = &huma.Schema{}
+			mr.inputRefs[s.Ref] = newRef
+			cp := cloneSchemaForInput(mr, target, inputReq, visited)
+			mr.schemas[candidate] = cp
+			return &huma.Schema{Ref: newRef}
+		}
+		// Request-only schema: rewrite child $refs in place without renaming.
+		rewriteRequestRefs(mr, target, visited)
+		return s
 	}
-	if existing, ok := seen[orig]; ok {
-		return existing
+	if visited[s] {
+		return s
 	}
+	visited[s] = true
+	for k, prop := range s.Properties {
+		s.Properties[k] = rewriteRequestRefs(mr, prop, visited)
+	}
+	if ap, ok := s.AdditionalProperties.(*huma.Schema); ok {
+		s.AdditionalProperties = rewriteRequestRefs(mr, ap, visited)
+	}
+	if s.Items != nil {
+		s.Items = rewriteRequestRefs(mr, s.Items, visited)
+	}
+	for i, sub := range s.OneOf {
+		s.OneOf[i] = rewriteRequestRefs(mr, sub, visited)
+	}
+	for i, sub := range s.AnyOf {
+		s.AnyOf[i] = rewriteRequestRefs(mr, sub, visited)
+	}
+	for i, sub := range s.AllOf {
+		s.AllOf[i] = rewriteRequestRefs(mr, sub, visited)
+	}
+	s.PrecomputeMessages()
+	return s
+}
+
+func cloneSchemaForInput(mr *managementRegistry, orig *huma.Schema, required []string, visited map[*huma.Schema]bool) *huma.Schema {
 	cp := *orig
-	seen[orig] = &cp
-	applyOptionalClone(reg, orig, &cp, seen)
-	return &cp
-}
-
-func isFieldEditSchema(s *huma.Schema) bool {
-	return s != nil && len(s.Properties) == 2 && s.Properties["baseline"] != nil && s.Properties["value"] != nil
-}
-
-func applyOptionalClone(reg huma.Registry, orig, cp *huma.Schema, seen map[*huma.Schema]*huma.Schema) {
-	if cp.Type == huma.TypeObject {
-		// Preserve FieldEdit's baseline requirement; relax Go zero-value defaults.
-		if !isFieldEditSchema(orig) {
-			cp.Required = nil
+	cp.Required = append([]string(nil), required...)
+	if len(orig.Properties) > 0 {
+		cp.Properties = make(map[string]*huma.Schema, len(orig.Properties))
+		for k, v := range orig.Properties {
+			cp.Properties[k] = cloneInlineOrRewriteRef(mr, v, visited)
 		}
-		if len(orig.Properties) > 0 {
-			cp.Properties = make(map[string]*huma.Schema, len(orig.Properties))
-			for k, v := range orig.Properties {
-				cp.Properties[k] = cloneOptionalSchema(reg, v, seen)
-			}
-		}
-		if ap, ok := orig.AdditionalProperties.(*huma.Schema); ok {
-			cp.AdditionalProperties = cloneOptionalSchema(reg, ap, seen)
-		}
+	}
+	if ap, ok := orig.AdditionalProperties.(*huma.Schema); ok {
+		cp.AdditionalProperties = cloneInlineOrRewriteRef(mr, ap, visited)
 	}
 	if orig.Items != nil {
-		cp.Items = cloneOptionalSchema(reg, orig.Items, seen)
+		cp.Items = cloneInlineOrRewriteRef(mr, orig.Items, visited)
 	}
 	if len(orig.OneOf) > 0 {
 		cp.OneOf = make([]*huma.Schema, len(orig.OneOf))
 		for i, sub := range orig.OneOf {
-			cp.OneOf[i] = cloneOptionalSchema(reg, sub, seen)
+			cp.OneOf[i] = cloneInlineOrRewriteRef(mr, sub, visited)
 		}
 	}
 	if len(orig.AnyOf) > 0 {
 		cp.AnyOf = make([]*huma.Schema, len(orig.AnyOf))
 		for i, sub := range orig.AnyOf {
-			cp.AnyOf[i] = cloneOptionalSchema(reg, sub, seen)
+			cp.AnyOf[i] = cloneInlineOrRewriteRef(mr, sub, visited)
 		}
 	}
 	if len(orig.AllOf) > 0 {
 		cp.AllOf = make([]*huma.Schema, len(orig.AllOf))
 		for i, sub := range orig.AllOf {
-			cp.AllOf[i] = cloneOptionalSchema(reg, sub, seen)
+			cp.AllOf[i] = cloneInlineOrRewriteRef(mr, sub, visited)
 		}
 	}
 	cp.PrecomputeMessages()
+	return &cp
 }
 
-func schemaHasAnyRequired(reg huma.Registry, s *huma.Schema, seen map[*huma.Schema]bool) bool {
+func cloneInlineOrRewriteRef(mr *managementRegistry, s *huma.Schema, visited map[*huma.Schema]bool) *huma.Schema {
 	if s == nil {
-		return false
+		return nil
 	}
 	if s.Ref != "" {
-		if mr, ok := reg.(*managementRegistry); ok && mr.customRefs[s.Ref] {
-			return false
-		}
-		s = reg.SchemaFromRef(s.Ref)
-		if s == nil {
-			return false
-		}
+		return rewriteRequestRefs(mr, s, visited)
 	}
-	if seen[s] {
-		return false
-	}
-	seen[s] = true
-	if len(s.Required) > 0 && !isFieldEditSchema(s) {
-		return true
-	}
-	for _, prop := range s.Properties {
-		if schemaHasAnyRequired(reg, prop, seen) {
-			return true
-		}
-	}
-	if ap, ok := s.AdditionalProperties.(*huma.Schema); ok && schemaHasAnyRequired(reg, ap, seen) {
-		return true
-	}
-	if schemaHasAnyRequired(reg, s.Items, seen) {
-		return true
-	}
-	for _, sub := range s.OneOf {
-		if schemaHasAnyRequired(reg, sub, seen) {
-			return true
-		}
-	}
-	for _, sub := range s.AnyOf {
-		if schemaHasAnyRequired(reg, sub, seen) {
-			return true
-		}
-	}
-	for _, sub := range s.AllOf {
-		if schemaHasAnyRequired(reg, sub, seen) {
-			return true
-		}
-	}
-	return false
+	return cloneSchemaForInput(mr, s, s.Required, visited)
 }
 
 // pruneUnreferencedSchemas removes schemas in components/schemas that are no
-// longer referenced by any operation (e.g. strict pre-relaxation copies of
-// request-only types that were cloned into `<Name>Input`).
+// longer referenced by any operation.
 func pruneUnreferencedSchemas(oapi *huma.OpenAPI, reg *managementRegistry) {
 	if oapi == nil || reg == nil {
 		return
@@ -1380,9 +1549,6 @@ func (s *Server) initHuma() {
 	mux := http.NewServeMux()
 	reg := newManagementRegistry(schemaRefPrefix, managementSchemaNamer)
 
-	// Register clean alias for observation.Request.
-	reg.RegisterTypeAlias(reflect.TypeFor[observation.Request](), reflect.TypeFor[ObservationRequestView]())
-
 	cfg := huma.Config{
 		OpenAPI: &huma.OpenAPI{
 			OpenAPI: "3.1.0",
@@ -1453,9 +1619,6 @@ func managementSchemaNamer(t reflect.Type, hint string) string {
 		t = t.Elem()
 	}
 	name := huma.DefaultSchemaNamer(t, hint)
-	if t.PkgPath() == "relay-leaf/backend/internal/observation" && t.Name() == "Request" {
-		return "ObservationRequest"
-	}
 	if t.PkgPath() == "relay-leaf/backend/internal/observation" && t.Name() == "Attempt" {
 		return "ObservationAttempt"
 	}
@@ -2122,11 +2285,10 @@ func (MaintenanceCleanupResult) Schema(reg huma.Registry) *huma.Schema {
 	return &huma.Schema{Ref: schemaRefPrefix + "MaintenanceCleanupResult"}
 }
 
-// ClearCooldownBody represents all 4 valid request forms for
-// POST /runtime/cooldowns/clear (including omitted `scope` for upstream,
-// credential, and target forms).
+// ClearCooldownBody represents all 4 discriminated request forms for
+// POST /runtime/cooldowns/clear. Every variant requires an explicit `scope`.
 type ClearCooldownBody struct {
-	Scope           string `json:"scope,omitempty"`
+	Scope           string `json:"scope"`
 	UpstreamID      string `json:"upstream_id,omitempty"`
 	CredentialID    string `json:"credential_id,omitempty"`
 	NativeInterface string `json:"native_interface,omitempty"`
@@ -2137,33 +2299,41 @@ type ClearCooldownBody struct {
 
 func (ClearCooldownBody) Schema(reg huma.Registry) *huma.Schema {
 	minOne := 1
-	sAll := &huma.Schema{
+	register := func(name string, s *huma.Schema) *huma.Schema {
+		if mr, ok := reg.(*managementRegistry); ok {
+			return mr.registerCustomSchema(name, s)
+		}
+		s.PrecomputeMessages()
+		reg.Map()[name] = s
+		return &huma.Schema{Ref: schemaRefPrefix + name}
+	}
+	refAll := register("ClearCooldownAll", &huma.Schema{
 		Type: huma.TypeObject,
 		Properties: map[string]*huma.Schema{
 			"scope": {Type: huma.TypeString, Enum: []any{"all"}},
 		},
 		Required:             []string{"scope"},
 		AdditionalProperties: false,
-	}
-	sUpstream := &huma.Schema{
+	})
+	refUpstream := register("ClearCooldownUpstream", &huma.Schema{
 		Type: huma.TypeObject,
 		Properties: map[string]*huma.Schema{
 			"scope":       {Type: huma.TypeString, Enum: []any{gateway.CooldownScopeUpstream}},
 			"upstream_id": {Type: huma.TypeString, MinLength: &minOne},
 		},
-		Required:             []string{"upstream_id"},
+		Required:             []string{"scope", "upstream_id"},
 		AdditionalProperties: false,
-	}
-	sCredential := &huma.Schema{
+	})
+	refCredential := register("ClearCooldownCredential", &huma.Schema{
 		Type: huma.TypeObject,
 		Properties: map[string]*huma.Schema{
 			"scope":         {Type: huma.TypeString, Enum: []any{gateway.CooldownScopeCredential}},
 			"credential_id": {Type: huma.TypeString, MinLength: &minOne},
 		},
-		Required:             []string{"credential_id"},
+		Required:             []string{"scope", "credential_id"},
 		AdditionalProperties: false,
-	}
-	sTarget := &huma.Schema{
+	})
+	refTarget := register("ClearCooldownTarget", &huma.Schema{
 		Type: huma.TypeObject,
 		Properties: map[string]*huma.Schema{
 			"scope":            {Type: huma.TypeString, Enum: []any{gateway.CooldownScopeTarget}},
@@ -2173,18 +2343,22 @@ func (ClearCooldownBody) Schema(reg huma.Registry) *huma.Schema {
 			"operation":        {Type: huma.TypeString, MinLength: &minOne},
 			"wire_model":       {Type: huma.TypeString, MinLength: &minOne},
 		},
-		Required:             []string{"credential_id", "native_interface", "version", "operation", "wire_model"},
+		Required:             []string{"scope", "credential_id", "native_interface", "version", "operation", "wire_model"},
 		AdditionalProperties: false,
-	}
+	})
 	union := &huma.Schema{
-		OneOf: []*huma.Schema{sAll, sUpstream, sCredential, sTarget},
+		OneOf: []*huma.Schema{refAll, refUpstream, refCredential, refTarget},
+		Discriminator: &huma.Discriminator{
+			PropertyName: "scope",
+			Mapping: map[string]string{
+				"all":                           refAll.Ref,
+				gateway.CooldownScopeUpstream:   refUpstream.Ref,
+				gateway.CooldownScopeCredential: refCredential.Ref,
+				gateway.CooldownScopeTarget:     refTarget.Ref,
+			},
+		},
 	}
-	if mr, ok := reg.(*managementRegistry); ok {
-		return mr.registerCustomSchema("ClearCooldownBody", union)
-	}
-	union.PrecomputeMessages()
-	reg.Map()["ClearCooldownBody"] = union
-	return &huma.Schema{Ref: schemaRefPrefix + "ClearCooldownBody"}
+	return register("ClearCooldownBody", union)
 }
 
 // ---------------------------------------------------------------------------
@@ -2214,17 +2388,6 @@ func parseOptionalStrictBool(raw string) (bool, error) {
 	case "", "false":
 		return false, nil
 	case "true":
-		return true, nil
-	default:
-		return false, errInvalidInput
-	}
-}
-
-func parseOptionalFlexBool(raw string) (bool, error) {
-	switch strings.ToLower(raw) {
-	case "", "0", "false":
-		return false, nil
-	case "1", "true":
 		return true, nil
 	default:
 		return false, errInvalidInput

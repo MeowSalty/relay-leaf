@@ -70,7 +70,7 @@ type CreateAccountInput struct {
 }
 
 type AccountStateBody struct {
-	Enabled *bool `json:"enabled"`
+	Enabled *bool `json:"enabled" nullable:"false"`
 }
 
 type AccountStateInput struct {

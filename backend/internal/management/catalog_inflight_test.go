@@ -50,20 +50,21 @@ func TestUpstreamCatalogInFlight(t *testing.T) {
 	t.Cleanup(upstream.Close)
 	t.Cleanup(unblockAll)
 	auth := database.UpstreamAuth{Mode: database.UpstreamAuthBearer}
-	ids, err := store.CreateUpstreamAccess(ctx, database.UpstreamConfig{
+	ids, err := store.CreateUpstreamAccessGroup(ctx, database.UpstreamConfig{
 		DefaultBaseURL: &upstream.URL,
 		Connections:    map[database.NativeInterface]database.UpstreamConnection{database.NativeOpenAI: {}},
-	}, database.NewUpstreamCredential{
+	}, []database.NewUpstreamCredential{{
 		Material:       "fixture-token",
 		Authentication: map[database.NativeInterface]database.UpstreamAuth{database.NativeOpenAI: auth},
 		ModelAccess: map[database.NativeInterface]database.ModelAccess{
-			database.NativeOpenAI: {Mode: database.ModelAccessDiscovery, CatalogFilter: &database.CatalogFilter{Mode: "all"}},
+			database.NativeOpenAI: {CatalogFilter: &database.CatalogFilter{Mode: "all"}},
 		},
-	})
+	}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	source, err := store.UpstreamCatalogSource(ctx, ids.CredentialID, database.NativeOpenAI)
+	credentialID := ids.CredentialIDs[0]
+	source, err := store.UpstreamCatalogSource(ctx, credentialID, database.NativeOpenAI)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -91,7 +92,7 @@ func TestUpstreamCatalogInFlight(t *testing.T) {
 		}
 	}
 
-	path := "/credentials/" + strconv.FormatInt(ids.CredentialID, 10)
+	path := "/credentials/" + strconv.FormatInt(credentialID, 10)
 	refreshed := make(chan *httptest.ResponseRecorder, 1)
 	go func() {
 		refreshed <- adminCall(admin, http.MethodPost, path+"/refresh-models", `{"native_interface":"openai","adopt_catalog":true}`, cookie)

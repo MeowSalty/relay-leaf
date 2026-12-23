@@ -38,12 +38,6 @@ var (
 	errNotFound        = errors.New("requested resource was not found")
 )
 
-var kinds = map[string]database.RestrictionKind{
-	"gateway-keys": database.RestrictKey,
-	"credentials":  database.RestrictCredential,
-	"upstreams":    database.RestrictUpstream,
-}
-
 type Server struct {
 	store         *database.Store
 	runtime       *gateway.Runtime
@@ -417,10 +411,6 @@ func inputErrorField(err error) string {
 }
 
 func writeJSON(w http.ResponseWriter, status int, value any) {
-	if status == http.StatusNoContent {
-		w.WriteHeader(status)
-		return
-	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	enc := json.NewEncoder(w)

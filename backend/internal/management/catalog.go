@@ -306,11 +306,6 @@ func (s *Server) getCredentialCatalogStatus(ctx context.Context, input *Credenti
 		return nil, err
 	}
 	native := database.NativeInterface(input.NativeInterface)
-	switch native {
-	case database.NativeOpenAI, database.NativeAnthropic, database.NativeGemini:
-	default:
-		return nil, errInvalidInput
-	}
 	if _, err := s.store.GetUpstreamCredential(ctx, id); err != nil {
 		return nil, err
 	}

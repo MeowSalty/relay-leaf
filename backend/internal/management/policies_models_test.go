@@ -13,11 +13,11 @@ import (
 	"relay-leaf/backend/internal/gateway"
 )
 
-func TestBatchCPoliciesAndModelDelete(t *testing.T) {
-	testManagementDatabases(t, testBatchCPoliciesAndModelDelete)
+func TestPoliciesSummaryAndPublicModelDelete(t *testing.T) {
+	testManagementDatabases(t, testPoliciesSummaryAndPublicModelDelete)
 }
 
-func testBatchCPoliciesAndModelDelete(t *testing.T, config database.Config) {
+func testPoliciesSummaryAndPublicModelDelete(t *testing.T, config database.Config) {
 	t.Helper()
 	ctx := t.Context()
 	store, err := database.Open(ctx, config, database.ReadWriteCreate)
@@ -162,7 +162,7 @@ func testBatchCPoliciesAndModelDelete(t *testing.T, config database.Config) {
 			"policy_bindings":[{"policy_id":"`+hookPolicyID+`","enabled":true,"recovery_memory":false}],
 			"authentication":{"anthropic":{"mode":"bearer"}},
 			"material":"upstream-secret",
-			"model_access":{"anthropic":{"mode":"discovery","models":["wire-v1","wire-v2"]}}
+			"model_access":{"anthropic":{"models":["wire-v1","wire-v2"]}}
 		},
 		"native_passthrough_mode":"disabled"
 	}`, cookie)
