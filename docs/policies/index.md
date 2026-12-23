@@ -45,7 +45,7 @@ Starlark 是源自 Bazel 的类 Python 确定性配置与脚本语言。语法�
 - **零外部模块**：不注入任何外部库（无 `json`、`re`、`time`、`http`、`open` 等模块）；JSON 解析与编码直接通过 `ctx.*_json()` 与 `{"json": ...}` 返回值完成；
 - **可用内置能力**：仅提供标准 Starlark Universe 常量与内置函数（`None`、`True`、`False`、`abs`、`all`、`any`、`bool`、`bytes`、`chr`、`dict`、`dir`、`enumerate`、`fail`、`float`、`getattr`、`hasattr`、`hash`、`int`、`len`、`list`、`max`、`min`、`ord`、`range`、`repr`、`reversed`、`sorted`、`str`、`tuple`、`type`、`zip` 及字符串/列表/字典标准方法）；`print(...)` 为静默空操作；
 - **禁止语法**：禁止 `load(...)`、禁止 `while` 循环（请用有界 `for ... in range(...)`）、禁止递归、禁止顶层 `if`/`for` 与全局变量重赋值；
-- **单次调用完全无状态**：每次钩子调用都会重新初始化模块级全局变量，不能用顶层列表/字典在请求间传值；跨请求记忆必须使用显式开启的 [`recovery_memory`](/policies/reference#恢复记忆-recovery-memory)；
+- **单次调用完全无状态**：每次钩子调用都会重新初始化模块级全局变量，不能用顶层列表/字典在请求间传值；跨请求记忆必须使用显式开启的 [`recovery_memory`](/policies/reference#_4-恢复记忆-recovery-memory)；
 - **管理台行级校验**：保存策略源码时服务端立即编译校验，语法错误或钩子签名不合法会拒绝保存并返回 1-based `line` / `column`，管理台内嵌代码编辑器会直接定位高亮。
 
 ## 4. 资源预算与硬上限
@@ -62,7 +62,7 @@ Starlark 是源自 Bazel 的类 Python 确定性配置与脚本语言。语法�
 | 单条 SSE 帧大小 | `1 MiB` | — | 超出限制时失败 |
 | `continue.delay_ms` | `0`–`30,000 ms` | `60,000 ms`（单请求总计） | 与内置同目标重试共享 `60 s` 纯等待预算 |
 | `isolate.duration_ms` | `1`–`3,600,000 ms`（1h） | — | `reason` 长度 `1`–`64` 字节 |
-| 恢复记忆单条 / 进程总量 | `4 KiB` / 条 | `2048` 条 / `4 MiB` / `30 min` TTL | 仅进程内有效 |
+| 恢复记忆单条 / 进程总量 | `4 KiB` / 条 | `2048` 条 / `4 MiB` / 默认 `30 min` TTL | 仅进程内有效；TTL 可在「系统设置 → 目录与路由」热调（`60`–`86400` 秒） |
 
 ::: info 关于执行单元预算归因
 入口 `prepare_request`、每次尝试的目标 `prepare_request`、以及每个响应/帧/尝试窗口各自拥有一份共享的 `UnitBudget`（`400,000` 步 / `1 MiB` 输入 / `1 MiB` 输出 / `500 ms`）。超出累计预算时，观测诊断会归因到对应阶段作用域，而非简单怪罪链条上最后一份策略。

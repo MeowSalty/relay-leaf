@@ -43,7 +43,7 @@ features:
 | --- | --- |
 | 了解项目定位、设计原则与适用边界 | [介绍与定位](/guide/introduction) |
 | 5 分钟完成构建、管理员初始化与首个上游接入 | [快速开始](/guide/quick-start) |
-| 查阅全部 CLI 命令、环境变量、PostgreSQL 与日志配置 | [部署与运维](/guide/deployment) |
+| 查阅 Docker、一键安装、CLI 命令、环境变量与 PostgreSQL 配置 | [部署与运维](/guide/deployment) |
 | 理解上游、凭据认证继承、请求配置与发布生效机制 | [核心概念与配置](/guide/concepts) |
 | 配置模型映射、软粘性、超时、重试规则与动态健康分层 | [路由、粘性与故障转移](/guide/routing) |
 | 编写 Starlark 策略脚本（清理、修复、重试、隔离、记忆） | [Starlark 策略脚本](/policies/) |

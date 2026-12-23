@@ -45,7 +45,7 @@ RelayLeaf 内置异步、低侵入的请求观测与实时运行态监控，帮�
 
 除历史观测库外，管理台还在「运行概览」「上游接入」「上游凭据」与「明细观测」页面提供完全基于进程内存的实时视图（零额外磁盘 I/O）：
 - **运行态健康（`GET /api/admin/v1/runtime/health`）**：
-  - 支持可选查询参数 `upstream_id`、`credential_id` 与 `include_buckets=1`；展示 `1 小时` 滚动窗口（`12 × 5 分钟` 桶）内各上游与凭据的请求结果分布、颗粒走势与 `TTFB` / `TTFT` / `Duration` 窗口 P50/P95 及分桶 Min/P50/P95/Max 分布；无近期调用且无阻挡时如实呈现中性「待观测」状态，不发送主动探测；
+  - 支持可选查询参数 `upstream_id`、`credential_id` 与 `include_buckets=true`（仅接受严格 `true` / `false`）；展示 `1 小时` 滚动窗口（`12 × 5 分钟` 桶）内各上游与凭据的请求结果分布、颗粒走势与 `TTFB` / `TTFT` / `Duration` 窗口 P50/P95 及分桶 Min/P50/P95/Max 分布；无近期调用且无阻挡时如实呈现中性「待观测」状态，不发送主动探测；
   - 展示短窗口（默认 `60 秒`，可在「系统设置 → 目录与路由」热调 `10`–`600` 秒）动态健康指标（`error_rate`、`smoothed_ttfb_ms`、`tokens_per_sec`、`health_tier`），单上游/单凭据详情同步拆解活跃短窗子目标（`short_window_targets`），按降级与错误率优先排序；
   - 追踪当前进程生命周期内的最近调用、最近成功与结构化最近失败摘要（`last_call_at`、`last_success_at`、`last_failure`，不含自由错误文本或正文），以及当前并发占用与并发满额排队关联计数（`waiting_capacity_total`、`waiting_capacity`）；
   - 列出当前全部活跃冷却（`cooldown`）与挂起隔离（`suspend`）条目，并支持按上游、凭据、单个目标或全局一键解除全部冷却与隔离；管理台内各 5 分钟颗粒支持点击直接下钻至对应时间段的「明细观测」。

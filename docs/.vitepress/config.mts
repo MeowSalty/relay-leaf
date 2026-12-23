@@ -134,7 +134,7 @@ export default defineConfig({
     },
 
     footer: {
-      message: 'RelayLeaf — 单实例原生 AI API 网关',
+      message: 'RelayLeaf — 单实例原生 AI API 网关 · 基于 <a href="https://github.com/MeowSalty/relay-leaf/blob/main/LICENSE" target="_blank" rel="noreferrer">Apache-2.0 许可证</a> 开源',
       copyright: '由 VitePress 构建',
     },
   },

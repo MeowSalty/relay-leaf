@@ -16,7 +16,7 @@
 
 ## 2. 权威来源与真实性原则
 
-1. **以已实现代码为唯一用户文档事实**：用户文档只写当前代码**已经实现并可运行**的行为、参数、默认值、上限与错误码。规划中或未实现能力不得冒充可用功能写入正文；确需说明边界时，明确标注为“当前不支持”或“非首版范围”。
+1. **以已实现代码为唯一用户文档事实**：用户文档只写当前代码**已经实现并可运行**的行为、参数、默认值、上限与错误码。规划中或未实现能力不得冒充可用功能写入正文；确需说明边界时，明确标注为“当前不支持”或“不在当前版本范围内”。
 2. **禁止口头记忆参数**：涉及 CLI 参数、环境变量、HTTP 端点、错误码、默认 TTL/上限或 Starlark 回调字段时，必须对照 `backend/` 代码、`api/openapi.json` 或 `api/management.md` 核对后再修改。
 3. **安全与脱敏示例**：文档中所有密钥、凭据、DSN 密码、代理口令必须使用明显占位符（如 `<gateway-key>`、`<upstream-api-key>`、`replace-me`），严禁写入真实密钥或内网真实地址。
 
@@ -49,9 +49,7 @@
 
 - 新增或重命名页面时，同步更新 `docs/.vitepress/config.mts` 中的 `sidebar`（必要时更新 `nav`）并检查页内交叉链接。
 - 依赖与锁文件：`docs/package.json` 与 `docs/pnpm-lock.yaml` 纳入版本控制；`docs/node_modules/`、`docs/.vitepress/cache/`、`docs/.vitepress/dist/` 由 `docs/.gitignore` 忽略。
-- 开源仓库地址或自定义域名确定后：
-  1. 在 `docs/.vitepress/config.mts` 补充 `socialLinks` 与 `editLink`。
-  2. 如使用 GitHub Pages 项目页，`.github/workflows/docs.yml` 会自动将 `VITEPRESS_BASE` 设为 `/<repo-name>/`；若绑定自定义根域名，在仓库 Settings → Variables 中新增 `DOCS_BASE=/` 即可。
+- 仓库与发布配置：`docs/.vitepress/config.mts` 已配置 `MeowSalty/relay-leaf` 的 `socialLinks` 与 `editLink`；GitHub Pages 部署由 `.github/workflows/docs.yml` 驱动，项目页默认将 `VITEPRESS_BASE` 设为 `/<repo-name>/`，若后续绑定自定义根域名，在仓库 Settings → Variables 中新增 `DOCS_BASE=/` 即可。
 
 ## 6. 本地预览与修改验收
 

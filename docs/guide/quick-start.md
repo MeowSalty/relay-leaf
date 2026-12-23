@@ -2,8 +2,8 @@
 
 本指南带你从源码构建 RelayLeaf，初始化首个管理员账号、启动服务，并在管理台完成第一个上游接入与 API 调用测试。
 
-::: tip 直接部署预编译二进制
-如果你不需要从源码编译，可以在 Linux / macOS 上直接使用一键安装脚本部署（自动适配 `systemd` / `OpenRC`），详见 [部署与运维 — 二进制一键安装与服务管理](./deployment.md#二进制一键安装与服务管理)。
+::: tip 使用 Docker 或预编译二进制直接部署
+如果你不需要从源码编译，可以直接使用官方 Docker 镜像（`ghcr.io/meowsalty/relay-leaf`，见 [部署与运维 — Docker 部署](./deployment.md#docker-部署)），或在 Linux / macOS 上使用一键安装脚本部署（自动适配 `systemd` / `OpenRC`，见 [二进制一键安装与服务管理](./deployment.md#二进制一键安装与服务管理)）。
 :::
 
 ## 环境要求
@@ -14,7 +14,7 @@
 | --- | --- | --- |
 | **Go** | `1.26` | 构建后端服务（`GOTOOLCHAIN=local`） |
 | **Node.js** | `20.19+` 或 `22.12+` | 仅用于构建管理界面静态资源，运行时不需要 |
-| **pnpm** | `10.34.5` | 安装与构建前端依赖 |
+| **pnpm** | `10.x` | 安装与构建前端依赖 |
 | **Task**（可选） | `v3` | 仓库提供 [Taskfile.yml](https://taskfile.dev/) 简化常用命令 |
 | **PowerShell 7（`pwsh`）** | `7.x` | 仓库内嵌构建脚本 `backend/build-admin.ps1` 使用 PowerShell |
 

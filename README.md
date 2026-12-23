@@ -14,6 +14,7 @@
   <a href="https://go.dev/"><img src="https://img.shields.io/badge/Go-1.26-00ADD8?logo=go&logoColor=white" alt="Go 1.26" /></a>
   <a href="https://meowsalty.github.io/relay-leaf/"><img src="https://img.shields.io/badge/Docs-VitePress-2E6F56?logo=vitepress&logoColor=white" alt="Docs" /></a>
   <a href="https://github.com/MeowSalty/relay-leaf/issues"><img src="https://img.shields.io/github/issues/MeowSalty/relay-leaf" alt="Issues" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache_2.0-blue" alt="License: Apache-2.0" /></a>
 </p>
 
 直接透传 OpenAI、Anthropic、Gemini 原生协议，不做隐式跨协议魔改。<br />
@@ -61,9 +62,23 @@ curl -fsSL https://raw.githubusercontent.com/MeowSalty/relay-leaf/main/scripts/i
 
 支持通过 `--version`、`--mirror`、`--binary-only`、`--uninstall` 等参数自定义安装、升级与卸载，完整说明与手动服务模板（`deploy/systemd/`、`deploy/openrc/`）见 [部署与运维](docs/guide/deployment.md#二进制一键安装与服务管理)。
 
+### Docker 部署
+
+官方多架构镜像（`linux/amd64`、`linux/arm64`）发布于 GHCR：`ghcr.io/meowsalty/relay-leaf`，默认工作目录与数据卷为 `/app/data`：
+
+```bash
+# 1. 首次初始化数据库与首个管理员（终端交互输入密码，不回显）
+docker run --rm -it -v ./data:/app/data ghcr.io/meowsalty/relay-leaf admin init --username admin
+
+# 2. 启动容器（默认监听 0.0.0.0:8080，SQLite 写入 /app/data/relay-leaf.db）
+docker run -d --name relay-leaf -p 8080:8080 -v ./data:/app/data ghcr.io/meowsalty/relay-leaf
+```
+
+PostgreSQL 容器配置与镜像标签说明见 [部署与运维 — Docker 部署](docs/guide/deployment.md#docker-部署)。
+
 ### 从源码构建
 
-构建带内嵌管理台的单文件二进制需要 **Go 1.26**、**Node.js 20.19+ / 22.12+**、**pnpm 10.34.5**、**[Task v3](https://taskfile.dev/)** 和 **PowerShell 7（`pwsh`）**（Node 仅用于前端打包，部署运行只需最终二进制）。
+构建带内嵌管理台的单文件二进制需要 **Go 1.26**、**Node.js 20.19+ / 22.12+**、**pnpm 10**、**[Task v3](https://taskfile.dev/)** 和 **PowerShell 7（`pwsh`）**（Node 仅用于前端打包，部署运行只需最终二进制）。
 
 ```powershell
 # 1. 安装前后端依赖
@@ -89,7 +104,7 @@ task run '--' --listen 127.0.0.1:8080
 
 - [介绍与定位](docs/guide/introduction.md) — 设计取舍、适用场景与当前边界
 - [快速开始](docs/guide/quick-start.md) — 完整构建、初始化与首次调用步骤
-- [部署与运维](docs/guide/deployment.md) — CLI 命令、PostgreSQL、环境变量与反向代理
+- [部署与运维](docs/guide/deployment.md) — Docker、一键安装、CLI 命令、PostgreSQL、环境变量与反向代理
 - [核心概念与配置](docs/guide/concepts.md) — 上游、凭据继承、代理、模型名单与发布机制
 - [路由、粘性与故障转移](docs/guide/routing.md) — 模型解析、粘性追踪、超时、重试与动态健康
 - [用量与观测诊断](docs/guide/observability.md) — 统计视图、实时运行态与数据保留
@@ -111,3 +126,7 @@ task run '--' --listen 127.0.0.1:8080
 | `task docs:dev` / `task docs:build` | 本地预览文档站 / 构建并检查站内死链 |
 
 更多开发约定与接口契约见 [本地开发与文档协作](docs/development/contributing.md)、[OpenAPI 3.1 规范](api/openapi.json) 与 [管理 API 行为契约](api/management.md)。
+
+## 许可证
+
+本项目基于 [Apache License 2.0](LICENSE) 开源。

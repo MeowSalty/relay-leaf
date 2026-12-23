@@ -107,6 +107,57 @@ relay-leaf version
 - 向 `stdout` 输出 `relay-leaf <version> (<commit> <build_date>)`（例如 `relay-leaf v0.1.0 (abc1234 2026-04-01T12:00:00Z)`），退出码为 `0`；
 - 传入多余参数时返回用法错误（退出码 `2`）。
 
+## Docker 部署
+
+官方多架构容器镜像（`linux/amd64`、`linux/arm64`）发布于 GitHub Container Registry：`ghcr.io/meowsalty/relay-leaf`（提供 `latest` 与语义化版本标签，如 `0.1.0`、`0.1`）。
+
+镜像内默认配置：
+- 以非 root 用户（`appuser`）运行，默认工作目录与数据卷均为 `/app/data`；
+- 预设 `RELAY_LEAF_LISTEN=0.0.0.0:8080` 与 `RELAY_LEAF_CATALOG_CACHE_DIR=/app/data/catalog`；
+- **未预设** `RELAY_LEAF_SQLITE_PATH`：默认 SQLite 模式下自动读写工作目录 `/app/data/relay-leaf.db`，切换 PostgreSQL 时可直接传入 `RELAY_LEAF_DB_ENGINE=postgres` 与 `RELAY_LEAF_POSTGRES_DSN`，无需额外清理环境变量。
+
+### 使用 SQLite（默认）
+
+```bash
+# 1. 拉取镜像
+docker pull ghcr.io/meowsalty/relay-leaf:latest
+
+# 2. 首次初始化数据库与首个管理员（终端交互输入密码，不回显）
+docker run --rm -it \
+  -v ./data:/app/data \
+  ghcr.io/meowsalty/relay-leaf admin init --username admin
+
+# 3. 启动网关服务（挂载同一数据目录并映射端口）
+docker run -d --name relay-leaf --restart unless-stopped \
+  -p 8080:8080 \
+  -v ./data:/app/data \
+  ghcr.io/meowsalty/relay-leaf
+```
+
+::: tip 数据目录权限与端口暴露
+容器以非 root 用户（`appuser`）运行，使用主机绑定目录（`./data`）时请确保该目录可写，或改用 Docker 命名卷（如 `-v relay-leaf-data:/app/data`）。生产环境前置反向代理时，建议将端口映射收窄为 `-p 127.0.0.1:8080:8080`。
+:::
+
+### 连接 PostgreSQL
+
+直接传入 PostgreSQL 环境变量即可开箱使用（仍建议挂载 `/app/data` 持久化 `Models.dev` 目录缓存）：
+
+```bash
+# 1. 初始化 PostgreSQL 空库与首个管理员
+docker run --rm -it \
+  -e RELAY_LEAF_DB_ENGINE=postgres \
+  -e RELAY_LEAF_POSTGRES_DSN="postgres://relay_user:replace-me@postgres:5432/relay_leaf?sslmode=disable" \
+  ghcr.io/meowsalty/relay-leaf admin init --username admin
+
+# 2. 启动网关服务
+docker run -d --name relay-leaf --restart unless-stopped \
+  -p 127.0.0.1:8080:8080 \
+  -v ./data:/app/data \
+  -e RELAY_LEAF_DB_ENGINE=postgres \
+  -e RELAY_LEAF_POSTGRES_DSN="postgres://relay_user:replace-me@postgres:5432/relay_leaf?sslmode=disable" \
+  ghcr.io/meowsalty/relay-leaf
+```
+
 ## 二进制一键安装与服务管理
 
 对于不使用 Docker 的 Linux / macOS 主机，仓库提供了 POSIX `sh` 脚本 `scripts/install.sh` 与独立服务模板（`deploy/systemd/`、`deploy/openrc/`）：
@@ -129,19 +180,19 @@ curl -fsSL https://raw.githubusercontent.com/MeowSalty/relay-leaf/main/scripts/i
 curl -fsSL https://raw.githubusercontent.com/MeowSalty/relay-leaf/main/scripts/install.sh | sudo sh -s -- --uninstall
 ```
 
-常用脚本参数（均可通过 `scripts/install.sh --help` 查看，也支持同名环境变量覆盖）：
+常用脚本参数（均可通过 `scripts/install.sh --help` 查看；除 `--uninstall` 与 `--purge` 仅支持命令行参数外，其余安装参数均支持对应的 `RELAY_LEAF_*` 环境变量覆盖，命令行参数优先级更高）：
 
 | 参数 | 默认值 | 说明 |
 | --- | --- | --- |
 | `--version <tag>` | 最新正式版 | 指定要安装的 Release 版本号（如 `v0.1.0`） |
-| `--mirror <url-prefix>` | 空 | 自定义 GitHub 下载镜像/代理前缀 |
+| `--mirror <url-prefix>` | 空 | 自定义 GitHub 下载镜像/代理前缀（仅代理压缩包与 `checksums.txt` 下载，不代理 GitHub API 最新版本查询；若无法直连 GitHub API，请搭配 `--version` 使用） |
 | `--bin-dir <dir>` | `/usr/local/bin` | 二进制安装目录 |
 | `--data-dir <dir>` | `/var/lib/relay-leaf` | SQLite 数据库与模型目录缓存所在目录 |
 | `--config-dir <dir>` | `/etc/relay-leaf` | 环境文件 `relay-leaf.env` 所在目录 |
 | `--service-user <user>` | `relay-leaf` | 系统服务运行用户 |
 | `--binary-only` | 关闭 | 仅安装/升级二进制，跳过服务配置 |
 | `--force` | 关闭 | 即使与当前版本一致也强制重新下载安装 |
-| `--uninstall` / `--purge` | 关闭 | 卸载服务与二进制；附加 `--purge` 同时删除配置与数据目录 |
+| `--uninstall` / `--purge` | 关闭 | 仅命令行参数（无对应 `RELAY_LEAF_*` 环境变量）；卸载服务与二进制，附加 `--purge` 同时删除配置与数据目录 |
 
 ::: tip 首次安装后的初始化
 脚本不会自动设置管理员密码。首次安装完成后，请按脚本末尾提示加载 `/etc/relay-leaf/relay-leaf.env` 执行 `relay-leaf admin init --username admin`，再启动服务（`systemctl enable --now relay-leaf` 或 `rc-update add relay-leaf default && rc-service relay-leaf start`）。
@@ -158,13 +209,13 @@ curl -fsSL https://raw.githubusercontent.com/MeowSalty/relay-leaf/main/scripts/i
 | 环境变量 | 适用命令 | 合法取值 | 默认值 | 说明 |
 | --- | --- | --- | --- | --- |
 | `RELAY_LEAF_LISTEN` | `serve` | 合法 `host:port` | `127.0.0.1:8080` | 缺省监听地址，可被 `--listen` 覆盖 |
-| `RELAY_LEAF_LOG_LEVEL` | `serve` | `debug` / `info` / `warn` / `error` | `info` | 运维日志最低级别（大小写不敏感）；非法值以退出码 `2` 拒绝启动 |
+| `RELAY_LEAF_LOG_LEVEL` | `serve` | `debug` / `info` / `warn`（或 `warning`） / `error` | `info` | 运维日志最低级别（大小写不敏感）；非法值以退出码 `2` 拒绝启动 |
 | `RELAY_LEAF_LOG_FORMAT` | `serve` | `text` / `json` | `text` | 运维日志格式；非法值以退出码 `2` 拒绝启动 |
 | `RELAY_LEAF_LOG_SOURCE` | `serve` | `true` / `false` | `false` | 是否在日志中附带 Go 源文件与行号；非法值以退出码 `2` 拒绝启动 |
-| `RELAY_LEAF_DB_ENGINE` | 全部 | `sqlite` / `postgres` | `sqlite` | 数据库引擎（区分大小写） |
-| `RELAY_LEAF_SQLITE_PATH` | 全部 | 普通文件路径（父目录须存在） | `relay-leaf.db` | SQLite 文件路径；设置 `postgres` 引擎时禁止同时设置此项 |
-| `RELAY_LEAF_POSTGRES_DSN` | 全部 | `postgres://` 或 `postgresql://` 单主机 URL | 空（Postgres 必填） | PostgreSQL 连接串；使用 `sqlite` 引擎时禁止同时设置此项 |
-| `RELAY_LEAF_CATALOG_CACHE_DIR` | 全部 | 目录路径 | SQLite：`<db>.catalog`<br>Postgres：`relay-leaf.catalog` | 本地存放 `Models.dev` 目录快照文件的持久目录 |
+| `RELAY_LEAF_DB_ENGINE` | `serve` / `admin` | `sqlite` / `postgres` | `sqlite` | 数据库引擎（区分大小写） |
+| `RELAY_LEAF_SQLITE_PATH` | `serve` / `admin` | 普通文件路径（父目录须存在） | `relay-leaf.db` | SQLite 文件路径；设置 `postgres` 引擎时禁止同时设置此项 |
+| `RELAY_LEAF_POSTGRES_DSN` | `serve` / `admin` | `postgres://` 或 `postgresql://` 单主机 URL | 空（Postgres 必填） | PostgreSQL 连接串；使用 `sqlite` 引擎时禁止同时设置此项 |
+| `RELAY_LEAF_CATALOG_CACHE_DIR` | `serve` / `admin` | 目录路径 | SQLite：`<db>.catalog`<br>Postgres：`relay-leaf.catalog` | 本地存放 `Models.dev` 目录快照文件的持久目录 |
 | `RELAY_LEAF_OBSERVATION_TTL` | `serve` | Go duration，`1s`–`8760h` | `168h`（7 天） | 请求观测主记录保留时长（Go duration 不支持 `d` 单位，请用 `h`）。未设置时由数据库「系统设置」权威管理并跨重启保留；显式传入时启动期应用并锁定该字段为只读 |
 | `RELAY_LEAF_DIAGNOSTIC_TTL` | `serve` | Go duration，`1s`–`8760h` | `24h` | 可选诊断文本独立保留时长。未设置时由数据库「系统设置」权威管理；显式传入时启动期应用并锁定该字段为只读 |
 | `RELAY_LEAF_OBSERVATION_MAX_GROUPS` | `serve` | 整数 `1`–`1000000` | `100000` | 最多保留的请求观测记录条数。未设置时由数据库「系统设置」权威管理；显式传入时启动期应用并锁定该字段为只读 |
@@ -202,9 +253,9 @@ export RELAY_LEAF_POSTGRES_DSN="postgres://relay_user:replace-me@127.0.0.1:5432/
 - 连接 URL 仅允许**单一主机**与明确的数据库名（不允许逗号分隔多主机或查询参数覆写主机/库名）；
 - 数据库角色须在 `public` schema 具备建表（初始化阶段）和读写权限。
 
-### 数据库结构兼容性说明
+### 数据库结构基线与兼容性
 
-启动或执行 `admin` 命令时，程序会核验表结构与初始化标记。在当前首发前版本中，若遇到不兼容的旧库结构，程序会**保留原库不做破坏性修改**并报错退出；你可以备份旧库后，指向新的空库重新执行 `admin init`。
+`v0.1.0` 确立正式数据库结构**基线 1**（初始化标记 `relay_initialization.schema_version = 1`）。启动 `serve` 或执行 `admin` 命令时，程序会核验表结构与 `schema_version`：若遇到与当前二进制不兼容的数据库结构，程序会**保留原库不做破坏性修改**并报错退出（不会静默重建或覆盖已有数据）。建议在未来版本升级前先备份 SQLite 文件或 PostgreSQL 数据库。
 
 ### 后台自动维护与 SQLite 空间整理
 

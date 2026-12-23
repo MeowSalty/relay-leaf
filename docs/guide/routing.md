@@ -59,7 +59,7 @@ RelayLeaf 的所有调度策略都在 **Request Profile** 的 `routing` 字段�
 适合在多上游环境下提高 Prompt Cache 命中率。
 
 - **显式开启**：必须在 Request Profile 中将 `routing.soft_affinity` 设为 `true`（仅声明会话提取来源不会自动开启粘性）。
-- **会话来源提取**：通过 `routing.session_sources` 按序声明最多 `16` 条来源（或兼容使用 `routing.session_header`），每条支持：
+- **会话来源提取**：通过 `routing.session_sources` 按序声明最多 `16` 条来源，每条支持：
   - `kind`: `"header"`、`"query"` 或 `"json"`（点分路径，最多 `6` 段、`256` 字节，仅检查 `<= 2 MiB` 的请求体）；
   - `group`: 可选等价命名空间，不同来源设置相同 `group` 时共享同一粘性键；
   - 禁止使用认证/敏感名称（如 `authorization`、`cookie`、`x-api-key`、`x-goog-api-key`、`key`、`previous_response_id` 等）。
@@ -146,7 +146,7 @@ RelayLeaf 的所有调度策略都在 **Request Profile** 的 `routing` 字段�
 | 上游返回 `402`，或错误码为 `insufficient_quota` / `billing_hard_limit_reached` | 凭据（`credential`） | `insufficient_balance` | `health.auto_suspend_insufficient_balance` |
 | 上游返回 `404` 且错误码为 `model_not_found` | 目标（`target`） | `model_not_found` | `health.auto_suspend_model_not_found` |
 
-此外，Starlark 策略也可通过 `isolate` 动作在 `target`、`credential`、`upstream` 粒度施加受控冷却（最长 `1h`）或挂起隔离。管理员可随时在管理台「运行概览」的通道运行态面板手动解除冷却与隔离，或调用 `POST /api/admin/v1/runtime/cooldowns/clear` 按上游、凭据、单个目标解除，也可提交 `{"scope": "all"}` **全局一键解除全部冷却与隔离**（不修改持久配置，也不中断在途请求）。
+此外，Starlark 策略也可通过 `isolate` 动作在 `target`、`credential`、`upstream` 粒度施加受控冷却（最长 `1h`）或挂起隔离。管理员可随时在管理台「运行概览」的通道运行态面板手动解除冷却与隔离，或调用 `POST /api/admin/v1/runtime/cooldowns/clear` 并显式指定 `scope`（`upstream` / `credential` / `target` / `all`）按上游、凭据、单个目标或全局一键解除全部冷却与隔离（不修改持久配置，也不中断在途请求）。
 
 ### 动态健康观测与速度档位分层（`dynamic_tiering`）
 

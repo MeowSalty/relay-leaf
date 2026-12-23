@@ -124,4 +124,4 @@
 - **两类作用域**：
   - `"independent"`：仅按调用方 + 会话隔离，可在 `request_profile`、`upstream`、`credential` 任一层级使用，后续通过 `ctx.memory` 读取；
   - `"target"`：进一步绑定到具体 `(upstream, credential, native, version, wire_model)`，仅限 `upstream` / `credential` 挂接层使用，后续通过 `ctx.target_memory` 读取。
-- **两阶段确认写入**：在准备或响应阶段通过 `"memory": {"action": "write", ...}` 提出写入后，会进入 `ctx.pending_memory`；需在响应/尝试窗口返回 `"confirm_memory": True` 且满足采纳证据（`evidence` 与可选 `require_delivery`）后才会真正写入内存存储（单条上限 `4 KiB` JSON，默认 TTL `30 分钟`，全局上限 `2048` 条 / `4 MiB`）。完整闭环写法参见 [常见策略示例 — 示例 4：会话恢复记忆](/policies/examples#示例-4-会话恢复记忆-recovery-memory-两阶段确认闭环)。
+- **两阶段确认写入**：在准备或响应阶段通过 `"memory": {"action": "write", ...}` 提出写入后，会进入 `ctx.pending_memory`；需在响应/尝试窗口返回 `"confirm_memory": True` 且满足采纳证据（`evidence` 与可选 `require_delivery`）后才会真正写入内存存储（单条上限 `4 KiB` JSON，默认 TTL `30 分钟`，可在系统设置热调 `60`–`86400` 秒；全局上限 `2048` 条 / `4 MiB`）。完整闭环写法参见 [常见策略示例 — 示例 4：会话恢复记忆](/policies/examples#示例-4-会话恢复记忆-recovery-memory-两阶段确认闭环)。

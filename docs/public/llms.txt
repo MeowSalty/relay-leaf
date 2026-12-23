@@ -13,7 +13,7 @@
 
 - [介绍与定位](https://meowsalty.github.io/relay-leaf/guide/introduction): 设计取舍、核心能力与边界说明。
 - [快速开始](https://meowsalty.github.io/relay-leaf/guide/quick-start): 构建、初始化管理员与首次原生协议调用。
-- [部署与运维](https://meowsalty.github.io/relay-leaf/guide/deployment): CLI 子命令、一键安装脚本、环境变量全表、SQLite/PostgreSQL 部署与反向代理配置。
+- [部署与运维](https://meowsalty.github.io/relay-leaf/guide/deployment): CLI 子命令、Docker 部署（`ghcr.io/meowsalty/relay-leaf`，数据卷 `/app/data`）、一键安装脚本、环境变量全表、SQLite/PostgreSQL 部署与反向代理配置。
 - [核心概念与配置](https://meowsalty.github.io/relay-leaf/guide/concepts): 上游、凭据继承、独立代理、模型目录同步与发布机制。
 - [路由、粘性与故障转移](https://meowsalty.github.io/relay-leaf/guide/routing): 模型解析、会话软粘性、Responses 引用追踪、动态健康与隔离。
 - [用量与观测诊断](https://meowsalty.github.io/relay-leaf/guide/observability): 请求/尝试时间线、统计分析、实时状态与脱敏策略。

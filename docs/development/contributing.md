@@ -6,12 +6,17 @@
 
 ```text
 relay-leaf/
+├── .github/      # CI、文档发布、二进制与容器镜像 Release 工作流
 ├── api/          # 管理 API OpenAPI 3.1 规范（openapi.json）与行为契约（management.md）
 ├── backend/      # Go 服务端模块（数据面、管理 API、ent Schema、Starlark 宿主、内嵌前端打包）
-├── frontend/     # React 19 + TypeScript + Vite 7 + Tailwind CSS v4 管理台源码（含生成类型 src/api.generated.ts）
+├── deploy/       # systemd 与 OpenRC 手动部署服务模板
 ├── docs/         # VitePress 用户文档站源码（本站点）
-├── Taskfile.yml  # 统一构建、开发、测试、API 生成与文档任务入口
-└── README.md     # 项目门面说明
+├── frontend/     # React 19 + TypeScript + Vite 7 + Tailwind CSS v4 管理台源码（含生成类型 src/api.generated.ts）
+├── scripts/      # Linux / macOS 二进制一键安装与服务管理脚本（install.sh）
+├── Dockerfile    # 多阶段多架构容器镜像构建定义
+├── LICENSE       # Apache License 2.0 许可证
+├── README.md     # 项目门面说明
+└── Taskfile.yml  # 统一构建、开发、测试、API 生成与文档任务入口
 ```
 
 各子目录均附有对应的工程约定文件（`backend/AGENTS.md`、`frontend/AGENTS.md`、`docs/AGENTS.md`），修改对应目录前建议先快速阅读。
@@ -20,7 +25,7 @@ relay-leaf/
 
 本地开发需已安装：
 - **Go `1.26`**（项目 Task 命令固定 `GOTOOLCHAIN=local`）
-- **Node.js `20.19+` 或 `22.12+`** 与 **`pnpm 10.34.5`**
+- **Node.js `20.19+` 或 `22.12+`** 与 **`pnpm 10`**
 - **[Task v3](https://taskfile.dev/)** 与 **PowerShell 7（`pwsh`）**
 
 在仓库根目录恢复依赖：
@@ -84,4 +89,3 @@ task test '--' ./internal/database -run '^TestMinimalAccess$/^postgres$' -count=
 
 - **默认项目页模式**：自动将站点路径 `VITEPRESS_BASE` 设为 `/<仓库名>/`；
 - **自定义根域名模式**：在 GitHub 仓库的 **Settings → Secrets and variables → Actions → Variables** 中新增变量 `DOCS_BASE`，值为 `/` 即可。
-- 开源仓库地址确定后，可在 `docs/.vitepress/config.mts` 中取消注释 `socialLinks` 与 `editLink` 并填入实际仓库地址。
