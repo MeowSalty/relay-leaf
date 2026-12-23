@@ -2,6 +2,7 @@
 .github/
 .codex/
 .zcode/
+/.task/
 design/
 docs/*
 !docs/public/
@@ -10,14 +11,20 @@ docs/public/*
 api/
 dist/
 *.md
+release-notes.md
 
 **/node_modules/
 frontend/dist/
+frontend/.vite/
 backend/internal/adminweb/dist/
 backend/relay-leaf
 backend/relay-leaf.exe
 backend/*.db
 backend/*.db-*
+backend/*.db.bak
+backend/*.db.catalog/
+backend/*.catalog/
+relay-leaf.db*
 
 Dockerfile
 docker-compose*.yml

@@ -14,3 +14,5 @@ relay-leaf.db-*
 relay-leaf.db.bak
 relay-leaf.db.catalog/
 relay-leaf.catalog/
+/dist/
+/release-notes.md

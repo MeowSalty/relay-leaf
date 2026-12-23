@@ -58,7 +58,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v7
         with:
-          node-version: 'lts/*'
+          node-version: '26'
           cache: pnpm
           cache-dependency-path: frontend/pnpm-lock.yaml
 
@@ -67,6 +67,51 @@ jobs:
 
       - name: Typecheck & Build
         run: pnpm run build
+
+  adminweb:
+    name: Admin Web Embed (Go + Frontend)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Go
+        uses: actions/setup-go@v7
+        with:
+          go-version: '1.26.x'
+          check-latest: true
+          cache-dependency-path: backend/go.sum
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6
+        with:
+          version: 10
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '26'
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
+
+      - name: Build management frontend
+        working-directory: frontend
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm run build
+
+      - name: Build backend with embedded admin UI
+        run: |
+          set -euo pipefail
+          cleanup() {
+            rm -rf backend/internal/adminweb/dist backend/relay-leaf
+          }
+          trap cleanup EXIT
+          rm -rf backend/internal/adminweb/dist
+          mkdir -p backend/internal/adminweb/dist
+          cp -r frontend/dist/. backend/internal/adminweb/dist/
+          test -f backend/internal/adminweb/dist/index.html
+          (cd backend && GOTOOLCHAIN=local go build -tags adminweb -o ./relay-leaf ./cmd/relay-leaf)
 
   openapi:
     name: OpenAPI & TS Sync
@@ -90,7 +135,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v7
         with:
-          node-version: 'lts/*'
+          node-version: '26'
           cache: pnpm
           cache-dependency-path: frontend/pnpm-lock.yaml
 
@@ -131,7 +176,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v7
         with:
-          node-version: 'lts/*'
+          node-version: '26'
           cache: pnpm
           cache-dependency-path: docs/pnpm-lock.yaml
 

@@ -1,7 +1,7 @@
 # 前端构建阶段
-FROM --platform=$BUILDPLATFORM node:lts-alpine AS frontend-builder
+FROM --platform=$BUILDPLATFORM node:26-alpine AS frontend-builder
 
-RUN corepack enable && corepack prepare pnpm@10 --activate
+RUN npm install -g pnpm@10
 
 WORKDIR /src/frontend
 
@@ -45,10 +45,9 @@ RUN apk add --no-cache ca-certificates tzdata \
 COPY --from=backend-builder /relay-leaf /usr/local/bin/relay-leaf
 
 USER appuser
-WORKDIR /app
+WORKDIR /app/data
 
 ENV RELAY_LEAF_LISTEN=0.0.0.0:8080 \
-    RELAY_LEAF_SQLITE_PATH=/app/data/relay-leaf.db \
     RELAY_LEAF_CATALOG_CACHE_DIR=/app/data/catalog
 
 EXPOSE 8080

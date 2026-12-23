@@ -27,7 +27,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v7
         with:
-          node-version: 'lts/*'
+          node-version: '26'
           cache: pnpm
           cache-dependency-path: frontend/pnpm-lock.yaml
 
@@ -79,11 +79,12 @@ jobs:
             stage_dir="../dist/relay-leaf_${version}_${goos}_${goarch}"
             mkdir -p "${stage_dir}"
             GOOS="${goos}" GOARCH="${goarch}" go build -tags adminweb -trimpath -ldflags="-s -w -X main.buildVersion=${version} -X main.buildCommit=${GITHUB_SHA::7} -X main.buildDate=$(date -u +%Y-%m-%dT%H:%M:%SZ)" -o "${stage_dir}/relay-leaf${ext}" ./cmd/relay-leaf
+            cp ../LICENSE "${stage_dir}/LICENSE"
 
             if [[ "${goos}" == "windows" ]]; then
-              (cd "${stage_dir}" && zip -q "../relay-leaf_${version}_${goos}_${goarch}.zip" "relay-leaf${ext}")
+              (cd "${stage_dir}" && zip -q "../relay-leaf_${version}_${goos}_${goarch}.zip" "relay-leaf${ext}" "LICENSE")
             else
-              tar -C "${stage_dir}" -czf "../dist/relay-leaf_${version}_${goos}_${goarch}.tar.gz" "relay-leaf${ext}"
+              tar -C "${stage_dir}" -czf "../dist/relay-leaf_${version}_${goos}_${goarch}.tar.gz" "relay-leaf${ext}" "LICENSE"
             fi
             rm -rf "${stage_dir}"
           done
@@ -108,6 +109,11 @@ jobs:
           CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
           CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
         run: node .github/scripts/generate-release-notes.mjs
+
+      - name: Warn on AI release notes fallback
+        if: startsWith(github.ref, 'refs/tags/v') && env.AI_NOTES_FALLBACK == 'true'
+        run: |
+          printf '::warning title=AI Release Notes Fallback::AI release notes generation fell back to the auto-generated changelog: %s\n' "${AI_NOTES_ERROR:-unknown error}"
 
       - name: Publish GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')

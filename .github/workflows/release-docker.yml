@@ -34,14 +34,30 @@ jobs:
           TAG: ${{ github.event.release.tag_name }}
         run: |
           set -e
-          DESC=$(printf '%s\n' "$RELEASE_BODY" | awk '
-            /^## .*版本简介/ { inSection = 1; next }
-            inSection && /^$/ { exit }
-            inSection && /^>/ { exit }
-            inSection && /^## / { exit }
-            inSection { print }
-          ' | tr -s ' \n\t' ' ' | sed 's/^ *//; s/ *$//' | cut -c1-256)
-          DESC="${DESC:-relay-leaf ${TAG:-dev} image (single-instance AI API gateway)}"
+          DESC=$(node -e '
+            const lines = (process.env.RELEASE_BODY || "").replace(/\r\n?/g, "\n").split("\n");
+            let inSection = false;
+            const parts = [];
+            for (const line of lines) {
+              if (!inSection) {
+                if (/^## .*版本简介/.test(line)) inSection = true;
+                continue;
+              }
+              const trimmed = line.trim();
+              if (!trimmed) {
+                if (parts.length > 0) break;
+                continue;
+              }
+              if (trimmed.startsWith(">") || /^## /.test(trimmed)) break;
+              parts.push(line);
+            }
+            let desc = Array.from(parts.join(" ").replace(/\s+/g, " ").trim()).slice(0, 256).join("");
+            if (!desc) {
+              const tag = (process.env.TAG || "").replace(/[\r\n]+/g, " ").trim() || "dev";
+              desc = `relay-leaf ${tag} image (single-instance AI API gateway)`;
+            }
+            process.stdout.write(desc.replace(/[\r\n]+/g, " ").trim());
+          ')
           printf 'IMAGE_DESCRIPTION=%s\n' "$DESC" >> "$GITHUB_ENV"
           echo "Image description: $DESC"
           BUILD_VERSION="${TAG:-dev-${GITHUB_SHA::7}}"
@@ -58,10 +74,12 @@ jobs:
             org.opencontainers.image.title=relay-leaf
             org.opencontainers.image.description=${{ env.IMAGE_DESCRIPTION }}
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.licenses=Apache-2.0
           annotations: |
             org.opencontainers.image.title=relay-leaf
             org.opencontainers.image.description=${{ env.IMAGE_DESCRIPTION }}
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.licenses=Apache-2.0
           tags: |
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
