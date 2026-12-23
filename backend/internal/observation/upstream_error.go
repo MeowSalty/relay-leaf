@@ -15,8 +15,8 @@ const (
 	maxHTMLScanBytes           = 16 << 10
 )
 
-// UpstreamErrorExtract holds Layer 2 (strictly whitelisted protocol error code)
-// and Layer 3 (bounded human-readable error text for opt-in diagnostics).
+// UpstreamErrorExtract holds the strictly whitelisted protocol error code and a
+// bounded human-readable error text snippet for opt-in diagnostics.
 type UpstreamErrorExtract struct {
 	Code string
 	Text string
@@ -85,10 +85,9 @@ var geminiErrorCodes = map[string]struct{}{
 	"DEADLINE_EXCEEDED":   {},
 }
 
-// ExtractUpstreamError extracts a strictly whitelisted protocol error code
-// (Layer 2) and a bounded, clean error text snippet (Layer 3) from an upstream
-// error response body or SSE error frame. Unknown custom codes are never
-// promoted into Code.
+// ExtractUpstreamError extracts a strictly whitelisted protocol error code and
+// a bounded, clean error text snippet from an upstream error response body or
+// SSE error frame. Unknown custom codes are never promoted into Code.
 func ExtractUpstreamError(native string, contentType string, body []byte) UpstreamErrorExtract {
 	if len(body) == 0 {
 		return UpstreamErrorExtract{}

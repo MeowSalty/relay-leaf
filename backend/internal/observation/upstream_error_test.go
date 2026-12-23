@@ -198,9 +198,9 @@ func TestCaptureUpstreamErrorNonStreamGzipAndSSE(t *testing.T) {
 		if err := gz.Close(); err != nil {
 			t.Fatal(err)
 		}
-		c := NewCaptureWithStatus("anthropic", "messages", "application/json", "gzip", 429)
+		c := NewCapture("anthropic", "messages", "application/json", "gzip", 429)
 		_, _ = c.Write(compressed.Bytes())
-		c.FinishWithStatus(true, 429)
+		c.Finish(true, 429)
 		ext := c.UpstreamError()
 		if ext.Code != "rate_limit_error" || !strings.Contains(ext.Text, "Too many requests") {
 			t.Fatalf("unexpected gzip capture error extract: %+v", ext)
@@ -208,16 +208,16 @@ func TestCaptureUpstreamErrorNonStreamGzipAndSSE(t *testing.T) {
 	})
 
 	t.Run("gemini embed_content captures 400 error while skipping 200 body", func(t *testing.T) {
-		c200 := NewCaptureWithStatus("gemini", "embed_content", "application/json", "", 200)
+		c200 := NewCapture("gemini", "embed_content", "application/json", "", 200)
 		if !c200.skipBody {
 			t.Fatal("expected skipBody=true for gemini/embed_content 200")
 		}
-		c400 := NewCaptureWithStatus("gemini", "embed_content", "application/json", "", 400)
+		c400 := NewCapture("gemini", "embed_content", "application/json", "", 400)
 		if c400.skipBody {
 			t.Fatal("expected skipBody=false for gemini/embed_content 400")
 		}
 		_, _ = c400.Write([]byte(`{"error":{"code":400,"status":"INVALID_ARGUMENT","message":"Invalid model"}}`))
-		c400.FinishWithStatus(true, 400)
+		c400.Finish(true, 400)
 		ext := c400.UpstreamError()
 		if ext.Code != "INVALID_ARGUMENT" || !strings.Contains(ext.Text, "Invalid model") {
 			t.Fatalf("unexpected gemini embed_content 400 extract: %+v", ext)
@@ -270,7 +270,7 @@ func TestCaptureUpstreamErrorNonStreamGzipAndSSE(t *testing.T) {
 		}
 		for _, tc := range cases {
 			t.Run(tc.name, func(t *testing.T) {
-				c := NewCaptureWithStatus(tc.native, tc.op, "text/event-stream", "", 200)
+				c := NewCapture(tc.native, tc.op, "text/event-stream", "", 200)
 				report := observeChunks(t, c, []byte(tc.stream), 13, true)
 				if report.Terminal != tc.wantTerminal {
 					t.Fatalf("Terminal = %q, want %q (report=%+v)", report.Terminal, tc.wantTerminal, report)

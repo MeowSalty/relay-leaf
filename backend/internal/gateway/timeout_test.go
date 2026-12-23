@@ -100,8 +100,8 @@ func newTimeoutFixture(t *testing.T, firstURL, secondURL string, cooldownMs int6
 					database.NativeAnthropic: {Mode: database.UpstreamAuthHeader, HeaderName: "x-api-key"},
 				},
 				ModelAccess: map[database.NativeInterface]database.ModelAccess{
-					database.NativeOpenAI:    {Mode: database.ModelAccessDiscovery},
-					database.NativeAnthropic: {Mode: database.ModelAccessDiscovery},
+					database.NativeOpenAI:    {},
+					database.NativeAnthropic: {},
 				},
 			},
 		})

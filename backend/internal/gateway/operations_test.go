@@ -100,7 +100,7 @@ func TestAllTwentyRoutesModelMappingAndAuth(t *testing.T) {
 		conn.Endpoints[database.NativeEndpoint{Version: r.version, Operation: r.op}] = r.egress
 		connections[r.native] = conn
 		auth[r.native] = database.UpstreamAuth{Mode: database.UpstreamAuthBearer}
-		access[r.native] = database.ModelAccess{Mode: database.ModelAccessDiscovery, Models: []string{"wire-model"}}
+		access[r.native] = database.ModelAccess{Models: []string{"wire-model"}}
 	}
 	_, secret, err := store.CreateMinimalAccess(ctx, database.NewMinimalAccess{
 		Upstream: database.UpstreamConfig{Connections: connections},
@@ -204,7 +204,7 @@ func TestAllTwentyRoutesModelMappingAndAuth(t *testing.T) {
 	}
 }
 
-func TestNewOpenAIOperationsEndToEnd(t *testing.T) {
+func TestOpenAIOperationsEndToEnd(t *testing.T) {
 	prevInterval := sseKeepAliveInterval
 	sseKeepAliveInterval = func(routing database.Routing) time.Duration {
 		if routing.SSEKeepAliveIntervalSec <= 0 {
@@ -326,7 +326,7 @@ def attempt_result(ctx):
 				database.NativeOpenAI: {Mode: database.UpstreamAuthBearer},
 			},
 			ModelAccess: map[database.NativeInterface]database.ModelAccess{
-				database.NativeOpenAI: {Mode: database.ModelAccessDiscovery},
+				database.NativeOpenAI: {},
 			},
 		},
 		NativePassthroughMode: database.NativePassthroughAny,
@@ -563,7 +563,7 @@ func TestGeminiEmbedDualModelValidationAndMapping(t *testing.T) {
 				database.NativeGemini: {Mode: database.UpstreamAuthBearer},
 			},
 			ModelAccess: map[database.NativeInterface]database.ModelAccess{
-				database.NativeGemini: {Mode: database.ModelAccessDiscovery, Models: []string{"wire-embed"}},
+				database.NativeGemini: {Models: []string{"wire-embed"}},
 			},
 		},
 	})
@@ -829,7 +829,7 @@ func TestOpenAIResponsesAndChatCompletionsIsolation(t *testing.T) {
 				database.NativeOpenAI: {Mode: database.UpstreamAuthBearer},
 			},
 			ModelAccess: map[database.NativeInterface]database.ModelAccess{
-				database.NativeOpenAI: {Mode: database.ModelAccessDiscovery, ResponseScope: "shared-team"},
+				database.NativeOpenAI: {ResponseScope: "shared-team"},
 			},
 		},
 		NativePassthroughMode: database.NativePassthroughAny,
@@ -845,7 +845,7 @@ func TestOpenAIResponsesAndChatCompletionsIsolation(t *testing.T) {
 			database.NativeOpenAI: {Mode: database.UpstreamAuthBearer},
 		},
 		ModelAccess: map[database.NativeInterface]database.ModelAccess{
-			database.NativeOpenAI: {Mode: database.ModelAccessDiscovery, ResponseScope: "shared-team"},
+			database.NativeOpenAI: {ResponseScope: "shared-team"},
 		},
 	}); err != nil {
 		t.Fatal(err)

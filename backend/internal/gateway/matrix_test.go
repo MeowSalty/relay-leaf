@@ -79,7 +79,7 @@ func TestNativeProtocolMatrix(t *testing.T) {
 		conn.Endpoints[database.NativeEndpoint{Version: entry.version, Operation: entry.op}] = entry.egress
 		connections[entry.native] = conn
 		auth[entry.native] = database.UpstreamAuth{Mode: database.UpstreamAuthBearer}
-		access[entry.native] = database.ModelAccess{Mode: database.ModelAccessDiscovery, Models: []string{"wire", "mapped"}}
+		access[entry.native] = database.ModelAccess{Models: []string{"wire", "mapped"}}
 	}
 	_, secret, err := store.CreateMinimalAccess(ctx, database.NewMinimalAccess{
 		Upstream:   database.UpstreamConfig{Connections: connections},

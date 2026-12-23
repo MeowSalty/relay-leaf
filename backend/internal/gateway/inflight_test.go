@@ -3,6 +3,8 @@ package gateway
 import (
 	"testing"
 	"time"
+
+	"relay-leaf/backend/internal/observation"
 )
 
 func TestInFlightSnapshotSortingFilteringAndTruncation(t *testing.T) {
@@ -68,7 +70,7 @@ func TestInFlightSnapshotSortingFilteringAndTruncation(t *testing.T) {
 	}
 
 	// Finish attempt and unregister.
-	r1.finishAttempt()
+	r1.finishAttempt(observation.Attempt{})
 	afterFinish := rt.InFlight(t0, InFlightQuery{CallerID: 101})
 	if afterFinish.Items[1].AttemptsCompleted != 1 || afterFinish.Items[1].CurrentAttempt != nil {
 		t.Fatalf("expected finished attempt reflected, got %+v", afterFinish.Items[1])

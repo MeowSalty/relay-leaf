@@ -238,11 +238,9 @@ func extractOutputTokens(usage *observation.Usage) (int64, bool) {
 	if usage == nil || len(usage.Counters) == 0 {
 		return 0, false
 	}
-	for _, key := range []string{"output", "output_tokens", "completion_tokens", "candidates_token_count"} {
-		if counter, ok := usage.Counters[key]; ok && !counter.Incomplete && usage.Unknown[key] == "" && counter.Value != "" {
-			if v, err := strconv.ParseInt(counter.Value, 10, 64); err == nil && v >= 0 {
-				return v, true
-			}
+	if counter, ok := usage.Counters["output"]; ok && !counter.Incomplete && usage.Unknown["output"] == "" && counter.Value != "" {
+		if v, err := strconv.ParseInt(counter.Value, 10, 64); err == nil && v >= 0 {
+			return v, true
 		}
 	}
 	return 0, false

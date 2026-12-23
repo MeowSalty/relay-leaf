@@ -48,13 +48,13 @@ func TestAdminCommands(t *testing.T) {
 	testRun(statusArgs, cfg, noPrompt, 0, "initialized\n")
 	testRun(initArgs, cfg, noPrompt, 1, "")
 
-	// Represent the preceding development schema by its additional marker
-	// column, with the same six application tables and an initialized admin.
+	// Add an unexpected column to relay_initialization to simulate an
+	// incompatible database schema while preserving an initialized admin row.
 	db, err := sql.Open("sqlite", "file:"+database.DefaultSQLitePath+"?mode=rw")
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, alterErr := db.Exec("ALTER TABLE relay_initialization ADD COLUMN schema_version INTEGER NOT NULL DEFAULT 3")
+	_, alterErr := db.Exec("ALTER TABLE relay_initialization ADD COLUMN unexpected_column INTEGER NOT NULL DEFAULT 1")
 	closeErr := db.Close()
 	if err := errors.Join(alterErr, closeErr); err != nil {
 		t.Fatal(err)

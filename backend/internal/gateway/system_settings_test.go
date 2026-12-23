@@ -90,7 +90,7 @@ func TestDynamicHealthConfigAndAutoSuspendToggles(t *testing.T) {
 	rt.noteUpstreamOutcome(t1, op, "gpt-4o", 402)
 	rt.noteUpstreamErrorCode(t1, op, "gpt-4o", 429, "insufficient_quota")
 	rt.noteUpstreamErrorCode(t1, op, "missing-m", 404, "model_not_found")
-	if rt.isSuspended(t1, op, "gpt-4o") || rt.isSuspended(t1, op, "missing-m") {
+	if isTargetSuspended(rt, t1, op, "gpt-4o") || isTargetSuspended(rt, t1, op, "missing-m") {
 		t.Fatal("expected auto-suspend disabled when health toggles are false")
 	}
 
@@ -110,7 +110,7 @@ func TestDynamicHealthConfigAndAutoSuspendToggles(t *testing.T) {
 
 	rt.noteUpstreamOutcome(t2, op, "gpt-4o", 401)
 	rt.noteUpstreamErrorCode(t1, op, "missing-m", 404, "model_not_found")
-	if !rt.isSuspended(t2, op, "gpt-4o") || !rt.isSuspended(t1, op, "missing-m") {
+	if !isTargetSuspended(rt, t2, op, "gpt-4o") || !isTargetSuspended(rt, t1, op, "missing-m") {
 		t.Fatal("expected auto-suspend to activate when toggles are enabled")
 	}
 

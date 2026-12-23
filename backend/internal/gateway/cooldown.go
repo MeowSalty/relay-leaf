@@ -172,11 +172,6 @@ func (r *Runtime) targetBlockRemaining(selected target, op operation, model stri
 	return remaining, suspended
 }
 
-func (r *Runtime) isSuspended(selected target, op operation, model string) bool {
-	_, suspended := r.targetBlockStatus(selected, op, model)
-	return suspended
-}
-
 func transportIdentity(selected target, native database.NativeInterface, endpoint database.NativeEndpoint) [sha256.Size]byte {
 	connection := selected.upstream.Connections[native]
 	proxySig := proxySignature(selected.proxy)

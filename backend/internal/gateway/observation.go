@@ -346,7 +346,7 @@ func (d diagnosticPolicy) appendEntry(record *observation.Request, attempt int, 
 	}
 	policyCount := 0
 	for _, existing := range record.Diagnostics {
-		if existing.Source == "" || existing.Source == "policy" {
+		if existing.Source == "policy" {
 			policyCount++
 		}
 	}
@@ -377,7 +377,7 @@ func (d diagnosticPolicy) appendEntry(record *observation.Request, attempt int, 
 	if d.text {
 		var structured *policy.Error
 		if errors.As(err, &structured) {
-			entry.Text, entry.TextState = logging.SanitizeText(structured.DiagnosticText()), "saved"
+			entry.Text, entry.TextState = logging.SanitizeText(structured.DiagnosticText()), "recorded"
 			for _, secret := range d.secret {
 				if secret != "" {
 					entry.Text = strings.ReplaceAll(entry.Text, secret, "[redacted]")

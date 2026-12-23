@@ -130,6 +130,14 @@ func (r *Runtime) SetEnvObservationRetention(env database.EnvObservationRetentio
 		v := *env.MaxGroups
 		copied.MaxGroups = &v
 	}
+	if env.Rollup5mTTLSec != nil {
+		v := *env.Rollup5mTTLSec
+		copied.Rollup5mTTLSec = &v
+	}
+	if env.Rollup1hTTLSec != nil {
+		v := *env.Rollup1hTTLSec
+		copied.Rollup1hTTLSec = &v
+	}
 	r.envObsMu.Lock()
 	r.envObsRetention = &copied
 	r.envObsApplied = false

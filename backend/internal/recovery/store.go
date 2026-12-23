@@ -263,7 +263,7 @@ func scopeKey(stage Stage, scope Scope) (key, bool) {
 	}
 	result := key{stage: stage, caller: scope.CallerID, source: scope.Source, session: scope.Session, operation: scope.Operation}
 	if target := scope.Target; target != nil {
-		if stage.attachment.OwnerKind == "entry" || stage.attachment.OwnerKind == "request_profile" ||
+		if stage.attachment.OwnerKind == "request_profile" ||
 			target.UpstreamID <= 0 || target.CredentialID <= 0 || !bounded(target.Native, 48) || !bounded(target.Version, 48) ||
 			!bounded(target.Context, 256) || len(target.Model) > 1024 ||
 			(target.ModelState != "known" && target.ModelState != "not_applicable") ||

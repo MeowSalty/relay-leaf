@@ -37,7 +37,6 @@ type Runtime struct {
 	health                        *healthTracker
 	dynamicHealth                 *dynamicHealthTracker
 	inFlight                      *inFlightTracker
-	logger                        *slog.Logger
 	loggers                       atomic.Pointer[runtimeLoggers]
 	refreshGen                    atomic.Uint64
 	throttler                     *logging.Throttler
@@ -150,7 +149,6 @@ func NewRuntime(store *database.Store) *Runtime {
 		health:             newHealthTracker(),
 		dynamicHealth:      newDynamicHealthTracker(),
 		inFlight:           newInFlightTracker(),
-		logger:             discard,
 		throttler:          logging.NewThrottler(30 * time.Second),
 		store:              store,
 		transport:          transport,
@@ -205,7 +203,6 @@ func newRuntimeLoggers(base *slog.Logger) *runtimeLoggers {
 func (r *Runtime) SetLogger(logger *slog.Logger) {
 	built := newRuntimeLoggers(logger)
 	r.mu.Lock()
-	r.logger = built.base
 	r.loggers.Store(built)
 	r.mu.Unlock()
 }

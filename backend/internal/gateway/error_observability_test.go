@@ -279,7 +279,7 @@ func TestGatewayTransportErrorDetailsEndToEnd(t *testing.T) {
 					Credential: database.NewMinimalAccessCredential{
 						Material:       "upstream-secret",
 						Authentication: map[database.NativeInterface]database.UpstreamAuth{database.NativeOpenAI: {Mode: database.UpstreamAuthBearer}},
-						ModelAccess:    map[database.NativeInterface]database.ModelAccess{database.NativeOpenAI: {Mode: database.ModelAccessDiscovery}},
+						ModelAccess:    map[database.NativeInterface]database.ModelAccess{database.NativeOpenAI: {}},
 					},
 					NativePassthroughMode: database.NativePassthroughAny,
 				})
@@ -446,7 +446,7 @@ func TestGatewayLocalErrorCodeAndPrecommitLogicalStatus(t *testing.T) {
 	}
 
 	// 4. Precommit SSE upstream 429 JSON: wire HTTP 200, logical ErrorStatus 429, ErrorCode upstream_error,
-	//    plus Layer 2 UpstreamErrorCode & Layer 3 opt-in diagnostic preserved!
+	//    plus structured UpstreamErrorCode and opt-in diagnostic preserved.
 	mode.Store(1)
 	recPre429, _ := callGateway(t, f.runtime, key, "/v1/chat/completions", `{"model":"gpt-4o","stream":true}`)
 	obsPre429 := f.nextObservation(t)
@@ -540,7 +540,7 @@ func TestUpstreamErrorOptInBoundedFailoverPeekRedactionAndZeroPlaintextLogs(t *t
 			Credential: database.NewMinimalAccessCredential{
 				Material:       upstreamSecret,
 				Authentication: map[database.NativeInterface]database.UpstreamAuth{database.NativeOpenAI: {Mode: database.UpstreamAuthBearer}},
-				ModelAccess:    map[database.NativeInterface]database.ModelAccess{database.NativeOpenAI: {Mode: database.ModelAccessDiscovery}},
+				ModelAccess:    map[database.NativeInterface]database.ModelAccess{database.NativeOpenAI: {}},
 			},
 		})
 		if err != nil {
@@ -609,7 +609,7 @@ func TestUpstreamErrorOptInBoundedFailoverPeekRedactionAndZeroPlaintextLogs(t *t
 			obs.Attempts[0].UpstreamErrorCode, obs.Diagnostics)
 	}
 
-	// 2. Default SaveUpstreamErrorText=false on FINAL delivered non-stream error: Layer 2 code extracted, NO Layer 3 diagnostic.
+	// 2. Default SaveUpstreamErrorText=false on FINAL delivered non-stream error: structured error code extracted, no diagnostic text saved.
 	keyDefaultNoRetry := makeKey(database.Routing{
 		AllowRetries:          false,
 		SaveUpstreamErrorText: false,
@@ -620,7 +620,7 @@ func TestUpstreamErrorOptInBoundedFailoverPeekRedactionAndZeroPlaintextLogs(t *t
 		t.Fatalf("default final error: status=%d att=%+v diag=%+v", rec.Code, obs.Attempts, obs.Diagnostics)
 	}
 
-	// 3. Default SaveUpstreamErrorText=false with Starlark response_body buffering: Layer 2 code extracted from decisionBody, NO Layer 3 text!
+	// 3. Default SaveUpstreamErrorText=false with Starlark response_body buffering: structured error code extracted from decisionBody, no diagnostic text saved.
 	keyPolicyBuffered := makeKey(database.Routing{
 		AllowRetries:          true,
 		MaxAttempts:           2,
@@ -638,7 +638,7 @@ def response_body(ctx):
 		t.Fatalf("policy-buffered failover: status=%d att=%+v diag=%+v", rec.Code, obs.Attempts, obs.Diagnostics)
 	}
 
-	// 4. Opt-in SaveUpstreamErrorText=true: A2 bounded failover peek extracts code + redacted/truncated UTF-8 text.
+	// 4. Opt-in SaveUpstreamErrorText=true: bounded failover peek extracts code + redacted/truncated UTF-8 text.
 	keyOptIn := makeKey(database.Routing{
 		AllowRetries:          true,
 		MaxAttempts:           2,
@@ -671,7 +671,7 @@ def response_body(ctx):
 		t.Fatalf("expected redaction markers and sanitized URL in %q", d.Text)
 	}
 
-	// 5. Opt-in A2 bounded failover peek on gzipped 503 response.
+	// 5. Opt-in bounded failover peek on gzipped 503 response.
 	primaryMode.Store("503_gzip")
 	rec, _ = callGateway(t, rt, keyOptIn, "/v1/responses", `{"model":"gpt-4o"}`)
 	obs = drainObservation(t, rt)
@@ -679,7 +679,7 @@ def response_body(ctx):
 		t.Fatalf("gzip failover peek failed: status=%d att=%+v diag=%+v", rec.Code, obs.Attempts, obs.Diagnostics)
 	}
 
-	// 6. Opt-in A2 bounded failover peek on stalled error body: times out at ~100ms, does NOT mark TransportError="timeout", fails over promptly!
+	// 6. Opt-in bounded failover peek on stalled error body: times out at ~100ms, does NOT mark TransportError="timeout", fails over promptly!
 	primaryMode.Store("503_stalled_body")
 	start := time.Now()
 	rec, _ = callGateway(t, rt, keyOptIn, "/v1/responses", `{"model":"gpt-4o"}`)
@@ -695,7 +695,7 @@ def response_body(ctx):
 		t.Fatalf("expected unavailable failover diagnostic for stalled body, got %+v", obs.Diagnostics)
 	}
 
-	// 7. Opt-in A2 bounded failover peek caps oversized body read at 4 KiB.
+	// 7. Opt-in bounded failover peek caps oversized body read at 4 KiB.
 	primaryMode.Store("503_huge_body")
 	rec, _ = callGateway(t, rt, keyOptIn, "/v1/responses", `{"model":"gpt-4o"}`)
 	obs = drainObservation(t, rt)
@@ -770,7 +770,7 @@ func TestInFlightCompletedAttemptsAndDiagnosticsMemoryLifecycle(t *testing.T) {
 			Credential: database.NewMinimalAccessCredential{
 				Material:       "upstream-secret",
 				Authentication: map[database.NativeInterface]database.UpstreamAuth{database.NativeOpenAI: {Mode: database.UpstreamAuthBearer}},
-				ModelAccess:    map[database.NativeInterface]database.ModelAccess{database.NativeOpenAI: {Mode: database.ModelAccessDiscovery}},
+				ModelAccess:    map[database.NativeInterface]database.ModelAccess{database.NativeOpenAI: {}},
 			},
 		})
 		if err != nil {

@@ -38,6 +38,11 @@ func makeTestTarget(uid, cid int64, prio, weight int, rt database.UpstreamRuntim
 
 func i64p(v int64) *int64 { return &v }
 
+func isTargetSuspended(r *Runtime, selected target, op operation, model string) bool {
+	_, suspended := r.targetBlockStatus(selected, op, model)
+	return suspended
+}
+
 func TestDynamicHealthShortWindowAndTiering(t *testing.T) {
 	tracker := newDynamicHealthTracker()
 	now := time.Now().UTC()
@@ -50,7 +55,7 @@ func TestDynamicHealthShortWindowAndTiering(t *testing.T) {
 		StartedAt: now.Add(-2 * time.Second), FinishedAt: now.Add(-1 * time.Second),
 		TTFBMs: i64p(200), TTFTMs: i64p(200),
 		Usage: &observation.Usage{Counters: map[string]observation.Counter{
-			"output_tokens": {Value: "8"}, // < 16 tokens: filtered out
+			"output": {Value: "8"}, // < 16 tokens: filtered out
 		}},
 	})
 	tracker.record(observation.Attempt{
@@ -150,9 +155,9 @@ func TestDynamicHealthShortWindowAndTiering(t *testing.T) {
 		},
 	}
 	for _, tc := range captureCases {
-		cap := observation.NewCaptureWithStatus(tc.native, tc.operation, "text/event-stream", "", http.StatusOK)
+		cap := observation.NewCapture(tc.native, tc.operation, "text/event-stream", "", http.StatusOK)
 		_, _ = cap.Write([]byte(tc.payload))
-		rep := cap.FinishWithStatus(true, http.StatusOK)
+		rep := cap.Finish(true, http.StatusOK)
 		if rep.Usage == nil || rep.Usage.Counters["output"].Value == "" {
 			t.Fatalf("%s: expected capture to populate unified 'output' counter, got %+v", tc.name, rep.Usage)
 		}
@@ -296,7 +301,7 @@ func TestEscalatingCooldownAutoSuspendAndClear(t *testing.T) {
 	if rt.available(t1, op, "gpt-4o") || rt.available(t1, op, "other-model") {
 		t.Fatalf("expected credential 11 to be blocked for all models after 401")
 	}
-	if !rt.isSuspended(t1, op, "gpt-4o") {
+	if !isTargetSuspended(rt, t1, op, "gpt-4o") {
 		t.Fatalf("expected t1 to be suspended")
 	}
 

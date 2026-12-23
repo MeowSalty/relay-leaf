@@ -23,6 +23,7 @@ import (
 	"relay-leaf/backend/internal/database"
 	"relay-leaf/backend/internal/logging"
 	"relay-leaf/backend/internal/observation"
+	"relay-leaf/backend/internal/sessionkey"
 )
 
 type syncLogBuffer struct {
@@ -135,7 +136,7 @@ func TestGatewayLoggingRequestCorrelationRetryAndStreamAbort(t *testing.T) {
 			Credential: database.NewMinimalAccessCredential{
 				Material:       "upstream-secret-material-alpha",
 				Authentication: map[database.NativeInterface]database.UpstreamAuth{database.NativeAnthropic: {Mode: database.UpstreamAuthBearer}},
-				ModelAccess:    map[database.NativeInterface]database.ModelAccess{database.NativeAnthropic: {Mode: database.ModelAccessDiscovery}},
+				ModelAccess:    map[database.NativeInterface]database.ModelAccess{database.NativeAnthropic: {}},
 			},
 		})
 		if err != nil {
@@ -404,7 +405,6 @@ func TestAsyncObservationCatalogAndResponsesFallbackLogging(t *testing.T) {
 
 	const native = database.NativeOpenAI
 	access := database.ModelAccess{
-		Mode:          database.ModelAccessDiscovery,
 		AutoUpdate:    false,
 		CatalogFilter: &database.CatalogFilter{Mode: "all"},
 	}
@@ -619,7 +619,7 @@ def response_frame(ctx):
 	}, []database.NewUpstreamCredential{{
 		Material:       upstreamSecret,
 		Authentication: map[database.NativeInterface]database.UpstreamAuth{native: {Mode: database.UpstreamAuthHeader, HeaderName: "X-Goog-Api-Key"}},
-		ModelAccess:    map[database.NativeInterface]database.ModelAccess{native: {Mode: database.ModelAccessDiscovery}},
+		ModelAccess:    map[database.NativeInterface]database.ModelAccess{native: {}},
 	}})
 	if err != nil {
 		t.Fatal(err)
@@ -635,7 +635,7 @@ def response_frame(ctx):
 		},
 		Routing: database.Routing{
 			SoftAffinity:        true,
-			SessionHeader:       "X-Session-Key",
+			SessionSources:      []sessionkey.Source{{ID: "session", Kind: sessionkey.Header, Name: "X-Session-Key"}},
 			SavePolicyErrorText: true,
 		},
 	})

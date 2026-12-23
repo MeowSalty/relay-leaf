@@ -73,7 +73,7 @@ func (e *capacityTestEnv) addUpstream(t *testing.T, handler http.HandlerFunc, se
 			database.NativeOpenAI: {Mode: database.UpstreamAuthBearer},
 		},
 		ModelAccess: map[database.NativeInterface]database.ModelAccess{
-			database.NativeOpenAI: {Mode: database.ModelAccessDiscovery, Models: []string{"m1"}},
+			database.NativeOpenAI: {Models: []string{"m1"}},
 		},
 	})
 	if err != nil {

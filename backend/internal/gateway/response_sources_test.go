@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"relay-leaf/backend/internal/database"
+	"relay-leaf/backend/internal/sessionkey"
 )
 
 func TestResponseSourcesUseCurrentLegalCandidates(t *testing.T) {
@@ -39,7 +40,7 @@ func TestResponseSourcesUseCurrentLegalCandidates(t *testing.T) {
 			Credential: database.NewMinimalAccessCredential{Material: "upstream-token",
 				Authentication: map[database.NativeInterface]database.UpstreamAuth{native: {Mode: database.UpstreamAuthBearer}},
 				ModelAccess: map[database.NativeInterface]database.ModelAccess{
-					native: {Mode: database.ModelAccessDiscovery, Models: []string{model, "either"}},
+					native: {Models: []string{model, "either"}},
 				},
 			},
 		})
@@ -56,7 +57,8 @@ func TestResponseSourcesUseCurrentLegalCandidates(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	routing := database.Routing{TrackResponses: true, Selection: "priority", SessionHeader: "X-Session",
+	routing := database.Routing{TrackResponses: true, Selection: "priority",
+		SessionSources:     []sessionkey.Source{{ID: "session", Kind: sessionkey.Header, Name: "X-Session"}},
 		UpstreamPriorities: map[int64]int{first.UpstreamID: 1, second.UpstreamID: 0}}
 	profileID, err := store.CreateRequestProfile(ctx, database.NewRequestProfile{NativePassthroughMode: database.NativePassthroughAny,
 		TargetSelection: &database.NewTargetSelection{}, Routing: routing})

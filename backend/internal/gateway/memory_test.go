@@ -13,6 +13,7 @@ import (
 	"relay-leaf/backend/internal/database"
 	"relay-leaf/backend/internal/policy"
 	"relay-leaf/backend/internal/recovery"
+	"relay-leaf/backend/internal/sessionkey"
 )
 
 func TestRecoveryMemoryThroughGateway(t *testing.T) {
@@ -47,7 +48,7 @@ def response_headers(ctx):
 		}},
 		Credential: database.NewMinimalAccessCredential{Material: "test token",
 			Authentication: map[database.NativeInterface]database.UpstreamAuth{database.NativeAnthropic: {Mode: database.UpstreamAuthHeader, HeaderName: "X-Api-Key"}},
-			ModelAccess:    map[database.NativeInterface]database.ModelAccess{database.NativeAnthropic: {Mode: database.ModelAccessDiscovery}},
+			ModelAccess:    map[database.NativeInterface]database.ModelAccess{database.NativeAnthropic: {}},
 		}, NativePassthroughMode: database.NativePassthroughAny,
 	})
 	if err != nil {
@@ -58,7 +59,7 @@ def response_headers(ctx):
 		t.Fatal(err)
 	}
 	if _, err := store.UpdateRequestProfile(ctx, ids.RequestProfileID, database.RequestProfileEdit{Routing: &database.FieldEdit[database.Routing]{Baseline: marks.Routing,
-		Value: database.Routing{SessionHeader: "X-Session"}}}); err != nil {
+		Value: database.Routing{SessionSources: []sessionkey.Source{{ID: "session", Kind: sessionkey.Header, Name: "X-Session"}}}}}); err != nil {
 		t.Fatal(err)
 	}
 	runtime := NewRuntime(store)

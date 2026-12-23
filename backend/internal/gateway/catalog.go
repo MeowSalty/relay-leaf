@@ -96,23 +96,6 @@ func (r *Runtime) PreviewUpstreamModels(ctx context.Context, input database.Upst
 	return r.fetchUpstreamModelsWithProxy(ctx, input, proxy)
 }
 
-func PreviewUpstreamModels(ctx context.Context, input database.UpstreamCatalogPreview) ([]string, error) {
-	if err := input.Validate(); err != nil {
-		return nil, err
-	}
-	if input.ProxyID != nil {
-		return nil, &database.CatalogInputError{Field: "proxy_id", Reason: "proxy_not_found", Message: "outbound proxy does not exist"}
-	}
-	transport := newDirectTransport()
-	defer transport.CloseIdleConnections()
-	models, err := fetchUpstreamModelsWithClient(ctx, &http.Client{Transport: transport}, input)
-	if err != nil {
-		scrubCatalogFailure(err, input.Material)
-		return nil, err
-	}
-	return models, nil
-}
-
 func (r *Runtime) fetchUpstreamModelsWithProxy(ctx context.Context, input database.UpstreamCatalogPreview, proxy *database.ExecutionOutboundProxy) ([]string, error) {
 	secrets := append([]string{input.Material}, proxyPasswordSecrets(proxy)...)
 	client, cleanup, err := r.acquireCatalogClient(proxy)

@@ -35,7 +35,7 @@ func TestColdStartServesIndependentProfileWithInvalidTarget(t *testing.T) {
 			}},
 			Credential: database.NewMinimalAccessCredential{Material: "fixture-token", Authentication: map[database.NativeInterface]database.UpstreamAuth{
 				database.NativeAnthropic: {Mode: database.UpstreamAuthBearer},
-			}, ModelAccess: map[database.NativeInterface]database.ModelAccess{database.NativeAnthropic: {Mode: database.ModelAccessDiscovery}}},
+			}, ModelAccess: map[database.NativeInterface]database.ModelAccess{database.NativeAnthropic: {}}},
 			NativePassthroughMode: database.NativePassthroughAny,
 		})
 		if err != nil {
@@ -187,7 +187,7 @@ func TestDefaultAddressPublishesIndependentlyOfUnrelatedOverride(t *testing.T) {
 		id, err := store.CreateUpstreamCredential(ctx, database.NewUpstreamCredential{
 			UpstreamID: upstream, Material: "fixture-token",
 			Authentication: map[database.NativeInterface]database.UpstreamAuth{native: {Mode: database.UpstreamAuthBearer}},
-			ModelAccess:    map[database.NativeInterface]database.ModelAccess{native: {Mode: database.ModelAccessDiscovery}},
+			ModelAccess:    map[database.NativeInterface]database.ModelAccess{native: {}},
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -306,7 +306,7 @@ func TestPinnedConfigurationSurvivesPublication(t *testing.T) {
 			return
 		}
 		response := httptest.NewRecorder()
-		runtime.send(response, req, key, old.targets[0], outbound, false, nil, responsePolicy{}, nil, database.Routing{}, nil, continuationContext{})
+		runtime.send(response, req, key, old.targets[0], outbound, false, nil, responsePolicy{}, nil, database.Routing{}, nil, continuationContext{}, nil)
 		done <- response.Body.String()
 	}()
 	<-ready

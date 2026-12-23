@@ -73,7 +73,7 @@ func TestNativePassthroughCredentialModelsRouting(t *testing.T) {
 			UpstreamID:     upID,
 			Material:       "secret-" + baseURL,
 			Authentication: map[database.NativeInterface]database.UpstreamAuth{database.NativeOpenAI: {Mode: database.UpstreamAuthBearer}},
-			ModelAccess:    map[database.NativeInterface]database.ModelAccess{database.NativeOpenAI: {Mode: database.ModelAccessDiscovery, Models: models}},
+			ModelAccess:    map[database.NativeInterface]database.ModelAccess{database.NativeOpenAI: {Models: models}},
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -271,7 +271,7 @@ func TestNativePassthroughCredentialModelsSelectionAndFailover(t *testing.T) {
 			UpstreamID:     upID,
 			Material:       "mat-" + url,
 			Authentication: map[database.NativeInterface]database.UpstreamAuth{database.NativeOpenAI: {Mode: database.UpstreamAuthBearer}},
-			ModelAccess:    map[database.NativeInterface]database.ModelAccess{database.NativeOpenAI: {Mode: database.ModelAccessDiscovery, Models: models}},
+			ModelAccess:    map[database.NativeInterface]database.ModelAccess{database.NativeOpenAI: {Models: models}},
 		}); err != nil {
 			t.Fatal(err)
 		}
@@ -382,17 +382,17 @@ func TestNativePassthroughCredentialModelsTargetPolicyRewrite(t *testing.T) {
 
 	ep := database.NativeEndpoint{Version: "v1", Operation: database.OperationMessages}
 	routing := database.Routing{AllowRetries: true, AllowPossibleDuplicate: true}
-	runtime, active, selected := closureRuntime(database.NativeAnthropic, ep, upstream.URL, "/messages", routing)
-	// Credential adopted models are ["initial", "mine"] in closureRuntime.
+	runtime, active, selected := newTestGatewayRuntime(database.NativeAnthropic, ep, upstream.URL, "/messages", routing)
+	// Credential adopted models are ["initial", "mine"] in newTestGatewayRuntime.
 	active.passthroughMode = database.NativePassthroughCredentialModels
 
 	// 1. Target policy rewrites "initial" -> "mine" (in credential list) -> allowed.
-	selected.policies = []*policy.Program{closurePolicy(t, `def prepare_request(ctx):
+	selected.policies = []*policy.Program{compileTestPolicy(t, `def prepare_request(ctx):
     return {"model":"mine"}
 `)}
 	active.targets[0] = selected
 	rec := httptest.NewRecorder()
-	runtime.ServeHTTP(rec, closureRequest("/v1/messages", strings.NewReader(`{"model":"initial"}`)))
+	runtime.ServeHTTP(rec, newTestRequest("/v1/messages", strings.NewReader(`{"model":"initial"}`)))
 	if rec.Code != http.StatusOK || lastWire.Load() != "mine" || calls.Load() != 1 {
 		t.Fatalf("allowed rewrite under credential_models: status=%d body=%s wire=%v calls=%d", rec.Code, rec.Body.String(), lastWire.Load(), calls.Load())
 	}
@@ -400,7 +400,7 @@ func TestNativePassthroughCredentialModelsTargetPolicyRewrite(t *testing.T) {
 	// 2. RetrySame with allowed rewrite ("initial" -> "mine") succeeds on retry.
 	calls.Store(0)
 	failFirst.Store(true)
-	selected.policies = []*policy.Program{closurePolicy(t, `def prepare_request(ctx):
+	selected.policies = []*policy.Program{compileTestPolicy(t, `def prepare_request(ctx):
     return {"model":"mine"}
 def attempt_result(ctx):
     if ctx.facts["status"] == 503:
@@ -408,7 +408,7 @@ def attempt_result(ctx):
 `)}
 	active.targets[0] = selected
 	rec = httptest.NewRecorder()
-	runtime.ServeHTTP(rec, closureRequest("/v1/messages", strings.NewReader(`{"model":"initial"}`)))
+	runtime.ServeHTTP(rec, newTestRequest("/v1/messages", strings.NewReader(`{"model":"initial"}`)))
 	if rec.Code != http.StatusOK || calls.Load() != 2 || lastWire.Load() != "mine" {
 		t.Fatalf("retry_same rewrite under credential_models: status=%d body=%s calls=%d wire=%v", rec.Code, rec.Body.String(), calls.Load(), lastWire.Load())
 	}
@@ -416,12 +416,12 @@ def attempt_result(ctx):
 	// 3. Target policy rewrites "initial" -> "outside-list" (NOT in credential list) -> 400 policy_failure, upstream not called.
 	calls.Store(0)
 	failFirst.Store(false)
-	selected.policies = []*policy.Program{closurePolicy(t, `def prepare_request(ctx):
+	selected.policies = []*policy.Program{compileTestPolicy(t, `def prepare_request(ctx):
     return {"model":"outside-list"}
 `)}
 	active.targets[0] = selected
 	rec = httptest.NewRecorder()
-	runtime.ServeHTTP(rec, closureRequest("/v1/messages", strings.NewReader(`{"model":"initial"}`)))
+	runtime.ServeHTTP(rec, newTestRequest("/v1/messages", strings.NewReader(`{"model":"initial"}`)))
 	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), `"policy_failure"`) || calls.Load() != 0 {
 		t.Fatalf("disallowed rewrite under credential_models: status=%d body=%s calls=%d", rec.Code, rec.Body.String(), calls.Load())
 	}
@@ -429,7 +429,7 @@ def attempt_result(ctx):
 	// 4. Same rewrite to "outside-list" IS allowed under "any".
 	active.passthroughMode = database.NativePassthroughAny
 	rec = httptest.NewRecorder()
-	runtime.ServeHTTP(rec, closureRequest("/v1/messages", strings.NewReader(`{"model":"initial"}`)))
+	runtime.ServeHTTP(rec, newTestRequest("/v1/messages", strings.NewReader(`{"model":"initial"}`)))
 	if rec.Code != http.StatusOK || lastWire.Load() != "outside-list" || calls.Load() != 1 {
 		t.Fatalf("rewrite under any: status=%d body=%s wire=%v calls=%d", rec.Code, rec.Body.String(), lastWire.Load(), calls.Load())
 	}
@@ -462,7 +462,7 @@ func TestNativePassthroughModesModelsEndpointAlignment(t *testing.T) {
 		Material:       "secret",
 		Authentication: map[database.NativeInterface]database.UpstreamAuth{database.NativeOpenAI: {Mode: database.UpstreamAuthBearer}},
 		ModelAccess: map[database.NativeInterface]database.ModelAccess{
-			database.NativeOpenAI: {Mode: database.ModelAccessDiscovery, Models: []string{"wire-a", "cred-only-1", "cred-only-2", "shadow"}},
+			database.NativeOpenAI: {Models: []string{"wire-a", "cred-only-1", "cred-only-2", "shadow"}},
 		},
 	}); err != nil {
 		t.Fatal(err)
@@ -578,10 +578,10 @@ func TestAllowModelIndependentDecoupledFromPassthroughMode(t *testing.T) {
 		database.NativePassthroughAny,
 	} {
 		calls.Store(0)
-		runtime, active, _ := closureRuntime(database.NativeOpenAI, ep, upstream.URL, "/chat/completions", database.Routing{AllowModelIndependent: true})
+		runtime, active, _ := newTestGatewayRuntime(database.NativeOpenAI, ep, upstream.URL, "/chat/completions", database.Routing{AllowModelIndependent: true})
 		active.passthroughMode = mode
 		rec := httptest.NewRecorder()
-		runtime.ServeHTTP(rec, closureRequest("/v1/chat/completions", strings.NewReader(`{}`)))
+		runtime.ServeHTTP(rec, newTestRequest("/v1/chat/completions", strings.NewReader(`{}`)))
 		if rec.Code != http.StatusOK || calls.Load() != 1 {
 			t.Fatalf("AllowModelIndependent=true mode=%s: status=%d body=%s calls=%d", mode, rec.Code, rec.Body.String(), calls.Load())
 		}
@@ -594,10 +594,10 @@ func TestAllowModelIndependentDecoupledFromPassthroughMode(t *testing.T) {
 		database.NativePassthroughAny,
 	} {
 		calls.Store(0)
-		runtime, active, _ := closureRuntime(database.NativeOpenAI, ep, upstream.URL, "/chat/completions", database.Routing{AllowModelIndependent: false})
+		runtime, active, _ := newTestGatewayRuntime(database.NativeOpenAI, ep, upstream.URL, "/chat/completions", database.Routing{AllowModelIndependent: false})
 		active.passthroughMode = mode
 		rec := httptest.NewRecorder()
-		runtime.ServeHTTP(rec, closureRequest("/v1/chat/completions", strings.NewReader(`{}`)))
+		runtime.ServeHTTP(rec, newTestRequest("/v1/chat/completions", strings.NewReader(`{}`)))
 		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), `"model_unavailable"`) || calls.Load() != 0 {
 			t.Fatalf("AllowModelIndependent=false mode=%s: status=%d body=%s calls=%d", mode, rec.Code, rec.Body.String(), calls.Load())
 		}
@@ -606,8 +606,8 @@ func TestAllowModelIndependentDecoupledFromPassthroughMode(t *testing.T) {
 	// 3. Target policy rewriting "" -> non-empty model under AllowModelIndependent=true:
 	//    - disabled: rejected with 400 policy_failure
 	//    - credential_models: allowed for "mine" (in list), rejected for "outside" (not in list)
-	runtime, active, selected := closureRuntime(database.NativeOpenAI, ep, upstream.URL, "/chat/completions", database.Routing{AllowModelIndependent: true})
-	selected.policies = []*policy.Program{closurePolicy(t, `def prepare_request(ctx):
+	runtime, active, selected := newTestGatewayRuntime(database.NativeOpenAI, ep, upstream.URL, "/chat/completions", database.Routing{AllowModelIndependent: true})
+	selected.policies = []*policy.Program{compileTestPolicy(t, `def prepare_request(ctx):
     return {"model":"mine"}
 `)}
 	active.targets[0] = selected
@@ -615,7 +615,7 @@ func TestAllowModelIndependentDecoupledFromPassthroughMode(t *testing.T) {
 	active.passthroughMode = database.NativePassthroughDisabled
 	calls.Store(0)
 	rec := httptest.NewRecorder()
-	runtime.ServeHTTP(rec, closureRequest("/v1/chat/completions", strings.NewReader(`{}`)))
+	runtime.ServeHTTP(rec, newTestRequest("/v1/chat/completions", strings.NewReader(`{}`)))
 	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), `"policy_failure"`) || calls.Load() != 0 {
 		t.Fatalf("rewrite '' -> mine under disabled: status=%d body=%s calls=%d", rec.Code, rec.Body.String(), calls.Load())
 	}
@@ -623,18 +623,18 @@ func TestAllowModelIndependentDecoupledFromPassthroughMode(t *testing.T) {
 	active.passthroughMode = database.NativePassthroughCredentialModels
 	calls.Store(0)
 	rec = httptest.NewRecorder()
-	runtime.ServeHTTP(rec, closureRequest("/v1/chat/completions", strings.NewReader(`{}`)))
+	runtime.ServeHTTP(rec, newTestRequest("/v1/chat/completions", strings.NewReader(`{}`)))
 	if rec.Code != http.StatusOK || calls.Load() != 1 {
 		t.Fatalf("rewrite '' -> mine under credential_models: status=%d body=%s calls=%d", rec.Code, rec.Body.String(), calls.Load())
 	}
 
-	selected.policies = []*policy.Program{closurePolicy(t, `def prepare_request(ctx):
+	selected.policies = []*policy.Program{compileTestPolicy(t, `def prepare_request(ctx):
     return {"model":"outside"}
 `)}
 	active.targets[0] = selected
 	calls.Store(0)
 	rec = httptest.NewRecorder()
-	runtime.ServeHTTP(rec, closureRequest("/v1/chat/completions", strings.NewReader(`{}`)))
+	runtime.ServeHTTP(rec, newTestRequest("/v1/chat/completions", strings.NewReader(`{}`)))
 	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), `"policy_failure"`) || calls.Load() != 0 {
 		t.Fatalf("rewrite '' -> outside under credential_models: status=%d body=%s calls=%d", rec.Code, rec.Body.String(), calls.Load())
 	}
@@ -643,14 +643,14 @@ func TestAllowModelIndependentDecoupledFromPassthroughMode(t *testing.T) {
 	//    - OpenAI with AllowModelIndependent=true: allowed
 	//    - OpenAI with AllowModelIndependent=false: rejected with 400 policy_failure (outside eligible range)
 	//    - Gemini with AllowModelIndependent=true: rejected with 400 policy_failure
-	selected.policies = []*policy.Program{closurePolicy(t, `def prepare_request(ctx):
+	selected.policies = []*policy.Program{compileTestPolicy(t, `def prepare_request(ctx):
     return {"body":{"json":{}}}
 `)}
 	active.targets[0] = selected
 	active.routing.AllowModelIndependent = true
 	calls.Store(0)
 	rec = httptest.NewRecorder()
-	runtime.ServeHTTP(rec, closureRequest("/v1/chat/completions", strings.NewReader(`{"model":"initial"}`)))
+	runtime.ServeHTTP(rec, newTestRequest("/v1/chat/completions", strings.NewReader(`{"model":"initial"}`)))
 	if rec.Code != http.StatusOK || calls.Load() != 1 {
 		t.Fatalf("OpenAI rewrite initial -> '' with AllowModelIndependent=true: status=%d body=%s calls=%d", rec.Code, rec.Body.String(), calls.Load())
 	}
@@ -658,21 +658,21 @@ func TestAllowModelIndependentDecoupledFromPassthroughMode(t *testing.T) {
 	active.routing.AllowModelIndependent = false
 	calls.Store(0)
 	rec = httptest.NewRecorder()
-	runtime.ServeHTTP(rec, closureRequest("/v1/chat/completions", strings.NewReader(`{"model":"initial"}`)))
+	runtime.ServeHTTP(rec, newTestRequest("/v1/chat/completions", strings.NewReader(`{"model":"initial"}`)))
 	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), `"policy_failure"`) || !strings.Contains(rec.Body.String(), "outside the eligible range") || calls.Load() != 0 {
 		t.Fatalf("OpenAI rewrite initial -> '' with AllowModelIndependent=false: status=%d body=%s calls=%d", rec.Code, rec.Body.String(), calls.Load())
 	}
 
 	gemEp := database.NativeEndpoint{Version: "v1beta", Operation: database.OperationGenerate}
-	gemRuntime, gemActive, gemSelected := closureRuntime(database.NativeGemini, gemEp, upstream.URL, "/models/{model}:generateContent", database.Routing{AllowModelIndependent: true})
+	gemRuntime, gemActive, gemSelected := newTestGatewayRuntime(database.NativeGemini, gemEp, upstream.URL, "/models/{model}:generateContent", database.Routing{AllowModelIndependent: true})
 	gemActive.passthroughMode = database.NativePassthroughCredentialModels
-	gemSelected.policies = []*policy.Program{closurePolicy(t, `def prepare_request(ctx):
+	gemSelected.policies = []*policy.Program{compileTestPolicy(t, `def prepare_request(ctx):
     return {"model":""}
 `)}
 	gemActive.targets[0] = gemSelected
 	calls.Store(0)
 	gemReq := httptest.NewRequest(http.MethodPost, "/v1beta/models/initial:generateContent", strings.NewReader(`{}`))
-	gemReq.Header.Set("X-Goog-Api-Key", closureKey)
+	gemReq.Header.Set("X-Goog-Api-Key", testGatewayKey)
 	rec = httptest.NewRecorder()
 	gemRuntime.ServeHTTP(rec, gemReq)
 	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), `"policy_failure"`) || calls.Load() != 0 {

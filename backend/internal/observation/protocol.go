@@ -79,7 +79,7 @@ func (c *Capture) readJSON(data []byte) {
 	case "openai/responses_compact":
 		c.readUsage(root, "usage", "compact", "openai.responses_compact.usage", false)
 	case "openai/responses_input_tokens":
-		c.recordUsage(root, "count", "openai.responses_input_tokens", operationFields["openai/responses_input_tokens"], false, true)
+		c.recordUsage(root, "count", "openai.responses_input_tokens", operationFields["openai/responses_input_tokens"], false)
 	case "openai/chat_completions":
 		c.readTypical(root, "", false)
 	case "openai/embeddings":
@@ -94,11 +94,11 @@ func (c *Capture) readJSON(data []byte) {
 	case "anthropic/messages":
 		c.readTypical(root, "", false)
 	case "anthropic/count_tokens":
-		c.recordUsage(root, "count", "anthropic.count_tokens", operationFields["anthropic/count_tokens"], false, true)
+		c.recordUsage(root, "count", "anthropic.count_tokens", operationFields["anthropic/count_tokens"], false)
 	case "gemini/generate", "gemini/stream_generate_content":
 		c.readTypical(root, "", false)
 	case "gemini/count_tokens":
-		c.recordUsage(root, "count", "gemini.count_tokens", operationFields["gemini/count_tokens"], false, true)
+		c.recordUsage(root, "count", "gemini.count_tokens", operationFields["gemini/count_tokens"], false)
 	}
 }
 
@@ -269,10 +269,10 @@ func (c *Capture) readUsage(root object, field, role, source string, cumulative 
 		}
 		return
 	}
-	c.recordUsage(payload, role, source, operationFields[c.opKey()], cumulative, !c.stream)
+	c.recordUsage(payload, role, source, operationFields[c.opKey()], cumulative)
 }
 
-func (c *Capture) recordUsage(payload object, role, source string, fields []countField, cumulative, final bool) {
+func (c *Capture) recordUsage(payload object, role, source string, fields []countField, cumulative bool) {
 	if len(fields) == 0 {
 		return
 	}

@@ -334,7 +334,7 @@ func (p *precommitSSE) cancelIfIdle() bool {
 // handoff transitions a precommitted stream to an upstream attempt that is
 // ready to deliver a 2xx text/event-stream response. If precommit has not fired
 // yet, it cancels the precommit timer and returns (nil, false, true) so the
-// caller performs normal commitUpstream + stage-A keep-alive. If precommit has
+// caller performs normal commitUpstream + post-commit keep-alive. If precommit has
 // fired and the upstream body uses an unsupported compression encoding, it
 // writes an SSE error event and returns (nil, true, false) so the caller stops.
 func (p *precommitSSE) handoff(w http.ResponseWriter, response *http.Response) (io.Writer, io.Reader, func(), bool, bool) {

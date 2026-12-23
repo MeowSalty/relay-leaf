@@ -17,7 +17,7 @@ const LatencyHistogramBuckets = 34
 const LatencyHistogramOverflowMs int64 = 3600000
 
 // LatencyHistogramFormatVersion is the wire format version for persisted histogram JSON.
-const LatencyHistogramFormatVersion = 2
+const LatencyHistogramFormatVersion = 1
 
 const latencyHistogramOverflowKey = "inf"
 
@@ -140,9 +140,9 @@ type histogramWire struct {
 	B map[string]int64 `json:"b"`
 }
 
-// MarshalJSON encodes the histogram into compact sparse v2 JSON with
+// MarshalJSON encodes the histogram into compact sparse v1 JSON with
 // self-describing millisecond upper-bound keys:
-// {"v":2,"c":count,"s":sum_ms,"b":{"<upper_ms>":count,...,"inf":count}}.
+// {"v":1,"c":count,"s":sum_ms,"b":{"<upper_ms>":count,...,"inf":count}}.
 func (h LatencyHistogram) MarshalJSON() ([]byte, error) {
 	sparse := make(map[string]int64)
 	for i, n := range h.Buckets {
@@ -162,9 +162,9 @@ func (h LatencyHistogram) MarshalJSON() ([]byte, error) {
 	})
 }
 
-// UnmarshalJSON decodes compact sparse v2 histogram JSON. Empty, null, or "{}"
+// UnmarshalJSON decodes compact sparse v1 histogram JSON. Empty, null, or "{}"
 // inputs decode cleanly to a zero-value LatencyHistogram. Non-empty objects must
-// carry format version v=2; bucket keys are positive millisecond upper bounds or
+// carry format version v=1; bucket keys are positive millisecond upper bounds or
 // "inf" and are folded into the current bucket layout.
 func (h *LatencyHistogram) UnmarshalJSON(data []byte) error {
 	*h = LatencyHistogram{}

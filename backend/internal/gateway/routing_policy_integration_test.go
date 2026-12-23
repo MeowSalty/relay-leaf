@@ -20,9 +20,9 @@ import (
 	"relay-leaf/backend/internal/sessionkey"
 )
 
-const closureKey = "fixture-gateway-key"
+const testGatewayKey = "fixture-gateway-key"
 
-func closureRuntime(native database.NativeInterface, ep database.NativeEndpoint, url, path string, routing database.Routing) (*Runtime, *plan, target) {
+func newTestGatewayRuntime(native database.NativeInterface, ep database.NativeEndpoint, url, path string, routing database.Routing) (*Runtime, *plan, target) {
 	runtime := NewRuntime(nil)
 	upstream := database.Upstream{ID: 10, Enabled: true, UpstreamConfig: database.UpstreamConfig{Connections: map[database.NativeInterface]database.UpstreamConnection{
 		native: {BaseURL: url, Endpoints: map[database.NativeEndpoint]string{ep: path}},
@@ -30,13 +30,13 @@ func closureRuntime(native database.NativeInterface, ep database.NativeEndpoint,
 	credential := database.ExecutionCredential{
 		UpstreamCredential: database.UpstreamCredential{ID: 20, Enabled: true,
 			Authentication: map[database.NativeInterface]database.UpstreamAuth{native: {Mode: database.UpstreamAuthBearer}},
-			ModelAccess:    map[database.NativeInterface]database.ModelAccess{native: {Mode: database.ModelAccessDiscovery, Models: []string{"initial", "mine"}}}},
+			ModelAccess:    map[database.NativeInterface]database.ModelAccess{native: {Models: []string{"initial", "mine"}}}},
 		Material: "fixture-upstream-key",
 	}
 	selected := target{upstream: upstream, credential: credential}
 	active := &plan{id: 30, passthroughMode: database.NativePassthroughAny, routing: routing, targets: []target{selected}}
 	key := database.ExecutionKey{GatewayKey: database.GatewayKey{ID: 40, RequestProfileID: active.id, Enabled: true}}
-	runtime.keys = map[[sha256.Size]byte]database.ExecutionKey{sha256.Sum256([]byte(closureKey)): key}
+	runtime.keys = map[[sha256.Size]byte]database.ExecutionKey{sha256.Sum256([]byte(testGatewayKey)): key}
 	runtime.profiles = map[int64]*plan{active.id: active}
 	runtime.permissions = map[database.Restriction]permission{
 		{Kind: database.RestrictUpstream, ID: upstream.ID}:     {enabled: true},
@@ -46,15 +46,15 @@ func closureRuntime(native database.NativeInterface, ep database.NativeEndpoint,
 	return runtime, active, selected
 }
 
-func closureRequest(path string, body io.Reader) *http.Request {
+func newTestRequest(path string, body io.Reader) *http.Request {
 	req := httptest.NewRequest(http.MethodPost, path, body)
-	req.Header.Set("Authorization", "Bearer "+closureKey)
+	req.Header.Set("Authorization", "Bearer "+testGatewayKey)
 	return req
 }
 
-func closurePolicy(t *testing.T, source string) *policy.Program {
+func compileTestPolicy(t *testing.T, source string) *policy.Program {
 	t.Helper()
-	program, err := policy.Compile("closure.star", source)
+	program, err := policy.Compile("test.star", source)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -70,24 +70,24 @@ func TestTargetPolicyUsesCurrentAndOriginalModel(t *testing.T) {
 	}))
 	defer upstream.Close()
 	ep := database.NativeEndpoint{Version: "v1", Operation: database.OperationMessages}
-	runtime, active, selected := closureRuntime(database.NativeAnthropic, ep, upstream.URL, "/messages", database.Routing{})
-	active.entryPolicies = []*policy.Program{closurePolicy(t, `def prepare_request(ctx):
+	runtime, active, selected := newTestGatewayRuntime(database.NativeAnthropic, ep, upstream.URL, "/messages", database.Routing{})
+	active.entryPolicies = []*policy.Program{compileTestPolicy(t, `def prepare_request(ctx):
     if ctx.facts["original_model_state"] == "missing":
         return {"model":"initial"}
 `)}
 	selected.policies = []*policy.Program{
-		closurePolicy(t, `def prepare_request(ctx):
+		compileTestPolicy(t, `def prepare_request(ctx):
     if ctx.facts["original_model_state"] == "missing" and ctx.facts["model"] == "initial":
         return {"model":"intermediate"}
 `),
-		closurePolicy(t, `def prepare_request(ctx):
+		compileTestPolicy(t, `def prepare_request(ctx):
     if ctx.facts["original_model"] == "" and ctx.facts["model"] == "intermediate":
         return {"model":"mine"}
 `),
 	}
 	active.targets[0] = selected
 	response := httptest.NewRecorder()
-	runtime.ServeHTTP(response, closureRequest("/v1/messages", strings.NewReader("{}")))
+	runtime.ServeHTTP(response, newTestRequest("/v1/messages", strings.NewReader("{}")))
 	record := <-runtime.observations
 	var upstreamModel string
 	select {
@@ -102,7 +102,7 @@ func TestTargetPolicyUsesCurrentAndOriginalModel(t *testing.T) {
 	active.targets[0] = selected
 	active.models = map[string][]func(string) bool{"initial": {func(wire string) bool { return wire == "initial" }}}
 	response = httptest.NewRecorder()
-	runtime.ServeHTTP(response, closureRequest("/v1/messages", strings.NewReader("{}")))
+	runtime.ServeHTTP(response, newTestRequest("/v1/messages", strings.NewReader("{}")))
 	record = <-runtime.observations
 	if response.Code != 400 || len(record.Attempts) != 0 {
 		t.Fatalf("unauthorized wire model reached the transport: %d %+v", response.Code, record)
@@ -125,8 +125,8 @@ func TestContinuationChecksFinalWireModel(t *testing.T) {
 	defer upstream.Close()
 	ep := database.NativeEndpoint{Version: "v1", Operation: database.OperationMessages}
 	routing := database.Routing{AllowRetries: true, AllowPossibleDuplicate: true}
-	runtime, active, selected := closureRuntime(database.NativeAnthropic, ep, upstream.URL, "/messages", routing)
-	selected.policies = []*policy.Program{closurePolicy(t, `def prepare_request(ctx):
+	runtime, active, selected := newTestGatewayRuntime(database.NativeAnthropic, ep, upstream.URL, "/messages", routing)
+	selected.policies = []*policy.Program{compileTestPolicy(t, `def prepare_request(ctx):
     return {"model":"mine"}
 def attempt_result(ctx):
     if ctx.facts["status"] == 503:
@@ -134,20 +134,20 @@ def attempt_result(ctx):
 `)}
 	active.targets[0] = selected
 	response := httptest.NewRecorder()
-	runtime.ServeHTTP(response, closureRequest("/v1/messages", strings.NewReader(`{"model":"initial"}`)))
+	runtime.ServeHTTP(response, newTestRequest("/v1/messages", strings.NewReader(`{"model":"initial"}`)))
 	if response.Code != 204 || calls.Load() != 2 {
 		t.Fatalf("same candidate lost its first attempt's actual model: %d %s count=%d", response.Code, response.Body, calls.Load())
 	}
-	req := closureRequest("/v1/messages", nil)
+	req := newTestRequest("/v1/messages", nil)
 	op, _ := identifyOperation(req)
 	wire := candidateModel{target: selected, wire: "initial"}
 	eligible := []candidateModel{wire, {target: selected, wire: "mine"}}
 	taken := map[cooldownKey]int{securityKey(selected, op, "mine"): 1}
 	response = httptest.NewRecorder()
 	key := database.ExecutionKey{GatewayKey: database.GatewayKey{ID: 40}}
-	runtime.prepareSend(response, req, key, closureKey, active, []byte(`{"model":"initial"}`), nil, nil, op,
+	runtime.prepareSend(response, req, key, testGatewayKey, active, []byte(`{"model":"initial"}`), nil, nil, op,
 		availableModel("initial"), "initial", wire, false, affinityGuard{}, nil, nil, nil,
-		&failureFacts{action: policy.Reselect}, taken, eligible, eligible, "")
+		&failureFacts{action: policy.Reselect}, taken, eligible, eligible, "", nil)
 	if response.Code != 503 || calls.Load() != 2 {
 		t.Fatalf("reselection repeated an already attempted send: %d %s count=%d", response.Code, response.Body, calls.Load())
 	}
@@ -165,14 +165,14 @@ func TestAffinityHonorsCurrentPriorityAndSharedGeminiOperation(t *testing.T) {
 	guard := runtime.lockAffinity(session, 1, second, "initial", true)
 	defer guard.unlock()
 	candidates := []candidateModel{backup, primary}
-	if got, ok := runtime.selectWithAffinity(guard, candidates, database.Routing{Selection: "weighted"}); !ok || got.upstream.ID != backup.upstream.ID {
+	if got, ok := runtime.selectWithAffinity(guard, candidates, database.Routing{Selection: "weighted"}, database.NativeGemini); !ok || got.upstream.ID != backup.upstream.ID {
 		t.Fatalf("stream missed previous generation target: %+v", got)
 	}
 	routing := database.Routing{Selection: "priority", UpstreamPriorities: map[int64]int{2: 1}}
-	if got, ok := runtime.selectWithAffinity(guard, candidates, routing); !ok || got.upstream.ID != primary.upstream.ID {
+	if got, ok := runtime.selectWithAffinity(guard, candidates, routing, database.NativeGemini); !ok || got.upstream.ID != primary.upstream.ID {
 		t.Fatalf("backup displaced primary: %+v", got)
 	}
-	if _, ok := runtime.selectWithAffinity(guard, candidates, database.Routing{}); ok {
+	if _, ok := runtime.selectWithAffinity(guard, candidates, database.Routing{}, database.NativeGemini); ok {
 		t.Fatal("soft affinity selected among multiple targets without a policy")
 	}
 }
@@ -206,15 +206,15 @@ func TestGeminiWithoutInspectionStreamsLargeBody(t *testing.T) {
 	}))
 	defer upstream.Close()
 	ep := database.NativeEndpoint{Version: "v1", Operation: database.OperationGenerate}
-	runtime, active, _ := closureRuntime(database.NativeGemini, ep, upstream.URL, "/models/{model}:generateContent", database.Routing{})
-	active.entryPolicies = []*policy.Program{closurePolicy(t, `def prepare_request(ctx):
+	runtime, active, _ := newTestGatewayRuntime(database.NativeGemini, ep, upstream.URL, "/models/{model}:generateContent", database.Routing{})
+	active.entryPolicies = []*policy.Program{compileTestPolicy(t, `def prepare_request(ctx):
     return {"headers":{"X-Policy":["applied"]}}
 `)}
 	for _, sessionSource := range []bool{false, true} {
 		active.routing.SoftAffinity = sessionSource
 		active.routing.SessionSources = []sessionkey.Source{{ID: "session", Kind: sessionkey.JSON, Name: "session"}}
 		response := httptest.NewRecorder()
-		runtime.ServeHTTP(response, closureRequest("/v1/models/initial:generateContent", &repeatedBody{remaining: maxRequestBody + 1}))
+		runtime.ServeHTTP(response, newTestRequest("/v1/models/initial:generateContent", &repeatedBody{remaining: maxRequestBody + 1}))
 		if response.Code != 200 {
 			t.Fatalf("sessionSource=%t status=%d response=%s", sessionSource, response.Code, response.Body)
 		}
@@ -240,13 +240,13 @@ func TestGeminiLazyGzipPolicyKeepsEntity(t *testing.T) {
 	}))
 	defer upstream.Close()
 	ep := database.NativeEndpoint{Version: "v1", Operation: database.OperationGenerate}
-	runtime, active, _ := closureRuntime(database.NativeGemini, ep, upstream.URL, "/models/{model}:generateContent", database.Routing{})
-	active.entryPolicies = []*policy.Program{closurePolicy(t, `def prepare_request(ctx):
+	runtime, active, _ := newTestGatewayRuntime(database.NativeGemini, ep, upstream.URL, "/models/{model}:generateContent", database.Routing{})
+	active.entryPolicies = []*policy.Program{compileTestPolicy(t, `def prepare_request(ctx):
     data, err = ctx.json()
     if err != None or data["value"] != "unchanged":
         return fail("JSON unavailable")
 `)}
-	req := closureRequest("/v1/models/initial:generateContent", bytes.NewReader(compressed.Bytes()))
+	req := newTestRequest("/v1/models/initial:generateContent", bytes.NewReader(compressed.Bytes()))
 	req.Header.Set("Content-Encoding", "gzip")
 	response := httptest.NewRecorder()
 	runtime.ServeHTTP(response, req)
@@ -264,7 +264,7 @@ func TestSoftAffinityTracksOnlyOptedInAttempts(t *testing.T) {
 	routing := database.Routing{Selection: "priority", UpstreamPriorities: map[int64]int{10: 1},
 		AllowRetries: true, FailoverStatuses: []int{503},
 		SessionSources: []sessionkey.Source{{ID: "session", Kind: sessionkey.Header, Name: "X-Session"}}}
-	runtime, active, other := closureRuntime(database.NativeAnthropic, ep, primary.URL, "/messages", routing)
+	runtime, active, other := newTestGatewayRuntime(database.NativeAnthropic, ep, primary.URL, "/messages", routing)
 	other.upstream.ID++
 	other.credential.ID++
 	other.upstream.Connections = map[database.NativeInterface]database.UpstreamConnection{
@@ -275,7 +275,7 @@ func TestSoftAffinityTracksOnlyOptedInAttempts(t *testing.T) {
 	active.targets = append(active.targets, other)
 	for _, enabled := range []bool{false, true} {
 		active.routing.SoftAffinity = enabled
-		req := closureRequest("/v1/messages", strings.NewReader(`{"model":"initial"}`))
+		req := newTestRequest("/v1/messages", strings.NewReader(`{"model":"initial"}`))
 		req.Header.Set("X-Session", "id")
 		response := httptest.NewRecorder()
 		runtime.ServeHTTP(response, req)
@@ -297,7 +297,7 @@ func TestSoftAffinityTracksOnlyOptedInAttempts(t *testing.T) {
 }
 
 func TestResponsesBackgroundAndExistingBindingAreIndependent(t *testing.T) {
-	req := closureRequest("/v1/responses", nil)
+	req := newTestRequest("/v1/responses", nil)
 	background := inspectResponsesRequest(req, []byte(`{"background":true,"previous_response_id":17}`))
 	if !background.background || !background.backgroundValid || background.referenceValid {
 		t.Fatalf("failed to distinguish a background request from its bad reference: %+v", background)
@@ -313,8 +313,8 @@ func TestAttemptResultReceivesOriginalTransportFacts(t *testing.T) {
 	address := upstream.URL
 	upstream.Close()
 	ep := database.NativeEndpoint{Version: "v1", Operation: database.OperationMessages}
-	runtime, active, selected := closureRuntime(database.NativeAnthropic, ep, address, "/messages", database.Routing{})
-	selected.policies = []*policy.Program{closurePolicy(t, `def attempt_result(ctx):
+	runtime, active, selected := newTestGatewayRuntime(database.NativeAnthropic, ep, address, "/messages", database.Routing{})
+	selected.policies = []*policy.Program{compileTestPolicy(t, `def attempt_result(ctx):
     if "status" in ctx.facts:
         if ctx.facts["status"] != 418 or ctx.facts["sending"] != "sent":
             return fail("unexpected HTTP facts")
@@ -324,7 +324,7 @@ func TestAttemptResultReceivesOriginalTransportFacts(t *testing.T) {
 `)}
 	active.targets[0] = selected
 	response := httptest.NewRecorder()
-	runtime.ServeHTTP(response, closureRequest("/v1/messages", strings.NewReader(`{"model":"initial"}`)))
+	runtime.ServeHTTP(response, newTestRequest("/v1/messages", strings.NewReader(`{"model":"initial"}`)))
 	if response.Code != 502 || !strings.Contains(response.Body.String(), "upstream_failure") {
 		t.Fatalf("transport attempt facts rejected: %d %s", response.Code, response.Body)
 	}
@@ -332,15 +332,15 @@ func TestAttemptResultReceivesOriginalTransportFacts(t *testing.T) {
 	defer live.Close()
 	active.targets[0].upstream.Connections[database.NativeAnthropic] = database.UpstreamConnection{BaseURL: live.URL, Endpoints: map[database.NativeEndpoint]string{ep: "/messages"}}
 	response = httptest.NewRecorder()
-	runtime.ServeHTTP(response, closureRequest("/v1/messages", strings.NewReader(`{"model":"initial"}`)))
+	runtime.ServeHTTP(response, newTestRequest("/v1/messages", strings.NewReader(`{"model":"initial"}`)))
 	if response.Code != 418 {
 		t.Fatalf("HTTP attempt without a buffer did not retain its original status: %d %s", response.Code, response.Body)
 	}
-	active.targets[0].policies = []*policy.Program{closurePolicy(t, `def attempt_result(ctx):
+	active.targets[0].policies = []*policy.Program{compileTestPolicy(t, `def attempt_result(ctx):
     return fail("reject from attempt result")
 `)}
 	response = httptest.NewRecorder()
-	runtime.ServeHTTP(response, closureRequest("/v1/messages", strings.NewReader(`{"model":"initial"}`)))
+	runtime.ServeHTTP(response, newTestRequest("/v1/messages", strings.NewReader(`{"model":"initial"}`)))
 	if response.Code != 502 || !strings.Contains(response.Body.String(), "policy_failure") {
 		t.Fatalf("attempt-result error was skipped: %d %s", response.Code, response.Body)
 	}
@@ -393,7 +393,7 @@ func (b deadlineBody) Close() error { return nil }
 
 func TestRequestInspectionReadDeadline(t *testing.T) {
 	writer := &deadlineWriter{ResponseRecorder: httptest.NewRecorder()}
-	req := closureRequest("/v1/messages", deadlineBody{writer})
+	req := newTestRequest("/v1/messages", deadlineBody{writer})
 	_, err := readRequestBody(writer, req)
 	requestBodyError(writer, err)
 	if !writer.set || !writer.deadline.IsZero() || writer.Code != 408 {
@@ -403,9 +403,9 @@ func TestRequestInspectionReadDeadline(t *testing.T) {
 
 func TestCredentialCatalogRefreshState(t *testing.T) {
 	ep := database.NativeEndpoint{Version: "v1", Operation: database.OperationMessages}
-	runtime, _, selected := closureRuntime(database.NativeAnthropic, ep, "http://example.test", "/messages", database.Routing{})
+	runtime, _, selected := newTestGatewayRuntime(database.NativeAnthropic, ep, "http://example.test", "/messages", database.Routing{})
 	source := database.UpstreamCatalogSource{ID: selected.credential.ID, Native: database.NativeAnthropic, BaseURL: "http://example.test", Material: selected.credential.Material,
-		Authentication: selected.credential.Authentication[database.NativeAnthropic], Declaration: database.ModelAccess{Mode: database.ModelAccessDiscovery, CatalogFilter: &database.CatalogFilter{Mode: "all"}}}
+		Authentication: selected.credential.Authentication[database.NativeAnthropic], Declaration: database.ModelAccess{CatalogFilter: &database.CatalogFilter{Mode: "all"}}}
 	selected.credential.ModelAccess[database.NativeAnthropic] = source.Declaration
 	runtime.currentTargets = map[int64]target{selected.credential.ID: selected}
 	runtime.noteCatalogRefresh(source, true)

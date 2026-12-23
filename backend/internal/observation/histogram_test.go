@@ -89,7 +89,7 @@ func TestLatencyHistogramAvgPercentileAndOverflow(t *testing.T) {
 		t.Fatal("out-of-range percentile must return nil")
 	}
 
-	// Extended bucket (420000, 600000]: 500000ms is accurately interpolated (no longer capped at 300000ms).
+	// Extended bucket (420000, 600000]: 500000ms is accurately interpolated.
 	var longDur LatencyHistogram
 	for i := 0; i < 10; i++ {
 		longDur.Add(500000)
@@ -173,14 +173,14 @@ func TestLatencyHistogramJSONRoundTripAndEdgeCases(t *testing.T) {
 	if err != nil {
 		t.Fatalf("marshal failed: %v", err)
 	}
-	// Must be compact sparse v2 representation with self-describing millisecond upper-bound keys.
+	// Must be compact sparse v1 representation with self-describing millisecond upper-bound keys.
 	s := string(raw)
-	if !strings.Contains(s, `"v":2`) || !strings.Contains(s, `"c":6`) || !strings.Contains(s, `"s":8250120`) ||
+	if !strings.Contains(s, `"v":1`) || !strings.Contains(s, `"c":6`) || !strings.Contains(s, `"s":8250120`) ||
 		!strings.Contains(s, `"25":1`) || !strings.Contains(s, `"100":1`) ||
 		!strings.Contains(s, `"300000":1`) || !strings.Contains(s, `"420000":1`) ||
 		!strings.Contains(s, `"3600000":1`) || !strings.Contains(s, `"inf":1`) ||
 		strings.Contains(s, `"50":`) {
-		t.Fatalf("unexpected compact v2 JSON: %s", s)
+		t.Fatalf("unexpected compact v1 JSON: %s", s)
 	}
 
 	var decoded LatencyHistogram
@@ -193,7 +193,7 @@ func TestLatencyHistogramJSONRoundTripAndEdgeCases(t *testing.T) {
 
 	// Forward-compatible arbitrary positive millisecond upper-bound keys fold into matching buckets.
 	var folded LatencyHistogram
-	foldedRaw := `{"v":2,"c":8,"s":9500000,"b":{"30":2,"45":3,"500000":1,"5000000":1,"inf":1}}`
+	foldedRaw := `{"v":1,"c":8,"s":9500000,"b":{"30":2,"45":3,"500000":1,"5000000":1,"inf":1}}`
 	if err := json.Unmarshal([]byte(foldedRaw), &folded); err != nil {
 		t.Fatalf("unmarshal arbitrary bounds failed: %v", err)
 	}
@@ -203,15 +203,15 @@ func TestLatencyHistogramJSONRoundTripAndEdgeCases(t *testing.T) {
 			folded.Count, folded.SumMs, folded.Buckets[1], folded.Buckets[28], folded.Buckets[33])
 	}
 
-	// Null / empty object / v2 zero-value round-trip.
+	// Null / empty object / v1 zero-value round-trip.
 	zeroRaw, err := json.Marshal(LatencyHistogram{})
 	if err != nil {
 		t.Fatalf("marshal zero histogram failed: %v", err)
 	}
-	if !strings.Contains(string(zeroRaw), `"v":2`) {
-		t.Fatalf("expected v2 tag in zero histogram JSON: %s", string(zeroRaw))
+	if !strings.Contains(string(zeroRaw), `"v":1`) {
+		t.Fatalf("expected v1 tag in zero histogram JSON: %s", string(zeroRaw))
 	}
-	for _, input := range []string{`null`, `{}`, `{ }`, `{"v":2,"c":0,"s":0}`, `{"v":2,"c":0,"s":0,"b":{}}`, string(zeroRaw)} {
+	for _, input := range []string{`null`, `{}`, `{ }`, `{"v":1,"c":0,"s":0}`, `{"v":1,"c":0,"s":0,"b":{}}`, string(zeroRaw)} {
 		var z LatencyHistogram
 		z.Add(50) // ensure stale state is cleared on unmarshal
 		if err := json.Unmarshal([]byte(input), &z); err != nil {
@@ -222,25 +222,25 @@ func TestLatencyHistogramJSONRoundTripAndEdgeCases(t *testing.T) {
 		}
 	}
 
-	// Old v1 format (missing v), wrong version, negative counts/sums, and invalid keys must fail cleanly.
+	// Missing version, wrong version, negative counts/sums, and invalid keys must fail cleanly.
 	for _, bad := range []string{
 		`{"c":0,"s":0}`,
 		`{"c":0,"s":0,"b":{}}`,
 		`{"c":1,"s":10,"b":{"0":1}}`,
 		`{"c":1,"s":10,"b":{"25":1}}`,
 		`{"v":0,"c":0,"s":0}`,
-		`{"v":1,"c":1,"s":10,"b":{"25":1}}`,
+		`{"v":2,"c":1,"s":10,"b":{"25":1}}`,
 		`{"v":3,"c":1,"s":10,"b":{"25":1}}`,
-		`{"v":2,"c":-1,"s":0}`,
-		`{"v":2,"c":0,"s":-1}`,
-		`{"v":2,"c":1,"s":10,"b":{"25":-2}}`,
-		`{"v":2,"c":1,"s":10,"b":{"inf":-1}}`,
-		`{"v":2,"c":1,"s":10,"b":{"0":1}}`,
-		`{"v":2,"c":1,"s":10,"b":{"-1":1}}`,
-		`{"v":2,"c":1,"s":10,"b":{"+25":1}}`,
-		`{"v":2,"c":1,"s":10,"b":{"abc":1}}`,
-		`{"v":2,"c":1,"s":10,"b":{"25.5":1}}`,
-		`{"v":2,"c":1,"s":10,"b":{"":1}}`,
+		`{"v":1,"c":-1,"s":0}`,
+		`{"v":1,"c":0,"s":-1}`,
+		`{"v":1,"c":1,"s":10,"b":{"25":-2}}`,
+		`{"v":1,"c":1,"s":10,"b":{"inf":-1}}`,
+		`{"v":1,"c":1,"s":10,"b":{"0":1}}`,
+		`{"v":1,"c":1,"s":10,"b":{"-1":1}}`,
+		`{"v":1,"c":1,"s":10,"b":{"+25":1}}`,
+		`{"v":1,"c":1,"s":10,"b":{"abc":1}}`,
+		`{"v":1,"c":1,"s":10,"b":{"25.5":1}}`,
+		`{"v":1,"c":1,"s":10,"b":{"":1}}`,
 	} {
 		var target LatencyHistogram
 		target.Add(50)

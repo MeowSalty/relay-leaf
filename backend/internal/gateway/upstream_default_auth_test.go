@@ -377,7 +377,6 @@ func TestDefaultAuthChangeInvalidatesCooldownAndCatalogStatus(t *testing.T) {
 			Authentication: map[database.NativeInterface]database.UpstreamAuth{database.NativeAnthropic: {Mode: database.UpstreamAuthInherit}},
 			ModelAccess: map[database.NativeInterface]database.ModelAccess{
 				database.NativeAnthropic: {
-					Mode:          database.ModelAccessDiscovery,
 					CatalogFilter: &database.CatalogFilter{Mode: "all"},
 				},
 			},

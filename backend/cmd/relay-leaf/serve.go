@@ -49,10 +49,6 @@ func runServe(ctx context.Context, args []string, config database.Config, stdout
 	return 0
 }
 
-func serve(ctx context.Context, config database.Config, address string, output io.Writer, logger *slog.Logger) error {
-	return serveWithController(ctx, config, address, output, logger, nil)
-}
-
 func serveWithController(ctx context.Context, config database.Config, address string, output io.Writer, logger *slog.Logger, logCtrl *logging.Controller) error {
 	logger = logging.Ensure(logger)
 	serverLog := logger.With("component", "server")

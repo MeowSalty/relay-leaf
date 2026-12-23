@@ -77,11 +77,7 @@ func isBinaryMediaType(kind string) bool {
 		kind == "application/octet-stream"
 }
 
-func NewCapture(native, operation, contentType, encoding string) *Capture {
-	return NewCaptureWithStatus(native, operation, contentType, encoding, 0)
-}
-
-func NewCaptureWithStatus(native, operation, contentType, encoding string, status int) *Capture {
+func NewCapture(native, operation, contentType, encoding string, status int) *Capture {
 	kind, _, _ := mime.ParseMediaType(contentType)
 	stream := strings.EqualFold(kind, "text/event-stream") && supportsStreamOperation(native, operation)
 	skipGeminiEmbed := native == "gemini" && (operation == "embed_content" || operation == "batch_embed_contents") && (status == 0 || status < 400)
@@ -181,11 +177,7 @@ func (c *Capture) endLine() {
 	c.line = c.line[:0]
 }
 
-func (c *Capture) Finish(complete bool) Report {
-	return c.FinishWithStatus(complete, 0)
-}
-
-func (c *Capture) FinishWithStatus(complete bool, status int) Report {
+func (c *Capture) Finish(complete bool, status int) Report {
 	if c.finished {
 		return c.report
 	}

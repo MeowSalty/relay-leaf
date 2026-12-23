@@ -59,9 +59,9 @@ func TestModelsEndpointThreeFamiliesAndSingleLookup(t *testing.T) {
 			database.NativeGemini:    {Mode: database.UpstreamAuthBearer},
 		},
 		ModelAccess: map[database.NativeInterface]database.ModelAccess{
-			database.NativeOpenAI:    {Mode: database.ModelAccessDiscovery, Models: []string{"gpt-wire", "tencent/hy4-flash", "hy4-flash:free"}},
-			database.NativeAnthropic: {Mode: database.ModelAccessDiscovery, Models: []string{"claude-wire", "claude-raw"}},
-			database.NativeGemini:    {Mode: database.ModelAccessDiscovery, Models: []string{"gemini-wire", "gemini-raw"}},
+			database.NativeOpenAI:    {Models: []string{"gpt-wire", "tencent/hy4-flash", "hy4-flash:free"}},
+			database.NativeAnthropic: {Models: []string{"claude-wire", "claude-raw"}},
+			database.NativeGemini:    {Models: []string{"gemini-wire", "gemini-raw"}},
 		},
 	}}); err != nil {
 		t.Fatal(err)
@@ -84,7 +84,7 @@ func TestModelsEndpointThreeFamiliesAndSingleLookup(t *testing.T) {
 			database.NativeGemini: {Mode: database.UpstreamAuthBearer},
 		},
 		ModelAccess: map[database.NativeInterface]database.ModelAccess{
-			database.NativeGemini: {Mode: database.ModelAccessDiscovery, Models: []string{"gemini-wire", "gemini-beta-only"}},
+			database.NativeGemini: {Models: []string{"gemini-wire", "gemini-beta-only"}},
 		},
 	}}); err != nil {
 		t.Fatal(err)
@@ -540,7 +540,7 @@ func TestModelsEndpointAuthConflictsAndInvalidPaths(t *testing.T) {
 		Credential: database.NewMinimalAccessCredential{
 			Material:       "u-secret",
 			Authentication: map[database.NativeInterface]database.UpstreamAuth{database.NativeOpenAI: {Mode: database.UpstreamAuthBearer}},
-			ModelAccess:    map[database.NativeInterface]database.ModelAccess{database.NativeOpenAI: {Mode: database.ModelAccessDiscovery, Models: []string{"m1"}}},
+			ModelAccess:    map[database.NativeInterface]database.ModelAccess{database.NativeOpenAI: {Models: []string{"m1"}}},
 		},
 		NativePassthroughMode: database.NativePassthroughAny,
 	})
@@ -722,7 +722,6 @@ func TestModelsEndpointModesPassthroughAndAntiShadowing(t *testing.T) {
 		},
 		ModelAccess: map[database.NativeInterface]database.ModelAccess{
 			database.NativeOpenAI: {
-				Mode:   database.ModelAccessDiscovery,
 				Models: []string{"mapped-wire", "shadowed-public", "raw-passthrough"},
 			},
 		},
@@ -911,7 +910,7 @@ func TestModelsEndpointRealtimeRestrictionVsCooldownAndConcurrency(t *testing.T)
 			Material:         "secret-" + model,
 			ConcurrencyLimit: 1,
 			Authentication:   map[database.NativeInterface]database.UpstreamAuth{database.NativeOpenAI: {Mode: database.UpstreamAuthBearer}},
-			ModelAccess:      map[database.NativeInterface]database.ModelAccess{database.NativeOpenAI: {Mode: database.ModelAccessDiscovery, Models: []string{model}}},
+			ModelAccess:      map[database.NativeInterface]database.ModelAccess{database.NativeOpenAI: {Models: []string{model}}},
 		}})
 		if err != nil {
 			t.Fatal(err)

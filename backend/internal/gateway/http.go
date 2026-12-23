@@ -210,7 +210,7 @@ func (r *Runtime) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	if isResponse {
 		originalResponse = inspectResponsesRequest(req, body)
 	}
-	if profile.routing.SessionHeader != "" || len(profile.routing.SessionSources) > 0 || profile.needsMemorySession() || len(profile.targets) > 0 {
+	if len(profile.routing.SessionSources) > 0 || profile.needsMemorySession() || len(profile.targets) > 0 {
 		entryMemory = &policyMemory{logger: reqLogger, store: r.memory, scope: requestMemoryScope(originalSession, key.ID, op)}
 		if len(profile.entryPolicies) > 0 {
 			entryMemory.attachments = slices.Clone(profile.entryMemory)
@@ -341,7 +341,7 @@ func (r *Runtime) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		}
 		attemptPermit := currentPermit
 		currentPermit = nil
-		completed, next := r.prepareSendWithPermit(w, replayRequest, key, material, profile, body, inspection, query, op, originalModel, model, selected, strict, affinity, &record, entryMemory, accept, previous, attempted, candidates, responseCandidates, reference, attemptPermit)
+		completed, next := r.prepareSend(w, replayRequest, key, material, profile, body, inspection, query, op, originalModel, model, selected, strict, affinity, &record, entryMemory, accept, previous, attempted, candidates, responseCandidates, reference, attemptPermit)
 		if completed || next == nil {
 			return
 		}
@@ -478,12 +478,6 @@ func (r *Runtime) canReplaceResponseReference(ctx context.Context, callerID int6
 }
 
 func (r *Runtime) prepareSend(w http.ResponseWriter, req *http.Request, key database.ExecutionKey, clientMaterial string, profile *plan, body []byte,
-	inspection *requestInspection, query url.Values, op operation, originalModel modelFact, model string, selected candidateModel, strict bool, affinity affinityGuard, record *observation.Request, entryMemory *policyMemory, accept func(*continuation) bool, previous *failureFacts, attempted map[cooldownKey]int, candidates, responseCandidates []candidateModel, fixedReference string,
-) (bool, *continuation) {
-	return r.prepareSendWithPermit(w, req, key, clientMaterial, profile, body, inspection, query, op, originalModel, model, selected, strict, affinity, record, entryMemory, accept, previous, attempted, candidates, responseCandidates, fixedReference, nil)
-}
-
-func (r *Runtime) prepareSendWithPermit(w http.ResponseWriter, req *http.Request, key database.ExecutionKey, clientMaterial string, profile *plan, body []byte,
 	inspection *requestInspection, query url.Values, op operation, originalModel modelFact, model string, selected candidateModel, strict bool, affinity affinityGuard, record *observation.Request, entryMemory *policyMemory, accept func(*continuation) bool, previous *failureFacts, attempted map[cooldownKey]int, candidates, responseCandidates []candidateModel, fixedReference string, permit *attemptPermit,
 ) (bool, *continuation) {
 	defer permit.release()
@@ -738,7 +732,7 @@ func (r *Runtime) prepareSendWithPermit(w http.ResponseWriter, req *http.Request
 			return r.targetBlockRemaining(selected.target, op, selectedModel, time.Now())
 		},
 	}
-	next := r.sendWithPermit(w, req, key, selected.target, outbound, strict, func() {
+	next := r.send(w, req, key, selected.target, outbound, strict, func() {
 		if attempted != nil {
 			attempted[selKey]++
 			if wireKey != selKey {
@@ -764,11 +758,7 @@ func (r *Runtime) prepareSendWithPermit(w http.ResponseWriter, req *http.Request
 	return next == nil, next
 }
 
-func (r *Runtime) send(w http.ResponseWriter, request *http.Request, key database.ExecutionKey, selected target, outbound *http.Request, strict bool, onStart func(), policies responsePolicy, record *observation.Request, routing database.Routing, accept func(*continuation) bool, contCtx continuationContext) *continuation {
-	return r.sendWithPermit(w, request, key, selected, outbound, strict, onStart, policies, record, routing, accept, contCtx, nil)
-}
-
-func (r *Runtime) sendWithPermit(w http.ResponseWriter, request *http.Request, key database.ExecutionKey, selected target, outbound *http.Request, strict bool, onStart func(), policies responsePolicy, record *observation.Request, routing database.Routing, accept func(*continuation) bool, contCtx continuationContext, permit *attemptPermit) *continuation {
+func (r *Runtime) send(w http.ResponseWriter, request *http.Request, key database.ExecutionKey, selected target, outbound *http.Request, strict bool, onStart func(), policies responsePolicy, record *observation.Request, routing database.Routing, accept func(*continuation) bool, contCtx continuationContext, permit *attemptPermit) *continuation {
 	attemptNum := policies.attempt
 	if attemptNum <= 0 {
 		attemptNum = 1
@@ -1044,7 +1034,7 @@ func (r *Runtime) sendWithPermit(w http.ResponseWriter, request *http.Request, k
 	} else {
 		observed := &capturedBody{
 			ReadCloser: response.Body,
-			capture:    observation.NewCaptureWithStatus(attempt.Native, attempt.Operation, response.Header.Get("Content-Type"), response.Header.Get("Content-Encoding"), response.StatusCode),
+			capture:    observation.NewCapture(attempt.Native, attempt.Operation, response.Header.Get("Content-Type"), response.Header.Get("Content-Encoding"), response.StatusCode),
 		}
 		if attempt.ResponseMode == "sse" && activeReq != nil {
 			observed.onFirstEvent = func(firstAt time.Time) {
@@ -1067,7 +1057,7 @@ func (r *Runtime) sendWithPermit(w http.ResponseWriter, request *http.Request, k
 			// A timed precommit read can still own the capture until body close
 			// waits for its exit. Take the final report after that handoff.
 			_ = response.Body.Close()
-			attempt.Report = observed.capture.FinishWithStatus(observed.complete, response.StatusCode)
+			attempt.Report = observed.capture.Finish(observed.complete, response.StatusCode)
 			if attempt.ResponseMode == "sse" {
 				if firstAt := observed.capture.FirstEventAt(); !firstAt.IsZero() {
 					ttft := max(int64(0), firstAt.Sub(attemptStart).Milliseconds())

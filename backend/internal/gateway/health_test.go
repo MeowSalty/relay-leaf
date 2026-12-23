@@ -156,7 +156,8 @@ func TestCooldownTriggerMetadataAndManualClear(t *testing.T) {
 
 	// Add an already-expired cooldown to verify pruning during Health snapshot.
 	rt.mu.Lock()
-	rt.cooldowns[cooldownKey{credential: 11, native: op.native, endpoint: op.endpoint, model: "expired"}] = cooldownState{
+	rt.cooldowns[cooldownKey{scope: CooldownScopeTarget, credential: 11, native: op.native, endpoint: op.endpoint, model: "expired"}] = cooldownState{
+		kind:          CooldownKindCooldown,
 		until:         time.Now().Add(-time.Second),
 		upstreamID:    1,
 		trigger:       "status_4xx",

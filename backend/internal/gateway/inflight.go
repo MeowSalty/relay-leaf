@@ -306,7 +306,7 @@ func (a *activeRequest) addDiagnostic(entry observation.Diagnostic) {
 	}
 }
 
-func (a *activeRequest) finishAttempt(summary ...observation.Attempt) {
+func (a *activeRequest) finishAttempt(summary observation.Attempt) {
 	if a == nil {
 		return
 	}
@@ -316,16 +316,11 @@ func (a *activeRequest) finishAttempt(summary ...observation.Attempt) {
 		return
 	}
 	ca := a.currentAttempt
-	var s observation.Attempt
-	hasSummary := len(summary) > 0
-	if hasSummary {
-		s = summary[0]
-	}
 	startedAt := ca.startedAt
-	if !s.StartedAt.IsZero() {
-		startedAt = s.StartedAt.UTC()
+	if !summary.StartedAt.IsZero() {
+		startedAt = summary.StartedAt.UTC()
 	}
-	finishedAt := s.FinishedAt.UTC()
+	finishedAt := summary.FinishedAt.UTC()
 	if finishedAt.IsZero() {
 		finishedAt = time.Now().UTC()
 	}
@@ -342,30 +337,28 @@ func (a *activeRequest) finishAttempt(summary ...observation.Attempt) {
 		WireModel:            ca.wireModel,
 		ReasoningEffort:      ca.reasoningEffort,
 		Status:               ca.status,
-		State:                s.State,
-		TransportError:       s.TransportError,
-		TransportErrorDetail: s.TransportErrorDetail,
-		UpstreamErrorCode:    s.UpstreamErrorCode,
+		State:                summary.State,
+		TransportError:       summary.TransportError,
+		TransportErrorDetail: summary.TransportErrorDetail,
+		UpstreamErrorCode:    summary.UpstreamErrorCode,
 		ResponseMode:         ca.responseMode,
 	}
-	if hasSummary {
-		if s.Status != 0 {
-			completed.Status = s.Status
-		}
-		if s.ResponseMode != "" {
-			completed.ResponseMode = s.ResponseMode
-		}
-		if s.ReasoningEffort != "" {
-			completed.ReasoningEffort = s.ReasoningEffort
-		}
-		if s.TTFBMs != nil {
-			v := *s.TTFBMs
-			completed.TTFBMs = &v
-		}
-		if s.TTFTMs != nil {
-			v := *s.TTFTMs
-			completed.TTFTMs = &v
-		}
+	if summary.Status != 0 {
+		completed.Status = summary.Status
+	}
+	if summary.ResponseMode != "" {
+		completed.ResponseMode = summary.ResponseMode
+	}
+	if summary.ReasoningEffort != "" {
+		completed.ReasoningEffort = summary.ReasoningEffort
+	}
+	if summary.TTFBMs != nil {
+		v := *summary.TTFBMs
+		completed.TTFBMs = &v
+	}
+	if summary.TTFTMs != nil {
+		v := *summary.TTFTMs
+		completed.TTFTMs = &v
 	}
 	if completed.TTFBMs == nil && ca.ttfbMs != nil {
 		v := *ca.ttfbMs

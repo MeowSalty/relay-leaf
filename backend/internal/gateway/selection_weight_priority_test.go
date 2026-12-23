@@ -36,7 +36,7 @@ func makeCandidate(upstreamID int64, uWeight, uPrio int, credID int64, cWeight, 
 func TestSelectionDefaultWeightsAndOverrides(t *testing.T) {
 	const samples = 4000
 
-	t.Run("A1 inherit upstream default weights", func(t *testing.T) {
+	t.Run("inherit upstream default weights", func(t *testing.T) {
 		candidates := []candidateModel{
 			makeCandidate(1, 3, 0, 10, 1, 0, "m"),
 			makeCandidate(2, 1, 0, 20, 1, 0, "m"),
@@ -56,7 +56,7 @@ func TestSelectionDefaultWeightsAndOverrides(t *testing.T) {
 		}
 	})
 
-	t.Run("A2 inherit credential default weights", func(t *testing.T) {
+	t.Run("inherit credential default weights", func(t *testing.T) {
 		candidates := []candidateModel{
 			makeCandidate(1, 1, 0, 11, 4, 0, "m"),
 			makeCandidate(1, 1, 0, 12, 1, 0, "m"),
@@ -76,7 +76,7 @@ func TestSelectionDefaultWeightsAndOverrides(t *testing.T) {
 		}
 	})
 
-	t.Run("A3 profile override supersedes default weights", func(t *testing.T) {
+	t.Run("profile override supersedes default weights", func(t *testing.T) {
 		candidates := []candidateModel{
 			makeCandidate(1, 3, 0, 10, 1, 0, "m"),
 			makeCandidate(2, 1, 0, 20, 1, 0, "m"),
@@ -99,7 +99,7 @@ func TestSelectionDefaultWeightsAndOverrides(t *testing.T) {
 		}
 	})
 
-	t.Run("A8 weighted ignores both upstream and credential priorities", func(t *testing.T) {
+	t.Run("weighted ignores both upstream and credential priorities", func(t *testing.T) {
 		candidates := []candidateModel{
 			makeCandidate(1, 1, 10, 11, 1, 20, "m"),
 			makeCandidate(1, 1, 10, 12, 1, 0, "m"),
@@ -135,7 +135,7 @@ func TestSelectionDefaultWeightsAndOverrides(t *testing.T) {
 }
 
 func TestSelectionTwoTierPrioritiesAndOverrides(t *testing.T) {
-	t.Run("A4 inherit upstream default priority", func(t *testing.T) {
+	t.Run("inherit upstream default priority", func(t *testing.T) {
 		a := makeCandidate(1, 1, 10, 10, 1, 0, "m")
 		b := makeCandidate(2, 1, 0, 20, 1, 0, "m")
 		routing := database.Routing{Selection: "priority"}
@@ -152,7 +152,7 @@ func TestSelectionTwoTierPrioritiesAndOverrides(t *testing.T) {
 		}
 	})
 
-	t.Run("A5 explicit zero priority override demotes default high priority", func(t *testing.T) {
+	t.Run("explicit zero priority override demotes default high priority", func(t *testing.T) {
 		a := makeCandidate(1, 1, 10, 10, 1, 0, "m")
 		b := makeCandidate(2, 1, 0, 20, 1, 0, "m")
 		routing := database.Routing{
@@ -177,7 +177,7 @@ func TestSelectionTwoTierPrioritiesAndOverrides(t *testing.T) {
 		}
 	})
 
-	t.Run("A6 credential default priority and override within single upstream", func(t *testing.T) {
+	t.Run("credential default priority and override within single upstream", func(t *testing.T) {
 		k1 := makeCandidate(1, 1, 0, 11, 1, 10, "m")
 		k2 := makeCandidate(1, 1, 0, 12, 1, 0, "m")
 		routing := database.Routing{Selection: "priority"}
@@ -200,7 +200,7 @@ func TestSelectionTwoTierPrioritiesAndOverrides(t *testing.T) {
 		}
 	})
 
-	t.Run("A7 platform-first invariant: credential priority does not cross upstream boundary", func(t *testing.T) {
+	t.Run("platform-first invariant: credential priority does not cross upstream boundary", func(t *testing.T) {
 		aLowCred := makeCandidate(1, 1, 10, 11, 1, 0, "m")
 		bHighCred := makeCandidate(2, 1, 0, 21, 1, 100, "m")
 		routing := database.Routing{Selection: "priority"}
@@ -214,7 +214,7 @@ func TestSelectionTwoTierPrioritiesAndOverrides(t *testing.T) {
 }
 
 func TestSoftAffinityReclaimsHigherPriorityCredential(t *testing.T) {
-	// A9: Under soft_affinity + selection="priority", session sticks to K2 while K1 is unavailable;
+	// Under soft_affinity + selection="priority", session sticks to K2 while K1 is unavailable;
 	// once K1 recovers, participatingCandidates excludes K2 so selectWithAffinity switches back to K1.
 	rt := &Runtime{
 		affinity: make(map[[sha256.Size]byte]affinityRecord),
@@ -223,11 +223,11 @@ func TestSoftAffinityReclaimsHigherPriorityCredential(t *testing.T) {
 	k2 := makeCandidate(1, 1, 0, 12, 1, 0, "m")
 	routing := database.Routing{Selection: "priority", SoftAffinity: true}
 
-	key := sha256.Sum256([]byte("session-a9"))
+	key := sha256.Sum256([]byte("session-priority-reclaim"))
 	guard := affinityGuard{key: key, active: true, unlock: func() {}}
 
 	// K1 unavailable -> only K2 available -> select K2 and remember affinity.
-	chosen, ok := rt.selectWithAffinity(guard, []candidateModel{k2}, routing)
+	chosen, ok := rt.selectWithAffinity(guard, []candidateModel{k2}, routing, database.NativeOpenAI)
 	if !ok || chosen.credential.ID != 12 {
 		t.Fatalf("expected K2 while K1 unavailable, got %+v", chosen)
 	}
@@ -237,7 +237,7 @@ func TestSoftAffinityReclaimsHigherPriorityCredential(t *testing.T) {
 	}
 
 	// K1 recovers -> both K1 and K2 available -> must switch back to K1.
-	chosen, ok = rt.selectWithAffinity(guard, []candidateModel{k1, k2}, routing)
+	chosen, ok = rt.selectWithAffinity(guard, []candidateModel{k1, k2}, routing, database.NativeOpenAI)
 	if !ok || chosen.credential.ID != 11 {
 		t.Fatalf("expected affinity to reclaim higher-priority K1, got upstream=%d cred=%d", chosen.upstream.ID, chosen.credential.ID)
 	}

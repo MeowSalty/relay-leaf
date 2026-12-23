@@ -30,11 +30,7 @@ type affinityGuard struct {
 }
 
 func resolveSession(req *http.Request, query url.Values, body func() ([]byte, error), routing database.Routing) sessionkey.Fact {
-	sources := routing.SessionSources
-	if len(sources) == 0 && routing.SessionHeader != "" {
-		sources = []sessionkey.Source{{ID: http.CanonicalHeaderKey(routing.SessionHeader), Name: routing.SessionHeader, Kind: sessionkey.Header}}
-	}
-	return sessionkey.Resolve(sources, sessionkey.Input{Headers: req.Header, Query: query, Body: body})
+	return sessionkey.Resolve(routing.SessionSources, sessionkey.Input{Headers: req.Header, Query: query, Body: body})
 }
 
 func (r *Runtime) lockAffinity(session sessionkey.Fact, callerID int64, op operation, model string, valid bool) affinityGuard {
@@ -52,18 +48,14 @@ func (r *Runtime) lockAffinity(session sessionkey.Fact, callerID int64, op opera
 	return affinityGuard{key: key, active: true, unlock: sync.OnceFunc(lock.Unlock)}
 }
 
-func (r *Runtime) selectWithAffinity(guard affinityGuard, candidates []candidateModel, routing database.Routing, native ...database.NativeInterface) (candidateModel, bool) {
+func (r *Runtime) selectWithAffinity(guard affinityGuard, candidates []candidateModel, routing database.Routing, native database.NativeInterface) (candidateModel, bool) {
 	if len(candidates) > 1 && routing.Selection == "" {
 		return candidateModel{}, false
 	}
 	candidates = participatingCandidates(candidates, routing)
-	var nat database.NativeInterface
-	if len(native) > 0 {
-		nat = native[0]
-	}
 	now := time.Now().UTC()
 	if routing.DynamicTiering && r.dynamicHealth != nil {
-		candidates = filterHealthyCandidates(candidates, nat, r.dynamicHealth, now)
+		candidates = filterHealthyCandidates(candidates, native, r.dynamicHealth, now)
 	}
 	if selected, found := r.preferred(guard, candidates); found {
 		logger := guard.logger
@@ -80,7 +72,7 @@ func (r *Runtime) selectWithAffinity(guard affinityGuard, candidates []candidate
 		return selected, true
 	}
 	if routing.DynamicTiering && r.dynamicHealth != nil {
-		return selectCandidateDynamic(candidates, routing, nat, r.dynamicHealth, now)
+		return selectCandidateDynamic(candidates, routing, native, r.dynamicHealth, now)
 	}
 	return selectCandidate(candidates, routing)
 }

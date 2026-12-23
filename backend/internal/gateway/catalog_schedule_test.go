@@ -42,7 +42,7 @@ func TestAutomaticCatalogStartsOnStartupAndEnable(t *testing.T) {
 	t.Cleanup(upstream.Close)
 
 	const native = database.NativeOpenAI
-	access := database.ModelAccess{Mode: database.ModelAccessDiscovery, AutoUpdate: true, CatalogFilter: &database.CatalogFilter{Mode: "all"}}
+	access := database.ModelAccess{AutoUpdate: true, CatalogFilter: &database.CatalogFilter{Mode: "all"}}
 	created, err := store.CreateUpstreamAccessGroup(ctx, database.UpstreamConfig{
 		DefaultBaseURL: &upstream.URL, Connections: map[database.NativeInterface]database.UpstreamConnection{native: {}},
 	}, []database.NewUpstreamCredential{{

@@ -19,7 +19,7 @@ func observeChunks(t *testing.T, capture *Capture, raw []byte, size int, complet
 	if !bytes.Equal(delivered.Bytes(), raw) {
 		t.Fatal("observation changed the delivered bytes")
 	}
-	return capture.Finish(complete)
+	return capture.Finish(complete, 0)
 }
 
 func TestNativeJSONReportsAndSeparateCounting(t *testing.T) {
@@ -36,7 +36,7 @@ func TestNativeJSONReportsAndSeparateCounting(t *testing.T) {
 	}
 	for _, tt := range cases {
 		t.Run(tt.native+"/"+tt.operation, func(t *testing.T) {
-			result := observeChunks(t, NewCapture(tt.native, tt.operation, "application/json", ""), []byte(tt.body), 7, true)
+			result := observeChunks(t, NewCapture(tt.native, tt.operation, "application/json", "", 0), []byte(tt.body), 7, true)
 			if result.Model != tt.model || result.Usage == nil || result.Usage.Role != tt.role ||
 				result.Usage.Counters[tt.counter].Value != tt.value || result.Usage.Completeness != "complete" {
 				t.Fatalf("report %+v, usage %+v", result, result.Usage)
@@ -52,11 +52,11 @@ func TestGzipObservationDoesNotAlterEntity(t *testing.T) {
 	if err := zipper.Close(); err != nil {
 		t.Fatal(err)
 	}
-	result := observeChunks(t, NewCapture("openai", "chat_completions", "application/json", "gzip"), compressed.Bytes(), 3, true)
+	result := observeChunks(t, NewCapture("openai", "chat_completions", "application/json", "gzip", 0), compressed.Bytes(), 3, true)
 	if result.Model != "z" || result.Usage.Counters["total"].Value != "3" {
 		t.Fatalf("gzip report %+v", result)
 	}
-	result = observeChunks(t, NewCapture("openai", "chat_completions", "application/json", "gzip"), []byte("unreadable"), 3, true)
+	result = observeChunks(t, NewCapture("openai", "chat_completions", "application/json", "gzip", 0), []byte("unreadable"), 3, true)
 	if result.Observation != "unknown" || result.Issue != "gzip_decode" {
 		t.Fatalf("gzip error report %+v", result)
 	}
@@ -67,7 +67,7 @@ func TestStreamingCumulationAndGeminiPreviousEvidence(t *testing.T) {
 		"event: message_delta\ndata: {\"usage\":{\"output_tokens\":4}}\n\n" +
 		"event: message_delta\ndata: {\"usage\":{\"output_tokens\":6}}\n\n" +
 		"event: message_stop\ndata: {}\n\n"
-	msg := observeChunks(t, NewCapture("anthropic", "messages", "text/event-stream", ""), []byte(messages), 1, true)
+	msg := observeChunks(t, NewCapture("anthropic", "messages", "text/event-stream", "", 0), []byte(messages), 1, true)
 	if msg.Model != "m" || msg.Terminal != "stopped" || msg.Usage.Completeness != "complete" ||
 		msg.Usage.Counters["output"].Value != "6" || msg.Usage.Counters["output"].Event != 3 ||
 		msg.Usage.Counters["input"].Event != 1 || msg.Usage.Counters["cache_read_input"].Value != "8" {
@@ -77,7 +77,7 @@ func TestStreamingCumulationAndGeminiPreviousEvidence(t *testing.T) {
 	gemini := "data: {\"modelVersion\":\"m\",\"usageMetadata\":{\"promptTokenCount\":10,\"candidatesTokenCount\":2}}\n\n" +
 		"data: {\"usageMetadata\":{\"candidatesTokenCount\":4}}\n\n" +
 		"data: {\"usageMetadata\":{\"promptTokenCount\":-2}}\n\n"
-	gem := observeChunks(t, NewCapture("gemini", "stream_generate_content", "text/event-stream; charset=utf-8", ""), []byte(gemini), 2, true)
+	gem := observeChunks(t, NewCapture("gemini", "stream_generate_content", "text/event-stream; charset=utf-8", "", 0), []byte(gemini), 2, true)
 	if gem.Terminal != "" || gem.Usage.Completeness != "partial" || gem.Usage.Counters["input"].Value != "" ||
 		gem.Usage.Counters["output"].Value != "4" || gem.Usage.Previous["input"].Value != "10" || gem.Usage.Previous["input"].Event != 1 {
 		t.Fatalf("Gemini report %+v, usage %+v", gem, gem.Usage)
@@ -85,13 +85,13 @@ func TestStreamingCumulationAndGeminiPreviousEvidence(t *testing.T) {
 }
 
 func TestStreamsDistinguishReportProtocolAndObservationGaps(t *testing.T) {
-	chat := NewCapture("openai", "chat_completions", "text/event-stream", "")
+	chat := NewCapture("openai", "chat_completions", "text/event-stream", "", 0)
 	result := observeChunks(t, chat, []byte("data: {\"model\":\"m\",\"usage\":null}\n\ndata: [DONE]\n\n"), 4, true)
 	if result.Terminal != "done" || result.Model != "m" || result.Usage == nil || result.Usage.Completeness != "null" {
 		t.Fatalf("terminal without usage %+v", result)
 	}
 
-	responses := NewCapture("openai", "responses", "text/event-stream", "")
+	responses := NewCapture("openai", "responses", "text/event-stream", "", 0)
 	raw := "data: " + strings.Repeat("x", maxFrame+10) + "\n\n" +
 		"event: response.incomplete\ndata: {\"response\":{\"model\":\"late\",\"usage\":{\"input_tokens\":7,\"output_tokens\":0,\"total_tokens\":7}}}\n\n"
 	result = observeChunks(t, responses, []byte(raw), 97, true)
@@ -100,7 +100,7 @@ func TestStreamsDistinguishReportProtocolAndObservationGaps(t *testing.T) {
 		t.Fatalf("recovered framing report %+v, usage %+v", result, result.Usage)
 	}
 
-	chat = NewCapture("openai", "chat_completions", "text/event-stream", "")
+	chat = NewCapture("openai", "chat_completions", "text/event-stream", "", 0)
 	result = observeChunks(t, chat, []byte("data: {\"usage\":{\"prompt_tokens\":7,\"completion_tokens\":0,\"total_tokens\":7}}\n\n"+
 		"data: [DO"), 4, false)
 	if result.Terminal != "" || result.Issue != "transport_incomplete" || result.Usage.Completeness != "partial" || !result.Usage.Counters["output"].Incomplete {
@@ -110,9 +110,9 @@ func TestStreamsDistinguishReportProtocolAndObservationGaps(t *testing.T) {
 
 func TestUsageViewsKeepDeliveryAndCompatibleSubtotalsIndependent(t *testing.T) {
 	sample := func(native, operation, raw string) Attempt {
-		c := NewCapture(native, operation, "application/json", "")
+		c := NewCapture(native, operation, "application/json", "", 0)
 		_, _ = c.Write([]byte(raw))
-		return Attempt{Native: native, Operation: operation, Report: c.Finish(true)}
+		return Attempt{Native: native, Operation: operation, Report: c.Finish(true, 0)}
 	}
 	request := Request{StartedAt: time.Now(), Attempts: []Attempt{
 		sample("openai", "responses", "{\"usage\":{\"input_tokens\":0,\"output_tokens\":0,\"total_tokens\":0}}"),
@@ -132,16 +132,16 @@ func TestUsageViewsKeepDeliveryAndCompatibleSubtotalsIndependent(t *testing.T) {
 	}
 }
 
-func TestNewOperationsAndBinarySkipObservation(t *testing.T) {
+func TestAuxiliaryOperationsAndBinarySkipObservation(t *testing.T) {
 	t.Run("moderations_model_without_usage_no_issue", func(t *testing.T) {
-		report := observeChunks(t, NewCapture("openai", "moderations", "application/json", ""), []byte(`{"id":"modr-1","model":"omni-moderation-latest","results":[{"flagged":false}]}`), 11, true)
+		report := observeChunks(t, NewCapture("openai", "moderations", "application/json", "", 0), []byte(`{"id":"modr-1","model":"omni-moderation-latest","results":[{"flagged":false}]}`), 11, true)
 		if report.Observation != "observed" || report.Model != "omni-moderation-latest" || report.Usage != nil || report.Issue != "" {
 			t.Fatalf("moderations report = %+v", report)
 		}
 	})
 
 	t.Run("images_generations_json_without_usage_no_issue", func(t *testing.T) {
-		report := observeChunks(t, NewCapture("openai", "images_generations", "application/json", ""), []byte(`{"created":1,"data":[{"url":"https://example.test/1.png"}]}`), 11, true)
+		report := observeChunks(t, NewCapture("openai", "images_generations", "application/json", "", 0), []byte(`{"created":1,"data":[{"url":"https://example.test/1.png"}]}`), 11, true)
 		if report.Observation != "missing" || report.Usage != nil || report.Issue != "" {
 			t.Fatalf("images without usage report = %+v", report)
 		}
@@ -150,13 +150,13 @@ func TestNewOperationsAndBinarySkipObservation(t *testing.T) {
 	t.Run("images_generations_sse_completed_and_error", func(t *testing.T) {
 		stream := "event: image_generation.partial_image\ndata: {\"b64_json\":\"abc\"}\n\n" +
 			"event: image_generation.completed\ndata: {\"type\":\"image_generation.completed\",\"usage\":{\"input_tokens\":10,\"output_tokens\":20,\"total_tokens\":30}}\n\n"
-		report := observeChunks(t, NewCapture("openai", "images_generations", "text/event-stream", ""), []byte(stream), 7, true)
+		report := observeChunks(t, NewCapture("openai", "images_generations", "text/event-stream", "", 0), []byte(stream), 7, true)
 		if report.Terminal != "completed" || report.Observation != "observed" || report.Usage == nil ||
 			report.Usage.Role != "image" || report.Usage.Completeness != "complete" ||
 			report.Usage.Counters["input"].Value != "10" || report.Usage.Counters["output"].Value != "20" || report.Usage.Counters["total"].Value != "30" {
 			t.Fatalf("images sse report = %+v, usage = %+v", report, report.Usage)
 		}
-		errReport := observeChunks(t, NewCapture("openai", "images_generations", "text/event-stream", ""), []byte("event: error\ndata: {\"type\":\"error\",\"code\":\"failed\"}\n\n"), 7, true)
+		errReport := observeChunks(t, NewCapture("openai", "images_generations", "text/event-stream", "", 0), []byte("event: error\ndata: {\"type\":\"error\",\"code\":\"failed\"}\n\n"), 7, true)
 		if errReport.Terminal != "error" || errReport.Observation != "observed" || errReport.Issue != "" {
 			t.Fatalf("images sse error report = %+v", errReport)
 		}
@@ -165,13 +165,13 @@ func TestNewOperationsAndBinarySkipObservation(t *testing.T) {
 	t.Run("audio_speech_sse_done_and_error", func(t *testing.T) {
 		stream := "event: speech.audio.delta\ndata: {\"audio\":\"AAAA\"}\n\n" +
 			"event: speech.audio.done\ndata: {\"type\":\"speech.audio.done\",\"usage\":{\"input_tokens\":12,\"output_tokens\":34,\"total_tokens\":46}}\n\n"
-		report := observeChunks(t, NewCapture("openai", "audio_speech", "text/event-stream", ""), []byte(stream), 9, true)
+		report := observeChunks(t, NewCapture("openai", "audio_speech", "text/event-stream", "", 0), []byte(stream), 9, true)
 		if report.Terminal != "done" || report.Observation != "observed" || report.Usage == nil ||
 			report.Usage.Role != "audio" || report.Usage.Completeness != "complete" ||
 			report.Usage.Counters["input"].Value != "12" || report.Usage.Counters["output"].Value != "34" || report.Usage.Counters["total"].Value != "46" {
 			t.Fatalf("audio sse report = %+v, usage = %+v", report, report.Usage)
 		}
-		errReport := observeChunks(t, NewCapture("openai", "audio_speech", "text/event-stream", ""), []byte("event: error\ndata: {\"type\":\"error\",\"code\":\"failed\"}\n\n"), 9, true)
+		errReport := observeChunks(t, NewCapture("openai", "audio_speech", "text/event-stream", "", 0), []byte("event: error\ndata: {\"type\":\"error\",\"code\":\"failed\"}\n\n"), 9, true)
 		if errReport.Terminal != "error" || errReport.Observation != "observed" || errReport.Issue != "" {
 			t.Fatalf("audio sse error report = %+v", errReport)
 		}
@@ -192,7 +192,7 @@ func TestNewOperationsAndBinarySkipObservation(t *testing.T) {
 		}
 		for _, tc := range cases {
 			t.Run(tc.name, func(t *testing.T) {
-				c := NewCapture(tc.native, tc.op, tc.contentType, "gzip")
+				c := NewCapture(tc.native, tc.op, tc.contentType, "gzip", 0)
 				if !c.skipBody {
 					t.Fatalf("expected skipBody=true for %s/%s (%s)", tc.native, tc.op, tc.contentType)
 				}
@@ -203,14 +203,14 @@ func TestNewOperationsAndBinarySkipObservation(t *testing.T) {
 				if len(c.prefix) != 0 {
 					t.Fatalf("expected zero prefix buffering, got %d bytes", len(c.prefix))
 				}
-				report := c.Finish(true)
+				report := c.Finish(true, 0)
 				if report.Observation != "not_applicable" || report.Issue != "" || report.Usage != nil {
 					t.Fatalf("complete skipBody report = %+v", report)
 				}
 
-				cIncomplete := NewCapture(tc.native, tc.op, tc.contentType, "")
+				cIncomplete := NewCapture(tc.native, tc.op, tc.contentType, "", 0)
 				_, _ = cIncomplete.Write(bigBinary[:128])
-				incReport := cIncomplete.Finish(false)
+				incReport := cIncomplete.Finish(false, 0)
 				if incReport.Observation != "partial" || incReport.Issue != "transport_incomplete" {
 					t.Fatalf("incomplete skipBody report = %+v", incReport)
 				}
@@ -230,7 +230,7 @@ func TestNewOperationsAndBinarySkipObservation(t *testing.T) {
 			{"gemini", "embed_content"},
 			{"gemini", "batch_embed_contents"},
 		} {
-			c := NewCapture(tc.native, tc.op, "text/event-stream", "")
+			c := NewCapture(tc.native, tc.op, "text/event-stream", "", 0)
 			if c.stream {
 				t.Fatalf("expected stream=false for %s/%s", tc.native, tc.op)
 			}
@@ -265,9 +265,9 @@ func TestAllTwelveSemanticsGroups(t *testing.T) {
 	seenKeys := make(map[string]bool)
 	for _, tc := range cases {
 		t.Run(tc.native+"/"+tc.operation, func(t *testing.T) {
-			c := NewCapture(tc.native, tc.operation, tc.contentType, "")
+			c := NewCapture(tc.native, tc.operation, tc.contentType, "", 0)
 			_, _ = c.Write([]byte(tc.body))
-			attempt := Attempt{Native: tc.native, Operation: tc.operation, Report: c.Finish(true)}
+			attempt := Attempt{Native: tc.native, Operation: tc.operation, Report: c.Finish(true, 0)}
 			group, ok := attempt.UsageGroup()
 			if !ok {
 				t.Fatalf("expected UsageGroup for %s/%s", tc.native, tc.operation)
@@ -291,7 +291,7 @@ func TestAllTwelveSemanticsGroups(t *testing.T) {
 }
 
 func TestUnfinalizedCompletenessAndAggregation(t *testing.T) {
-	geminiEOF := observeChunks(t, NewCapture("gemini", "stream_generate_content", "text/event-stream", ""),
+	geminiEOF := observeChunks(t, NewCapture("gemini", "stream_generate_content", "text/event-stream", "", 0),
 		[]byte("data: {\"modelVersion\":\"gemini-2.5-pro\",\"usageMetadata\":{\"promptTokenCount\":10,\"candidatesTokenCount\":5,\"totalTokenCount\":15}}\n\n"), 8, true)
 	if geminiEOF.Usage == nil || geminiEOF.Usage.Completeness != "unfinalized" {
 		t.Fatalf("gemini EOF usage = %+v, want completeness=unfinalized", geminiEOF.Usage)
@@ -302,13 +302,13 @@ func TestUnfinalizedCompletenessAndAggregation(t *testing.T) {
 		}
 	}
 
-	geminiIncomplete := observeChunks(t, NewCapture("gemini", "stream_generate_content", "text/event-stream", ""),
+	geminiIncomplete := observeChunks(t, NewCapture("gemini", "stream_generate_content", "text/event-stream", "", 0),
 		[]byte("data: {\"usageMetadata\":{\"promptTokenCount\":10,\"candidatesTokenCount\":5,\"totalTokenCount\":15}}\n\n"), 8, false)
 	if geminiIncomplete.Usage == nil || geminiIncomplete.Usage.Completeness != "partial" || !geminiIncomplete.Usage.Counters["total"].Incomplete {
 		t.Fatalf("gemini transport_incomplete usage = %+v, want partial with Incomplete=true", geminiIncomplete.Usage)
 	}
 
-	geminiJSON := observeChunks(t, NewCapture("gemini", "generate", "application/json", ""),
+	geminiJSON := observeChunks(t, NewCapture("gemini", "generate", "application/json", "", 0),
 		[]byte(`{"usageMetadata":{"promptTokenCount":2,"candidatesTokenCount":3,"totalTokenCount":5}}`), 8, true)
 
 	// complete + unfinalized => unfinalized

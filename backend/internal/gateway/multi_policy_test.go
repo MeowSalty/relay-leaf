@@ -15,6 +15,7 @@ import (
 
 	"relay-leaf/backend/internal/database"
 	"relay-leaf/backend/internal/policy"
+	"relay-leaf/backend/internal/sessionkey"
 )
 
 func openMultiPolicyStore(t *testing.T, name string) (*database.Store, string) {
@@ -58,7 +59,7 @@ func setupMultiPolicyFixture(t *testing.T, store *database.Store, upstreamURL st
 			PolicyBindings: cred,
 			Material:       "upstream-secret",
 			Authentication: map[database.NativeInterface]database.UpstreamAuth{database.NativeAnthropic: {Mode: database.UpstreamAuthBearer}},
-			ModelAccess:    map[database.NativeInterface]database.ModelAccess{database.NativeAnthropic: {Mode: database.ModelAccessDiscovery}},
+			ModelAccess:    map[database.NativeInterface]database.ModelAccess{database.NativeAnthropic: {}},
 		},
 		NativePassthroughMode: database.NativePassthroughAny,
 	})
@@ -497,7 +498,7 @@ def response_headers(ctx):
 		},
 		[]database.PolicyBinding{{PolicyID: u1, Enabled: true, RecoveryMemory: true}},
 		nil,
-		database.Routing{SessionHeader: "X-Session"},
+		database.Routing{SessionSources: []sessionkey.Source{{ID: "session", Kind: sessionkey.Header, Name: "X-Session"}}},
 	)
 
 	call := func() string {

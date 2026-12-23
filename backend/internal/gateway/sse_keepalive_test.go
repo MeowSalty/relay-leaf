@@ -316,8 +316,8 @@ func TestPrecommitSSEEndToEnd(t *testing.T) {
 					database.NativeOpenAI: {Mode: database.UpstreamAuthBearer},
 				},
 				ModelAccess: map[database.NativeInterface]database.ModelAccess{
-					database.NativeGemini: {Mode: database.ModelAccessDiscovery},
-					database.NativeOpenAI: {Mode: database.ModelAccessDiscovery},
+					database.NativeGemini: {},
+					database.NativeOpenAI: {},
 				},
 			},
 		})
@@ -540,7 +540,7 @@ func TestPrecommitSSECustomDelay(t *testing.T) {
 				database.NativeGemini: {Mode: database.UpstreamAuthHeader, HeaderName: "x-goog-api-key"},
 			},
 			ModelAccess: map[database.NativeInterface]database.ModelAccess{
-				database.NativeGemini: {Mode: database.ModelAccessDiscovery},
+				database.NativeGemini: {},
 			},
 		},
 	})

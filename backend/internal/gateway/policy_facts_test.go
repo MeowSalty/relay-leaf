@@ -86,10 +86,10 @@ func TestPolicyFactsAttemptAndCandidateCountsAcrossTransitions(t *testing.T) {
 		},
 	}
 
-	runtime, active, targetA := closureRuntime(database.NativeAnthropic, ep, serverA.URL, "/messages", routing)
+	runtime, active, targetA := newTestGatewayRuntime(database.NativeAnthropic, ep, serverA.URL, "/messages", routing)
 
 	// Entry policy verifies the 4 attempt/candidate facts are NOT present in entry prepare_request.
-	active.entryPolicies = []*policy.Program{closurePolicy(t, `def prepare_request(ctx):
+	active.entryPolicies = []*policy.Program{compileTestPolicy(t, `def prepare_request(ctx):
     for key in ["attempt", "max_attempts", "same_target_attempts", "remaining_candidates"]:
         if key in ctx.facts:
             fail("entry prepare_request must not expose " + key)
@@ -98,7 +98,7 @@ func TestPolicyFactsAttemptAndCandidateCountsAcrossTransitions(t *testing.T) {
 
 	// Target policy records facts in target prepare_request, response_headers, response_body, and attempt_result,
 	// and verifies read-only ctx.headers in response_body and attempt_result.
-	targetProg := closurePolicy(t, `def _tag(ctx):
+	targetProg := compileTestPolicy(t, `def _tag(ctx):
     return str(ctx.facts["attempt"]) + "/" + str(ctx.facts["max_attempts"]) + "/" + str(ctx.facts["same_target_attempts"]) + "/" + str(ctx.facts["remaining_candidates"])
 
 def prepare_request(ctx):
@@ -154,7 +154,7 @@ def attempt_result(ctx):
 	}
 
 	resp := httptest.NewRecorder()
-	runtime.ServeHTTP(resp, closureRequest("/v1/messages", strings.NewReader(`{"model":"initial"}`)))
+	runtime.ServeHTTP(resp, newTestRequest("/v1/messages", strings.NewReader(`{"model":"initial"}`)))
 	recordRespHeader(resp.Header().Get("X-Resp-Facts"))
 
 	// Expected transitions:
@@ -185,14 +185,14 @@ func TestPolicyFactsRemainingCandidatesReflectsIsolateInSameAttempt(t *testing.T
 	}))
 	defer upstream.Close()
 
-	runtime, active, cred1 := closureRuntime(database.NativeAnthropic, ep, upstream.URL, "/messages", database.Routing{MaxAttempts: 3})
+	runtime, active, cred1 := newTestGatewayRuntime(database.NativeAnthropic, ep, upstream.URL, "/messages", database.Routing{MaxAttempts: 3})
 	// Two credentials share the SAME upstream so an upstream-scoped isolate in response_headers
 	// immediately makes cred2 unavailable, reducing remaining_candidates from 1 to 0 in response_body and attempt_result.
 	cred2 := cred1
 	cred2.credential.ID = cred1.credential.ID + 1
 	runtime.permissions[database.Restriction{Kind: database.RestrictCredential, ID: cred2.credential.ID}] = permission{enabled: true}
 
-	prog := closurePolicy(t, `def response_headers(ctx):
+	prog := compileTestPolicy(t, `def response_headers(ctx):
     if ctx.facts["remaining_candidates"] != 1:
         fail("expected remaining_candidates=1 before isolate, got " + str(ctx.facts["remaining_candidates"]))
     return {
@@ -222,7 +222,7 @@ def attempt_result(ctx):
 	}
 
 	resp := httptest.NewRecorder()
-	runtime.ServeHTTP(resp, closureRequest("/v1/messages", strings.NewReader(`{"model":"initial"}`)))
+	runtime.ServeHTTP(resp, newTestRequest("/v1/messages", strings.NewReader(`{"model":"initial"}`)))
 	if resp.Code != http.StatusOK || !strings.Contains(resp.Body.String(), `"remaining_after_isolate":0`) {
 		t.Fatalf("status=%d body=%s, want 200 with remaining_after_isolate=0", resp.Code, resp.Body)
 	}
@@ -241,8 +241,8 @@ func TestPolicyHeadersInResponseFrameAndTransportAttemptResultAndMaxDelay30s(t *
 		}))
 		defer upstream.Close()
 
-		rt, active, sel := closureRuntime(database.NativeAnthropic, ep, upstream.URL, "/messages", database.Routing{MaxAttempts: 4})
-		sel.policies = []*policy.Program{closurePolicy(t, `def response_frame(ctx):
+		rt, active, sel := newTestGatewayRuntime(database.NativeAnthropic, ep, upstream.URL, "/messages", database.Routing{MaxAttempts: 4})
+		sel.policies = []*policy.Program{compileTestPolicy(t, `def response_frame(ctx):
     if "set-cookie" in ctx.headers:
         fail("protected header leaked into response_frame")
     if ctx.headers.get("x-stream-meta") != ["s1"]:
@@ -253,7 +253,7 @@ func TestPolicyHeadersInResponseFrameAndTransportAttemptResultAndMaxDelay30s(t *
 `)}
 		active.targets[0] = sel
 		resp := httptest.NewRecorder()
-		rt.ServeHTTP(resp, closureRequest("/v1/messages", strings.NewReader(`{"model":"initial","stream":true}`)))
+		rt.ServeHTTP(resp, newTestRequest("/v1/messages", strings.NewReader(`{"model":"initial","stream":true}`)))
 		if resp.Code != http.StatusOK || !strings.Contains(resp.Body.String(), `"meta":"s1"`) {
 			t.Fatalf("status=%d body=%s, want 200 with meta s1", resp.Code, resp.Body)
 		}
@@ -264,8 +264,8 @@ func TestPolicyHeadersInResponseFrameAndTransportAttemptResultAndMaxDelay30s(t *
 		closedURL := closed.URL
 		closed.Close()
 
-		rt, active, sel := closureRuntime(database.NativeAnthropic, ep, closedURL, "/messages", database.Routing{MaxAttempts: 2})
-		sel.policies = []*policy.Program{closurePolicy(t, `def attempt_result(ctx):
+		rt, active, sel := newTestGatewayRuntime(database.NativeAnthropic, ep, closedURL, "/messages", database.Routing{MaxAttempts: 2})
+		sel.policies = []*policy.Program{compileTestPolicy(t, `def attempt_result(ctx):
     if ctx.headers != {}:
         fail("expected empty headers dict on transport failure, got " + str(ctx.headers))
     if ctx.facts["attempt"] != 1 or ctx.facts["max_attempts"] != 2 or ctx.facts["same_target_attempts"] != 1 or ctx.facts["remaining_candidates"] != 0:
@@ -274,7 +274,7 @@ func TestPolicyHeadersInResponseFrameAndTransportAttemptResultAndMaxDelay30s(t *
 `)}
 		active.targets[0] = sel
 		resp := httptest.NewRecorder()
-		rt.ServeHTTP(resp, closureRequest("/v1/messages", strings.NewReader(`{"model":"initial"}`)))
+		rt.ServeHTTP(resp, newTestRequest("/v1/messages", strings.NewReader(`{"model":"initial"}`)))
 		if resp.Code != http.StatusBadGateway || !strings.Contains(resp.Body.String(), "upstream_failure") {
 			t.Fatalf("status=%d body=%s, want 502 upstream_failure", resp.Code, resp.Body)
 		}
@@ -302,29 +302,29 @@ func TestPolicyHeadersInResponseFrameAndTransportAttemptResultAndMaxDelay30s(t *
 		defer upstream.Close()
 
 		routing := database.Routing{AllowRetries: true, AllowPossibleDuplicate: true, MaxAttempts: 2}
-		rt, active, sel := closureRuntime(database.NativeAnthropic, ep, upstream.URL, "/messages", routing)
-		sel.policies = []*policy.Program{closurePolicy(t, `def attempt_result(ctx):
+		rt, active, sel := newTestGatewayRuntime(database.NativeAnthropic, ep, upstream.URL, "/messages", routing)
+		sel.policies = []*policy.Program{compileTestPolicy(t, `def attempt_result(ctx):
     if ctx.facts.get("status") == 429 and ctx.headers.get("retry-after") == ["30"]:
         return {"continue": {"action": "retry_same", "delay_ms": 30000}}
     return None
 `)}
 		active.targets[0] = sel
 		resp := httptest.NewRecorder()
-		rt.ServeHTTP(resp, closureRequest("/v1/messages", strings.NewReader(`{"model":"initial"}`)))
+		rt.ServeHTTP(resp, newTestRequest("/v1/messages", strings.NewReader(`{"model":"initial"}`)))
 		if resp.Code != http.StatusOK || hits.Load() != 2 || waited < 29*time.Second {
 			t.Fatalf("30000ms continue: status=%d hits=%d waited=%v, want 200, 2 hits, ~30s", resp.Code, hits.Load(), waited)
 		}
 
 		// 30001ms is rejected by policy output validation -> 502 policy_failure
 		hits.Store(0)
-		sel.policies = []*policy.Program{closurePolicy(t, `def attempt_result(ctx):
+		sel.policies = []*policy.Program{compileTestPolicy(t, `def attempt_result(ctx):
     if ctx.facts.get("status") == 429:
         return {"continue": {"action": "retry_same", "delay_ms": 30001}}
     return None
 `)}
 		active.targets[0] = sel
 		resp2 := httptest.NewRecorder()
-		rt.ServeHTTP(resp2, closureRequest("/v1/messages", strings.NewReader(`{"model":"initial"}`)))
+		rt.ServeHTTP(resp2, newTestRequest("/v1/messages", strings.NewReader(`{"model":"initial"}`)))
 		if resp2.Code != http.StatusBadGateway || !strings.Contains(resp2.Body.String(), "policy_failure") || hits.Load() != 1 {
 			t.Fatalf("30001ms continue: status=%d body=%s hits=%d, want 502 policy_failure and 1 hit", resp2.Code, resp2.Body, hits.Load())
 		}

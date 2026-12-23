@@ -387,7 +387,7 @@ func trustTestServers(servers ...*httptest.Server) *tls.Config {
 
 func setupMinimalProxyTarget(t *testing.T, store *database.Store, baseURL string, proxyID *string, runtimeSettings database.UpstreamRuntime, modelAccess *database.ModelAccess) (database.MinimalAccessIDs, string) {
 	t.Helper()
-	ma := database.ModelAccess{Mode: database.ModelAccessDiscovery}
+	ma := database.ModelAccess{}
 	if modelAccess != nil {
 		ma = *modelAccess
 	}
@@ -885,7 +885,6 @@ func TestProxyEditBatchPublicationWarmReuseCooldownInvalidationAndInFlightStream
 		CooldownTransportFailure: true,
 		CooldownStatuses:         []int{503},
 	}, &database.ModelAccess{
-		Mode:          database.ModelAccessDiscovery,
 		CatalogFilter: &database.CatalogFilter{Mode: "all"},
 	})
 
@@ -1041,7 +1040,7 @@ func TestProxyEditHoldFailedBatchesPreservesOldTransport(t *testing.T) {
 	sharedCred, err := store.CreateUpstreamCredential(ctx, database.NewUpstreamCredential{
 		UpstreamID: sharedUp, Material: "tok-1",
 		Authentication: map[database.NativeInterface]database.UpstreamAuth{database.NativeAnthropic: {Mode: database.UpstreamAuthBearer}},
-		ModelAccess:    map[database.NativeInterface]database.ModelAccess{database.NativeAnthropic: {Mode: database.ModelAccessDiscovery}},
+		ModelAccess:    map[database.NativeInterface]database.ModelAccess{database.NativeAnthropic: {}},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -1057,7 +1056,7 @@ func TestProxyEditHoldFailedBatchesPreservesOldTransport(t *testing.T) {
 	otherCred, err := store.CreateUpstreamCredential(ctx, database.NewUpstreamCredential{
 		UpstreamID: otherUp, Material: "tok-2",
 		Authentication: map[database.NativeInterface]database.UpstreamAuth{database.NativeAnthropic: {Mode: database.UpstreamAuthBearer}},
-		ModelAccess:    map[database.NativeInterface]database.ModelAccess{database.NativeAnthropic: {Mode: database.ModelAccessDiscovery}},
+		ModelAccess:    map[database.NativeInterface]database.ModelAccess{database.NativeAnthropic: {}},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -1185,7 +1184,6 @@ func TestCatalogFetchAndPreviewUseBoundProxyAndRedactPassword(t *testing.T) {
 		},
 		ModelAccess: map[database.NativeInterface]database.ModelAccess{
 			database.NativeOpenAI: {
-				Mode:          database.ModelAccessDiscovery,
 				CatalogFilter: &database.CatalogFilter{Mode: "all"},
 			},
 		},

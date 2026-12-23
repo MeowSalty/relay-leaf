@@ -172,7 +172,7 @@ func TestStrictResponsesRechecksPolicyContextAndReference(t *testing.T) {
 		key := database.ExecutionKey{GatewayKey: database.GatewayKey{ID: 3}}
 		fixedReference := inspectResponsesRequest(req, []byte(request.body)).reference
 		candidates := []candidateModel{selected}
-		runtime.prepareSend(result, req, key, "", &plan{routing: database.Routing{TrackResponses: true}}, []byte(request.body), nil, nil, op, availableModel("wire"), "wire", selected, false, affinityGuard{}, nil, nil, nil, nil, nil, candidates, candidates, fixedReference)
+		runtime.prepareSend(result, req, key, "", &plan{routing: database.Routing{TrackResponses: true}}, []byte(request.body), nil, nil, op, availableModel("wire"), "wire", selected, false, affinityGuard{}, nil, nil, nil, nil, nil, candidates, candidates, fixedReference, nil)
 		if result.Code != request.status || !strings.Contains(result.Body.String(), request.message) {
 			t.Fatalf("%d %s", result.Code, result.Body)
 		}
@@ -230,7 +230,7 @@ def response_frame(ctx):
 		}},
 		Credential: database.NewMinimalAccessCredential{Material: "test-token", Authentication: map[database.NativeInterface]database.UpstreamAuth{
 			database.NativeAnthropic: {Mode: database.UpstreamAuthBearer}}, ModelAccess: map[database.NativeInterface]database.ModelAccess{
-			database.NativeAnthropic: {Mode: database.ModelAccessDiscovery}}},
+			database.NativeAnthropic: {}}},
 		NativePassthroughMode: database.NativePassthroughAny,
 	})
 	if err != nil {
