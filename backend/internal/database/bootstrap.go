@@ -80,7 +80,7 @@ func (s *Store) initialize(ctx context.Context, id, username, hash string) error
 		if err := tx.AdminCredential.Create().SetAdminID(id).SetPasswordHash(hash).Exec(ctx); err != nil {
 			return dbError("save initial administrator credential", err)
 		}
-		if err := tx.Initialization.Create().SetID(1).SetFirstAdminID(id).Exec(ctx); err != nil {
+		if err := tx.Initialization.Create().SetID(1).SetFirstAdminID(id).SetSchemaVersion(CurrentSchemaVersion).Exec(ctx); err != nil {
 			return dbError("save initialization marker", err)
 		}
 		return verifyInitializationMarker(ctx, tx)
@@ -105,6 +105,9 @@ func verifyInitializationMarker(ctx context.Context, tx transaction) error {
 	state, err := tx.Initialization.Query().Only(ctx)
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrUnverifiedDatabase, dbError("read initialization marker", err))
+	}
+	if state.SchemaVersion != CurrentSchemaVersion {
+		return ErrIncompatibleSchema
 	}
 	if state.ID != 1 || state.FirstAdminID == "" {
 		return ErrUnverifiedDatabase

@@ -39,17 +39,6 @@ func (config UpstreamConfig) OutboundProxyID() (int64, bool, error) {
 	return ParseOptionalProxyID(config.ProxyID)
 }
 
-// This sentinel fits existing databases' nonempty address constraint and
-// cannot be confused with a previously valid explicit HTTP(S) address.
-const inheritedBaseURL = "inherit"
-
-func (connection UpstreamConnection) storedBaseURL() string {
-	if connection.BaseURL == "" {
-		return inheritedBaseURL
-	}
-	return connection.BaseURL
-}
-
 // EffectiveConnection resolves the address using the same upstream config
 // snapshot as the connection and its endpoints.
 func (config UpstreamConfig) EffectiveConnection(native NativeInterface) (UpstreamConnection, bool) {
@@ -152,11 +141,11 @@ func createUpstream(ctx context.Context, tx transaction, input UpstreamConfig) (
 			}
 		}
 	}
-	settings, err := encodeUpstreamSettings(storedUpstreamSettings{input.RuntimeSettings, input.DefaultBaseURL})
+	settings, err := encodeUpstreamSettings(input.RuntimeSettings)
 	if err != nil {
 		return 0, err
 	}
-	builder := tx.Upstream.Create().SetNillableDisplayName(input.DisplayName).SetRuntimeSettings(settings)
+	builder := tx.Upstream.Create().SetNillableDisplayName(input.DisplayName).SetNillableDefaultBaseURL(input.DefaultBaseURL).SetRuntimeSettings(settings)
 	if hasProxy {
 		builder.SetOutboundProxyID(proxyID)
 	}
@@ -173,7 +162,7 @@ func createUpstream(ctx context.Context, tx transaction, input UpstreamConfig) (
 	for native, conn := range input.Connections {
 		authMode, authHeader, authPrefix := storedDefaultAuth(conn.DefaultAuthentication)
 		row, err := tx.UpstreamConnection.Create().SetUpstreamID(root.ID).
-			SetNativeInterface(string(native)).SetBaseURL(conn.storedBaseURL()).
+			SetNativeInterface(string(native)).SetBaseURL(conn.BaseURL).
 			SetDefaultAuthMode(authMode).SetDefaultAuthHeaderName(authHeader).SetDefaultAuthPrefix(authPrefix).Save(ctx)
 		if err != nil {
 			return 0, dbError("insert upstream connection", err)
@@ -210,6 +199,7 @@ func readUpstream(ctx context.Context, tx transaction, id int64) (Upstream, erro
 			Labels                []byte  `sql:"labels"`
 			Enabled               bool    `sql:"enabled"`
 			Generation            int64   `sql:"restriction_generation"`
+			DefaultBaseURL        *string `sql:"default_base_url"`
 			RuntimeSettings       []byte  `sql:"runtime_settings"`
 			OutboundProxyID       *int64  `sql:"outbound_proxy_id"`
 			NativeInterface       *string `sql:"native_interface"`
@@ -229,7 +219,7 @@ func readUpstream(ctx context.Context, tx transaction, id int64) (Upstream, erro
 			root.LeftJoin(conn).On(conn.C(upstreamconnection.FieldUpstreamID), root.C(entupstream.FieldID)).
 				LeftJoin(endpoint).On(endpoint.C(upstreamendpoint.FieldConnectionID), conn.C(upstreamconnection.FieldID)).
 				Select(root.C(entupstream.FieldDisplayName), root.C(entupstream.FieldLabels), root.C(entupstream.FieldEnabled),
-					root.C(entupstream.FieldRestrictionGeneration), root.C(entupstream.FieldRuntimeSettings), root.C(entupstream.FieldOutboundProxyID),
+					root.C(entupstream.FieldRestrictionGeneration), root.C(entupstream.FieldDefaultBaseURL), root.C(entupstream.FieldRuntimeSettings), root.C(entupstream.FieldOutboundProxyID),
 					conn.C(upstreamconnection.FieldNativeInterface), conn.C(upstreamconnection.FieldBaseURL),
 					conn.C(upstreamconnection.FieldDefaultAuthMode), conn.C(upstreamconnection.FieldDefaultAuthHeaderName), conn.C(upstreamconnection.FieldDefaultAuthPrefix),
 					endpoint.C(upstreamendpoint.FieldNativeVersion), endpoint.C(upstreamendpoint.FieldOperation), endpoint.C(upstreamendpoint.FieldPath))
@@ -261,8 +251,8 @@ func readUpstream(ctx context.Context, tx transaction, id int64) (Upstream, erro
 			proxyID = &formatted
 		}
 		result = Upstream{ID: id, Enabled: rows[0].Enabled, Generation: rows[0].Generation, UpstreamConfig: UpstreamConfig{
-			RuntimeSettings: settings.UpstreamRuntime,
-			DefaultBaseURL:  settings.DefaultBaseURL,
+			RuntimeSettings: settings,
+			DefaultBaseURL:  rows[0].DefaultBaseURL,
 			ProxyID:         proxyID,
 			PolicyBindings:  bindings,
 			DisplayName:     rows[0].DisplayName,
@@ -288,9 +278,6 @@ func readUpstream(ctx context.Context, tx transaction, id int64) (Upstream, erro
 			native := NativeInterface(*row.NativeInterface)
 			conn := result.Connections[native]
 			conn.BaseURL = *row.BaseURL
-			if conn.BaseURL == inheritedBaseURL {
-				conn.BaseURL = ""
-			}
 			if *row.DefaultAuthMode != "" || *row.DefaultAuthHeaderName != "" || *row.DefaultAuthPrefix != "" {
 				auth := UpstreamAuth{
 					Mode:       UpstreamAuthMode(*row.DefaultAuthMode),

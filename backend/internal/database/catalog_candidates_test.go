@@ -14,7 +14,7 @@ func TestPausedCatalogRejectsEarlierResult(t *testing.T) {
 		base := "https://fixture.test"
 		up, err := store.CreateUpstream(ctx, UpstreamConfig{DefaultBaseURL: &base, Connections: map[NativeInterface]UpstreamConnection{native: {}}})
 		requireMaintenanceError(t, err, nil)
-		access := ModelAccess{Mode: ModelAccessDiscovery, AutoUpdate: true, Models: []string{"manual"},
+		access := ModelAccess{AutoUpdate: true, Models: []string{"manual"},
 			CatalogFilter: &CatalogFilter{Mode: "all"}, CatalogExclude: []string{"manual"}}
 		id, err := store.CreateUpstreamCredential(ctx, NewUpstreamCredential{UpstreamID: up, Material: "fixture",
 			Authentication: map[NativeInterface]UpstreamAuth{native: {Mode: UpstreamAuthBearer}}, ModelAccess: map[NativeInterface]ModelAccess{native: access}})
@@ -63,8 +63,8 @@ func TestCatalogCandidatesExactRanges(t *testing.T) {
 		up, err := store.CreateUpstream(ctx, UpstreamConfig{})
 		requireMaintenanceError(t, err, nil)
 		cred, err := store.CreateUpstreamCredential(ctx, NewUpstreamCredential{UpstreamID: up, Material: "fixture", ModelAccess: map[NativeInterface]ModelAccess{
-			NativeAnthropic: {Mode: ModelAccessDiscovery, Models: []string{"Vendor/M"}},
-			NativeOpenAI:    {Mode: ModelAccessDiscovery, Models: []string{"m"}},
+			NativeAnthropic: {Models: []string{"Vendor/M"}},
+			NativeOpenAI:    {Models: []string{"m"}},
 		}})
 		requireMaintenanceError(t, err, nil)
 		rows, err := store.CatalogCandidates(ctx, []string{"Vendor/M", "vendor/m", "m"})
@@ -87,7 +87,7 @@ func TestCatalogCandidatesLongFilteredSnapshot(t *testing.T) {
 		for i := range models {
 			models[i] = fmt.Sprintf("Vendor/M%05d", i)
 		}
-		access := ModelAccess{Mode: ModelAccessDiscovery, Models: []string{"handwritten", "approved"},
+		access := ModelAccess{Models: []string{"handwritten", "approved"},
 			CatalogFilter: &CatalogFilter{Mode: "regex", Include: `(?i)vendor/m`, Exclude: `9$`}}
 		credential, err := store.CreateUpstreamCredential(ctx, NewUpstreamCredential{UpstreamID: up, Material: "fixture",
 			Authentication: map[NativeInterface]UpstreamAuth{native: {Mode: UpstreamAuthBearer}}, ModelAccess: map[NativeInterface]ModelAccess{native: access}})

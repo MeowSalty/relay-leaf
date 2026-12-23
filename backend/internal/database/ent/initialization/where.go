@@ -60,6 +60,11 @@ func FirstAdminID(v string) predicate.Initialization {
 	return predicate.Initialization(sql.FieldEQ(FieldFirstAdminID, v))
 }
 
+// SchemaVersion applies equality check predicate on the "schema_version" field. It's identical to SchemaVersionEQ.
+func SchemaVersion(v int) predicate.Initialization {
+	return predicate.Initialization(sql.FieldEQ(FieldSchemaVersion, v))
+}
+
 // FirstAdminIDEQ applies the EQ predicate on the "first_admin_id" field.
 func FirstAdminIDEQ(v string) predicate.Initialization {
 	return predicate.Initialization(sql.FieldEQ(FieldFirstAdminID, v))
@@ -123,6 +128,46 @@ func FirstAdminIDEqualFold(v string) predicate.Initialization {
 // FirstAdminIDContainsFold applies the ContainsFold predicate on the "first_admin_id" field.
 func FirstAdminIDContainsFold(v string) predicate.Initialization {
 	return predicate.Initialization(sql.FieldContainsFold(FieldFirstAdminID, v))
+}
+
+// SchemaVersionEQ applies the EQ predicate on the "schema_version" field.
+func SchemaVersionEQ(v int) predicate.Initialization {
+	return predicate.Initialization(sql.FieldEQ(FieldSchemaVersion, v))
+}
+
+// SchemaVersionNEQ applies the NEQ predicate on the "schema_version" field.
+func SchemaVersionNEQ(v int) predicate.Initialization {
+	return predicate.Initialization(sql.FieldNEQ(FieldSchemaVersion, v))
+}
+
+// SchemaVersionIn applies the In predicate on the "schema_version" field.
+func SchemaVersionIn(vs ...int) predicate.Initialization {
+	return predicate.Initialization(sql.FieldIn(FieldSchemaVersion, vs...))
+}
+
+// SchemaVersionNotIn applies the NotIn predicate on the "schema_version" field.
+func SchemaVersionNotIn(vs ...int) predicate.Initialization {
+	return predicate.Initialization(sql.FieldNotIn(FieldSchemaVersion, vs...))
+}
+
+// SchemaVersionGT applies the GT predicate on the "schema_version" field.
+func SchemaVersionGT(v int) predicate.Initialization {
+	return predicate.Initialization(sql.FieldGT(FieldSchemaVersion, v))
+}
+
+// SchemaVersionGTE applies the GTE predicate on the "schema_version" field.
+func SchemaVersionGTE(v int) predicate.Initialization {
+	return predicate.Initialization(sql.FieldGTE(FieldSchemaVersion, v))
+}
+
+// SchemaVersionLT applies the LT predicate on the "schema_version" field.
+func SchemaVersionLT(v int) predicate.Initialization {
+	return predicate.Initialization(sql.FieldLT(FieldSchemaVersion, v))
+}
+
+// SchemaVersionLTE applies the LTE predicate on the "schema_version" field.
+func SchemaVersionLTE(v int) predicate.Initialization {
+	return predicate.Initialization(sql.FieldLTE(FieldSchemaVersion, v))
 }
 
 // HasFirstAdmin applies the HasEdge predicate on the "first_admin" edge.

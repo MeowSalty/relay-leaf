@@ -152,16 +152,19 @@ func (s *Store) UpdateUpstream(ctx context.Context, id int64, edit UpstreamEdit)
 		}
 		if edit.DisplayName != nil || edit.Labels != nil || edit.RuntimeSettings != nil || edit.DefaultBaseURL != nil || edit.ProxyID != nil {
 			update := tx.Upstream.UpdateOneID(id)
-			if edit.RuntimeSettings != nil || edit.DefaultBaseURL != nil {
-				runtime := current.RuntimeSettings
-				if edit.RuntimeSettings != nil {
-					runtime = edit.RuntimeSettings.Value
-				}
-				settings, err := encodeUpstreamSettings(storedUpstreamSettings{runtime, after.DefaultBaseURL})
+			if edit.RuntimeSettings != nil {
+				settings, err := encodeUpstreamSettings(edit.RuntimeSettings.Value)
 				if err != nil {
 					return err
 				}
 				update.SetRuntimeSettings(settings)
+			}
+			if edit.DefaultBaseURL != nil {
+				if after.DefaultBaseURL == nil {
+					update.ClearDefaultBaseURL()
+				} else {
+					update.SetDefaultBaseURL(*after.DefaultBaseURL)
+				}
 			}
 			if edit.DisplayName != nil {
 				if after.DisplayName == nil {
@@ -300,13 +303,13 @@ func writeUpstreamConnectionEdit(ctx context.Context, tx transaction, id int64, 
 	case ent.IsNotFound(err):
 		authMode, authHeader, authPrefix := storedDefaultAuth(after.DefaultAuthentication)
 		conn, err = tx.UpstreamConnection.Create().SetUpstreamID(id).SetNativeInterface(string(native)).
-			SetBaseURL(after.storedBaseURL()).
+			SetBaseURL(after.BaseURL).
 			SetDefaultAuthMode(authMode).SetDefaultAuthHeaderName(authHeader).SetDefaultAuthPrefix(authPrefix).
 			Save(ctx)
 	case err == nil && present && (change.BaseURL != nil || change.DefaultAuthentication != nil):
 		update := tx.UpstreamConnection.UpdateOneID(conn.ID)
 		if change.BaseURL != nil {
-			update.SetBaseURL(after.storedBaseURL())
+			update.SetBaseURL(after.BaseURL)
 		}
 		if change.DefaultAuthentication != nil {
 			authMode, authHeader, authPrefix := storedDefaultAuth(after.DefaultAuthentication)

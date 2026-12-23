@@ -48,7 +48,7 @@ func testUpstreamCredential(t *testing.T, config Config) {
 			NativeAnthropic: {Mode: UpstreamAuthHeader, HeaderName: "X-Api-Key", Prefix: "Fixed "},
 			NativeGemini:    {Mode: UpstreamAuthHeader, HeaderName: "x-goog-api-key"},
 		},
-		ModelAccess: map[NativeInterface]ModelAccess{NativeOpenAI: {Mode: ModelAccessDiscovery, Models: []string{"fixture-model"}}},
+		ModelAccess: map[NativeInterface]ModelAccess{NativeOpenAI: {Models: []string{"fixture-model"}}},
 	}
 	if id, err := store.CreateUpstreamCredential(ctx, input); id != 0 || !errors.Is(err, ErrDatabaseUninitialized) {
 		t.Fatalf("create credential in empty database = %d, %v", id, err)

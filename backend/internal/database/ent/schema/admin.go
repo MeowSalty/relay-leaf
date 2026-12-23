@@ -65,7 +65,10 @@ type Initialization struct{ ent.Schema }
 func (Initialization) Annotations() []schema.Annotation {
 	return []schema.Annotation{
 		entsql.Table("relay_initialization"),
-		entsql.Checks(map[string]string{"relay_initialization_singleton": "singleton = 1"}),
+		entsql.Checks(map[string]string{
+			"relay_initialization_singleton":      "singleton = 1",
+			"relay_initialization_schema_version": "schema_version >= 1",
+		}),
 	}
 }
 
@@ -75,6 +78,7 @@ func (Initialization) Fields() []ent.Field {
 		field.Int("id").StorageKey("singleton").Immutable().SchemaType(map[string]string{dialect.Postgres: "integer"}).
 			Annotations(entsql.Annotation{Incremental: &incremental}),
 		field.Text("first_admin_id").Immutable(),
+		field.Int("schema_version").Default(1).SchemaType(map[string]string{dialect.Postgres: "integer"}),
 	}
 }
 

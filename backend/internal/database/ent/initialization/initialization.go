@@ -14,6 +14,8 @@ const (
 	FieldID = "singleton"
 	// FieldFirstAdminID holds the string denoting the first_admin_id field in the database.
 	FieldFirstAdminID = "first_admin_id"
+	// FieldSchemaVersion holds the string denoting the schema_version field in the database.
+	FieldSchemaVersion = "schema_version"
 	// EdgeFirstAdmin holds the string denoting the first_admin edge name in mutations.
 	EdgeFirstAdmin = "first_admin"
 	// AdminAccountFieldID holds the string denoting the ID field of the AdminAccount.
@@ -33,6 +35,7 @@ const (
 var Columns = []string{
 	FieldID,
 	FieldFirstAdminID,
+	FieldSchemaVersion,
 }
 
 // ValidColumn reports if the column name is valid (part of the table columns).
@@ -45,6 +48,11 @@ func ValidColumn(column string) bool {
 	return false
 }
 
+var (
+	// DefaultSchemaVersion holds the default value on creation for the "schema_version" field.
+	DefaultSchemaVersion int
+)
+
 // OrderOption defines the ordering options for the Initialization queries.
 type OrderOption func(*sql.Selector)
 
@@ -56,6 +64,11 @@ func ByID(opts ...sql.OrderTermOption) OrderOption {
 // ByFirstAdminID orders the results by the first_admin_id field.
 func ByFirstAdminID(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldFirstAdminID, opts...).ToFunc()
+}
+
+// BySchemaVersion orders the results by the schema_version field.
+func BySchemaVersion(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldSchemaVersion, opts...).ToFunc()
 }
 
 // ByFirstAdminField orders the results by first_admin field.

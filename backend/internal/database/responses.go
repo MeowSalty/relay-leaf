@@ -3,12 +3,9 @@ package database
 import (
 	"context"
 	"errors"
-	"fmt"
 	"strings"
 	"time"
 
-	"entgo.io/ent/dialect"
-	entsql "entgo.io/ent/dialect/sql"
 	"relay-leaf/backend/internal/database/ent"
 	"relay-leaf/backend/internal/database/ent/responsebinding"
 )
@@ -16,8 +13,7 @@ import (
 var ErrResponseCapacity = errors.New("Responses binding capacity exhausted")
 var ErrResponseAmbiguous = errors.New("Responses binding conflicts with a previous source")
 
-const invalidResponseSource = "!invalid"
-const invalidResponsePrefix = invalidResponseSource + ":"
+const invalidResponsePrefix = "!invalid:"
 
 const maxResponseBindings = 100_000
 
@@ -42,10 +38,11 @@ func (binding ResponseBinding) Access() ResponseAccess {
 }
 
 func readResponseBindings(ctx context.Context, tx transaction, callerID int64, responseID string, now time.Time) ([]ResponseBinding, error) {
-	query := tx.ResponseBinding.Query().Where(responsebinding.CallerIDEQ(callerID), responsebinding.ResponseIDEQ(responseID))
-	if tx.Dialect() != dialect.SQLite {
-		query.Where(responsebinding.ExpiresAtGT(now.UTC()))
-	}
+	query := tx.ResponseBinding.Query().Where(
+		responsebinding.CallerIDEQ(callerID),
+		responsebinding.ResponseIDEQ(responseID),
+		responsebinding.ExpiresAtGT(now.UTC()),
+	)
 	rows, err := query.All(ctx)
 	if err != nil {
 		return nil, dbError("read Responses continuation binding", err)
@@ -55,10 +52,6 @@ func readResponseBindings(ctx context.Context, tx transaction, callerID int64, r
 		if !row.ExpiresAt.After(now) {
 			continue
 		}
-		if row.Source == invalidResponseSource {
-			// The prior format recorded no source fingerprint.
-			return nil, ErrResponseAmbiguous
-		}
 		source, invalid := strings.CutPrefix(row.Source, invalidResponsePrefix)
 		result = append(result, ResponseBinding{UpstreamID: row.UpstreamID, CredentialID: row.CredentialID, Source: source, ExpiresAt: row.ExpiresAt, Invalid: invalid})
 	}
@@ -66,21 +59,7 @@ func readResponseBindings(ctx context.Context, tx transaction, callerID int64, r
 }
 
 func removeExpiredResponseBindings(ctx context.Context, tx transaction, now time.Time) error {
-	remove := tx.ResponseBinding.Delete()
-	if tx.Dialect() == dialect.SQLite {
-		// SQLite's driver stored old bindings with local zone offsets and names.
-		// Convert the datetime plus its numeric offset to a SQLite time value.
-		// Allow for SQLite's fractional precision when reclaiming expired rows.
-		remove.Where(func(s *entsql.Selector) {
-			column := s.C(responsebinding.FieldExpiresAt)
-			zone := fmt.Sprintf("(instr(substr(%s, 12), ' ') + 11)", column)
-			datetime := fmt.Sprintf("substr(%[1]s, 1, %[2]s - 1) || substr(%[1]s, %[2]s + 1, 3) || ':' || substr(%[1]s, %[2]s + 4, 2)", column, zone)
-			s.Where(entsql.ExprP("julianday("+datetime+") < julianday(?)", now.Add(-time.Millisecond).UTC().Format(time.RFC3339Nano)))
-		})
-	} else {
-		remove.Where(responsebinding.ExpiresAtLTE(now))
-	}
-	_, err := remove.Exec(ctx)
+	_, err := tx.ResponseBinding.Delete().Where(responsebinding.ExpiresAtLTE(now.UTC())).Exec(ctx)
 	if err != nil {
 		return dbError("reclaim expired response bindings", err)
 	}
@@ -114,7 +93,7 @@ func (s *Store) InvalidateResponse(ctx context.Context, callerID int64, response
 			return dbError("retire conflicting response binding", err)
 		}
 		if err := tx.ResponseBinding.Create().SetCallerID(callerID).SetResponseID(responseID).SetSource(invalidResponsePrefix + binding.Source).
-			SetUpstreamID(binding.UpstreamID).SetCredentialID(binding.CredentialID).SetExpiresAt(current.ExpiresAt).Exec(ctx); err != nil {
+			SetUpstreamID(binding.UpstreamID).SetCredentialID(binding.CredentialID).SetExpiresAt(current.ExpiresAt.UTC()).Exec(ctx); err != nil {
 			return dbError("record conflicting response binding", err)
 		}
 		return nil

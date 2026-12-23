@@ -39,6 +39,14 @@ func (_c *UpstreamConnectionCreate) SetBaseURL(v string) *UpstreamConnectionCrea
 	return _c
 }
 
+// SetNillableBaseURL sets the "base_url" field if the given value is not nil.
+func (_c *UpstreamConnectionCreate) SetNillableBaseURL(v *string) *UpstreamConnectionCreate {
+	if v != nil {
+		_c.SetBaseURL(*v)
+	}
+	return _c
+}
+
 // SetDefaultAuthMode sets the "default_auth_mode" field.
 func (_c *UpstreamConnectionCreate) SetDefaultAuthMode(v string) *UpstreamConnectionCreate {
 	_c.mutation.SetDefaultAuthMode(v)
@@ -142,6 +150,10 @@ func (_c *UpstreamConnectionCreate) ExecX(ctx context.Context) {
 
 // defaults sets the default values of the builder before save.
 func (_c *UpstreamConnectionCreate) defaults() {
+	if _, ok := _c.mutation.BaseURL(); !ok {
+		v := upstreamconnection.DefaultBaseURL
+		_c.mutation.SetBaseURL(v)
+	}
 	if _, ok := _c.mutation.DefaultAuthMode(); !ok {
 		v := upstreamconnection.DefaultDefaultAuthMode
 		_c.mutation.SetDefaultAuthMode(v)

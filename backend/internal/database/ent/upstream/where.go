@@ -70,6 +70,11 @@ func RestrictionGeneration(v int64) predicate.Upstream {
 	return predicate.Upstream(sql.FieldEQ(FieldRestrictionGeneration, v))
 }
 
+// DefaultBaseURL applies equality check predicate on the "default_base_url" field. It's identical to DefaultBaseURLEQ.
+func DefaultBaseURL(v string) predicate.Upstream {
+	return predicate.Upstream(sql.FieldEQ(FieldDefaultBaseURL, v))
+}
+
 // OutboundProxyID applies equality check predicate on the "outbound_proxy_id" field. It's identical to OutboundProxyIDEQ.
 func OutboundProxyID(v int64) predicate.Upstream {
 	return predicate.Upstream(sql.FieldEQ(FieldOutboundProxyID, v))
@@ -208,6 +213,81 @@ func RestrictionGenerationLT(v int64) predicate.Upstream {
 // RestrictionGenerationLTE applies the LTE predicate on the "restriction_generation" field.
 func RestrictionGenerationLTE(v int64) predicate.Upstream {
 	return predicate.Upstream(sql.FieldLTE(FieldRestrictionGeneration, v))
+}
+
+// DefaultBaseURLEQ applies the EQ predicate on the "default_base_url" field.
+func DefaultBaseURLEQ(v string) predicate.Upstream {
+	return predicate.Upstream(sql.FieldEQ(FieldDefaultBaseURL, v))
+}
+
+// DefaultBaseURLNEQ applies the NEQ predicate on the "default_base_url" field.
+func DefaultBaseURLNEQ(v string) predicate.Upstream {
+	return predicate.Upstream(sql.FieldNEQ(FieldDefaultBaseURL, v))
+}
+
+// DefaultBaseURLIn applies the In predicate on the "default_base_url" field.
+func DefaultBaseURLIn(vs ...string) predicate.Upstream {
+	return predicate.Upstream(sql.FieldIn(FieldDefaultBaseURL, vs...))
+}
+
+// DefaultBaseURLNotIn applies the NotIn predicate on the "default_base_url" field.
+func DefaultBaseURLNotIn(vs ...string) predicate.Upstream {
+	return predicate.Upstream(sql.FieldNotIn(FieldDefaultBaseURL, vs...))
+}
+
+// DefaultBaseURLGT applies the GT predicate on the "default_base_url" field.
+func DefaultBaseURLGT(v string) predicate.Upstream {
+	return predicate.Upstream(sql.FieldGT(FieldDefaultBaseURL, v))
+}
+
+// DefaultBaseURLGTE applies the GTE predicate on the "default_base_url" field.
+func DefaultBaseURLGTE(v string) predicate.Upstream {
+	return predicate.Upstream(sql.FieldGTE(FieldDefaultBaseURL, v))
+}
+
+// DefaultBaseURLLT applies the LT predicate on the "default_base_url" field.
+func DefaultBaseURLLT(v string) predicate.Upstream {
+	return predicate.Upstream(sql.FieldLT(FieldDefaultBaseURL, v))
+}
+
+// DefaultBaseURLLTE applies the LTE predicate on the "default_base_url" field.
+func DefaultBaseURLLTE(v string) predicate.Upstream {
+	return predicate.Upstream(sql.FieldLTE(FieldDefaultBaseURL, v))
+}
+
+// DefaultBaseURLContains applies the Contains predicate on the "default_base_url" field.
+func DefaultBaseURLContains(v string) predicate.Upstream {
+	return predicate.Upstream(sql.FieldContains(FieldDefaultBaseURL, v))
+}
+
+// DefaultBaseURLHasPrefix applies the HasPrefix predicate on the "default_base_url" field.
+func DefaultBaseURLHasPrefix(v string) predicate.Upstream {
+	return predicate.Upstream(sql.FieldHasPrefix(FieldDefaultBaseURL, v))
+}
+
+// DefaultBaseURLHasSuffix applies the HasSuffix predicate on the "default_base_url" field.
+func DefaultBaseURLHasSuffix(v string) predicate.Upstream {
+	return predicate.Upstream(sql.FieldHasSuffix(FieldDefaultBaseURL, v))
+}
+
+// DefaultBaseURLIsNil applies the IsNil predicate on the "default_base_url" field.
+func DefaultBaseURLIsNil() predicate.Upstream {
+	return predicate.Upstream(sql.FieldIsNull(FieldDefaultBaseURL))
+}
+
+// DefaultBaseURLNotNil applies the NotNil predicate on the "default_base_url" field.
+func DefaultBaseURLNotNil() predicate.Upstream {
+	return predicate.Upstream(sql.FieldNotNull(FieldDefaultBaseURL))
+}
+
+// DefaultBaseURLEqualFold applies the EqualFold predicate on the "default_base_url" field.
+func DefaultBaseURLEqualFold(v string) predicate.Upstream {
+	return predicate.Upstream(sql.FieldEqualFold(FieldDefaultBaseURL, v))
+}
+
+// DefaultBaseURLContainsFold applies the ContainsFold predicate on the "default_base_url" field.
+func DefaultBaseURLContainsFold(v string) predicate.Upstream {
+	return predicate.Upstream(sql.FieldContainsFold(FieldDefaultBaseURL, v))
 }
 
 // RuntimeSettingsIsNil applies the IsNil predicate on the "runtime_settings" field.

@@ -29,6 +29,27 @@ func (_u *InitializationUpdate) Where(ps ...predicate.Initialization) *Initializ
 	return _u
 }
 
+// SetSchemaVersion sets the "schema_version" field.
+func (_u *InitializationUpdate) SetSchemaVersion(v int) *InitializationUpdate {
+	_u.mutation.ResetSchemaVersion()
+	_u.mutation.SetSchemaVersion(v)
+	return _u
+}
+
+// SetNillableSchemaVersion sets the "schema_version" field if the given value is not nil.
+func (_u *InitializationUpdate) SetNillableSchemaVersion(v *int) *InitializationUpdate {
+	if v != nil {
+		_u.SetSchemaVersion(*v)
+	}
+	return _u
+}
+
+// AddSchemaVersion adds value to the "schema_version" field.
+func (_u *InitializationUpdate) AddSchemaVersion(v int) *InitializationUpdate {
+	_u.mutation.AddSchemaVersion(v)
+	return _u
+}
+
 // Mutation returns the InitializationMutation object of the builder.
 func (_u *InitializationUpdate) Mutation() *InitializationMutation {
 	return _u.mutation
@@ -87,6 +108,12 @@ func (_u *InitializationUpdate) sqlSave(ctx context.Context) (_node int, err err
 			}
 		}
 	}
+	if value, ok := _u.mutation.SchemaVersion(); ok {
+		_spec.SetField(initialization.FieldSchemaVersion, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.AddedSchemaVersion(); ok {
+		_spec.AddField(initialization.FieldSchemaVersion, field.TypeInt, value)
+	}
 	_spec.Node.Schema = _u.schemaConfig.Initialization
 	ctx = internal.NewSchemaConfigContext(ctx, _u.schemaConfig)
 	_spec.AddModifiers(_u.modifiers...)
@@ -109,6 +136,27 @@ type InitializationUpdateOne struct {
 	hooks     []Hook
 	mutation  *InitializationMutation
 	modifiers []func(*sql.UpdateBuilder)
+}
+
+// SetSchemaVersion sets the "schema_version" field.
+func (_u *InitializationUpdateOne) SetSchemaVersion(v int) *InitializationUpdateOne {
+	_u.mutation.ResetSchemaVersion()
+	_u.mutation.SetSchemaVersion(v)
+	return _u
+}
+
+// SetNillableSchemaVersion sets the "schema_version" field if the given value is not nil.
+func (_u *InitializationUpdateOne) SetNillableSchemaVersion(v *int) *InitializationUpdateOne {
+	if v != nil {
+		_u.SetSchemaVersion(*v)
+	}
+	return _u
+}
+
+// AddSchemaVersion adds value to the "schema_version" field.
+func (_u *InitializationUpdateOne) AddSchemaVersion(v int) *InitializationUpdateOne {
+	_u.mutation.AddSchemaVersion(v)
+	return _u
 }
 
 // Mutation returns the InitializationMutation object of the builder.
@@ -198,6 +246,12 @@ func (_u *InitializationUpdateOne) sqlSave(ctx context.Context) (_node *Initiali
 				ps[i](selector)
 			}
 		}
+	}
+	if value, ok := _u.mutation.SchemaVersion(); ok {
+		_spec.SetField(initialization.FieldSchemaVersion, field.TypeInt, value)
+	}
+	if value, ok := _u.mutation.AddedSchemaVersion(); ok {
+		_spec.AddField(initialization.FieldSchemaVersion, field.TypeInt, value)
 	}
 	_spec.Node.Schema = _u.schemaConfig.Initialization
 	ctx = internal.NewSchemaConfigContext(ctx, _u.schemaConfig)

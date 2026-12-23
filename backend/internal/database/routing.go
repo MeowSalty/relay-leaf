@@ -3,7 +3,6 @@ package database
 import (
 	"encoding/json"
 	"fmt"
-	"net/http"
 	"relay-leaf/backend/internal/sessionkey"
 	"slices"
 	"time"
@@ -48,7 +47,6 @@ type Routing struct {
 	CredentialWeights                map[int64]int       `json:"credential_weights,omitempty"`
 	CredentialPriorities             map[int64]int       `json:"credential_priorities,omitempty"`
 	TrackResponses                   bool                `json:"track_responses,omitempty"`
-	SessionHeader                    string              `json:"session_header,omitempty"`
 	AllowModelIndependent            bool                `json:"allow_model_independent,omitempty"`
 	MaxAttempts                      int                 `json:"max_attempts,omitempty"`
 	AllowRetries                     bool                `json:"allow_retries,omitempty"`
@@ -370,13 +368,6 @@ func normalizeRouting(routing Routing) (Routing, error) {
 		if id <= 0 || !validSelectionPriority(value) {
 			return Routing{}, fmt.Errorf("%w: invalid credential priority", ErrInvalidRequestProfile)
 		}
-	}
-	if routing.SessionHeader != "" {
-		canonical := http.CanonicalHeaderKey(routing.SessionHeader)
-		if !validAuthHeaderName(canonical) || canonical == "Authorization" || canonical == "Cookie" || canonical == "X-Api-Key" || canonical == "X-Goog-Api-Key" {
-			return Routing{}, fmt.Errorf("%w: invalid customer session header", ErrInvalidRequestProfile)
-		}
-		routing.SessionHeader = canonical
 	}
 	mode := routing.EffectiveRetryMode()
 	if mode == RetryModeFailoverOnly {

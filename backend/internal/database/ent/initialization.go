@@ -19,6 +19,8 @@ type Initialization struct {
 	ID int `json:"id,omitempty"`
 	// FirstAdminID holds the value of the "first_admin_id" field.
 	FirstAdminID string `json:"first_admin_id,omitempty"`
+	// SchemaVersion holds the value of the "schema_version" field.
+	SchemaVersion int `json:"schema_version,omitempty"`
 	// Edges holds the relations/edges for other nodes in the graph.
 	// The values are being populated by the InitializationQuery when eager-loading is set.
 	Edges        InitializationEdges `json:"edges"`
@@ -50,7 +52,7 @@ func (*Initialization) scanValues(columns []string) ([]any, error) {
 	values := make([]any, len(columns))
 	for i := range columns {
 		switch columns[i] {
-		case initialization.FieldID:
+		case initialization.FieldID, initialization.FieldSchemaVersion:
 			values[i] = new(sql.NullInt64)
 		case initialization.FieldFirstAdminID:
 			values[i] = new(sql.NullString)
@@ -80,6 +82,12 @@ func (_m *Initialization) assignValues(columns []string, values []any) error {
 				return fmt.Errorf("unexpected type %T for field first_admin_id", values[i])
 			} else if value.Valid {
 				_m.FirstAdminID = value.String
+			}
+		case initialization.FieldSchemaVersion:
+			if value, ok := values[i].(*sql.NullInt64); !ok {
+				return fmt.Errorf("unexpected type %T for field schema_version", values[i])
+			} else if value.Valid {
+				_m.SchemaVersion = int(value.Int64)
 			}
 		default:
 			_m.selectValues.Set(columns[i], values[i])
@@ -124,6 +132,9 @@ func (_m *Initialization) String() string {
 	builder.WriteString(fmt.Sprintf("id=%v, ", _m.ID))
 	builder.WriteString("first_admin_id=")
 	builder.WriteString(_m.FirstAdminID)
+	builder.WriteString(", ")
+	builder.WriteString("schema_version=")
+	builder.WriteString(fmt.Sprintf("%v", _m.SchemaVersion))
 	builder.WriteByte(')')
 	return builder.String()
 }

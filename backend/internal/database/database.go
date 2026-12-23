@@ -165,9 +165,11 @@ func openSQLite(path string, mode OpenMode) (*sql.DB, string, error) {
 		fileMode = "ro"
 	}
 	query := url.Values{
-		"mode":    {fileMode},
-		"_pragma": {"busy_timeout(10000)", "foreign_keys(ON)", "synchronous(FULL)"},
-		"_txlock": {"immediate"},
+		"mode":         {fileMode},
+		"_pragma":      {"busy_timeout(10000)", "foreign_keys(ON)", "synchronous(FULL)"},
+		"_txlock":      {"immediate"},
+		"_timezone":    {"UTC"},
+		"_time_format": {"sqlite"},
 	}
 	path = filepath.ToSlash(path)
 	if !strings.HasPrefix(path, "/") {

@@ -39,10 +39,10 @@ func TestSaveObservationsBatchCapacityAndAttemptReclaim(t *testing.T) {
 	testMaintenanceDatabases(t, func(t *testing.T, config Config) {
 		ctx, store := maintenanceStore(t, config)
 		now := time.Now().UTC().Truncate(time.Second)
-		if err := store.ConfigureObservationRetention(ctx, ObservationRetentionPolicy{
-			Main:      2 * time.Hour,
-			Text:      time.Hour,
-			MaxGroups: 3,
+		if err := store.ApplyEnvObservationRetention(ctx, EnvObservationRetention{
+			MainTTLSec:       intPtr(int((2 * time.Hour) / time.Second)),
+			DiagnosticTTLSec: intPtr(int(time.Hour / time.Second)),
+			MaxGroups:        intPtr(3),
 		}, now); err != nil {
 			t.Fatal(err)
 		}

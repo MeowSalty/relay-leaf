@@ -4776,6 +4776,8 @@ type InitializationMutation struct {
 	op                 Op
 	typ                string
 	id                 *int
+	schema_version     *int
+	addschema_version  *int
 	clearedFields      map[string]struct{}
 	first_admin        *string
 	clearedfirst_admin bool
@@ -4924,6 +4926,62 @@ func (m *InitializationMutation) ResetFirstAdminID() {
 	m.first_admin = nil
 }
 
+// SetSchemaVersion sets the "schema_version" field.
+func (m *InitializationMutation) SetSchemaVersion(i int) {
+	m.schema_version = &i
+	m.addschema_version = nil
+}
+
+// SchemaVersion returns the value of the "schema_version" field in the mutation.
+func (m *InitializationMutation) SchemaVersion() (r int, exists bool) {
+	v := m.schema_version
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldSchemaVersion returns the old "schema_version" field's value of the Initialization entity.
+// If the Initialization object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *InitializationMutation) OldSchemaVersion(ctx context.Context) (v int, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldSchemaVersion is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldSchemaVersion requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldSchemaVersion: %w", err)
+	}
+	return oldValue.SchemaVersion, nil
+}
+
+// AddSchemaVersion adds i to the "schema_version" field.
+func (m *InitializationMutation) AddSchemaVersion(i int) {
+	if m.addschema_version != nil {
+		*m.addschema_version += i
+	} else {
+		m.addschema_version = &i
+	}
+}
+
+// AddedSchemaVersion returns the value that was added to the "schema_version" field in this mutation.
+func (m *InitializationMutation) AddedSchemaVersion() (r int, exists bool) {
+	v := m.addschema_version
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// ResetSchemaVersion resets all changes to the "schema_version" field.
+func (m *InitializationMutation) ResetSchemaVersion() {
+	m.schema_version = nil
+	m.addschema_version = nil
+}
+
 // ClearFirstAdmin clears the "first_admin" edge to the AdminAccount entity.
 func (m *InitializationMutation) ClearFirstAdmin() {
 	m.clearedfirst_admin = true
@@ -4985,9 +5043,12 @@ func (m *InitializationMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *InitializationMutation) Fields() []string {
-	fields := make([]string, 0, 1)
+	fields := make([]string, 0, 2)
 	if m.first_admin != nil {
 		fields = append(fields, initialization.FieldFirstAdminID)
+	}
+	if m.schema_version != nil {
+		fields = append(fields, initialization.FieldSchemaVersion)
 	}
 	return fields
 }
@@ -4999,6 +5060,8 @@ func (m *InitializationMutation) Field(name string) (ent.Value, bool) {
 	switch name {
 	case initialization.FieldFirstAdminID:
 		return m.FirstAdminID()
+	case initialization.FieldSchemaVersion:
+		return m.SchemaVersion()
 	}
 	return nil, false
 }
@@ -5010,6 +5073,8 @@ func (m *InitializationMutation) OldField(ctx context.Context, name string) (ent
 	switch name {
 	case initialization.FieldFirstAdminID:
 		return m.OldFirstAdminID(ctx)
+	case initialization.FieldSchemaVersion:
+		return m.OldSchemaVersion(ctx)
 	}
 	return nil, fmt.Errorf("unknown Initialization field %s", name)
 }
@@ -5026,6 +5091,13 @@ func (m *InitializationMutation) SetField(name string, value ent.Value) error {
 		}
 		m.SetFirstAdminID(v)
 		return nil
+	case initialization.FieldSchemaVersion:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetSchemaVersion(v)
+		return nil
 	}
 	return fmt.Errorf("unknown Initialization field %s", name)
 }
@@ -5033,13 +5105,21 @@ func (m *InitializationMutation) SetField(name string, value ent.Value) error {
 // AddedFields returns all numeric fields that were incremented/decremented during
 // this mutation.
 func (m *InitializationMutation) AddedFields() []string {
-	return nil
+	var fields []string
+	if m.addschema_version != nil {
+		fields = append(fields, initialization.FieldSchemaVersion)
+	}
+	return fields
 }
 
 // AddedField returns the numeric value that was incremented/decremented on a field
 // with the given name. The second boolean return value indicates that this field
 // was not set, or was not defined in the schema.
 func (m *InitializationMutation) AddedField(name string) (ent.Value, bool) {
+	switch name {
+	case initialization.FieldSchemaVersion:
+		return m.AddedSchemaVersion()
+	}
 	return nil, false
 }
 
@@ -5048,6 +5128,13 @@ func (m *InitializationMutation) AddedField(name string) (ent.Value, bool) {
 // type.
 func (m *InitializationMutation) AddField(name string, value ent.Value) error {
 	switch name {
+	case initialization.FieldSchemaVersion:
+		v, ok := value.(int)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.AddSchemaVersion(v)
+		return nil
 	}
 	return fmt.Errorf("unknown Initialization numeric field %s", name)
 }
@@ -5077,6 +5164,9 @@ func (m *InitializationMutation) ResetField(name string) error {
 	switch name {
 	case initialization.FieldFirstAdminID:
 		m.ResetFirstAdminID()
+		return nil
+	case initialization.FieldSchemaVersion:
+		m.ResetSchemaVersion()
 		return nil
 	}
 	return fmt.Errorf("unknown Initialization field %s", name)
@@ -17710,6 +17800,7 @@ type UpstreamMutation struct {
 	enabled                   *bool
 	restriction_generation    *int64
 	addrestriction_generation *int64
+	default_base_url          *string
 	runtime_settings          *json.RawMessage
 	appendruntime_settings    json.RawMessage
 	clearedFields             map[string]struct{}
@@ -18033,6 +18124,55 @@ func (m *UpstreamMutation) ResetRestrictionGeneration() {
 	m.addrestriction_generation = nil
 }
 
+// SetDefaultBaseURL sets the "default_base_url" field.
+func (m *UpstreamMutation) SetDefaultBaseURL(s string) {
+	m.default_base_url = &s
+}
+
+// DefaultBaseURL returns the value of the "default_base_url" field in the mutation.
+func (m *UpstreamMutation) DefaultBaseURL() (r string, exists bool) {
+	v := m.default_base_url
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldDefaultBaseURL returns the old "default_base_url" field's value of the Upstream entity.
+// If the Upstream object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *UpstreamMutation) OldDefaultBaseURL(ctx context.Context) (v *string, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldDefaultBaseURL is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldDefaultBaseURL requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldDefaultBaseURL: %w", err)
+	}
+	return oldValue.DefaultBaseURL, nil
+}
+
+// ClearDefaultBaseURL clears the value of the "default_base_url" field.
+func (m *UpstreamMutation) ClearDefaultBaseURL() {
+	m.default_base_url = nil
+	m.clearedFields[upstream.FieldDefaultBaseURL] = struct{}{}
+}
+
+// DefaultBaseURLCleared returns if the "default_base_url" field was cleared in this mutation.
+func (m *UpstreamMutation) DefaultBaseURLCleared() bool {
+	_, ok := m.clearedFields[upstream.FieldDefaultBaseURL]
+	return ok
+}
+
+// ResetDefaultBaseURL resets all changes to the "default_base_url" field.
+func (m *UpstreamMutation) ResetDefaultBaseURL() {
+	m.default_base_url = nil
+	delete(m.clearedFields, upstream.FieldDefaultBaseURL)
+}
+
 // SetRuntimeSettings sets the "runtime_settings" field.
 func (m *UpstreamMutation) SetRuntimeSettings(jm json.RawMessage) {
 	m.runtime_settings = &jm
@@ -18262,7 +18402,7 @@ func (m *UpstreamMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *UpstreamMutation) Fields() []string {
-	fields := make([]string, 0, 6)
+	fields := make([]string, 0, 7)
 	if m.display_name != nil {
 		fields = append(fields, upstream.FieldDisplayName)
 	}
@@ -18274,6 +18414,9 @@ func (m *UpstreamMutation) Fields() []string {
 	}
 	if m.restriction_generation != nil {
 		fields = append(fields, upstream.FieldRestrictionGeneration)
+	}
+	if m.default_base_url != nil {
+		fields = append(fields, upstream.FieldDefaultBaseURL)
 	}
 	if m.runtime_settings != nil {
 		fields = append(fields, upstream.FieldRuntimeSettings)
@@ -18297,6 +18440,8 @@ func (m *UpstreamMutation) Field(name string) (ent.Value, bool) {
 		return m.Enabled()
 	case upstream.FieldRestrictionGeneration:
 		return m.RestrictionGeneration()
+	case upstream.FieldDefaultBaseURL:
+		return m.DefaultBaseURL()
 	case upstream.FieldRuntimeSettings:
 		return m.RuntimeSettings()
 	case upstream.FieldOutboundProxyID:
@@ -18318,6 +18463,8 @@ func (m *UpstreamMutation) OldField(ctx context.Context, name string) (ent.Value
 		return m.OldEnabled(ctx)
 	case upstream.FieldRestrictionGeneration:
 		return m.OldRestrictionGeneration(ctx)
+	case upstream.FieldDefaultBaseURL:
+		return m.OldDefaultBaseURL(ctx)
 	case upstream.FieldRuntimeSettings:
 		return m.OldRuntimeSettings(ctx)
 	case upstream.FieldOutboundProxyID:
@@ -18358,6 +18505,13 @@ func (m *UpstreamMutation) SetField(name string, value ent.Value) error {
 			return fmt.Errorf("unexpected type %T for field %s", value, name)
 		}
 		m.SetRestrictionGeneration(v)
+		return nil
+	case upstream.FieldDefaultBaseURL:
+		v, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetDefaultBaseURL(v)
 		return nil
 	case upstream.FieldRuntimeSettings:
 		v, ok := value.(json.RawMessage)
@@ -18424,6 +18578,9 @@ func (m *UpstreamMutation) ClearedFields() []string {
 	if m.FieldCleared(upstream.FieldLabels) {
 		fields = append(fields, upstream.FieldLabels)
 	}
+	if m.FieldCleared(upstream.FieldDefaultBaseURL) {
+		fields = append(fields, upstream.FieldDefaultBaseURL)
+	}
 	if m.FieldCleared(upstream.FieldRuntimeSettings) {
 		fields = append(fields, upstream.FieldRuntimeSettings)
 	}
@@ -18450,6 +18607,9 @@ func (m *UpstreamMutation) ClearField(name string) error {
 	case upstream.FieldLabels:
 		m.ClearLabels()
 		return nil
+	case upstream.FieldDefaultBaseURL:
+		m.ClearDefaultBaseURL()
+		return nil
 	case upstream.FieldRuntimeSettings:
 		m.ClearRuntimeSettings()
 		return nil
@@ -18475,6 +18635,9 @@ func (m *UpstreamMutation) ResetField(name string) error {
 		return nil
 	case upstream.FieldRestrictionGeneration:
 		m.ResetRestrictionGeneration()
+		return nil
+	case upstream.FieldDefaultBaseURL:
+		m.ResetDefaultBaseURL()
 		return nil
 	case upstream.FieldRuntimeSettings:
 		m.ResetRuntimeSettings()

@@ -58,13 +58,13 @@ func TestUpstreamAndCredentialDefaultWeightPriority(t *testing.T) {
 		t.Fatalf("got upstream runtime %+v, want weight=3 priority=10", savedUpstream.RuntimeSettings)
 	}
 
-	// Legacy upstream settings JSON without weight/priority decodes cleanly as 0.
+	// Omitted optional fields weight/priority decode cleanly as 0.
 	decodedSettings, err := decodeUpstreamSettings([]byte(`{"concurrency_limit":5}`))
 	if err != nil {
-		t.Fatalf("decodeUpstreamSettings legacy failed: %v", err)
+		t.Fatalf("decodeUpstreamSettings omitted optional fields failed: %v", err)
 	}
 	if decodedSettings.Weight != 0 || decodedSettings.Priority != 0 || decodedSettings.ConcurrencyLimit != 5 {
-		t.Fatalf("unexpected decoded legacy settings: %+v", decodedSettings)
+		t.Fatalf("unexpected decoded settings: %+v", decodedSettings)
 	}
 
 	// 2. Credential weight & priority create, invalid rejection, and independent edit marks.
@@ -223,7 +223,7 @@ func TestUpstreamAndCredentialDefaultWeightPriority(t *testing.T) {
 	}
 }
 
-func TestRoutingCredentialPrioritiesValidationAndCompat(t *testing.T) {
+func TestRoutingCredentialPrioritiesValidation(t *testing.T) {
 	valid := Routing{
 		Selection:            "priority",
 		UpstreamWeights:      map[int64]int{1: 5},
@@ -261,13 +261,13 @@ func TestRoutingCredentialPrioritiesValidationAndCompat(t *testing.T) {
 		})
 	}
 
-	// Legacy routing JSON without credential_priorities decodes cleanly.
-	legacy := []byte(`{"selection":"priority","upstream_priorities":{"1":10}}`)
-	decodedLegacy, err := decodeRouting(legacy)
+	// Omitted optional field credential_priorities decodes cleanly.
+	omitted := []byte(`{"selection":"priority","upstream_priorities":{"1":10}}`)
+	decodedOmitted, err := decodeRouting(omitted)
 	if err != nil {
-		t.Fatalf("decodeRouting legacy failed: %v", err)
+		t.Fatalf("decodeRouting omitted credential_priorities failed: %v", err)
 	}
-	if decodedLegacy.Selection != "priority" || decodedLegacy.UpstreamPriorities[1] != 10 || len(decodedLegacy.CredentialPriorities) != 0 {
-		t.Fatalf("unexpected decoded legacy routing: %+v", decodedLegacy)
+	if decodedOmitted.Selection != "priority" || decodedOmitted.UpstreamPriorities[1] != 10 || len(decodedOmitted.CredentialPriorities) != 0 {
+		t.Fatalf("unexpected decoded routing: %+v", decodedOmitted)
 	}
 }

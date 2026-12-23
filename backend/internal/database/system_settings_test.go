@@ -219,19 +219,18 @@ func TestMaintenanceCleanupStorageOverviewAndCompact(t *testing.T) {
 
 	now := time.Now().UTC().Truncate(time.Second)
 
-	// 1. Seed expired & active response bindings (including non-UTC offset on SQLite).
-	east := time.FixedZone("CST", 8*3600)
+	// 1. Seed expired & active UTC response bindings.
 	if err := store.maintainConfig(ctx, "seed response bindings", []string{responsebinding.Table}, func(tx transaction) error {
 		for i, exp := range []time.Time{
 			now.Add(-2 * time.Hour),
-			now.Add(-time.Minute).In(east),
+			now.Add(-time.Minute),
 			now,
 			now.Add(time.Hour),
 		} {
 			if err := tx.ResponseBinding.Create().
 				SetCallerID(1).SetResponseID(fmt.Sprintf("resp-%d", i)).
 				SetUpstreamID(1).SetCredentialID(1).SetSource("src").
-				SetExpiresAt(exp).Exec(ctx); err != nil {
+				SetExpiresAt(exp.UTC()).Exec(ctx); err != nil {
 				return err
 			}
 		}

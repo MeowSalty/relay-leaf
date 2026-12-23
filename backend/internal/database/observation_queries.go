@@ -296,42 +296,6 @@ func applyAttemptBaseFilters(query *ent.AttemptObservationQuery, mainCutoff time
 	return query
 }
 
-func (s *Store) QueryAttempts(ctx context.Context, filter AttemptQuery, withList bool) ([]SavedAttempt, ObservationStats, error) {
-	if err := validateAttemptQuery(filter); err != nil {
-		return nil, ObservationStats{}, err
-	}
-	var cursorAnchor SavedAttempt
-	hasCursor := withList && filter.Cursor != ""
-	if hasCursor {
-		var err error
-		cursorAnchor, err = decodeAttemptCursor(filter.Cursor)
-		if err != nil {
-			return nil, ObservationStats{}, err
-		}
-	}
-	items := make([]SavedAttempt, 0)
-	var stats ObservationStats
-	err := s.readConfig(ctx, func(tx transaction) error {
-		retention, err := readObservationRetention(ctx, tx)
-		if err != nil {
-			return err
-		}
-		mainCutoff := retention.mainCutoff(time.Now())
-		stats, _, err = queryAttemptStatsTx(ctx, tx, mainCutoff, filter)
-		if err != nil {
-			return err
-		}
-		if withList {
-			items, _, err = queryAttemptsPageTx(ctx, tx, mainCutoff, filter, hasCursor, cursorAnchor)
-			if err != nil {
-				return err
-			}
-		}
-		return nil
-	})
-	return items, stats, err
-}
-
 func (s *Store) QueryAttemptsPage(ctx context.Context, filter AttemptQuery) ([]SavedAttempt, string, error) {
 	if err := validateAttemptQuery(filter); err != nil {
 		return nil, "", err

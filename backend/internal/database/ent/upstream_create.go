@@ -70,6 +70,20 @@ func (_c *UpstreamCreate) SetNillableRestrictionGeneration(v *int64) *UpstreamCr
 	return _c
 }
 
+// SetDefaultBaseURL sets the "default_base_url" field.
+func (_c *UpstreamCreate) SetDefaultBaseURL(v string) *UpstreamCreate {
+	_c.mutation.SetDefaultBaseURL(v)
+	return _c
+}
+
+// SetNillableDefaultBaseURL sets the "default_base_url" field if the given value is not nil.
+func (_c *UpstreamCreate) SetNillableDefaultBaseURL(v *string) *UpstreamCreate {
+	if v != nil {
+		_c.SetDefaultBaseURL(*v)
+	}
+	return _c
+}
+
 // SetRuntimeSettings sets the "runtime_settings" field.
 func (_c *UpstreamCreate) SetRuntimeSettings(v json.RawMessage) *UpstreamCreate {
 	_c.mutation.SetRuntimeSettings(v)
@@ -217,6 +231,10 @@ func (_c *UpstreamCreate) createSpec() (*Upstream, *sqlgraph.CreateSpec) {
 	if value, ok := _c.mutation.RestrictionGeneration(); ok {
 		_spec.SetField(upstream.FieldRestrictionGeneration, field.TypeInt64, value)
 		_node.RestrictionGeneration = value
+	}
+	if value, ok := _c.mutation.DefaultBaseURL(); ok {
+		_spec.SetField(upstream.FieldDefaultBaseURL, field.TypeString, value)
+		_node.DefaultBaseURL = &value
 	}
 	if value, ok := _c.mutation.RuntimeSettings(); ok {
 		_spec.SetField(upstream.FieldRuntimeSettings, field.TypeJSON, value)

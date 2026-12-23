@@ -26,6 +26,8 @@ type Upstream struct {
 	Enabled bool `json:"enabled,omitempty"`
 	// RestrictionGeneration holds the value of the "restriction_generation" field.
 	RestrictionGeneration int64 `json:"restriction_generation,omitempty"`
+	// DefaultBaseURL holds the value of the "default_base_url" field.
+	DefaultBaseURL *string `json:"default_base_url,omitempty"`
 	// RuntimeSettings holds the value of the "runtime_settings" field.
 	RuntimeSettings json.RawMessage `json:"runtime_settings,omitempty"`
 	// OutboundProxyID holds the value of the "outbound_proxy_id" field.
@@ -78,7 +80,7 @@ func (*Upstream) scanValues(columns []string) ([]any, error) {
 			values[i] = new(sql.NullBool)
 		case upstream.FieldID, upstream.FieldRestrictionGeneration, upstream.FieldOutboundProxyID:
 			values[i] = new(sql.NullInt64)
-		case upstream.FieldDisplayName:
+		case upstream.FieldDisplayName, upstream.FieldDefaultBaseURL:
 			values[i] = new(sql.NullString)
 		default:
 			values[i] = new(sql.UnknownType)
@@ -127,6 +129,13 @@ func (_m *Upstream) assignValues(columns []string, values []any) error {
 				return fmt.Errorf("unexpected type %T for field restriction_generation", values[i])
 			} else if value.Valid {
 				_m.RestrictionGeneration = value.Int64
+			}
+		case upstream.FieldDefaultBaseURL:
+			if value, ok := values[i].(*sql.NullString); !ok {
+				return fmt.Errorf("unexpected type %T for field default_base_url", values[i])
+			} else if value.Valid {
+				_m.DefaultBaseURL = new(string)
+				*_m.DefaultBaseURL = value.String
 			}
 		case upstream.FieldRuntimeSettings:
 			if value, ok := values[i].(*[]byte); !ok {
@@ -202,6 +211,11 @@ func (_m *Upstream) String() string {
 	builder.WriteString(", ")
 	builder.WriteString("restriction_generation=")
 	builder.WriteString(fmt.Sprintf("%v", _m.RestrictionGeneration))
+	builder.WriteString(", ")
+	if v := _m.DefaultBaseURL; v != nil {
+		builder.WriteString("default_base_url=")
+		builder.WriteString(*v)
+	}
 	builder.WriteString(", ")
 	builder.WriteString("runtime_settings=")
 	builder.WriteString(fmt.Sprintf("%v", _m.RuntimeSettings))

@@ -26,6 +26,20 @@ func (_c *InitializationCreate) SetFirstAdminID(v string) *InitializationCreate 
 	return _c
 }
 
+// SetSchemaVersion sets the "schema_version" field.
+func (_c *InitializationCreate) SetSchemaVersion(v int) *InitializationCreate {
+	_c.mutation.SetSchemaVersion(v)
+	return _c
+}
+
+// SetNillableSchemaVersion sets the "schema_version" field if the given value is not nil.
+func (_c *InitializationCreate) SetNillableSchemaVersion(v *int) *InitializationCreate {
+	if v != nil {
+		_c.SetSchemaVersion(*v)
+	}
+	return _c
+}
+
 // SetID sets the "id" field.
 func (_c *InitializationCreate) SetID(v int) *InitializationCreate {
 	_c.mutation.SetID(v)
@@ -44,6 +58,7 @@ func (_c *InitializationCreate) Mutation() *InitializationMutation {
 
 // Save creates the Initialization in the database.
 func (_c *InitializationCreate) Save(ctx context.Context) (*Initialization, error) {
+	_c.defaults()
 	return withHooks(ctx, _c.sqlSave, _c.mutation, _c.hooks)
 }
 
@@ -69,10 +84,21 @@ func (_c *InitializationCreate) ExecX(ctx context.Context) {
 	}
 }
 
+// defaults sets the default values of the builder before save.
+func (_c *InitializationCreate) defaults() {
+	if _, ok := _c.mutation.SchemaVersion(); !ok {
+		v := initialization.DefaultSchemaVersion
+		_c.mutation.SetSchemaVersion(v)
+	}
+}
+
 // check runs all checks and user-defined validators on the builder.
 func (_c *InitializationCreate) check() error {
 	if _, ok := _c.mutation.FirstAdminID(); !ok {
 		return &ValidationError{Name: "first_admin_id", err: errors.New(`ent: missing required field "Initialization.first_admin_id"`)}
+	}
+	if _, ok := _c.mutation.SchemaVersion(); !ok {
+		return &ValidationError{Name: "schema_version", err: errors.New(`ent: missing required field "Initialization.schema_version"`)}
 	}
 	if len(_c.mutation.FirstAdminIDs()) == 0 {
 		return &ValidationError{Name: "first_admin", err: errors.New(`ent: missing required edge "Initialization.first_admin"`)}
@@ -109,6 +135,10 @@ func (_c *InitializationCreate) createSpec() (*Initialization, *sqlgraph.CreateS
 	if id, ok := _c.mutation.ID(); ok {
 		_node.ID = id
 		_spec.ID.Value = id
+	}
+	if value, ok := _c.mutation.SchemaVersion(); ok {
+		_spec.SetField(initialization.FieldSchemaVersion, field.TypeInt, value)
+		_node.SchemaVersion = value
 	}
 	if nodes := _c.mutation.FirstAdminIDs(); len(nodes) > 0 {
 		edge := &sqlgraph.EdgeSpec{
@@ -149,6 +179,7 @@ func (_c *InitializationCreateBulk) Save(ctx context.Context) ([]*Initialization
 	for i := range _c.builders {
 		func(i int, root context.Context) {
 			builder := _c.builders[i]
+			builder.defaults()
 			var mut Mutator = MutateFunc(func(ctx context.Context, m Mutation) (Value, error) {
 				mutation, ok := m.(*InitializationMutation)
 				if !ok {

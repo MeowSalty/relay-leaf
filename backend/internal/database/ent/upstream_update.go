@@ -106,6 +106,26 @@ func (_u *UpstreamUpdate) AddRestrictionGeneration(v int64) *UpstreamUpdate {
 	return _u
 }
 
+// SetDefaultBaseURL sets the "default_base_url" field.
+func (_u *UpstreamUpdate) SetDefaultBaseURL(v string) *UpstreamUpdate {
+	_u.mutation.SetDefaultBaseURL(v)
+	return _u
+}
+
+// SetNillableDefaultBaseURL sets the "default_base_url" field if the given value is not nil.
+func (_u *UpstreamUpdate) SetNillableDefaultBaseURL(v *string) *UpstreamUpdate {
+	if v != nil {
+		_u.SetDefaultBaseURL(*v)
+	}
+	return _u
+}
+
+// ClearDefaultBaseURL clears the value of the "default_base_url" field.
+func (_u *UpstreamUpdate) ClearDefaultBaseURL() *UpstreamUpdate {
+	_u.mutation.ClearDefaultBaseURL()
+	return _u
+}
+
 // SetRuntimeSettings sets the "runtime_settings" field.
 func (_u *UpstreamUpdate) SetRuntimeSettings(v json.RawMessage) *UpstreamUpdate {
 	_u.mutation.SetRuntimeSettings(v)
@@ -263,6 +283,12 @@ func (_u *UpstreamUpdate) sqlSave(ctx context.Context) (_node int, err error) {
 	}
 	if value, ok := _u.mutation.AddedRestrictionGeneration(); ok {
 		_spec.AddField(upstream.FieldRestrictionGeneration, field.TypeInt64, value)
+	}
+	if value, ok := _u.mutation.DefaultBaseURL(); ok {
+		_spec.SetField(upstream.FieldDefaultBaseURL, field.TypeString, value)
+	}
+	if _u.mutation.DefaultBaseURLCleared() {
+		_spec.ClearField(upstream.FieldDefaultBaseURL, field.TypeString)
 	}
 	if value, ok := _u.mutation.RuntimeSettings(); ok {
 		_spec.SetField(upstream.FieldRuntimeSettings, field.TypeJSON, value)
@@ -448,6 +474,26 @@ func (_u *UpstreamUpdateOne) SetNillableRestrictionGeneration(v *int64) *Upstrea
 // AddRestrictionGeneration adds value to the "restriction_generation" field.
 func (_u *UpstreamUpdateOne) AddRestrictionGeneration(v int64) *UpstreamUpdateOne {
 	_u.mutation.AddRestrictionGeneration(v)
+	return _u
+}
+
+// SetDefaultBaseURL sets the "default_base_url" field.
+func (_u *UpstreamUpdateOne) SetDefaultBaseURL(v string) *UpstreamUpdateOne {
+	_u.mutation.SetDefaultBaseURL(v)
+	return _u
+}
+
+// SetNillableDefaultBaseURL sets the "default_base_url" field if the given value is not nil.
+func (_u *UpstreamUpdateOne) SetNillableDefaultBaseURL(v *string) *UpstreamUpdateOne {
+	if v != nil {
+		_u.SetDefaultBaseURL(*v)
+	}
+	return _u
+}
+
+// ClearDefaultBaseURL clears the value of the "default_base_url" field.
+func (_u *UpstreamUpdateOne) ClearDefaultBaseURL() *UpstreamUpdateOne {
+	_u.mutation.ClearDefaultBaseURL()
 	return _u
 }
 
@@ -638,6 +684,12 @@ func (_u *UpstreamUpdateOne) sqlSave(ctx context.Context) (_node *Upstream, err 
 	}
 	if value, ok := _u.mutation.AddedRestrictionGeneration(); ok {
 		_spec.AddField(upstream.FieldRestrictionGeneration, field.TypeInt64, value)
+	}
+	if value, ok := _u.mutation.DefaultBaseURL(); ok {
+		_spec.SetField(upstream.FieldDefaultBaseURL, field.TypeString, value)
+	}
+	if _u.mutation.DefaultBaseURLCleared() {
+		_spec.ClearField(upstream.FieldDefaultBaseURL, field.TypeString)
 	}
 	if value, ok := _u.mutation.RuntimeSettings(); ok {
 		_spec.SetField(upstream.FieldRuntimeSettings, field.TypeJSON, value)

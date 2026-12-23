@@ -10,11 +10,6 @@ import (
 	"relay-leaf/backend/internal/database/ent/upstreamcredential"
 )
 
-type UpstreamAccessIDs struct {
-	UpstreamID   int64 `json:"upstream_id,string"`
-	CredentialID int64 `json:"credential_id,string"`
-}
-
 type UpstreamAccessGroup struct {
 	UpstreamID    int64
 	CredentialIDs []int64
@@ -27,14 +22,6 @@ type UpstreamAccessInputError struct {
 
 func (err *UpstreamAccessInputError) Error() string { return err.Err.Error() }
 func (err *UpstreamAccessInputError) Unwrap() error { return err.Err }
-
-func (s *Store) CreateUpstreamAccess(ctx context.Context, upstream UpstreamConfig, credential NewUpstreamCredential) (UpstreamAccessIDs, error) {
-	group, err := s.CreateUpstreamAccessGroup(ctx, upstream, []NewUpstreamCredential{credential})
-	if err != nil {
-		return UpstreamAccessIDs{}, err
-	}
-	return UpstreamAccessIDs{group.UpstreamID, group.CredentialIDs[0]}, nil
-}
 
 func (s *Store) CreateUpstreamAccessGroup(ctx context.Context, upstream UpstreamConfig, credentials []NewUpstreamCredential) (UpstreamAccessGroup, error) {
 	if err := validateUpstream(upstream); err != nil {
@@ -53,14 +40,6 @@ func (s *Store) CreateUpstreamAccessGroup(ctx context.Context, upstream Upstream
 		return UpstreamAccessGroup{}, err
 	}
 	return group, nil
-}
-
-func createUpstreamAccess(ctx context.Context, tx transaction, upstream UpstreamConfig, credential NewUpstreamCredential) (UpstreamAccessIDs, error) {
-	group, err := createUpstreamAccessGroup(ctx, tx, upstream, []NewUpstreamCredential{credential})
-	if err != nil {
-		return UpstreamAccessIDs{}, err
-	}
-	return UpstreamAccessIDs{group.UpstreamID, group.CredentialIDs[0]}, nil
 }
 
 func wrapUpstreamAccessError(prefix string, err error) error {
@@ -90,31 +69,6 @@ func createUpstreamAccessGroup(ctx context.Context, tx transaction, upstream Ups
 		ids = append(ids, credentialID)
 	}
 	return UpstreamAccessGroup{upstreamID, ids}, nil
-}
-
-func (s *Store) UpstreamCredentials(ctx context.Context, upstreamID int64) ([]UpstreamCredential, error) {
-	items := []UpstreamCredential{}
-	err := s.transact(ctx, sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead}, "", func(tx transaction) error {
-		if err := requireInitialized(ctx, tx); err != nil {
-			return err
-		}
-		if _, err := readUpstream(ctx, tx, upstreamID); err != nil {
-			return err
-		}
-		ids, err := tx.UpstreamCredential.Query().Where(upstreamcredential.UpstreamIDEQ(upstreamID)).Order(upstreamcredential.ByID()).IDs(ctx)
-		if err != nil {
-			return dbError("list upstream credentials", err)
-		}
-		for _, id := range ids {
-			item, err := readUpstreamCredential(ctx, tx, id, nil)
-			if err != nil {
-				return err
-			}
-			items = append(items, item)
-		}
-		return nil
-	})
-	return items, err
 }
 
 // UpstreamCredentialViews lists all credentials belonging to upstreamID along

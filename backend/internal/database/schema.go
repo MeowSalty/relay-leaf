@@ -10,7 +10,9 @@ import (
 	"relay-leaf/backend/internal/database/ent/migrate"
 )
 
-var ErrIncompatibleSchema = errors.New("incompatible database schema. To continue development, keep this database and run admin init against a separate empty database")
+const CurrentSchemaVersion = 1
+
+var ErrIncompatibleSchema = errors.New("incompatible database schema: preserve this database and verify the relay-leaf version, or initialize a separate empty database")
 
 // inspectSchema returns true only for a verified empty database. Existing
 // application tables must match the column sets in the current ent Schema.

@@ -73,12 +73,10 @@ func TestResponseBindingSources(t *testing.T) {
 		if !load()[second.Access()].ExpiresAt.Equal(expiry) {
 			t.Fatal("idempotent redelivery extended the original lease")
 		}
-		east := time.FixedZone("CST", 8*60*60)
-		west := time.FixedZone("PDT", -7*60*60)
-		if err := store.maintainConfig(ctx, "seed legacy expiration formats", []string{responsebinding.Table}, func(tx transaction) error {
-			for i, expiresAt := range []time.Time{now.Add(-time.Minute).In(east), now.Add(time.Minute).In(west)} {
+		if err := store.maintainConfig(ctx, "seed UTC expiration fixtures", []string{responsebinding.Table}, func(tx transaction) error {
+			for i, expiresAt := range []time.Time{now.Add(-time.Minute), now, now.Add(time.Minute)} {
 				if err := tx.ResponseBinding.Create().SetCallerID(50 + int64(i)).SetResponseID(ref).SetSource(first.Source).
-					SetUpstreamID(first.UpstreamID).SetCredentialID(first.CredentialID).SetExpiresAt(expiresAt).Exec(ctx); err != nil {
+					SetUpstreamID(first.UpstreamID).SetCredentialID(first.CredentialID).SetExpiresAt(expiresAt.UTC()).Exec(ctx); err != nil {
 					return err
 				}
 			}
@@ -87,10 +85,13 @@ func TestResponseBindingSources(t *testing.T) {
 			t.Fatal(err)
 		}
 		if records, err := reader.ResponseBindings(ctx, 50, ref, now.Add(-time.Hour)); err != nil || len(records) != 0 {
-			t.Fatalf("old expired offset row was not reclaimed: %+v %v", records, err)
+			t.Fatalf("expired UTC row was not reclaimed: %+v %v", records, err)
 		}
-		if records, err := reader.ResponseBindings(ctx, 51, ref, now); err != nil || len(records) != 1 {
-			t.Fatalf("old valid offset row was not preserved: %+v %v", records, err)
+		if records, err := reader.ResponseBindings(ctx, 51, ref, now.Add(-time.Hour)); err != nil || len(records) != 0 {
+			t.Fatalf("boundary-expired UTC row was not reclaimed: %+v %v", records, err)
+		}
+		if records, err := reader.ResponseBindings(ctx, 52, ref, now); err != nil || len(records) != 1 {
+			t.Fatalf("active UTC row was not preserved: %+v %v", records, err)
 		}
 	})
 }

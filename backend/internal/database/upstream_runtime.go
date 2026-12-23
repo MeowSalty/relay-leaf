@@ -30,15 +30,8 @@ func (input UpstreamRuntime) Validate() error {
 	return nil
 }
 
-// The settings column carries both values. The configuration API keeps them
-// as independent logical fields, each with its own edit mark.
-type storedUpstreamSettings struct {
-	UpstreamRuntime
-	DefaultBaseURL *string `json:"default_base_url,omitempty"`
-}
-
-func encodeUpstreamSettings(input storedUpstreamSettings) (json.RawMessage, error) {
-	if err := input.UpstreamRuntime.Validate(); err != nil {
+func encodeUpstreamSettings(input UpstreamRuntime) (json.RawMessage, error) {
+	if err := input.Validate(); err != nil {
 		return nil, err
 	}
 	input.CooldownStatuses = slices.Clone(input.CooldownStatuses)
@@ -47,13 +40,13 @@ func encodeUpstreamSettings(input storedUpstreamSettings) (json.RawMessage, erro
 	return json.Marshal(input)
 }
 
-func decodeUpstreamSettings(raw []byte) (storedUpstreamSettings, error) {
-	var input storedUpstreamSettings
+func decodeUpstreamSettings(raw []byte) (UpstreamRuntime, error) {
+	var input UpstreamRuntime
 	if raw == nil {
 		return input, nil
 	}
 	if err := json.Unmarshal(raw, &input); err != nil || input.Validate() != nil {
-		return storedUpstreamSettings{}, ErrUnverifiedDatabase
+		return UpstreamRuntime{}, ErrUnverifiedDatabase
 	}
 	return input, nil
 }

@@ -215,23 +215,6 @@ func TestRoutingPerTargetAttemptLimit(t *testing.T) {
 	}
 }
 
-func TestDecodeRoutingIgnoresLegacyFields(t *testing.T) {
-	legacy := []byte(`{
-		"allow_retries": true,
-		"max_attempts": 4,
-		"allow_unchanged_replay": true,
-		"failover_statuses": [429, 503],
-		"failover_duplicate_statuses": [429]
-	}`)
-	routing, err := decodeRouting(legacy)
-	if err != nil {
-		t.Fatalf("decodeRouting failed on legacy JSON: %v", err)
-	}
-	if !routing.AllowRetries || routing.MaxAttempts != 4 || len(routing.FailoverStatuses) != 2 {
-		t.Fatalf("unexpected decoded routing: %+v", routing)
-	}
-}
-
 func TestCreateRequestProfileRejectsInvalidSameTargetRouting(t *testing.T) {
 	ctx := t.Context()
 	store, err := Open(ctx, Config{SQLitePath: filepath.Join(t.TempDir(), "routing.db")}, ReadWriteCreate)
@@ -522,13 +505,13 @@ func TestRoutingModelListModeValidationAndDefaults(t *testing.T) {
 		t.Fatalf("unexpected decoded empty routing: %+v", decodedEmpty)
 	}
 
-	// Legacy JSON without model_list_mode decodes cleanly.
-	decodedLegacy, err := decodeRouting([]byte(`{"allow_retries":true}`))
+	// Omitted optional field model_list_mode decodes cleanly to default behavior.
+	decodedOmitted, err := decodeRouting([]byte(`{"allow_retries":true}`))
 	if err != nil {
-		t.Fatalf("decodeRouting legacy failed: %v", err)
+		t.Fatalf("decodeRouting omitted model_list_mode failed: %v", err)
 	}
-	if decodedLegacy.ModelListMode != "" || decodedLegacy.EffectiveModelListMode() != ModelListModePublicAndPassthrough {
-		t.Fatalf("unexpected decoded legacy routing: %+v", decodedLegacy)
+	if decodedOmitted.ModelListMode != "" || decodedOmitted.EffectiveModelListMode() != ModelListModePublicAndPassthrough {
+		t.Fatalf("unexpected decoded routing: %+v", decodedOmitted)
 	}
 
 	// All explicit valid modes round-trip verbatim (explicit default is preserved).

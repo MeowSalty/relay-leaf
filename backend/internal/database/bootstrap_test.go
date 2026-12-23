@@ -111,12 +111,16 @@ func testBootstrap(t *testing.T, config Config) {
 	if err := row.Scan(&accounts); err != nil || accounts != 1 {
 		t.Fatalf("unexpected number of accounts = %d", accounts)
 	}
+	var persistedVersion int
+	if err := reopened.driver.DB().QueryRowContext(ctx, "SELECT schema_version FROM "+prefix+"relay_initialization").Scan(&persistedVersion); err != nil || persistedVersion != CurrentSchemaVersion {
+		t.Fatalf("persisted schema_version = %d, err = %v; want %d", persistedVersion, err, CurrentSchemaVersion)
+	}
 	readonly := openTestStore(t, ctx, config, ReadOnly)
-	// The earlier development schema had the same table names and this
-	// additional column. A projection of only current columns would succeed.
-	execTestSQL(t, ctx, reopened, "ALTER TABLE "+prefix+"relay_initialization ADD COLUMN schema_version INTEGER NOT NULL DEFAULT 3")
+	// An unexpected extra column must be rejected as incompatible even when all
+	// current columns are present.
+	execTestSQL(t, ctx, reopened, "ALTER TABLE "+prefix+"relay_initialization ADD COLUMN unexpected_column INTEGER NOT NULL DEFAULT 3")
 	if _, err := readonly.InitializationStatus(ctx); !errors.Is(err, ErrIncompatibleSchema) {
-		t.Fatalf("status with obsolete schema = %v", err)
+		t.Fatalf("status with unexpected column = %v", err)
 	}
 	for _, mode := range []OpenMode{ReadWrite, ReadWriteCreate} {
 		opened, err := Open(ctx, config, mode)
@@ -124,28 +128,64 @@ func testBootstrap(t *testing.T, config Config) {
 			_ = opened.Close()
 		}
 		if !errors.Is(err, ErrIncompatibleSchema) {
-			t.Fatalf("writable open mode %d with obsolete schema = %v", mode, err)
+			t.Fatalf("writable open mode %d with unexpected column = %v", mode, err)
 		}
 	}
 	if err := reopened.initialize(ctx, "unexpected-admin", "unexpected-admin", verifier); !errors.Is(err, ErrIncompatibleSchema) {
-		t.Fatalf("initialize with obsolete schema = %v", err)
+		t.Fatalf("initialize with unexpected column = %v", err)
 	}
 	if id, err := reopened.CreateUpstream(ctx, UpstreamConfig{}); id != 0 || !errors.Is(err, ErrIncompatibleSchema) {
-		t.Fatalf("create upstream with obsolete schema = %d, %v", id, err)
+		t.Fatalf("create upstream with unexpected column = %d, %v", id, err)
 	}
 	if _, err := readonly.GetUpstream(ctx, 1); !errors.Is(err, ErrIncompatibleSchema) {
-		t.Fatalf("read upstream with obsolete schema = %v", err)
+		t.Fatalf("read upstream with unexpected column = %v", err)
 	}
-	var obsoleteVersion, upstreams int
-	err = reopened.driver.DB().QueryRowContext(ctx, "SELECT schema_version, (SELECT count(*) FROM "+prefix+
-		"relay_upstreams) FROM "+prefix+"relay_initialization").Scan(&obsoleteVersion, &upstreams)
-	if err != nil || obsoleteVersion != 3 || upstreams != 0 {
-		t.Fatalf("obsolete version = %d, upstreams = %d, error = %v", obsoleteVersion, upstreams, err)
+	var extraColumn, upstreams int
+	err = reopened.driver.DB().QueryRowContext(ctx, "SELECT unexpected_column, (SELECT count(*) FROM "+prefix+
+		"relay_upstreams) FROM "+prefix+"relay_initialization").Scan(&extraColumn, &upstreams)
+	if err != nil || extraColumn != 3 || upstreams != 0 {
+		t.Fatalf("unexpected_column = %d, upstreams = %d, error = %v", extraColumn, upstreams, err)
 	}
 	if actualID, actualName, actualVerifier := readAccount(reopened); actualID != id || actualName != username || actualVerifier != verifier {
-		t.Fatal("obsolete schema checks rewrote the account or its password")
+		t.Fatal("incompatible schema checks rewrote the account or its password")
 	}
-	execTestSQL(t, ctx, reopened, "ALTER TABLE "+prefix+"relay_initialization DROP COLUMN schema_version")
+	execTestSQL(t, ctx, reopened, "ALTER TABLE "+prefix+"relay_initialization DROP COLUMN unexpected_column")
+	expectState(t, ctx, readonly, Initialized)
+
+	// An unsupported schema_version must be rejected with ErrIncompatibleSchema
+	// without modifying the database.
+	execTestSQL(t, ctx, reopened, "UPDATE "+prefix+"relay_initialization SET schema_version = 2")
+	if _, err := readonly.InitializationStatus(ctx); !errors.Is(err, ErrIncompatibleSchema) {
+		t.Fatalf("status with schema_version=2 = %v", err)
+	}
+	for _, mode := range []OpenMode{ReadWrite, ReadWriteCreate} {
+		opened, err := Open(ctx, config, mode)
+		if opened != nil {
+			_ = opened.Close()
+		}
+		if !errors.Is(err, ErrIncompatibleSchema) {
+			t.Fatalf("writable open mode %d with schema_version=2 = %v", mode, err)
+		}
+	}
+	if err := reopened.initialize(ctx, "unexpected-admin", "unexpected-admin", verifier); !errors.Is(err, ErrIncompatibleSchema) {
+		t.Fatalf("initialize with schema_version=2 = %v", err)
+	}
+	if id, err := reopened.CreateUpstream(ctx, UpstreamConfig{}); id != 0 || !errors.Is(err, ErrIncompatibleSchema) {
+		t.Fatalf("create upstream with schema_version=2 = %d, %v", id, err)
+	}
+	if _, err := readonly.GetUpstream(ctx, 1); !errors.Is(err, ErrIncompatibleSchema) {
+		t.Fatalf("read upstream with schema_version=2 = %v", err)
+	}
+	var storedVersion int
+	err = reopened.driver.DB().QueryRowContext(ctx, "SELECT schema_version, (SELECT count(*) FROM "+prefix+
+		"relay_upstreams) FROM "+prefix+"relay_initialization").Scan(&storedVersion, &upstreams)
+	if err != nil || storedVersion != 2 || upstreams != 0 {
+		t.Fatalf("schema_version = %d, upstreams = %d, error = %v", storedVersion, upstreams, err)
+	}
+	if actualID, actualName, actualVerifier := readAccount(reopened); actualID != id || actualName != username || actualVerifier != verifier {
+		t.Fatal("schema_version mismatch checks rewrote the account or its password")
+	}
+	execTestSQL(t, ctx, reopened, "UPDATE "+prefix+"relay_initialization SET schema_version = 1")
 	expectState(t, ctx, readonly, Initialized)
 	execTestSQL(t, ctx, reopened, "UPDATE "+prefix+"relay_admin_credentials SET password_hash = '$argon2id$invalid'")
 	if _, err := readonly.InitializationStatus(ctx); !errors.Is(err, ErrUnverifiedDatabase) {

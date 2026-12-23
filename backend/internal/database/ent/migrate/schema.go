@@ -186,6 +186,7 @@ var (
 	// RelayInitializationColumns holds the columns for the "relay_initialization" table.
 	RelayInitializationColumns = []*schema.Column{
 		{Name: "singleton", Type: field.TypeInt, SchemaType: map[string]string{"postgres": "integer"}},
+		{Name: "schema_version", Type: field.TypeInt, Default: 1, SchemaType: map[string]string{"postgres": "integer"}},
 		{Name: "first_admin_id", Type: field.TypeString, Size: 2147483647},
 	}
 	// RelayInitializationTable holds the schema information for the "relay_initialization" table.
@@ -196,7 +197,7 @@ var (
 		ForeignKeys: []*schema.ForeignKey{
 			{
 				Symbol:     "relay_initialization_relay_admin_accounts_first_admin",
-				Columns:    []*schema.Column{RelayInitializationColumns[1]},
+				Columns:    []*schema.Column{RelayInitializationColumns[2]},
 				RefColumns: []*schema.Column{RelayAdminAccountsColumns[0]},
 				OnDelete:   schema.NoAction,
 			},
@@ -649,6 +650,7 @@ var (
 		{Name: "labels", Type: field.TypeJSON, Nullable: true},
 		{Name: "enabled", Type: field.TypeBool, Default: true},
 		{Name: "restriction_generation", Type: field.TypeInt64, Default: 0},
+		{Name: "default_base_url", Type: field.TypeString, Nullable: true, Size: 2147483647},
 		{Name: "runtime_settings", Type: field.TypeJSON, Nullable: true},
 		{Name: "outbound_proxy_id", Type: field.TypeInt64, Nullable: true},
 	}
@@ -660,7 +662,7 @@ var (
 		ForeignKeys: []*schema.ForeignKey{
 			{
 				Symbol:     "relay_upstreams_relay_outbound_proxies_upstreams",
-				Columns:    []*schema.Column{RelayUpstreamsColumns[6]},
+				Columns:    []*schema.Column{RelayUpstreamsColumns[7]},
 				RefColumns: []*schema.Column{RelayOutboundProxiesColumns[0]},
 				OnDelete:   schema.NoAction,
 			},
@@ -669,7 +671,7 @@ var (
 			{
 				Name:    "upstream_outbound_proxy_id",
 				Unique:  false,
-				Columns: []*schema.Column{RelayUpstreamsColumns[6]},
+				Columns: []*schema.Column{RelayUpstreamsColumns[7]},
 			},
 		},
 	}
@@ -677,7 +679,7 @@ var (
 	RelayUpstreamConnectionsColumns = []*schema.Column{
 		{Name: "id", Type: field.TypeInt64, Increment: true},
 		{Name: "native_interface", Type: field.TypeString, Size: 2147483647},
-		{Name: "base_url", Type: field.TypeString, Size: 2147483647},
+		{Name: "base_url", Type: field.TypeString, Size: 2147483647, Default: ""},
 		{Name: "default_auth_mode", Type: field.TypeString, Size: 2147483647, Default: ""},
 		{Name: "default_auth_header_name", Type: field.TypeString, Size: 2147483647, Default: ""},
 		{Name: "default_auth_prefix", Type: field.TypeString, Size: 2147483647, Default: ""},
@@ -972,7 +974,8 @@ func init() {
 		Table: "relay_initialization",
 	}
 	RelayInitializationTable.Annotation.Checks = map[string]string{
-		"relay_initialization_singleton": "singleton = 1",
+		"relay_initialization_schema_version": "schema_version >= 1",
+		"relay_initialization_singleton":      "singleton = 1",
 	}
 	RelayModelRulesTable.ForeignKeys[0].RefTable = RelayPublicModelsTable
 	RelayModelRulesTable.Annotation = &entsql.Annotation{
@@ -1049,14 +1052,14 @@ func init() {
 		Table: "relay_upstreams",
 	}
 	RelayUpstreamsTable.Annotation.Checks = map[string]string{
-		"relay_upstream_id_positive": "id > 0",
+		"relay_upstream_default_base_nonempty": "default_base_url IS NULL OR default_base_url <> ''",
+		"relay_upstream_id_positive":           "id > 0",
 	}
 	RelayUpstreamConnectionsTable.ForeignKeys[0].RefTable = RelayUpstreamsTable
 	RelayUpstreamConnectionsTable.Annotation = &entsql.Annotation{
 		Table: "relay_upstream_connections",
 	}
 	RelayUpstreamConnectionsTable.Annotation.Checks = map[string]string{
-		"relay_upstream_base_present":        "base_url <> ''",
 		"relay_upstream_default_auth_fields": "((default_auth_mode = '' AND default_auth_header_name = '' AND default_auth_prefix = '') OR (default_auth_mode = 'bearer' AND default_auth_header_name = '' AND default_auth_prefix = '') OR (default_auth_mode = 'header' AND default_auth_header_name <> ''))",
 	}
 	RelayUpstreamCredentialsTable.ForeignKeys[0].RefTable = RelayUpstreamsTable

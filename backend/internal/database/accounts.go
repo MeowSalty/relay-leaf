@@ -234,10 +234,6 @@ func (s *Store) SetAdminEnabled(ctx context.Context, id string, enabled bool) er
 	})
 }
 
-func (s *Store) ChangeAdminPassword(ctx context.Context, auth AdminAuthorization, current, password []byte) error {
-	return s.ChangeAdminPasswordWithOptions(ctx, auth, current, password, false)
-}
-
 func (s *Store) ChangeAdminPasswordWithOptions(ctx context.Context, auth AdminAuthorization, current, password []byte, revokeTokens bool) error {
 	if admin.ValidatePassword(current) != nil || admin.ValidatePassword(password) != nil {
 		return ErrAdminInvalidInput

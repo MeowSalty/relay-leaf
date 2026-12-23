@@ -12,7 +12,6 @@ import (
 
 type ModelAccess struct {
 	ResponseScope   string         `json:"response_scope,omitempty"`
-	Mode            string         `json:"mode"`
 	Models          []string       `json:"models"`
 	CatalogPath     string         `json:"catalog_path,omitempty"`
 	CatalogFilter   *CatalogFilter `json:"catalog_filter,omitempty"`
@@ -32,8 +31,6 @@ type CatalogFilter struct {
 	Include  string   `json:"include,omitempty"`
 	Exclude  string   `json:"exclude,omitempty"`
 }
-
-const ModelAccessDiscovery = "discovery"
 
 func (access ModelAccess) AdoptsCatalog() bool {
 	return access.CatalogFilter != nil
@@ -62,7 +59,7 @@ func normalizeModelDeclaration(native NativeInterface, declaration ModelAccess) 
 	if len(declaration.ResponseScope) > 128 || !utf8.ValidString(declaration.ResponseScope) || strings.TrimSpace(declaration.ResponseScope) != declaration.ResponseScope || (declaration.ResponseScope != "" && native != NativeOpenAI) {
 		return ModelAccess{}, fmt.Errorf("%w: invalid shared Responses scope", ErrInvalidUpstreamCredential)
 	}
-	if !supportsNativeInterface(native) || declaration.Mode != ModelAccessDiscovery {
+	if !supportsNativeInterface(native) {
 		return ModelAccess{}, fmt.Errorf("%w: invalid model access declaration", ErrInvalidUpstreamCredential)
 	}
 	if (!declaration.AdoptsCatalog() && (declaration.AutoUpdate || len(declaration.CatalogExclude) != 0)) ||

@@ -242,9 +242,9 @@ func TestUpstreamValidation(t *testing.T) {
 		path     string
 	}{
 		{"unsupported interface", "unsupported", NativeEndpoint{NativeVersionV1, OperationGenerate}, "/generate"},
-		{"legacy responses interface", "responses", NativeEndpoint{NativeVersionV1, OperationGenerate}, "/responses"},
-		{"legacy chat_completions interface", "chat_completions", NativeEndpoint{NativeVersionV1, OperationGenerate}, "/chat/completions"},
-		{"legacy messages interface", "messages", NativeEndpoint{NativeVersionV1, OperationGenerate}, "/messages"},
+		{"unsupported responses interface", "responses", NativeEndpoint{NativeVersionV1, OperationGenerate}, "/responses"},
+		{"unsupported chat_completions interface", "chat_completions", NativeEndpoint{NativeVersionV1, OperationGenerate}, "/chat/completions"},
+		{"unsupported messages interface", "messages", NativeEndpoint{NativeVersionV1, OperationGenerate}, "/messages"},
 		{"wrong openai version", NativeOpenAI, NativeEndpoint{NativeVersionV1Beta, OperationResponses}, "/responses"},
 		{"wrong openai operation", NativeOpenAI, NativeEndpoint{NativeVersionV1, OperationGenerate}, "/generate"},
 		{"wrong anthropic version", NativeAnthropic, NativeEndpoint{NativeVersionV1Beta, OperationMessages}, "/messages"},
@@ -331,11 +331,11 @@ func TestAllTwentyEndpointsEditMarksAndResponseScope(t *testing.T) {
 	}
 
 	// ResponseScope is valid only on NativeOpenAI.
-	if _, err := normalizeModelDeclaration(NativeOpenAI, ModelAccess{Mode: ModelAccessDiscovery, ResponseScope: "shared-org"}); err != nil {
+	if _, err := normalizeModelDeclaration(NativeOpenAI, ModelAccess{ResponseScope: "shared-org"}); err != nil {
 		t.Fatalf("ResponseScope on NativeOpenAI rejected: %v", err)
 	}
 	for _, invalidNative := range []NativeInterface{NativeAnthropic, NativeGemini} {
-		if _, err := normalizeModelDeclaration(invalidNative, ModelAccess{Mode: ModelAccessDiscovery, ResponseScope: "shared-org"}); !errors.Is(err, ErrInvalidUpstreamCredential) {
+		if _, err := normalizeModelDeclaration(invalidNative, ModelAccess{ResponseScope: "shared-org"}); !errors.Is(err, ErrInvalidUpstreamCredential) {
 			t.Fatalf("ResponseScope on %s = %v, want ErrInvalidUpstreamCredential", invalidNative, err)
 		}
 	}

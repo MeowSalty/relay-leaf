@@ -15,7 +15,10 @@ type Upstream struct{ ent.Schema }
 func (Upstream) Annotations() []schema.Annotation {
 	return []schema.Annotation{
 		entsql.Table("relay_upstreams"),
-		entsql.Checks(map[string]string{"relay_upstream_id_positive": "id > 0"}),
+		entsql.Checks(map[string]string{
+			"relay_upstream_id_positive":           "id > 0",
+			"relay_upstream_default_base_nonempty": "default_base_url IS NULL OR default_base_url <> ''",
+		}),
 	}
 }
 
@@ -26,6 +29,7 @@ func (Upstream) Fields() []ent.Field {
 		field.Strings("labels").Optional(),
 		field.Bool("enabled").Default(true),
 		field.Int64("restriction_generation").Default(0),
+		field.Text("default_base_url").Optional().Nillable(),
 		field.JSON("runtime_settings", json.RawMessage{}).Optional(),
 		field.Int64("outbound_proxy_id").Optional().Nillable(),
 	}
@@ -48,7 +52,6 @@ func (UpstreamConnection) Annotations() []schema.Annotation {
 	return []schema.Annotation{
 		entsql.Table("relay_upstream_connections"),
 		entsql.Checks(map[string]string{
-			"relay_upstream_base_present": "base_url <> ''",
 			"relay_upstream_default_auth_fields": "((default_auth_mode = '' AND default_auth_header_name = '' AND default_auth_prefix = '') OR " +
 				"(default_auth_mode = 'bearer' AND default_auth_header_name = '' AND default_auth_prefix = '') OR " +
 				"(default_auth_mode = 'header' AND default_auth_header_name <> ''))",
@@ -61,7 +64,7 @@ func (UpstreamConnection) Fields() []ent.Field {
 		field.Int64("id").Immutable(),
 		field.Int64("upstream_id").Immutable(),
 		field.Text("native_interface").Immutable(),
-		field.Text("base_url"),
+		field.Text("base_url").Default(""),
 		field.Text("default_auth_mode").Default(""),
 		field.Text("default_auth_header_name").Default(""),
 		field.Text("default_auth_prefix").Default(""),

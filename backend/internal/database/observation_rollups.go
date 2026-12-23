@@ -36,13 +36,6 @@ func alignRollupBucket(ts time.Time, granularity string) time.Time {
 	return ts.Truncate(time.Hour)
 }
 
-func rollupBucketStep(granularity string) time.Duration {
-	if granularity == rollupGranularity5m {
-		return 5 * time.Minute
-	}
-	return time.Hour
-}
-
 func (r observationRetention) rollupCutoff(granularity string, now time.Time) time.Time {
 	if now.IsZero() {
 		now = time.Now().UTC()
@@ -508,7 +501,7 @@ func accumulateObservationRollups(ctx context.Context, tx transaction, retention
 		}
 		// Policy diagnostics rollup.
 		for _, d := range req.Diagnostics {
-			if (d.Source == "" || d.Source == "policy") && d.Category != "" {
+			if d.Source == "policy" && d.Category != "" {
 				addErr(prep.startedAt, "policy", d.Category, 0, req.Model)
 			}
 		}

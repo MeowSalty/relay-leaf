@@ -7,6 +7,7 @@ import (
 	"relay-leaf/backend/internal/database/ent/attemptobservation"
 	"relay-leaf/backend/internal/database/ent/directorysnapshot"
 	"relay-leaf/backend/internal/database/ent/gatewaykey"
+	"relay-leaf/backend/internal/database/ent/initialization"
 	"relay-leaf/backend/internal/database/ent/modelrule"
 	"relay-leaf/backend/internal/database/ent/observationattemptrollup"
 	"relay-leaf/backend/internal/database/ent/observationerrorrollup"
@@ -86,6 +87,12 @@ func init() {
 	gatewaykeyDescRestrictionGeneration := gatewaykeyFields[6].Descriptor()
 	// gatewaykey.DefaultRestrictionGeneration holds the default value on creation for the restriction_generation field.
 	gatewaykey.DefaultRestrictionGeneration = gatewaykeyDescRestrictionGeneration.Default.(int64)
+	initializationFields := schema.Initialization{}.Fields()
+	_ = initializationFields
+	// initializationDescSchemaVersion is the schema descriptor for schema_version field.
+	initializationDescSchemaVersion := initializationFields[2].Descriptor()
+	// initialization.DefaultSchemaVersion holds the default value on creation for the schema_version field.
+	initialization.DefaultSchemaVersion = initializationDescSchemaVersion.Default.(int)
 	modelruleFields := schema.ModelRule{}.Fields()
 	_ = modelruleFields
 	// modelruleDescIgnoreCase is the schema descriptor for ignore_case field.
@@ -336,6 +343,10 @@ func init() {
 	upstream.DefaultRestrictionGeneration = upstreamDescRestrictionGeneration.Default.(int64)
 	upstreamconnectionFields := schema.UpstreamConnection{}.Fields()
 	_ = upstreamconnectionFields
+	// upstreamconnectionDescBaseURL is the schema descriptor for base_url field.
+	upstreamconnectionDescBaseURL := upstreamconnectionFields[3].Descriptor()
+	// upstreamconnection.DefaultBaseURL holds the default value on creation for the base_url field.
+	upstreamconnection.DefaultBaseURL = upstreamconnectionDescBaseURL.Default.(string)
 	// upstreamconnectionDescDefaultAuthMode is the schema descriptor for default_auth_mode field.
 	upstreamconnectionDescDefaultAuthMode := upstreamconnectionFields[4].Descriptor()
 	// upstreamconnection.DefaultDefaultAuthMode holds the default value on creation for the default_auth_mode field.

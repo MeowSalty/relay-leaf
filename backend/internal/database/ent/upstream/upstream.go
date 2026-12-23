@@ -20,6 +20,8 @@ const (
 	FieldEnabled = "enabled"
 	// FieldRestrictionGeneration holds the string denoting the restriction_generation field in the database.
 	FieldRestrictionGeneration = "restriction_generation"
+	// FieldDefaultBaseURL holds the string denoting the default_base_url field in the database.
+	FieldDefaultBaseURL = "default_base_url"
 	// FieldRuntimeSettings holds the string denoting the runtime_settings field in the database.
 	FieldRuntimeSettings = "runtime_settings"
 	// FieldOutboundProxyID holds the string denoting the outbound_proxy_id field in the database.
@@ -53,6 +55,7 @@ var Columns = []string{
 	FieldLabels,
 	FieldEnabled,
 	FieldRestrictionGeneration,
+	FieldDefaultBaseURL,
 	FieldRuntimeSettings,
 	FieldOutboundProxyID,
 }
@@ -95,6 +98,11 @@ func ByEnabled(opts ...sql.OrderTermOption) OrderOption {
 // ByRestrictionGeneration orders the results by the restriction_generation field.
 func ByRestrictionGeneration(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldRestrictionGeneration, opts...).ToFunc()
+}
+
+// ByDefaultBaseURL orders the results by the default_base_url field.
+func ByDefaultBaseURL(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldDefaultBaseURL, opts...).ToFunc()
 }
 
 // ByOutboundProxyID orders the results by the outbound_proxy_id field.

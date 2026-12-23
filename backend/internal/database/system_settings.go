@@ -739,66 +739,16 @@ func (s *Store) CleanExpiredResponseBindings(ctx context.Context, now time.Time)
 	} else {
 		now = now.UTC()
 	}
-	if s.driver.Dialect() != dialect.SQLite {
-		var deleted int
-		err := s.maintainConfig(ctx, "clean expired response bindings", []string{responsebinding.Table}, func(tx transaction) error {
-			n, err := tx.ResponseBinding.Delete().Where(responsebinding.ExpiresAtLTE(now)).Exec(ctx)
-			if err != nil {
-				return dbError("clean expired response bindings", err)
-			}
-			deleted = n
-			return nil
-		})
-		return deleted, err
-	}
-
-	// SQLite may hold timestamps with legacy zone offsets; scan in batches and
-	// compare parsed Go time values so SQLite and PostgreSQL behave identically.
-	const batchSize = 512
-	totalDeleted := 0
-	var after int64
-	for {
-		var batchLen int
-		var deleted int
-		err := s.maintainConfig(ctx, "clean expired response bindings", []string{responsebinding.Table}, func(tx transaction) error {
-			rows, err := tx.ResponseBinding.Query().
-				Where(responsebinding.IDGT(after)).
-				Order(responsebinding.ByID()).
-				Limit(batchSize).
-				Select(responsebinding.FieldID, responsebinding.FieldExpiresAt).
-				All(ctx)
-			if err != nil {
-				return dbError("scan expired response bindings", err)
-			}
-			batchLen = len(rows)
-			if batchLen == 0 {
-				return nil
-			}
-			after = rows[batchLen-1].ID
-			var ids []int64
-			for _, row := range rows {
-				if !row.ExpiresAt.After(now) {
-					ids = append(ids, row.ID)
-				}
-			}
-			if len(ids) == 0 {
-				return nil
-			}
-			n, err := tx.ResponseBinding.Delete().Where(responsebinding.IDIn(ids...)).Exec(ctx)
-			if err != nil {
-				return dbError("delete expired response bindings", err)
-			}
-			deleted = n
-			return nil
-		})
+	var deleted int
+	err := s.maintainConfig(ctx, "clean expired response bindings", []string{responsebinding.Table}, func(tx transaction) error {
+		n, err := tx.ResponseBinding.Delete().Where(responsebinding.ExpiresAtLTE(now)).Exec(ctx)
 		if err != nil {
-			return totalDeleted, err
+			return dbError("clean expired response bindings", err)
 		}
-		totalDeleted += deleted
-		if batchLen < batchSize {
-			return totalDeleted, nil
-		}
-	}
+		deleted = n
+		return nil
+	})
+	return deleted, err
 }
 
 func adminTokenInactivatedAt(revokedAt, expiresAt *time.Time) (time.Time, bool) {
@@ -1108,37 +1058,9 @@ func (s *Store) StorageOverview(ctx context.Context, now time.Time) (StorageOver
 		if err != nil {
 			return dbError("count response bindings", err)
 		}
-		var respExpired int
-		if tx.Dialect() == dialect.SQLite {
-			var after int64
-			for {
-				rows, err := tx.ResponseBinding.Query().
-					Where(responsebinding.IDGT(after)).
-					Order(responsebinding.ByID()).
-					Limit(512).
-					Select(responsebinding.FieldID, responsebinding.FieldExpiresAt).
-					All(ctx)
-				if err != nil {
-					return dbError("count expired response bindings", err)
-				}
-				if len(rows) == 0 {
-					break
-				}
-				after = rows[len(rows)-1].ID
-				for _, row := range rows {
-					if !row.ExpiresAt.After(now) {
-						respExpired++
-					}
-				}
-				if len(rows) < 512 {
-					break
-				}
-			}
-		} else {
-			respExpired, err = tx.ResponseBinding.Query().Where(responsebinding.ExpiresAtLTE(now)).Count(ctx)
-			if err != nil {
-				return dbError("count expired response bindings", err)
-			}
+		respExpired, err := tx.ResponseBinding.Query().Where(responsebinding.ExpiresAtLTE(now)).Count(ctx)
+		if err != nil {
+			return dbError("count expired response bindings", err)
 		}
 
 		tokenTotal, err := tx.AdminToken.Query().Count(ctx)

@@ -163,65 +163,6 @@ func (s *Store) setObservationCountEstimate(n int) {
 	s.obsCountMu.Unlock()
 }
 
-func (s *Store) ConfigureObservationRetention(ctx context.Context, policy ObservationRetentionPolicy, now time.Time) error {
-	if policy.Main == 0 {
-		policy.Main = observationTTL
-	}
-	if policy.Text == 0 {
-		policy.Text = observationTextTTL
-	}
-	if policy.MaxGroups == 0 {
-		policy.MaxGroups = maxSavedObservations
-	}
-	if policy.Rollup5m == 0 {
-		policy.Rollup5m = observationRollup5mTTL
-	}
-	if policy.Rollup1h == 0 {
-		policy.Rollup1h = observationRollup1hTTL
-	}
-	const maxLifetime = 365 * 24 * time.Hour
-	if policy.Main < time.Second || policy.Text < time.Second || policy.Main > maxLifetime || policy.Text > maxLifetime ||
-		policy.MaxGroups < 1 || policy.MaxGroups > 1_000_000 ||
-		policy.Rollup5m < minRollup5mTTL || policy.Rollup5m > maxRollup5mTTL ||
-		policy.Rollup1h < minRollup1hTTL || policy.Rollup1h > maxRollup1hTTL || now.IsZero() {
-		return ErrInvalidObservationRange
-	}
-	err := s.maintainConfig(ctx, "commit observation retention policy", []string{observationretention.Table}, func(tx transaction) error {
-		previous, err := readObservationRetention(ctx, tx)
-		if err != nil {
-			return err
-		}
-		if err := advanceObservationCutoff(ctx, tx, "main", now.Add(-min(previous.policy.Main, policy.Main))); err != nil {
-			return err
-		}
-		if err := advanceObservationCutoff(ctx, tx, "formed", now.Add(-min(previous.policy.Text, policy.Text))); err != nil {
-			return err
-		}
-		if err := advanceObservationCutoff(ctx, tx, "rollup_5m", alignRollupBucket(now.Add(-min(previous.policy.Rollup5m, policy.Rollup5m)), rollupGranularity5m)); err != nil {
-			return err
-		}
-		if err := advanceObservationCutoff(ctx, tx, "rollup_1h", alignRollupBucket(now.Add(-min(previous.policy.Rollup1h, policy.Rollup1h)), rollupGranularity1h)); err != nil {
-			return err
-		}
-		return tx.ObservationRetention.UpdateOneID(1).
-			SetMainSeconds(int(policy.Main / time.Second)).
-			SetTextSeconds(int(policy.Text / time.Second)).
-			SetMaxGroups(policy.MaxGroups).
-			SetRollup5mSeconds(int(policy.Rollup5m / time.Second)).
-			SetRollup1hSeconds(int(policy.Rollup1h / time.Second)).
-			Exec(ctx)
-	})
-	if err == nil {
-		s.invalidateObservationCount()
-	}
-	return err
-}
-
-func observationCutoff(ctx context.Context, tx transaction) (time.Time, error) {
-	state, err := readObservationRetention(ctx, tx)
-	return state.mainUntil, err
-}
-
 func (r observationRetention) mainCutoff(now time.Time) time.Time {
 	earliest := now.UTC().Add(-r.policy.Main)
 	if earliest.After(r.mainUntil) {

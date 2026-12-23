@@ -68,6 +68,8 @@ func ValidColumn(column string) bool {
 }
 
 var (
+	// DefaultBaseURL holds the default value on creation for the "base_url" field.
+	DefaultBaseURL string
 	// DefaultDefaultAuthMode holds the default value on creation for the "default_auth_mode" field.
 	DefaultDefaultAuthMode string
 	// DefaultDefaultAuthHeaderName holds the default value on creation for the "default_auth_header_name" field.

@@ -51,11 +51,11 @@ Starlark 默认每次回调的输入与输出额度各为 256 KiB；单步 `cont
 
 `Store.CreateMinimalAccess` 在一个事务中新建上游、所属凭据、精确允许这两个对象的请求配置，以及绑定该配置的网关 Key。调用者提供上游和凭据配置及可选显示名。至少一个原生接口须同时配置端点和认证方式。提交成功后返回四个对象编号及生成的网关 Key 材料。错误返回零值，无法确认提交时返回 `ErrCommitOutcomeUnknown`。该入口的完成点为配置持久化。
 
-当前开发库以可回读原文保存上游凭据和网关 Key。新建网关 Key 使用 32 字节密码学随机数，以无填充 base64url 编码，并用 SHA-256 摘要约束唯一性。
+v0.1.0 基线 1 数据库以可回读原文保存上游凭据和网关 Key。新建网关 Key 使用 32 字节密码学随机数，以无填充 base64url 编码，并用 SHA-256 摘要约束唯一性。
 
-首发前开发环境只维护当前 ent Schema。遇到不兼容的已有数据库，程序报错并保留原库。开发时可另选空库并显式执行 `admin init`。首次发布且需要长期保留数据的版本建立正式数据库基线 1，后续正式版本从该基线维护迁移，版本约定以[管理专题的自动迁移契约](../design/management-operations.md#受支持版本的自动迁移已确认)为准。
+`v0.1.0` 建立正式数据库基线 1（`database.CurrentSchemaVersion = 1`，持久化记录在 `relay_initialization.schema_version`）。遇到结构或版本不兼容的已有数据库时，程序返回 `ErrIncompatibleSchema` 并保留原库不动；可核验版本，或另选空库并显式执行 `admin init`。后续正式版本的自动迁移均以基线 1 为起点维护，版本约定以[管理专题的自动迁移契约](../design/management-operations.md#受支持版本的自动迁移已确认)为准。
 
-当前凭据模型 JSON 采用 `mode:"discovery"`。读取旧开发库的 `range` 或 `unrestricted` 声明会返回不兼容错误。预聚合延迟直方图 JSON 采用 `v:2` 自描述毫秒上界格式（34 桶，上界 `3600000` 毫秒加 `"inf"` 溢出桶），读取旧开发库未带版本的下标格式会返回不兼容错误，可在旧开发库执行 `scope:"rollup"` 清理预聚合数据后重新积累，或沿上文另选空库。
+数据库持久化约定：上游公共默认 Base URL 保存在 `relay_upstreams.default_base_url`（可空），`relay_upstream_connections.base_url` 为空字符串时继承该默认值；路由配置仅包含 `session_sources`；凭据 `model_access` JSON 不含 `mode` 字段，解码时拒绝未知字段（不兼容数据返回 `ErrIncompatibleSchema`）；预聚合延迟直方图 JSON 采用 `v:1` 自描述毫秒上界格式（34 桶，33 个毫秒上界至 `3600000` 毫秒加 `"inf"` 溢出桶），非 `v:1` 或格式不合法时返回不兼容错误。
 
 ## 已有配置维护
 
@@ -67,7 +67,7 @@ Starlark 默认每次回调的输入与输出额度各为 256 KiB；单步 `cont
 - `UpdateUpstreamCredential` 支持显示名、标签、认证方式和材料轮换。跨对象维护用 `CreateUpstreamCredentialAndReplace` 原子新建同所属上游的凭据并替换所选显式引用，传入配置编号、条件编号和对象输入标记。
 - `UpdateRequestProfile` 可在一次事务编辑显示名、两维允许模式，并新增、编辑或删除 owned 条件。已有条件按编号定位，对象输入和标签输入各有标记。新增条件编号按输入顺序返回。
 - `UpdateGatewayKey` 支持编辑显示名和改绑，`DeleteGatewayKey` 删除单个 Key。`DeleteRequestProfile` 遇到仍有 Key 引用的请求配置时返回 `RequestProfileInUseError`，其中包含当前引用 Key 的编号。
-- `DeleteUpstreamCredential` 和 `DeleteUpstream` 将对象删除与显式引用清理一起提交。`PreviewLabelRename` 提供所选维度中的影响位置与范围标记，`RenameTargetLabel` 据此在一笔事务完成纯改名。
+- `DeleteUpstreamCredential` 和 `DeleteUpstream` 将对象删除与显式引用清理一起提交。`PreviewLabelRename` 提供所选维度中的影响位置与范围标记，`RenameTargetLabel` / `RenameTargetLabelWithUses` 据此在一笔事务完成纯改名。
 
 以上 Store 入口交付数据库持久结果。收到 `ErrEditBaseline` 后重新读取并提交。`ErrCommitOutcomeUnknown` 时先读当前状态核实。运行层调用方承接自动应用、当前请求许可和管理结果交付，沿 [发布契约](../design/publication.md#阶段出口核验)。
 

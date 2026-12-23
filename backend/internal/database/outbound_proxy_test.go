@@ -561,7 +561,7 @@ func TestOutboundProxyExecutionAndCatalogIntegration(t *testing.T) {
 		}
 		auth := map[NativeInterface]UpstreamAuth{NativeAnthropic: {Mode: UpstreamAuthBearer}}
 		access := map[NativeInterface]ModelAccess{
-			NativeAnthropic: {Mode: ModelAccessDiscovery, CatalogFilter: &CatalogFilter{Mode: "all"}},
+			NativeAnthropic: {CatalogFilter: &CatalogFilter{Mode: "all"}},
 		}
 
 		directIDs, _, err := store.CreateMinimalAccess(ctx, NewMinimalAccess{
