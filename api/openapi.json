@@ -16,16 +16,16 @@
         ],
         "type": "object"
       },
-      "AccountStateBodyInput": {
+      "AccountStateBody": {
         "additionalProperties": false,
         "properties": {
           "enabled": {
-            "type": [
-              "boolean",
-              "null"
-            ]
+            "type": "boolean"
           }
         },
+        "required": [
+          "enabled"
+        ],
         "type": "object"
       },
       "ActiveCooldown": {
@@ -35,6 +35,10 @@
             "type": "string"
           },
           "kind": {
+            "enum": [
+              "cooldown",
+              "suspend"
+            ],
             "type": "string"
           },
           "level": {
@@ -55,6 +59,11 @@
             "type": "integer"
           },
           "scope": {
+            "enum": [
+              "upstream",
+              "credential",
+              "target"
+            ],
             "type": "string"
           },
           "trigger": {
@@ -140,6 +149,10 @@
           },
           "scopes": {
             "items": {
+              "enum": [
+                "read",
+                "config:write"
+              ],
               "type": "string"
             },
             "type": "array"
@@ -1002,6 +1015,11 @@
             "type": "string"
           },
           "mode": {
+            "enum": [
+              "all",
+              "selected",
+              "regex"
+            ],
             "type": "string"
           },
           "selected": {
@@ -1014,27 +1032,6 @@
         "required": [
           "mode"
         ],
-        "type": "object"
-      },
-      "CatalogFilterInput": {
-        "additionalProperties": false,
-        "properties": {
-          "exclude": {
-            "type": "string"
-          },
-          "include": {
-            "type": "string"
-          },
-          "mode": {
-            "type": "string"
-          },
-          "selected": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          }
-        },
         "type": "object"
       },
       "CatalogFilterPreview": {
@@ -1061,6 +1058,10 @@
             "type": "integer"
           },
           "state": {
+            "enum": [
+              "absent",
+              "available"
+            ],
             "type": "string"
           }
         },
@@ -1145,6 +1146,11 @@
             "type": "string"
           },
           "state": {
+            "enum": [
+              "unknown",
+              "current",
+              "refresh_failed"
+            ],
             "type": "string"
           }
         },
@@ -1153,7 +1159,7 @@
         ],
         "type": "object"
       },
-      "ChangePasswordBodyInput": {
+      "ChangePasswordBody": {
         "additionalProperties": false,
         "properties": {
           "current_password": {
@@ -1166,6 +1172,10 @@
             "type": "boolean"
           }
         },
+        "required": [
+          "current_password",
+          "new_password"
+        ],
         "type": "object"
       },
       "CleanupSettings": {
@@ -1223,105 +1233,129 @@
         },
         "type": "object"
       },
+      "ClearCooldownAll": {
+        "additionalProperties": false,
+        "properties": {
+          "scope": {
+            "enum": [
+              "all"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "scope"
+        ],
+        "type": "object"
+      },
       "ClearCooldownBody": {
+        "discriminator": {
+          "mapping": {
+            "all": "#/components/schemas/ClearCooldownAll",
+            "credential": "#/components/schemas/ClearCooldownCredential",
+            "target": "#/components/schemas/ClearCooldownTarget",
+            "upstream": "#/components/schemas/ClearCooldownUpstream"
+          },
+          "propertyName": "scope"
+        },
         "oneOf": [
           {
-            "additionalProperties": false,
-            "properties": {
-              "scope": {
-                "enum": [
-                  "all"
-                ],
-                "type": "string"
-              }
-            },
-            "required": [
-              "scope"
-            ],
-            "type": "object"
+            "$ref": "#/components/schemas/ClearCooldownAll"
           },
           {
-            "additionalProperties": false,
-            "properties": {
-              "scope": {
-                "enum": [
-                  "upstream"
-                ],
-                "type": "string"
-              },
-              "upstream_id": {
-                "minLength": 1,
-                "type": "string"
-              }
-            },
-            "required": [
-              "upstream_id"
-            ],
-            "type": "object"
+            "$ref": "#/components/schemas/ClearCooldownUpstream"
           },
           {
-            "additionalProperties": false,
-            "properties": {
-              "credential_id": {
-                "minLength": 1,
-                "type": "string"
-              },
-              "scope": {
-                "enum": [
-                  "credential"
-                ],
-                "type": "string"
-              }
-            },
-            "required": [
-              "credential_id"
-            ],
-            "type": "object"
+            "$ref": "#/components/schemas/ClearCooldownCredential"
           },
           {
-            "additionalProperties": false,
-            "properties": {
-              "credential_id": {
-                "minLength": 1,
-                "type": "string"
-              },
-              "native_interface": {
-                "enum": [
-                  "openai",
-                  "anthropic",
-                  "gemini"
-                ],
-                "type": "string"
-              },
-              "operation": {
-                "minLength": 1,
-                "type": "string"
-              },
-              "scope": {
-                "enum": [
-                  "target"
-                ],
-                "type": "string"
-              },
-              "version": {
-                "minLength": 1,
-                "type": "string"
-              },
-              "wire_model": {
-                "minLength": 1,
-                "type": "string"
-              }
-            },
-            "required": [
-              "credential_id",
-              "native_interface",
-              "version",
-              "operation",
-              "wire_model"
-            ],
-            "type": "object"
+            "$ref": "#/components/schemas/ClearCooldownTarget"
           }
         ]
+      },
+      "ClearCooldownCredential": {
+        "additionalProperties": false,
+        "properties": {
+          "credential_id": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "scope": {
+            "enum": [
+              "credential"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "scope",
+          "credential_id"
+        ],
+        "type": "object"
+      },
+      "ClearCooldownTarget": {
+        "additionalProperties": false,
+        "properties": {
+          "credential_id": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "native_interface": {
+            "enum": [
+              "openai",
+              "anthropic",
+              "gemini"
+            ],
+            "type": "string"
+          },
+          "operation": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "scope": {
+            "enum": [
+              "target"
+            ],
+            "type": "string"
+          },
+          "version": {
+            "minLength": 1,
+            "type": "string"
+          },
+          "wire_model": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "scope",
+          "credential_id",
+          "native_interface",
+          "version",
+          "operation",
+          "wire_model"
+        ],
+        "type": "object"
+      },
+      "ClearCooldownUpstream": {
+        "additionalProperties": false,
+        "properties": {
+          "scope": {
+            "enum": [
+              "upstream"
+            ],
+            "type": "string"
+          },
+          "upstream_id": {
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "scope",
+          "upstream_id"
+        ],
+        "type": "object"
       },
       "ClearCooldownsResponseBody": {
         "additionalProperties": false,
@@ -1356,7 +1390,7 @@
         ],
         "type": "object"
       },
-      "ClearObservationsRequestInput": {
+      "ClearObservationsRequest": {
         "additionalProperties": false,
         "properties": {
           "include_rollups": {
@@ -1375,6 +1409,10 @@
             "type": "string"
           }
         },
+        "required": [
+          "scope",
+          "until"
+        ],
         "type": "object"
       },
       "Counter": {
@@ -1400,7 +1438,7 @@
         ],
         "type": "object"
       },
-      "CreateAccountBodyInput": {
+      "CreateAccountBody": {
         "additionalProperties": false,
         "properties": {
           "password": {
@@ -1410,9 +1448,13 @@
             "type": "string"
           }
         },
+        "required": [
+          "username",
+          "password"
+        ],
         "type": "object"
       },
-      "CreateAdminTokenBodyInput": {
+      "CreateAdminTokenBody": {
         "additionalProperties": false,
         "properties": {
           "display_name": {
@@ -1426,11 +1468,19 @@
           },
           "scopes": {
             "items": {
+              "enum": [
+                "read",
+                "config:write"
+              ],
               "type": "string"
             },
             "type": "array"
           }
         },
+        "required": [
+          "display_name",
+          "scopes"
+        ],
         "type": "object"
       },
       "CreatedIDBody": {
@@ -1465,6 +1515,10 @@
             "type": "string"
           },
           "state": {
+            "enum": [
+              "absent",
+              "available"
+            ],
             "type": "string"
           },
           "total": {
@@ -1495,7 +1549,7 @@
         ],
         "type": "object"
       },
-      "CredentialEditInputBody": {
+      "CredentialEditInput": {
         "additionalProperties": false,
         "properties": {
           "authentication": {
@@ -1508,7 +1562,7 @@
                 "value": {
                   "oneOf": [
                     {
-                      "$ref": "#/components/schemas/UpstreamAuthInput"
+                      "$ref": "#/components/schemas/UpstreamAuth"
                     },
                     {
                       "type": "null"
@@ -1741,12 +1795,12 @@
         ],
         "type": "object"
       },
-      "CredentialInputBody": {
+      "CredentialInput": {
         "additionalProperties": false,
         "properties": {
           "authentication": {
             "additionalProperties": {
-              "$ref": "#/components/schemas/UpstreamAuthInput"
+              "$ref": "#/components/schemas/UpstreamAuth"
             },
             "type": "object"
           },
@@ -1793,6 +1847,9 @@
             "type": "integer"
           }
         },
+        "required": [
+          "material"
+        ],
         "type": "object"
       },
       "CredentialItem": {
@@ -1951,6 +2008,10 @@
             "type": "string"
           },
           "source": {
+            "enum": [
+              "policy",
+              "upstream"
+            ],
             "type": "string"
           },
           "status": {
@@ -1961,6 +2022,13 @@
             "type": "string"
           },
           "text_state": {
+            "enum": [
+              "disabled",
+              "omitted",
+              "policy_excluded",
+              "recorded",
+              "unavailable"
+            ],
             "type": "string"
           },
           "truncated": {
@@ -2008,11 +2076,15 @@
             "type": "boolean"
           },
           "issue": {
+            "enum": [
+              "missing_upstream_connection",
+              "missing_upstream_default",
+              "invalid_bearer_material"
+            ],
             "type": "string"
           },
           "mode": {
             "enum": [
-              "inherit",
               "bearer",
               "header"
             ],
@@ -2117,7 +2189,7 @@
         ],
         "type": "object"
       },
-      "GatewayKeyPatchBodyInput": {
+      "GatewayKeyPatchBody": {
         "additionalProperties": false,
         "properties": {
           "display_name": {
@@ -2731,7 +2803,32 @@
         ],
         "type": "object"
       },
-      "LabelRenameRequestInput": {
+      "LabelRenamePreviewRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "dimension": {
+            "enum": [
+              "upstream",
+              "credential",
+              "both"
+            ],
+            "type": "string"
+          },
+          "from": {
+            "type": "string"
+          },
+          "to": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "dimension",
+          "from",
+          "to"
+        ],
+        "type": "object"
+      },
+      "LabelRenameRequest": {
         "additionalProperties": false,
         "properties": {
           "dimension": {
@@ -2752,6 +2849,12 @@
             "type": "string"
           }
         },
+        "required": [
+          "dimension",
+          "from",
+          "to",
+          "scope_baseline"
+        ],
         "type": "object"
       },
       "LatencySummary": {
@@ -2867,9 +2970,19 @@
             "type": "boolean"
           },
           "current_level": {
+            "enum": [
+              "debug",
+              "info",
+              "warn",
+              "error"
+            ],
             "type": "string"
           },
           "format": {
+            "enum": [
+              "text",
+              "json"
+            ],
             "type": "string"
           },
           "revert_at": {
@@ -2877,6 +2990,12 @@
             "type": "string"
           },
           "startup_level": {
+            "enum": [
+              "debug",
+              "info",
+              "warn",
+              "error"
+            ],
             "type": "string"
           }
         },
@@ -2933,7 +3052,7 @@
         ],
         "type": "object"
       },
-      "MaintenanceCleanupRequestInput": {
+      "MaintenanceCleanupRequest": {
         "additionalProperties": false,
         "properties": {
           "action": {
@@ -2947,6 +3066,9 @@
             "type": "string"
           }
         },
+        "required": [
+          "action"
+        ],
         "type": "object"
       },
       "MaintenanceCleanupResult": {
@@ -3193,11 +3315,11 @@
         ],
         "type": "object"
       },
-      "MinimalAccessRequestInput": {
+      "MinimalAccessRequest": {
         "additionalProperties": false,
         "properties": {
           "credential": {
-            "$ref": "#/components/schemas/CredentialInputBody"
+            "$ref": "#/components/schemas/CredentialInput"
           },
           "gateway_key_display_name": {
             "type": [
@@ -3220,9 +3342,13 @@
             ]
           },
           "upstream": {
-            "$ref": "#/components/schemas/UpstreamConfigInput"
+            "$ref": "#/components/schemas/UpstreamConfig"
           }
         },
+        "required": [
+          "upstream",
+          "credential"
+        ],
         "type": "object"
       },
       "ModelAccess": {
@@ -3243,9 +3369,6 @@
           "catalog_path": {
             "type": "string"
           },
-          "mode": {
-            "type": "string"
-          },
           "models": {
             "items": {
               "type": "string"
@@ -3257,7 +3380,6 @@
           }
         },
         "required": [
-          "mode",
           "models"
         ],
         "type": "object"
@@ -3275,12 +3397,9 @@
             "type": "array"
           },
           "catalog_filter": {
-            "$ref": "#/components/schemas/CatalogFilterInput"
+            "$ref": "#/components/schemas/CatalogFilter"
           },
           "catalog_path": {
-            "type": "string"
-          },
-          "mode": {
             "type": "string"
           },
           "models": {
@@ -3311,7 +3430,7 @@
         ],
         "type": "object"
       },
-      "ModelEditInput": {
+      "ModelEdit": {
         "additionalProperties": false,
         "properties": {
           "catalog_id": {
@@ -3400,19 +3519,28 @@
         ],
         "type": "object"
       },
-      "ModelMatchInput": {
+      "ModelMatch": {
         "additionalProperties": false,
         "properties": {
           "ignore_case": {
             "type": "boolean"
           },
           "mode": {
+            "enum": [
+              "exact",
+              "contains",
+              "regex"
+            ],
             "type": "string"
           },
           "pattern": {
             "type": "string"
           }
         },
+        "required": [
+          "mode",
+          "pattern"
+        ],
         "type": "object"
       },
       "ModelRule": {
@@ -3428,6 +3556,11 @@
             "type": "boolean"
           },
           "mode": {
+            "enum": [
+              "exact",
+              "contains",
+              "regex"
+            ],
             "type": "string"
           },
           "pattern": {
@@ -3442,7 +3575,7 @@
         ],
         "type": "object"
       },
-      "ModelRuleEditInput": {
+      "ModelRuleEdit": {
         "additionalProperties": false,
         "properties": {
           "enabled": {
@@ -3468,7 +3601,7 @@
                 "type": "string"
               },
               "value": {
-                "$ref": "#/components/schemas/ModelMatchInput"
+                "$ref": "#/components/schemas/ModelMatch"
               }
             },
             "required": [
@@ -3496,7 +3629,7 @@
         ],
         "type": "object"
       },
-      "NewGatewayKeyInput": {
+      "NewGatewayKey": {
         "additionalProperties": false,
         "properties": {
           "display_name": {
@@ -3509,9 +3642,12 @@
             "type": "string"
           }
         },
+        "required": [
+          "request_profile_id"
+        ],
         "type": "object"
       },
-      "NewModelRuleInput": {
+      "NewModelRule": {
         "additionalProperties": false,
         "properties": {
           "enabled": {
@@ -3524,15 +3660,24 @@
             "type": "boolean"
           },
           "mode": {
+            "enum": [
+              "exact",
+              "contains",
+              "regex"
+            ],
             "type": "string"
           },
           "pattern": {
             "type": "string"
           }
         },
+        "required": [
+          "mode",
+          "pattern"
+        ],
         "type": "object"
       },
-      "NewPublicModelInput": {
+      "NewPublicModel": {
         "additionalProperties": false,
         "properties": {
           "catalog_id": {
@@ -3555,11 +3700,14 @@
           },
           "rules": {
             "items": {
-              "$ref": "#/components/schemas/NewModelRuleInput"
+              "$ref": "#/components/schemas/NewModelRule"
             },
             "type": "array"
           }
         },
+        "required": [
+          "request_name"
+        ],
         "type": "object"
       },
       "ObservationAnalyticsBody": {
@@ -4089,7 +4237,7 @@
         ],
         "type": "object"
       },
-      "OutboundProxyEditInput": {
+      "OutboundProxyEdit": {
         "additionalProperties": false,
         "properties": {
           "display_name": {
@@ -4189,7 +4337,7 @@
         ],
         "type": "object"
       },
-      "OutboundProxyInputBody": {
+      "OutboundProxyInput": {
         "additionalProperties": false,
         "properties": {
           "display_name": {
@@ -4214,6 +4362,9 @@
             ]
           }
         },
+        "required": [
+          "url"
+        ],
         "type": "object"
       },
       "OutboundProxyReference": {
@@ -4345,6 +4496,9 @@
             "type": "boolean"
           }
         },
+        "required": [
+          "policy_id"
+        ],
         "type": "object"
       },
       "PolicyDetailBody": {
@@ -4370,7 +4524,7 @@
         ],
         "type": "object"
       },
-      "PolicyEditInput": {
+      "PolicyEdit": {
         "additionalProperties": false,
         "properties": {
           "display_name": {
@@ -4426,7 +4580,7 @@
         ],
         "type": "object"
       },
-      "PolicyInputBody": {
+      "PolicyInput": {
         "additionalProperties": false,
         "properties": {
           "display_name": {
@@ -4439,6 +4593,9 @@
             "type": "string"
           }
         },
+        "required": [
+          "source"
+        ],
         "type": "object"
       },
       "PolicyListBody": {
@@ -4469,6 +4626,11 @@
             "type": "string"
           },
           "owner_kind": {
+            "enum": [
+              "upstream",
+              "credential",
+              "request_profile"
+            ],
             "type": "string"
           },
           "position": {
@@ -4683,7 +4845,7 @@
         },
         "type": "object"
       },
-      "ProfileCreateRequestInput": {
+      "ProfileCreateRequest": {
         "additionalProperties": false,
         "properties": {
           "display_name": {
@@ -4707,19 +4869,15 @@
             "type": "array"
           },
           "routing": {
-            "$ref": "#/components/schemas/RoutingInput"
+            "$ref": "#/components/schemas/Routing"
           },
           "target_selection": {
-            "oneOf": [
-              {
-                "$ref": "#/components/schemas/TargetSelectionViewInput"
-              },
-              {
-                "type": "null"
-              }
-            ]
+            "$ref": "#/components/schemas/TargetSelectionInput"
           }
         },
+        "required": [
+          "target_selection"
+        ],
         "type": "object"
       },
       "ProfileDetailBody": {
@@ -4757,12 +4915,12 @@
         ],
         "type": "object"
       },
-      "ProfilePatchRequestInput": {
+      "ProfilePatchRequest": {
         "additionalProperties": false,
         "properties": {
           "add_conditions": {
             "items": {
-              "$ref": "#/components/schemas/TargetConditionAddInput"
+              "$ref": "#/components/schemas/TargetConditionAdd"
             },
             "type": "array"
           },
@@ -4812,7 +4970,7 @@
           },
           "edit_conditions": {
             "additionalProperties": {
-              "$ref": "#/components/schemas/TargetConditionPatchInput"
+              "$ref": "#/components/schemas/TargetConditionPatch"
             },
             "type": "object"
           },
@@ -4862,7 +5020,7 @@
                 "type": "string"
               },
               "value": {
-                "$ref": "#/components/schemas/RoutingInput"
+                "$ref": "#/components/schemas/Routing"
               }
             },
             "required": [
@@ -5069,6 +5227,10 @@
             "type": "boolean"
           },
           "application": {
+            "enum": [
+              "applied",
+              "failed"
+            ],
             "type": "string"
           },
           "message": {
@@ -5118,7 +5280,7 @@
         ],
         "type": "object"
       },
-      "RefreshCredentialModelsRequestInput": {
+      "RefreshCredentialModelsRequest": {
         "additionalProperties": false,
         "properties": {
           "adopt_catalog": {
@@ -5133,9 +5295,12 @@
             "type": "string"
           }
         },
+        "required": [
+          "native_interface"
+        ],
         "type": "object"
       },
-      "ReplaceCredentialReferenceInput": {
+      "ReplaceCredentialReference": {
         "additionalProperties": false,
         "properties": {
           "condition_id": {
@@ -5148,21 +5313,29 @@
             "type": "string"
           }
         },
+        "required": [
+          "request_profile_id",
+          "condition_id",
+          "objects_baseline"
+        ],
         "type": "object"
       },
-      "ReplaceCredentialRequestInput": {
+      "ReplaceCredentialRequest": {
         "additionalProperties": false,
         "properties": {
           "credential": {
-            "$ref": "#/components/schemas/CredentialInputBody"
+            "$ref": "#/components/schemas/CredentialInput"
           },
           "references": {
             "items": {
-              "$ref": "#/components/schemas/ReplaceCredentialReferenceInput"
+              "$ref": "#/components/schemas/ReplaceCredentialReference"
             },
             "type": "array"
           }
         },
+        "required": [
+          "credential"
+        ],
         "type": "object"
       },
       "Report": {
@@ -5300,7 +5473,7 @@
         ],
         "type": "object"
       },
-      "RestrictionStateRequestInput": {
+      "RestrictionStateRequest": {
         "additionalProperties": false,
         "properties": {
           "abort": {
@@ -5310,12 +5483,13 @@
             "type": "string"
           },
           "enabled": {
-            "type": [
-              "boolean",
-              "null"
-            ]
+            "type": "boolean"
           }
         },
+        "required": [
+          "baseline",
+          "enabled"
+        ],
         "type": "object"
       },
       "ResultBody": {
@@ -5334,6 +5508,12 @@
         "additionalProperties": false,
         "properties": {
           "mode": {
+            "enum": [
+              "failover_only",
+              "same_target_only",
+              "failover_first",
+              "same_target_first"
+            ],
             "type": "string"
           },
           "same_target_max_attempts": {
@@ -5353,6 +5533,13 @@
           },
           "transport_errors": {
             "items": {
+              "enum": [
+                "connect",
+                "write",
+                "timeout",
+                "response",
+                "other"
+              ],
               "type": "string"
             },
             "type": "array"
@@ -5361,36 +5548,6 @@
         "required": [
           "mode"
         ],
-        "type": "object"
-      },
-      "RetryRuleInput": {
-        "additionalProperties": false,
-        "properties": {
-          "mode": {
-            "type": "string"
-          },
-          "same_target_max_attempts": {
-            "format": "int64",
-            "type": "integer"
-          },
-          "same_target_retry_delay_ms": {
-            "format": "int64",
-            "type": "integer"
-          },
-          "statuses": {
-            "items": {
-              "format": "int64",
-              "type": "integer"
-            },
-            "type": "array"
-          },
-          "transport_errors": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          }
-        },
         "type": "object"
       },
       "Routing": {
@@ -5410,6 +5567,11 @@
             "type": "integer"
           },
           "capacity_wait_mode": {
+            "enum": [
+              "reject",
+              "wait_when_exhausted",
+              "wait_highest_priority"
+            ],
             "type": "string"
           },
           "capacity_wait_timeout_ms": {
@@ -5435,6 +5597,13 @@
           },
           "failover_duplicate_transport_errors": {
             "items": {
+              "enum": [
+                "connect",
+                "write",
+                "timeout",
+                "response",
+                "other"
+              ],
               "type": "string"
             },
             "type": "array"
@@ -5448,6 +5617,13 @@
           },
           "failover_transport_errors": {
             "items": {
+              "enum": [
+                "connect",
+                "write",
+                "timeout",
+                "response",
+                "other"
+              ],
               "type": "string"
             },
             "type": "array"
@@ -5457,6 +5633,11 @@
             "type": "integer"
           },
           "model_list_mode": {
+            "enum": [
+              "disabled",
+              "public_only",
+              "public_and_passthrough_models"
+            ],
             "type": "string"
           },
           "non_stream_timeout_sec": {
@@ -5464,6 +5645,12 @@
             "type": "integer"
           },
           "retry_mode": {
+            "enum": [
+              "failover_only",
+              "same_target_only",
+              "failover_first",
+              "same_target_first"
+            ],
             "type": "string"
           },
           "retry_rules": {
@@ -5487,161 +5674,15 @@
             "type": "boolean"
           },
           "selection": {
-            "type": "string"
-          },
-          "session_header": {
+            "enum": [
+              "weighted",
+              "priority"
+            ],
             "type": "string"
           },
           "session_sources": {
             "items": {
               "$ref": "#/components/schemas/Source"
-            },
-            "type": "array"
-          },
-          "soft_affinity": {
-            "type": "boolean"
-          },
-          "sse_keepalive_interval_sec": {
-            "format": "int64",
-            "type": "integer"
-          },
-          "sse_keepalive_precommit": {
-            "type": "boolean"
-          },
-          "sse_keepalive_precommit_delay_sec": {
-            "format": "int64",
-            "type": "integer"
-          },
-          "stream_first_byte_timeout_sec": {
-            "format": "int64",
-            "type": "integer"
-          },
-          "stream_idle_timeout_sec": {
-            "format": "int64",
-            "type": "integer"
-          },
-          "track_responses": {
-            "type": "boolean"
-          },
-          "upstream_priorities": {
-            "additionalProperties": {
-              "format": "int64",
-              "type": "integer"
-            },
-            "type": "object"
-          },
-          "upstream_weights": {
-            "additionalProperties": {
-              "format": "int64",
-              "type": "integer"
-            },
-            "type": "object"
-          }
-        },
-        "type": "object"
-      },
-      "RoutingInput": {
-        "additionalProperties": false,
-        "properties": {
-          "allow_model_independent": {
-            "type": "boolean"
-          },
-          "allow_possible_duplicate": {
-            "type": "boolean"
-          },
-          "allow_retries": {
-            "type": "boolean"
-          },
-          "capacity_wait_max_queue": {
-            "format": "int64",
-            "type": "integer"
-          },
-          "capacity_wait_mode": {
-            "type": "string"
-          },
-          "capacity_wait_timeout_ms": {
-            "format": "int64",
-            "type": "integer"
-          },
-          "credential_priorities": {
-            "additionalProperties": {
-              "format": "int64",
-              "type": "integer"
-            },
-            "type": "object"
-          },
-          "credential_weights": {
-            "additionalProperties": {
-              "format": "int64",
-              "type": "integer"
-            },
-            "type": "object"
-          },
-          "dynamic_tiering": {
-            "type": "boolean"
-          },
-          "failover_duplicate_transport_errors": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          },
-          "failover_statuses": {
-            "items": {
-              "format": "int64",
-              "type": "integer"
-            },
-            "type": "array"
-          },
-          "failover_transport_errors": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          },
-          "max_attempts": {
-            "format": "int64",
-            "type": "integer"
-          },
-          "model_list_mode": {
-            "type": "string"
-          },
-          "non_stream_timeout_sec": {
-            "format": "int64",
-            "type": "integer"
-          },
-          "retry_mode": {
-            "type": "string"
-          },
-          "retry_rules": {
-            "items": {
-              "$ref": "#/components/schemas/RetryRuleInput"
-            },
-            "type": "array"
-          },
-          "same_target_max_attempts": {
-            "format": "int64",
-            "type": "integer"
-          },
-          "same_target_retry_delay_ms": {
-            "format": "int64",
-            "type": "integer"
-          },
-          "save_policy_error_text": {
-            "type": "boolean"
-          },
-          "save_upstream_error_text": {
-            "type": "boolean"
-          },
-          "selection": {
-            "type": "string"
-          },
-          "session_header": {
-            "type": "string"
-          },
-          "session_sources": {
-            "items": {
-              "$ref": "#/components/schemas/SourceInput"
             },
             "type": "array"
           },
@@ -5750,6 +5791,9 @@
             "type": "integer"
           },
           "scope": {
+            "enum": [
+              "current_process"
+            ],
             "type": "string"
           },
           "started_at": {
@@ -5796,7 +5840,7 @@
         ],
         "type": "object"
       },
-      "RuntimeLogLevelRequestInput": {
+      "RuntimeLogLevelRequest": {
         "additionalProperties": false,
         "properties": {
           "duration_sec": {
@@ -5804,9 +5848,18 @@
             "type": "integer"
           },
           "level": {
+            "enum": [
+              "debug",
+              "info",
+              "warn",
+              "error"
+            ],
             "type": "string"
           }
         },
+        "required": [
+          "level"
+        ],
         "type": "object"
       },
       "SQLiteStorageStats": {
@@ -5964,7 +6017,7 @@
         ],
         "type": "object"
       },
-      "SessionLoginBodyInput": {
+      "SessionLoginBody": {
         "additionalProperties": false,
         "properties": {
           "password": {
@@ -5974,6 +6027,10 @@
             "type": "string"
           }
         },
+        "required": [
+          "username",
+          "password"
+        ],
         "type": "object"
       },
       "SessionView": {
@@ -6075,6 +6132,11 @@
             "type": "string"
           },
           "kind": {
+            "enum": [
+              "header",
+              "query",
+              "json"
+            ],
             "type": "string"
           },
           "name": {
@@ -6086,24 +6148,6 @@
           "kind",
           "name"
         ],
-        "type": "object"
-      },
-      "SourceInput": {
-        "additionalProperties": false,
-        "properties": {
-          "group": {
-            "type": "string"
-          },
-          "id": {
-            "type": "string"
-          },
-          "kind": {
-            "type": "string"
-          },
-          "name": {
-            "type": "string"
-          }
-        },
         "type": "object"
       },
       "StatusBody": {
@@ -6202,6 +6246,10 @@
             "type": "string"
           },
           "db_engine": {
+            "enum": [
+              "sqlite",
+              "postgres"
+            ],
             "type": "string"
           },
           "go_version": {
@@ -6329,42 +6377,7 @@
         ],
         "type": "object"
       },
-      "SystemSettingsPatchBody": {
-        "additionalProperties": false,
-        "properties": {
-          "defaults": {
-            "$ref": "#/components/schemas/SystemSettings"
-          },
-          "env_locks": {
-            "additionalProperties": {
-              "type": "string"
-            },
-            "type": "object"
-          },
-          "item": {
-            "$ref": "#/components/schemas/SystemSettings"
-          },
-          "marks": {
-            "$ref": "#/components/schemas/SystemSettingsMarks"
-          },
-          "result": {
-            "$ref": "#/components/schemas/OperationResult"
-          },
-          "retention_state": {
-            "$ref": "#/components/schemas/ObservationRetentionState"
-          }
-        },
-        "required": [
-          "item",
-          "defaults",
-          "marks",
-          "env_locks",
-          "retention_state",
-          "result"
-        ],
-        "type": "object"
-      },
-      "SystemSettingsPatchInput": {
+      "SystemSettingsPatch": {
         "additionalProperties": false,
         "properties": {
           "catalog": {
@@ -6450,6 +6463,41 @@
         },
         "type": "object"
       },
+      "SystemSettingsPatchBody": {
+        "additionalProperties": false,
+        "properties": {
+          "defaults": {
+            "$ref": "#/components/schemas/SystemSettings"
+          },
+          "env_locks": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "item": {
+            "$ref": "#/components/schemas/SystemSettings"
+          },
+          "marks": {
+            "$ref": "#/components/schemas/SystemSettingsMarks"
+          },
+          "result": {
+            "$ref": "#/components/schemas/OperationResult"
+          },
+          "retention_state": {
+            "$ref": "#/components/schemas/ObservationRetentionState"
+          }
+        },
+        "required": [
+          "item",
+          "defaults",
+          "marks",
+          "env_locks",
+          "retention_state",
+          "result"
+        ],
+        "type": "object"
+      },
       "TableStorageStats": {
         "additionalProperties": false,
         "properties": {
@@ -6512,7 +6560,7 @@
         ],
         "type": "object"
       },
-      "TargetConditionAddInput": {
+      "TargetConditionAdd": {
         "additionalProperties": false,
         "properties": {
           "dimension": {
@@ -6530,77 +6578,19 @@
             "type": "string"
           },
           "input": {
-            "$ref": "#/components/schemas/TargetConditionViewInput"
-          }
-        },
-        "type": "object"
-      },
-      "TargetConditionMarks": {
-        "additionalProperties": false,
-        "properties": {
-          "labels": {
-            "type": "string"
-          },
-          "objects": {
-            "type": "string"
+            "$ref": "#/components/schemas/TargetConditionInput"
           }
         },
         "required": [
-          "objects",
-          "labels"
+          "dimension",
+          "effect",
+          "input"
         ],
         "type": "object"
       },
-      "TargetConditionPatchInput": {
+      "TargetConditionInput": {
         "additionalProperties": false,
         "properties": {
-          "labels": {
-            "additionalProperties": false,
-            "properties": {
-              "baseline": {
-                "type": "string"
-              },
-              "value": {
-                "oneOf": [
-                  {
-                    "$ref": "#/components/schemas/TargetLabelInputBody"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              }
-            },
-            "required": [
-              "baseline"
-            ],
-            "type": "object"
-          },
-          "objects": {
-            "additionalProperties": false,
-            "properties": {
-              "baseline": {
-                "type": "string"
-              },
-              "value": {
-                "$ref": "#/components/schemas/TargetObjectEditInput"
-              }
-            },
-            "required": [
-              "baseline",
-              "value"
-            ],
-            "type": "object"
-          }
-        },
-        "type": "object"
-      },
-      "TargetConditionView": {
-        "additionalProperties": false,
-        "properties": {
-          "id": {
-            "type": "string"
-          },
           "labels": {
             "oneOf": [
               {
@@ -6626,14 +6616,69 @@
             "type": "string"
           }
         },
+        "type": "object"
+      },
+      "TargetConditionMarks": {
+        "additionalProperties": false,
+        "properties": {
+          "labels": {
+            "type": "string"
+          },
+          "objects": {
+            "type": "string"
+          }
+        },
         "required": [
-          "object_mode",
-          "object_ids",
+          "objects",
           "labels"
         ],
         "type": "object"
       },
-      "TargetConditionViewInput": {
+      "TargetConditionPatch": {
+        "additionalProperties": false,
+        "properties": {
+          "labels": {
+            "additionalProperties": false,
+            "properties": {
+              "baseline": {
+                "type": "string"
+              },
+              "value": {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/TargetLabelInput"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "baseline"
+            ],
+            "type": "object"
+          },
+          "objects": {
+            "additionalProperties": false,
+            "properties": {
+              "baseline": {
+                "type": "string"
+              },
+              "value": {
+                "$ref": "#/components/schemas/TargetObjectEdit"
+              }
+            },
+            "required": [
+              "baseline",
+              "value"
+            ],
+            "type": "object"
+          }
+        },
+        "type": "object"
+      },
+      "TargetConditionView": {
         "additionalProperties": false,
         "properties": {
           "id": {
@@ -6642,7 +6687,7 @@
           "labels": {
             "oneOf": [
               {
-                "$ref": "#/components/schemas/TargetLabelInputBody"
+                "$ref": "#/components/schemas/TargetLabelView"
               },
               {
                 "type": "null"
@@ -6664,9 +6709,34 @@
             "type": "string"
           }
         },
+        "required": [
+          "id",
+          "object_mode",
+          "object_ids",
+          "labels"
+        ],
         "type": "object"
       },
       "TargetLabelInput": {
+        "additionalProperties": false,
+        "properties": {
+          "mode": {
+            "enum": [
+              "all",
+              "any"
+            ],
+            "type": "string"
+          },
+          "values": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "type": "object"
+      },
+      "TargetLabelView": {
         "additionalProperties": false,
         "properties": {
           "mode": {
@@ -6689,26 +6759,7 @@
         ],
         "type": "object"
       },
-      "TargetLabelInputBody": {
-        "additionalProperties": false,
-        "properties": {
-          "mode": {
-            "enum": [
-              "all",
-              "any"
-            ],
-            "type": "string"
-          },
-          "values": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          }
-        },
-        "type": "object"
-      },
-      "TargetObjectEditInput": {
+      "TargetObjectEdit": {
         "additionalProperties": false,
         "properties": {
           "ids": {
@@ -6724,6 +6775,34 @@
               "by_upstream"
             ],
             "type": "string"
+          }
+        },
+        "required": [
+          "mode"
+        ],
+        "type": "object"
+      },
+      "TargetRangeInput": {
+        "additionalProperties": false,
+        "properties": {
+          "allow": {
+            "items": {
+              "$ref": "#/components/schemas/TargetConditionInput"
+            },
+            "type": "array"
+          },
+          "allow_mode": {
+            "enum": [
+              "all",
+              "matching"
+            ],
+            "type": "string"
+          },
+          "exclude": {
+            "items": {
+              "$ref": "#/components/schemas/TargetConditionInput"
+            },
+            "type": "array"
           }
         },
         "type": "object"
@@ -6758,27 +6837,14 @@
         ],
         "type": "object"
       },
-      "TargetRangeViewInput": {
+      "TargetSelectionInput": {
         "additionalProperties": false,
         "properties": {
-          "allow": {
-            "items": {
-              "$ref": "#/components/schemas/TargetConditionViewInput"
-            },
-            "type": "array"
+          "credential": {
+            "$ref": "#/components/schemas/TargetRangeInput"
           },
-          "allow_mode": {
-            "enum": [
-              "all",
-              "matching"
-            ],
-            "type": "string"
-          },
-          "exclude": {
-            "items": {
-              "$ref": "#/components/schemas/TargetConditionViewInput"
-            },
-            "type": "array"
+          "upstream": {
+            "$ref": "#/components/schemas/TargetRangeInput"
           }
         },
         "type": "object"
@@ -6797,18 +6863,6 @@
           "upstream",
           "credential"
         ],
-        "type": "object"
-      },
-      "TargetSelectionViewInput": {
-        "additionalProperties": false,
-        "properties": {
-          "credential": {
-            "$ref": "#/components/schemas/TargetRangeViewInput"
-          },
-          "upstream": {
-            "$ref": "#/components/schemas/TargetRangeViewInput"
-          }
-        },
         "type": "object"
       },
       "UpstreamAccessCreatedBody": {
@@ -6845,6 +6899,10 @@
         "additionalProperties": false,
         "properties": {
           "kind": {
+            "enum": [
+              "endpoint",
+              "authentication"
+            ],
             "type": "string"
           },
           "native_interface": {
@@ -6856,6 +6914,11 @@
             "type": "string"
           },
           "reason": {
+            "enum": [
+              "unbound",
+              "missing_upstream_default",
+              "invalid_bearer_material"
+            ],
             "type": "string"
           }
         },
@@ -6881,6 +6944,10 @@
             "type": "array"
           },
           "state": {
+            "enum": [
+              "known",
+              "unknown"
+            ],
             "type": "string"
           }
         },
@@ -6891,19 +6958,23 @@
         ],
         "type": "object"
       },
-      "UpstreamAccessRequestInput": {
+      "UpstreamAccessRequest": {
         "additionalProperties": false,
         "properties": {
           "credentials": {
             "items": {
-              "$ref": "#/components/schemas/CredentialInputBody"
+              "$ref": "#/components/schemas/CredentialInput"
             },
             "type": "array"
           },
           "upstream": {
-            "$ref": "#/components/schemas/UpstreamConfigInput"
+            "$ref": "#/components/schemas/UpstreamConfig"
           }
         },
+        "required": [
+          "upstream",
+          "credentials"
+        ],
         "type": "object"
       },
       "UpstreamAuth": {
@@ -6929,31 +7000,11 @@
         ],
         "type": "object"
       },
-      "UpstreamAuthInput": {
-        "additionalProperties": false,
-        "properties": {
-          "header_name": {
-            "type": "string"
-          },
-          "mode": {
-            "enum": [
-              "inherit",
-              "bearer",
-              "header"
-            ],
-            "type": "string"
-          },
-          "prefix": {
-            "type": "string"
-          }
-        },
-        "type": "object"
-      },
-      "UpstreamCatalogPreviewInput": {
+      "UpstreamCatalogPreview": {
         "additionalProperties": false,
         "properties": {
           "authentication": {
-            "$ref": "#/components/schemas/UpstreamAuthInput"
+            "$ref": "#/components/schemas/UpstreamAuth"
           },
           "base_url": {
             "type": "string"
@@ -6981,7 +7032,7 @@
         },
         "type": "object"
       },
-      "UpstreamConfigInput": {
+      "UpstreamConfig": {
         "additionalProperties": false,
         "properties": {
           "connections": {
@@ -7048,7 +7099,7 @@
         ],
         "type": "object"
       },
-      "UpstreamConnectionEditInput": {
+      "UpstreamConnectionEdit": {
         "additionalProperties": false,
         "properties": {
           "base_url": {
@@ -7078,7 +7129,7 @@
               "value": {
                 "oneOf": [
                   {
-                    "$ref": "#/components/schemas/UpstreamAuthInput"
+                    "$ref": "#/components/schemas/UpstreamAuth"
                   },
                   {
                     "type": "null"
@@ -7122,7 +7173,7 @@
             "type": "string"
           },
           "default_authentication": {
-            "$ref": "#/components/schemas/UpstreamAuthInput"
+            "$ref": "#/components/schemas/UpstreamAuth"
           },
           "endpoints": {
             "additionalProperties": {
@@ -7223,12 +7274,12 @@
         ],
         "type": "object"
       },
-      "UpstreamEditInput": {
+      "UpstreamEdit": {
         "additionalProperties": false,
         "properties": {
           "connections": {
             "additionalProperties": {
-              "$ref": "#/components/schemas/UpstreamConnectionEditInput"
+              "$ref": "#/components/schemas/UpstreamConnectionEdit"
             },
             "type": "object"
           },
@@ -7384,7 +7435,7 @@
         ],
         "type": "object"
       },
-      "UpstreamFilterPreviewRequestInput": {
+      "UpstreamFilterPreviewRequest": {
         "additionalProperties": false,
         "properties": {
           "credential_id": {
@@ -7414,6 +7465,10 @@
             "type": "string"
           }
         },
+        "required": [
+          "native_interface",
+          "model_access"
+        ],
         "type": "object"
       },
       "UpstreamHealth": {
@@ -7771,7 +7826,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/CreateAccountBodyInput"
+                "$ref": "#/components/schemas/CreateAccountBody"
               }
             }
           },
@@ -7827,7 +7882,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/AccountStateBodyInput"
+                "$ref": "#/components/schemas/AccountStateBody"
               }
             }
           },
@@ -7907,7 +7962,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/CreateAdminTokenBodyInput"
+                "$ref": "#/components/schemas/CreateAdminTokenBody"
               }
             }
           },
@@ -8254,7 +8309,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/CredentialInputBody"
+                "$ref": "#/components/schemas/CredentialInput"
               }
             }
           },
@@ -8413,7 +8468,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/CredentialEditInputBody"
+                "$ref": "#/components/schemas/CredentialEditInput"
               }
             }
           },
@@ -8659,7 +8714,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/RefreshCredentialModelsRequestInput"
+                "$ref": "#/components/schemas/RefreshCredentialModelsRequest"
               }
             }
           },
@@ -8720,7 +8775,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/ReplaceCredentialRequestInput"
+                "$ref": "#/components/schemas/ReplaceCredentialRequest"
               }
             }
           },
@@ -8827,7 +8882,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/RestrictionStateRequestInput"
+                "$ref": "#/components/schemas/RestrictionStateRequest"
               }
             }
           },
@@ -8917,7 +8972,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/NewGatewayKeyInput"
+                "$ref": "#/components/schemas/NewGatewayKey"
               }
             }
           },
@@ -9076,7 +9131,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/GatewayKeyPatchBodyInput"
+                "$ref": "#/components/schemas/GatewayKeyPatchBody"
               }
             }
           },
@@ -9183,7 +9238,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/RestrictionStateRequestInput"
+                "$ref": "#/components/schemas/RestrictionStateRequest"
               }
             }
           },
@@ -9234,7 +9289,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/LabelRenameRequestInput"
+                "$ref": "#/components/schemas/LabelRenameRequest"
               }
             }
           },
@@ -9285,7 +9340,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/LabelRenameRequestInput"
+                "$ref": "#/components/schemas/LabelRenamePreviewRequest"
               }
             }
           },
@@ -9336,7 +9391,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/MinimalAccessRequestInput"
+                "$ref": "#/components/schemas/MinimalAccessRequest"
               }
             }
           },
@@ -9426,7 +9481,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/NewPublicModelInput"
+                "$ref": "#/components/schemas/NewPublicModel"
               }
             }
           },
@@ -9585,7 +9640,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/ModelEditInput"
+                "$ref": "#/components/schemas/ModelEdit"
               }
             }
           },
@@ -9646,7 +9701,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/NewModelRuleInput"
+                "$ref": "#/components/schemas/NewModelRule"
               }
             }
           },
@@ -9772,7 +9827,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/ModelRuleEditInput"
+                "$ref": "#/components/schemas/ModelRuleEdit"
               }
             }
           },
@@ -10425,7 +10480,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/ClearObservationsRequestInput"
+                "$ref": "#/components/schemas/ClearObservationsRequest"
               }
             }
           },
@@ -10560,16 +10615,6 @@
             "name": "outcome",
             "schema": {
               "description": "Filter by request outcome (ok, failed, canceled)",
-              "type": "string"
-            }
-          },
-          {
-            "description": "Optional validated limit (1..200, default 100)",
-            "explode": false,
-            "in": "query",
-            "name": "limit",
-            "schema": {
-              "description": "Optional validated limit (1..200, default 100)",
               "type": "string"
             }
           }
@@ -10721,7 +10766,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/PolicyInputBody"
+                "$ref": "#/components/schemas/PolicyInput"
               }
             }
           },
@@ -10870,7 +10915,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/PolicyEditInput"
+                "$ref": "#/components/schemas/PolicyEdit"
               }
             }
           },
@@ -10955,7 +11000,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/OutboundProxyInputBody"
+                "$ref": "#/components/schemas/OutboundProxyInput"
               }
             }
           },
@@ -11114,7 +11159,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/OutboundProxyEditInput"
+                "$ref": "#/components/schemas/OutboundProxyEdit"
               }
             }
           },
@@ -11291,7 +11336,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/ProfileCreateRequestInput"
+                "$ref": "#/components/schemas/ProfileCreateRequest"
               }
             }
           },
@@ -11450,7 +11495,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/ProfilePatchRequestInput"
+                "$ref": "#/components/schemas/ProfilePatchRequest"
               }
             }
           },
@@ -11570,12 +11615,12 @@
             }
           },
           {
-            "description": "Include 5m time buckets (1, true, 0, false)",
+            "description": "Include 5m time buckets (true or false)",
             "explode": false,
             "in": "query",
             "name": "include_buckets",
             "schema": {
-              "description": "Include 5m time buckets (1, true, 0, false)",
+              "description": "Include 5m time buckets (true or false)",
               "type": "string"
             }
           }
@@ -11781,7 +11826,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/RuntimeLogLevelRequestInput"
+                "$ref": "#/components/schemas/RuntimeLogLevelRequest"
               }
             }
           },
@@ -11886,7 +11931,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/SessionLoginBodyInput"
+                "$ref": "#/components/schemas/SessionLoginBody"
               }
             }
           },
@@ -11930,7 +11975,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/ChangePasswordBodyInput"
+                "$ref": "#/components/schemas/ChangePasswordBody"
               }
             }
           },
@@ -12016,7 +12061,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/MaintenanceCleanupRequestInput"
+                "$ref": "#/components/schemas/MaintenanceCleanupRequest"
               }
             }
           },
@@ -12142,7 +12187,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/SystemSettingsPatchInput"
+                "$ref": "#/components/schemas/SystemSettingsPatch"
               }
             }
           },
@@ -12188,7 +12233,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/UpstreamAccessRequestInput"
+                "$ref": "#/components/schemas/UpstreamAccessRequest"
               }
             }
           },
@@ -12239,7 +12284,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/UpstreamFilterPreviewRequestInput"
+                "$ref": "#/components/schemas/UpstreamFilterPreviewRequest"
               }
             }
           },
@@ -12290,7 +12335,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/UpstreamCatalogPreviewInput"
+                "$ref": "#/components/schemas/UpstreamCatalogPreview"
               }
             }
           },
@@ -12380,7 +12425,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/UpstreamConfigInput"
+                "$ref": "#/components/schemas/UpstreamConfig"
               }
             }
           },
@@ -12539,7 +12584,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/UpstreamEditInput"
+                "$ref": "#/components/schemas/UpstreamEdit"
               }
             }
           },
@@ -12651,7 +12696,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/RestrictionStateRequestInput"
+                "$ref": "#/components/schemas/RestrictionStateRequest"
               }
             }
           },

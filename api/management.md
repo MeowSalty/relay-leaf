@@ -91,7 +91,7 @@
 
 ### 路由调度、并发等待、重试、保活、超时与模型列表
 
-- **软粘性、按需覆写与权重/优先级**：`routing.soft_affinity` 显式启用客户会话软粘性，默认关闭；设置 `session_sources` 或 `session_header` 只声明来源，不开启软粘性，也不改变独立的 `track_responses`。`selection` 取 `weighted` 或 `priority`，省略时缺少内置多目标选择声明。`upstream_weights`、`upstream_priorities`、`credential_weights` 与 `credential_priorities` 为**请求配置按需覆盖**：仅当对象 ID 显式出现在映射中时覆写该对象的默认权重或优先级（包含显式覆写优先级为 `0`），未出现的对象自动继承其自身默认值；权重取值 `1–1,000,000`，优先级为非负整数（高值优先）。上游 `runtime_settings` 与凭据自身 `concurrency_limit`/`weight`/`priority` 中，`concurrency_limit` 与 `cooldown_ms` 为 `0` 或省略表示关闭限制，`weight` 为 `0` 或省略时运行时按 `1` 处理，`priority` 默认 `0`。
+- **软粘性、按需覆写与权重/优先级**：`routing.soft_affinity` 显式启用客户会话软粘性，默认关闭；设置 `session_sources` 只声明来源，不开启软粘性，也不改变独立的 `track_responses`。`selection` 取 `weighted` 或 `priority`，省略时缺少内置多目标选择声明。`upstream_weights`、`upstream_priorities`、`credential_weights` 与 `credential_priorities` 为**请求配置按需覆盖**：仅当对象 ID 显式出现在映射中时覆写该对象的默认权重或优先级（包含显式覆写优先级为 `0`），未出现的对象自动继承其自身默认值；权重取值 `1–1,000,000`，优先级为非负整数（高值优先）。上游 `runtime_settings` 与凭据自身 `concurrency_limit`/`weight`/`priority` 中，`concurrency_limit` 与 `cooldown_ms` 为 `0` 或省略表示关闭限制，`weight` 为 `0` 或省略时运行时按 `1` 处理，`priority` 默认 `0`。
 - **有界并发等待（`capacity_wait_*`）**：受进程内保守全局排队上限（`4096`）兜底保护：
   - `capacity_wait_mode`：
     - `"reject"`（默认；规范化回读 JSON 中省略，同时清空并省略 `capacity_wait_timeout_ms` 与 `capacity_wait_max_queue`）：不排队；高优先级满额时立即溢流至同层或较低优先级的可用候选，全部不可用时返回 `503 no_target`。
@@ -117,7 +117,7 @@
 ### 模型目录、快照留存与失败错误分类
 
 - **Models.dev 目录（`/catalog`、`/catalog/refresh`）**：首次拉取前返回空列表。数据库已记录版本但缺少可用索引且对应文件无法读取或核验时返回空列表与 `unavailable: true`（省略 `fetched_at`），已采纳跟随范围保留；调用 `POST /catalog/refresh`（可选空正文）成功刷新可恢复索引。按 `base_id` 查询时，`matches` 按各凭据当前有效名单精确对照（无匹配不禁止手工采纳，也不代表全部运行资格或实时可调用）；基准暂缺时 `base_found: false`，已保存关联与规则保持，采纳仍需人工提交精确规则（`mode: "exact", ignore_case: false`）。
-- **凭据 `model_access` 筛选与自动更新**：目录筛选支持省略（无目录贡献）、`{mode: "all"}`（完整快照全部 ID）、`{mode: "selected", selected: [...]}`（与完整快照交集，暂缺 ID 保留在声明中）与 `{mode: "regex", include?, exclude?}`（先留 `include` 再删 `exclude`，Go 正则默认区分大小写局部搜索，`(?i)` 可忽略大小写，无效表达式返回 `400 invalid_input`）。最终已采纳名单先从筛选结果扣除 `catalog_exclude`，再与手工 `models` 取并集（手工填写的 ID 始终保留）。开启 `auto_update` 须保存明确 `catalog_filter`，关闭时保留最近完整快照及其贡献；有效凭据启用自动更新后后台安排首轮与每小时周期刷新（服务启动时也安排已启用凭据的首轮获取），保存回复独立于后台获取结果。
+- **凭据 `model_access` 筛选与自动更新**：目录筛选支持省略（无目录贡献）、`{mode: "all"}`（完整快照全部 ID）、`{mode: "selected", selected: [...]}`（与完整快照交集，暂缺 ID 保留在声明中）与 `{mode: "regex", include?, exclude?}`（先留 `include` 再删 `exclude`，Go 正则默认区分大小写局部搜索，`(?i)` 可忽略大小写，无效表达式返回 `400 invalid_input`）。最终已采纳名单先从筛选结果扣除 `catalog_exclude`，再与手工 `models` 取并集（手工填写的 ID 始终保留）。开启 `auto_update` 须保存明确 `catalog_filter`，关闭时保留最近完整快照及其贡献；有效凭据启用自动更新后后台安排首轮与周期刷新，周期可通过系统设置 `catalog.upstream_refresh_interval_sec`（`GET`/`PATCH /system/settings` 的 `catalog` 分组）配置（默认 `3600` 秒 / 1 小时，范围 `300–604800` 秒；服务启动时也安排已启用凭据的首轮获取），保存回复独立于后台获取结果。
 - **显式刷新、预览与快照一致性**：
   - `POST /credentials/{id}/refresh-models` 默认只读返回完整候选供手工勾选；传 `adopt_catalog: true` 要求已有保存的 `catalog_filter`，完整成功后替换快照并重发布，失败或结果不完整时保留最近完整快照。
   - `POST /upstream-models/preview` 为只读预览；`proxy_id` 省略或 `null` 表示直连且忽略进程代理环境变量，传入已保存 `proxy_id` 时服务端直接使用已保存代理及其认证材料，不向客户端回显代理密码。
@@ -152,7 +152,7 @@
 
 - **诊断文本开关与预算**：`routing.save_policy_error_text`（默认 `false`）显式开启可取得策略错误文本采集与持久化；`routing.save_upstream_error_text`（默认 `false`）显式开启有界上游错误文本采集与持久化，涵盖已缓冲的非流式非 `2xx` 响应、SSE `error`/`response.failed` 帧、策略预读缓冲的错误响应，以及内置故障转移放弃未缓冲非 `2xx` 非二进制响应前的短超时有界前缀窥探（默认 ≤4 KiB / ≤100 ms）。两项开关在请求开始时固定，共用同一诊断文本通道（独立短保留期默认 24 小时、单条 512B / 单请求 4096B 预算、已知秘密与 URL 查询串脱敏、`scope: "text"` 清理及 `?text=true` 门控）。
 - **`routing.dynamic_tiering`**：默认 `false`；开启后在硬准入与硬约束、静态最高可用 `priority` 层内先按绝对门槛过滤健康降级档，再结合软粘性保护与同池相对性能档位（`fast` / `normal` / `slow`）按生效权重分流。
-- **`routing.session_sources`**：保存有序来源（`kind` 取 `header`、`query` 或点分 `json` 路径）。第一项有值但不可用时结束查找，只在缺失时检查下一项；同一个显式 `group` 共用会话命名空间；简写 `session_header` 仅在有序来源为空时使用。
+- **`routing.session_sources`**：保存有序来源（`kind` 取 `header`、`query` 或点分 `json` 路径）。第一项有值但不可用时结束查找，只在缺失时检查下一项；同一个显式 `group` 共用会话命名空间。
 - **`model_access.openai.response_scope`**：仅作用于 `openai` 接口族的 `responses` 操作；为空时按凭据定位严格续接范围，同一上游中显式填写相同非空值的凭据可共享该范围，发送前仍核验当前模型许可、原生上下文和限制。
 
 ### Starlark 回调输入与预提交窗口
@@ -174,10 +174,10 @@
 涵盖 `GET /runtime/health`、`GET /runtime/in-flight`、`GET /runtime/in-flight/{id}/diagnostics`、`POST /runtime/cooldowns/clear` 与 `POST /runtime/log-level`（完整参数与 DTO 见 `api/openapi.json`）：
 
 - **进程内存语义**：运行态统计、1 小时滑动窗口（`12 × 5 分钟` 分桶）、最近调用/失败摘要、冷却与自动隔离状态均仅存于当前进程内存，重启后归零，且不引入主动探测。
-- **筛选与自动填充**：`GET /runtime/health` 传入 `upstream_id` 时过滤该上游、其所属凭据及关联冷却，默认自动填充该上游与所属凭据的 `buckets` 及该上游的 `short_window_targets`；传入 `credential_id` 时过滤该凭据、所属上游及关联该凭据或其所属上游级（`scope: "upstream"`）的冷却，默认自动填充该凭据的 `buckets` 与 `short_window_targets`（凭据 `health_tier` 仍继承所属上游挂起状态）；两者同传按交集过滤；`include_buckets=true` 为全部返回项填充固定 12 桶。`short_window_targets` 按 `degraded` 优先、`error_rate` 降序、`sample_count` 降序、`credential_id` / `native_interface` / `wire_model` 升序排列，最多返回前 24 条。
+- **筛选与自动填充**：`GET /runtime/health` 传入 `upstream_id` 时过滤该上游、其所属凭据及关联冷却，默认自动填充该上游与所属凭据的 `buckets` 及该上游的 `short_window_targets`；传入 `credential_id` 时过滤该凭据、所属上游及关联该凭据或其所属上游级（`scope: "upstream"`）的冷却，默认自动填充该凭据的 `buckets` 与 `short_window_targets`（凭据 `health_tier` 仍继承所属上游挂起状态）；两者同传按交集过滤；`include_buckets` 仅接受严格布尔值 `"true"` 或 `"false"`（省略按 `false`，其余值返回 `400 invalid_input`），`include_buckets=true` 为全部返回项填充固定 12 桶。`short_window_targets` 按 `degraded` 优先、`error_rate` 降序、`sample_count` 降序、`credential_id` / `native_interface` / `wire_model` 升序排列，最多返回前 24 条。
 - **`waiting_capacity` 重叠计数**：单个并发排队请求可同时监听多个候选，各上游或各凭据的 `waiting_capacity` 在单请求内按上游/凭据去重，因此各上游或各凭据的 `waiting_capacity` 之和可重叠并大于 `waiting_capacity_total`。
 - **进程期 `last_*` 摘要与成功率口径**：`last_call_at`、`last_success_at` 与 `last_failure` 保留在当前进程生命周期内（不随 1 小时滑动窗口滚出，重启重置）；`success_2xx` 更新 `last_success_at`，`rate_limited_429`/`client_4xx`/`server_or_transport` 更新 `last_failure`，`canceled` 不更新成功或失败摘要。`last_failure` 仅含结构化字段，绝不包含自由错误文本、正文或密钥。成功率在展示层按 `success_2xx / (total - canceled)` 计算，排除客户端取消。`cooldowns` 中无自动过期的 `kind: "suspend"` 省略 `until` 且 `remaining_ms` 为 `0`。
-- **在途查询与冷却/日志热操作**：`GET /runtime/in-flight` 仅读进程内存，绝不返回诊断文本正文、不写库、不计入观测统计与保存覆盖；首次并发满额排队阶段 `stage` 为 `"waiting_capacity"` 且不含 `current_attempt`。`GET /runtime/in-flight/{id}/diagnostics` 沿用 `?text=true` 门控，请求已结束或不存在时返回 `404 not_found`（客户端可回退 `GET /observations/{id}/diagnostics`）。`POST /runtime/cooldowns/clear` 幂等返回 `{"cleared": 0}`，不修改持久配置也不中断在途请求。`POST /runtime/log-level`（仅密码会话）仅在进程内存热切换，不落库且重启恢复默认；设 `duration_sec`（`60–86400`）且与启动级别不同时到期自动回退默认级别。
+- **在途查询与冷却/日志热操作**：`GET /runtime/in-flight` 仅读进程内存，绝不返回诊断文本正文、不写库、不计入观测统计与保存覆盖；首次并发满额排队阶段 `stage` 为 `"waiting_capacity"` 且不含 `current_attempt`。`GET /runtime/in-flight/{id}/diagnostics` 沿用 `?text=true` 门控，请求已结束或不存在时返回 `404 not_found`（客户端可回退 `GET /observations/{id}/diagnostics`）。`POST /runtime/cooldowns/clear` 须显式指定 `scope`（`"all"`、`"upstream"`、`"credential"` 或 `"target"`，按作用域携带对应必填标识且禁止混传其他作用域字段，缺失或冲突返回 `400 invalid_input`），无匹配项时幂等返回 `{"cleared": 0}`，不修改持久配置也不中断在途请求。`POST /runtime/log-level`（仅密码会话）仅在进程内存热切换，不落库且重启恢复默认；设 `duration_sec`（`60–86400`）且与启动级别不同时到期自动回退默认级别。
 
 ### 系统设置与数据维护
 
@@ -200,5 +200,5 @@
   - `latency_mode: "histogram_estimated"` 标示 P50/P95 为固定 34 桶对数区间直方图合并估算值（区别于明细精确分位），封顶上界 `latency_cap_ms: 3600000` 毫秒（60 分钟，超出样本落入 `"inf"` 溢出桶并在分位触顶时返回该值）；同时返回不受封顶影响的精确平均值与样本数。
   - `breakdown` 单维排行按 `count` 降序、`key` 升序排列：`upstream`/`credential`/`wire_model` 固定 `scope: "attempt"`，`model`/`request_profile`/`operation` 固定 `scope: "request"`；跨表共享维度 `caller` 与 `reasoning_effort` 默认 `scope: "request"` 并双侧合并输出请求侧与尝试侧指标（`groups` 优先取请求侧、为空时回退尝试侧），当查询**仅含尝试侧筛选**（`upstream_id`/`credential_id`/`wire_model`）且不含请求侧专属筛选（`request_profile_id`/`model`/`operation`）时自动切换为 `scope: "attempt"`，避免未过滤请求行混入。
   - `breakdown_series` 沿用与 `breakdown` 一致的 `dimension` 与 `scope` 做零额外查询分桶拆解：`top_keys` 取 `breakdown.items` 前最多 5 个键；`points` 与顶层 `series` 严格 1:1 对齐（长度、顺序及 `start`/`end` 一致），各时间点 `items` 按 `top_keys` 顺序仅返回 `count > 0` 的桶，其余 `count > 0` 的键合并至 `other`（`key: "__other__"`）并置 `has_other: true`；各桶与 `other` 的 `groups` 保持 12 语义组隔离，且与 `series` 对应口径的计数与相容 Token 汇总守恒。
-- **诊断归因与文本门控（`/observations/{id}/diagnostics`）**：省略 `source` 的历史记录按 `policy` 解释；单策略挂接失败填充 `owner_kind`、`owner_id`、`position`（从 1 起计的本位置启用列表顺序，跳过缺失钩子不重排）、`policy_id` 与 `revision`；多策略冲突或执行单元累计预算耗尽时改填 `scope`（`request_profile`、`target` 或 `response`），不归因到最后一项。显式传入 `text=true` 才返回仍有资格的脱敏有界诊断文本。
-- **统一 `coverage` 对象与诚实覆盖语义**：所有观测列表、统计与分析接口的 `coverage` 统一返回结构化对象 `{"state": "unverified", "scope": "global", "known_gaps": [...]}`（不再返回裸字符串 `"unverified"`）。无可核实写入缺口时 `known_gaps` 为空数组 `[]`；有缺口证据时按当前保留范围和查询时钟裁切返回 `{since, until, reason}` 列表。全局缺口不归因于某个调用方或目标；已保存样本统计不补造缺失记录，也不声称完整。
+- **诊断归因与文本门控（`/observations/{id}/diagnostics`）**：单策略挂接失败填充 `owner_kind`、`owner_id`、`position`（从 1 起计的本位置启用列表顺序，跳过缺失钩子不重排）、`policy_id` 与 `revision`；多策略冲突或执行单元累计预算耗尽时改填 `scope`（`request_profile`、`target` 或 `response`），不归因到最后一项。显式传入 `text=true` 才返回仍有资格的脱敏有界诊断文本。
+- **统一 `coverage` 对象与诚实覆盖语义**：所有观测列表、统计、分析与明细诊断接口（`GET /observations`、`GET /observations/stats`、`GET /observations/attempts`、`GET /observations/attempts/stats`、`GET /observations/analytics`、`GET /observations/{id}/diagnostics`）的 `coverage` 统一返回结构化对象 `{"state": "unverified", "scope": "global", "known_gaps": [...]}`。无可核实写入缺口时 `known_gaps` 为空数组 `[]`；有缺口证据时按当前保留范围和查询时钟裁切返回 `{since, until, reason}` 列表。全局缺口不归因于某个调用方或目标；已保存样本统计不补造缺失记录，也不声称完整。
