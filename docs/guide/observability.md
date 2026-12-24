@@ -7,7 +7,24 @@ RelayLeaf 内置异步、低侵入的请求观测与实时运行态监控，帮�
 - **非阻塞队列与有界微批落盘**：除 4 条本地合成的模型发现 `GET` 接口外，所有数据面 AI 请求完成后会异步投递到容量为 `1024` 的内存缓冲队列，由后台按有界微批（单批最多 `64` 条或最长等待 `150ms`）合并提交落库；进程优雅停机时会在短超时（`2s`）内尽力排空队列中的在途批次，避免阻塞停机；
 - **热列与独立 `attempt` 索引表优化**：主观测记录表提取常用查询热列，并配套维护独立的尝试索引表（`relay_attempt_observations`），加速按调用方、模型、上游、凭据、结果与时间范围的游标分页检索及多维统计；
 - **记录完整度与写入缺失如实披露（`coverage`）**：若极端高压下队列满或数据库瞬时写入失败，网关不会默默丢弃而不告知，而是在 `256` 槽位的环形缓冲中记录写入缺失原因（`queue_full` / `encoding_failed` / `save_failed`），并在观测列表与统计响应的 `coverage` 字段及管理台顶部提示条中明确呈现（无缺口时标注“未发现写入缺失 · 样本参考”，存在缺口时提示“记录完整度待核实 · 发现 N 段写入缺失”）；
-- **单条观测序列化上限**：每条请求主观测 JSON 上限 `64 KiB`；响应体观察采用有界流式抓取（非流式/gzip 响应前缀上限 `256 KiB`，单 SSE 帧上限 `64 KiB`，最多提取 `4096` 个事件），二进制媒体响应与 Gemini 嵌入成功响应跳过正文缓存。
+- 每条请求写入数据库的主观测 JSON 上限为 `64 KiB`。二进制媒体响应与 Gemini 嵌入成功响应跳过正文观测。
+
+### 长响应的用量采集
+
+网关随转发持续识别 SSE 事件。即使前面已有数千个文本增量事件，仍会检查后续用量。大型 JSON 和 SSE 事件按结构扫描，跳过生成内容、向量和图片数据等无关字段。上游返回的原始字节不因用量采集而改写。
+
+| 流式接口 | 用量来源 |
+| --- | --- |
+| OpenAI Responses | 读取 `response.completed`、`response.incomplete` 和 `response.failed` 中的 `response.usage`，保留上游实际报告的有效计数 |
+| OpenAI Chat Completions | 读取 `[DONE]` 前的 `usage` 块。需要上游报告用量时，客户端可设置 `stream_options.include_usage`。网关默认不追加该参数 |
+| Anthropic Messages | 从 `message_start` 取得初值，按 `message_delta` 的累计计数更新对应字段 |
+| Gemini 流式生成 | 使用最近一份有效的 `usageMetadata`，不逐块累加。正常结束且字段完整、缺少协议终结确认时标为 `unfinalized` |
+
+HTTP 200 和正常结束都不能保证上游提供了用量。可在管理 API 的请求明细中查看对应尝试的 `report`。上游只返回 `usage: null` 时，`report.usage.completeness` 为 `"null"`。未观察到用量报告时，`report.usage` 缺省。两种情况都不补零。
+
+观测器对每个大 JSON 或 SSE 事件最多保留 `64 KiB` 的筛选结果，最多扫描 `256` 层嵌套，SSE 事件名上限为 `256` 字节。gzip 响应按解压后的大小累计观察最多 `64 MiB`。
+
+观测超限或传输中断时，网关保留已取得的有效计数，`report.issue` 记录首先发现的问题。单个事件超限（`frame_limit`）后仍会尝试读取后续事件。gzip 解压累计超限（`gzip_decoded_limit`）后停止旁路解码，原响应继续转发。
 
 ## 2. 记录内容与多维统计
 
@@ -17,7 +34,7 @@ RelayLeaf 内置异步、低侵入的请求观测与实时运行态监控，帮�
 - **单次尝试明细**：起止时间、`upstream_id`、`credential_id`、`wire_model`、`reported_model`、HTTP 状态码、`sending` 状态（`sent` / `not_sent` / `unknown`）、结构化传输错误与细分（`transport_error` / `transport_error_detail`）、上游错误码（`upstream_error_code`）、响应形态（`response_mode`）及 `canceled` 标记；
 - **客观耗时指标**：
   - **`ttfb_ms`**：首字节/响应头到达耗时；
-  - **`ttft_ms`**：流式回复首个有效内容 token 耗时；
+  - **`ttft_ms`** 表示从发起上游请求到收到首个有效 SSE 事件的耗时。gzip 流不记录此值。
   - **总耗时**：`finished_at - started_at`。
 - **结果五分类**：`success_2xx`、`rate_limited_429`、`client_4xx`、`server_or_transport`、`canceled`。
 
