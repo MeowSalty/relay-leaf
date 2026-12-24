@@ -90,3 +90,19 @@ task test '--' ./internal/database -run '^TestMinimalAccess$/^postgres$' -count=
 
 - **默认项目页模式**：自动将站点路径 `VITEPRESS_BASE` 设为 `/<仓库名>/`；
 - **自定义根域名模式**：在 GitHub 仓库的 **Settings → Secrets and variables → Actions → Variables** 中新增变量 `DOCS_BASE`，值为 `/` 即可。
+
+## 6. 发布前检查
+
+发布工作流从 `vX.Y.Z` 或带预发布后缀的 Git 标签取得程序版本并生成 Release 草稿。发布前请逐项核实以下内容。
+
+1. **清理临时兼容代码。** 在仓库根运行 `git grep -n -F 'COMPAT(' -- ':!*.md'`，逐项核对退出条件。到期后连同专用测试、说明一起清理，保留对当前行为的验证。没有匹配时 Git 返回 `1`。
+2. **核对数据库支持范围。** 以目标提交的 `database.CurrentSchemaVersion` 为准。冻结首个正式基线时，保存该版本 SQLite 和 PostgreSQL 的结构与合成测试样本。涉及升级时，分别对照同引擎新库检查升级结果，验证失败后的恢复路径。
+3. **复核发布说明。** 写明数据库版本、可直接升级的起始版本、备份责任和回退步骤。若有废弃字段、数据清理或兼容入口移除，列出影响和升级前需要完成的操作。
+
+临时兼容分支的注释应交代引入时间、适用范围、原因及退出条件。例如，旧客户端仍在支持期内时可这样标注。
+
+```go
+// COMPAT(since=YYYY-MM-DD, remove_when=停止支持只发送旧字段的客户端): 接受旧字段名，供这些客户端完成升级。
+```
+
+有确定的移除版本时可以用 `remove_after=<发布标签>` 替代 `remove_when`。长期的供应商协议适配和受支持数据库版本所需的迁移路径各自按支持范围维护。

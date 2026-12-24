@@ -17,7 +17,7 @@ go run ./cmd/relay-leaf serve --listen 127.0.0.1:8080
 
 `admin recover` 重置指定已有账号的密码，`--enable` 显式启用已停用账号。恢复提交与已有会话的授权交付共同排序，在线恢复可用。普通管理账号可在有会话时自行改密（可选同步吊销名下管理 API 令牌），并可管理其他账号的启用状态。密码会话默认有效期为 12 小时（可通过系统设置 `lifetimes.admin_session_ttl_sec` 在线热调，范围 300–2592000 秒，仅对新登录生效），服务重启后仍要求重新登录。受控管理 API 令牌使用 `rlm_` 前缀（持久化存储 SHA-256 摘要，重启后保持有效，支持 `read` 与 `config:write` 作用域，不依赖 Cookie 故免除跨站 Origin 校验且带 `Authorization` 头时绝不回退 Cookie），到期、显式吊销/删除或所属账号停用后立即失效且账号重新启用不复活旧令牌。
 
-`serve` 监听地址缺省为 `127.0.0.1:8080`。可用 `RELAY_LEAF_LISTEN` 覆盖缺省值，`--listen` 指定本次地址。`serve` 进程使用 Go 标准库 `log/slog` 将结构化运维日志输出到 `stderr`（同时保留 `stdout` 的 `"Listening on <addr>"` 兼容行），支持 `RELAY_LEAF_LOG_LEVEL` / `--log-level`（`debug`/`info`/`warn`/`error`，默认 `info`）、`RELAY_LEAF_LOG_FORMAT` / `--log-format`（`text`/`json`，默认 `text`）与 `RELAY_LEAF_LOG_SOURCE`（`true`/`false`，默认 `false`）；非法参数以退出码 2 拒绝启动。运行期支持通过管理 API `POST /api/admin/v1/runtime/log-level`（仅密码会话）在进程内存中热切日志级别（可选 `60–86400` 秒到期自动回退至启动默认级别），不落库且重启后恢复启动参数/环境变量确定的默认级别。`admin` 子命令默认静默，不输出结构化日志。日志绝不记录密码、Gateway Key、上游凭据材料、管理 API 令牌（`rlm_` 原文与 `Authorization` 请求头）、Session Cookie、PostgreSQL DSN 密码、请求/响应正文或会话键原文。开发运行提供 `/api/admin/v1/` 和原生数据面。通过 `./build-admin.ps1` 生成带 `/admin/` 静态资源的本地二进制。已有 `frontend/dist` 时可用 `-UseExistingAssets`。在项目规定环境恢复前端依赖后运行构建。
+`serve` 监听地址缺省为 `127.0.0.1:8080`。可用 `RELAY_LEAF_LISTEN` 覆盖缺省值，`--listen` 指定本次地址。`serve` 进程使用 Go 标准库 `log/slog` 将结构化运维日志输出到 `stderr`（同时向 `stdout` 输出 `"Listening on <addr>"` 供脚本探测监听就绪），支持 `RELAY_LEAF_LOG_LEVEL` / `--log-level`（`debug`/`info`/`warn`/`error`，默认 `info`）、`RELAY_LEAF_LOG_FORMAT` / `--log-format`（`text`/`json`，默认 `text`）与 `RELAY_LEAF_LOG_SOURCE`（`true`/`false`，默认 `false`）；非法参数以退出码 2 拒绝启动。运行期支持通过管理 API `POST /api/admin/v1/runtime/log-level`（仅密码会话）在进程内存中热切日志级别（可选 `60–86400` 秒到期自动回退至启动默认级别），不落库且重启后恢复启动参数/环境变量确定的默认级别。`admin` 子命令默认静默，不输出结构化日志。日志绝不记录密码、Gateway Key、上游凭据材料、管理 API 令牌（`rlm_` 原文与 `Authorization` 请求头）、Session Cookie、PostgreSQL DSN 密码、请求/响应正文或会话键原文。开发运行提供 `/api/admin/v1/` 和原生数据面。通过 `./build-admin.ps1` 生成带 `/admin/` 静态资源的本地二进制。已有 `frontend/dist` 时可用 `-UseExistingAssets`。在项目规定环境恢复前端依赖后运行构建。
 
 Models.dev 的完整 JSON 保存在本地专用目录，SQLite 默认在数据库文件路径后加 `.catalog`（默认 `relay-leaf.db.catalog/`），PostgreSQL 默认使用工作目录下的 `relay-leaf.catalog/`。可通过 `RELAY_LEAF_CATALOG_CACHE_DIR` 指定独立的持久目录，每套数据库使用自己的目录。刷新时自动创建目录，需要读写权限。
 
@@ -51,11 +51,18 @@ Starlark 默认每次回调的输入与输出额度各为 256 KiB；单步 `cont
 
 `Store.CreateMinimalAccess` 在一个事务中新建上游、所属凭据、精确允许这两个对象的请求配置，以及绑定该配置的网关 Key。调用者提供上游和凭据配置及可选显示名。至少一个原生接口须同时配置端点和认证方式。提交成功后返回四个对象编号及生成的网关 Key 材料。错误返回零值，无法确认提交时返回 `ErrCommitOutcomeUnknown`。该入口的完成点为配置持久化。
 
-v0.1.0 基线 1 数据库以可回读原文保存上游凭据和网关 Key。新建网关 Key 使用 32 字节密码学随机数，以无填充 base64url 编码，并用 SHA-256 摘要约束唯一性。
-
-`v0.1.0` 建立正式数据库基线 1（`database.CurrentSchemaVersion = 1`，持久化记录在 `relay_initialization.schema_version`）。遇到结构或版本不兼容的已有数据库时，程序返回 `ErrIncompatibleSchema` 并保留原库不动；可核验版本，或另选空库并显式执行 `admin init`。后续正式版本的自动迁移均以基线 1 为起点维护，版本约定以[管理专题的自动迁移契约](../design/management-operations.md#受支持版本的自动迁移已确认)为准。
+数据库以可回读原文保存上游凭据和网关 Key。新建网关 Key 使用 32 字节密码学随机数，以无填充 base64url 编码，并用 SHA-256 摘要约束唯一性。
 
 数据库持久化约定：上游公共默认 Base URL 保存在 `relay_upstreams.default_base_url`（可空），`relay_upstream_connections.base_url` 为空字符串时继承该默认值；路由配置仅包含 `session_sources`；凭据 `model_access` JSON 不含 `mode` 字段，解码时拒绝未知字段（不兼容数据返回 `ErrIncompatibleSchema`）；预聚合延迟直方图 JSON 采用 `v:1` 自描述毫秒上界格式（34 桶，33 个毫秒上界至 `3600000` 毫秒加 `"inf"` 溢出桶），非 `v:1` 或格式不合法时返回不兼容错误。
+
+## 数据库版本与迁移验收
+
+[`database.CurrentSchemaVersion`](internal/database/schema.go) 定义目标版本，初始化时显式写入 `relay_initialization.schema_version`。当前遇到不兼容的表列或版本时返回 `ErrIncompatibleSchema`，保留原库供核实。开发库可另选空库执行 `admin init`。基线及支持范围见[自动迁移契约](../design/management-operations.md#受支持版本的自动迁移已确认)。
+
+- 首次冻结正式基线时，分别用该发布源码创建 SQLite 和 PostgreSQL 库，保存可复现的结构、合成业务样本和预期结果，记录来源标签与数据库版本。不得带入真实凭据或用户数据，也不能用新版模型反推旧库。
+- 冻结后，凡需迁移既有数据的结构、持久化格式或语义变化（含 JSON、枚举和引用关系），递增数据库版本并维护从各受支持版本到目标版本的路径。同步检查 ent 默认值、生成物和版本拒绝测试。同一发布前可合并未发布步骤。
+- 已发布的迁移步骤原则上冻结，后续修正优先追加迁移。提高最低支持版本且确认后续路径不再依赖时，才清理对应步骤和样本。业务代码只读写目标格式。
+- 新增迁移时，按[迁移前备份](../design/management-operations.md#迁移前备份已确认)和[迁移验收](../design/management-operations.md#迁移实施与验收建议)分别验证两种引擎。对照同引擎全新库检查应用结构，核对转换后的数据与权限，覆盖跨版本升级、重复启动、未知版本拒绝、备份失败、回滚与提交结果未知。日常启动的表列检查不能替代迁移验收。
 
 ## 已有配置维护
 
