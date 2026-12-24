@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -14,7 +15,23 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"golang.org/x/crypto/argon2"
+	"relay-leaf/backend/internal/database/ent/initialization"
+	"relay-leaf/backend/internal/database/ent/migrate"
 )
+
+func TestSchemaVersionDefaults(t *testing.T) {
+	// Bootstrap writes the version explicitly, which can mask stale ent defaults.
+	if got := initialization.DefaultSchemaVersion; got != CurrentSchemaVersion {
+		t.Errorf("ent schema_version default = %d, want %d", got, CurrentSchemaVersion)
+	}
+	column, ok := migrate.RelayInitializationTable.Column(initialization.FieldSchemaVersion)
+	if !ok {
+		t.Fatal("generated initialization table is missing schema_version")
+	}
+	if column.Default != CurrentSchemaVersion {
+		t.Errorf("generated schema_version default = %v, want %d", column.Default, CurrentSchemaVersion)
+	}
+}
 
 func TestBootstrap(t *testing.T) {
 	t.Run("sqlite", func(t *testing.T) {
@@ -154,9 +171,10 @@ func testBootstrap(t *testing.T, config Config) {
 
 	// An unsupported schema_version must be rejected with ErrIncompatibleSchema
 	// without modifying the database.
-	execTestSQL(t, ctx, reopened, "UPDATE "+prefix+"relay_initialization SET schema_version = 2")
+	const futureVersion = CurrentSchemaVersion + 1
+	execTestSQL(t, ctx, reopened, fmt.Sprintf("UPDATE %srelay_initialization SET schema_version = %d", prefix, futureVersion))
 	if _, err := readonly.InitializationStatus(ctx); !errors.Is(err, ErrIncompatibleSchema) {
-		t.Fatalf("status with schema_version=2 = %v", err)
+		t.Fatalf("status with schema_version=%d = %v", futureVersion, err)
 	}
 	for _, mode := range []OpenMode{ReadWrite, ReadWriteCreate} {
 		opened, err := Open(ctx, config, mode)
@@ -164,28 +182,28 @@ func testBootstrap(t *testing.T, config Config) {
 			_ = opened.Close()
 		}
 		if !errors.Is(err, ErrIncompatibleSchema) {
-			t.Fatalf("writable open mode %d with schema_version=2 = %v", mode, err)
+			t.Fatalf("writable open mode %d with schema_version=%d = %v", mode, futureVersion, err)
 		}
 	}
 	if err := reopened.initialize(ctx, "unexpected-admin", "unexpected-admin", verifier); !errors.Is(err, ErrIncompatibleSchema) {
-		t.Fatalf("initialize with schema_version=2 = %v", err)
+		t.Fatalf("initialize with schema_version=%d = %v", futureVersion, err)
 	}
 	if id, err := reopened.CreateUpstream(ctx, UpstreamConfig{}); id != 0 || !errors.Is(err, ErrIncompatibleSchema) {
-		t.Fatalf("create upstream with schema_version=2 = %d, %v", id, err)
+		t.Fatalf("create upstream with schema_version=%d = %d, %v", futureVersion, id, err)
 	}
 	if _, err := readonly.GetUpstream(ctx, 1); !errors.Is(err, ErrIncompatibleSchema) {
-		t.Fatalf("read upstream with schema_version=2 = %v", err)
+		t.Fatalf("read upstream with schema_version=%d = %v", futureVersion, err)
 	}
 	var storedVersion int
 	err = reopened.driver.DB().QueryRowContext(ctx, "SELECT schema_version, (SELECT count(*) FROM "+prefix+
 		"relay_upstreams) FROM "+prefix+"relay_initialization").Scan(&storedVersion, &upstreams)
-	if err != nil || storedVersion != 2 || upstreams != 0 {
+	if err != nil || storedVersion != futureVersion || upstreams != 0 {
 		t.Fatalf("schema_version = %d, upstreams = %d, error = %v", storedVersion, upstreams, err)
 	}
 	if actualID, actualName, actualVerifier := readAccount(reopened); actualID != id || actualName != username || actualVerifier != verifier {
 		t.Fatal("schema_version mismatch checks rewrote the account or its password")
 	}
-	execTestSQL(t, ctx, reopened, "UPDATE "+prefix+"relay_initialization SET schema_version = 1")
+	execTestSQL(t, ctx, reopened, fmt.Sprintf("UPDATE %srelay_initialization SET schema_version = %d", prefix, CurrentSchemaVersion))
 	expectState(t, ctx, readonly, Initialized)
 	execTestSQL(t, ctx, reopened, "UPDATE "+prefix+"relay_admin_credentials SET password_hash = '$argon2id$invalid'")
 	if _, err := readonly.InitializationStatus(ctx); !errors.Is(err, ErrUnverifiedDatabase) {
