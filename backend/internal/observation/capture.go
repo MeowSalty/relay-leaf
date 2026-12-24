@@ -3,19 +3,13 @@
 package observation
 
 import (
-	"bytes"
-	"compress/gzip"
-	"io"
 	"mime"
 	"strings"
 	"time"
 )
 
-const (
-	maxEntity = 256 << 10
-	maxFrame  = 64 << 10
-	maxFacts  = 4096
-)
+// Non-stream HTTP error diagnostics keep their own bounded raw prefix.
+const maxErrorPrefix = 256 << 10
 
 type Capture struct {
 	native, operation string
@@ -23,14 +17,13 @@ type Capture struct {
 	encoding          string
 	stream            bool
 	skipBody          bool
+	httpError         bool
 	prefix            []byte
-	overLimit         bool
-	line, data        []byte
-	event             string
+	gzip              *gzipObserver
+	sse               sseState
+	payload           jsonPayload
 	eventIndex        int
 	coverageGap       bool
-	dropping          bool
-	awaitingLF        bool
 	firstEventAt      time.Time
 	report            Report
 	upstreamErr       UpstreamErrorExtract
@@ -42,6 +35,10 @@ func (c *Capture) FirstEventAt() time.Time {
 }
 
 func (c *Capture) UpstreamError() UpstreamErrorExtract {
+	// Only the decoder may access the observation state during gzip input.
+	if c.gzip != nil {
+		return UpstreamErrorExtract{}
+	}
 	return c.upstreamErr
 }
 
@@ -83,10 +80,14 @@ func NewCapture(native, operation, contentType, encoding string, status int) *Ca
 	skipGeminiEmbed := native == "gemini" && (operation == "embed_content" || operation == "batch_embed_contents") && (status == 0 || status < 400)
 	skipBody := !stream && (isBinaryMediaType(kind) || skipGeminiEmbed)
 	return &Capture{
-		native: native, operation: operation, contentType: contentType, encoding: strings.ToLower(strings.TrimSpace(encoding)),
-		stream:   stream,
-		skipBody: skipBody,
-		report:   Report{Native: native, Operation: operation, Observation: "observed"},
+		native:      native,
+		operation:   operation,
+		contentType: contentType,
+		encoding:    strings.ToLower(strings.TrimSpace(encoding)),
+		stream:      stream,
+		skipBody:    skipBody,
+		httpError:   !stream && status >= 400,
+		report:      Report{Native: native, Operation: operation, Observation: "observed"},
 	}
 }
 
@@ -98,85 +99,29 @@ func (c *Capture) Write(p []byte) (int, error) {
 	case "", "identity":
 		c.observe(p)
 	case "gzip":
-		c.keepPrefix(p)
+		if c.gzip == nil {
+			c.gzip = newGzipObserver(c.observe)
+		}
+		c.gzip.write(p)
 	default:
 		c.note("unsupported_encoding")
 	}
 	return len(p), nil
 }
 
-func (c *Capture) keepPrefix(p []byte) {
-	available := maxEntity - len(c.prefix)
-	if len(p) > available {
-		c.overLimit = true
-		p = p[:available]
-	}
-	c.prefix = append(c.prefix, p...)
-}
-
 func (c *Capture) observe(p []byte) {
-	if !c.stream {
-		c.keepPrefix(p)
-		return
+	if c.httpError && len(c.prefix) < maxErrorPrefix {
+		c.prefix = append(c.prefix, p[:min(len(p), maxErrorPrefix-len(c.prefix))]...)
 	}
-	for _, b := range p {
-		if c.awaitingLF {
-			c.awaitingLF = false
-			if b == '\n' {
-				continue
-			}
-		}
-		switch b {
-		case '\r', '\n':
-			c.endLine()
-			c.awaitingLF = b == '\r'
-		default:
-			if c.dropping && len(c.line) > 0 {
-				continue
-			}
-			if len(c.line)+len(c.data)+len(c.event) >= maxFrame {
-				c.dropping = true
-				c.note("frame_limit")
-				if len(c.line) == 0 {
-					c.line = append(c.line, b)
-				}
-				continue
-			}
-			c.line = append(c.line, b)
-		}
+	if c.stream {
+		c.observeSSE(p)
+	} else {
+		c.appendData(p)
 	}
 }
 
-func (c *Capture) endLine() {
-	if len(c.line) == 0 {
-		if !c.dropping && (len(c.data) != 0 || c.event != "") {
-			c.eventIndex++
-			if c.eventIndex <= maxFacts {
-				if c.stream && c.encoding != "gzip" && !c.finished && c.firstEventAt.IsZero() {
-					c.firstEventAt = time.Now().UTC()
-				}
-				c.readFrame(c.event, bytes.TrimSuffix(c.data, []byte("\n")))
-			} else {
-				c.note("observation_limit")
-			}
-		}
-		c.data = c.data[:0]
-		c.event = ""
-		c.dropping = false
-	} else if !c.dropping {
-		field, value, _ := bytes.Cut(c.line, []byte(":"))
-		value = bytes.TrimPrefix(value, []byte(" "))
-		switch string(field) {
-		case "event":
-			c.event = string(value)
-		case "data":
-			c.data = append(c.data, value...)
-			c.data = append(c.data, '\n')
-		}
-	}
-	c.line = c.line[:0]
-}
-
+// Finish must be called even after cancellation. A gzip observer may still be
+// consuming its last input, and must release the report before finalization.
 func (c *Capture) Finish(complete bool, status int) Report {
 	if c.finished {
 		return c.report
@@ -189,35 +134,42 @@ func (c *Capture) Finish(complete bool, status int) Report {
 		} else {
 			c.report.Observation = "not_applicable"
 		}
-		c.prefix, c.line, c.data = nil, nil, nil
 		return c.report
 	}
 	if c.encoding == "gzip" {
-		c.finishGzip()
+		if c.gzip == nil {
+			c.note("gzip_decode")
+		} else {
+			issue := c.gzip.finish()
+			c.gzip = nil
+			if issue != "" {
+				c.note(issue)
+			}
+		}
 	}
 	if !complete {
 		c.note("transport_incomplete")
 	}
-	if c.overLimit {
-		c.note("entity_limit")
-	}
 	if c.stream {
-		if status >= 400 && c.upstreamErr.Code == "" && c.upstreamErr.Text == "" {
-			if len(c.data) > 0 {
-				c.recordUpstreamError(ExtractUpstreamError(c.native, "application/json", bytes.TrimSuffix(c.data, []byte("\n"))))
-			} else if len(c.line) > 0 {
-				c.recordUpstreamError(ExtractUpstreamError(c.native, c.contentType, c.line))
-			}
-		}
-		if len(c.line)+len(c.data) != 0 || c.dropping {
+		if c.sse.pending() {
 			c.note("truncated_frame")
 		}
-	} else {
-		if status >= 400 && len(c.prefix) > 0 {
-			c.recordUpstreamError(ExtractUpstreamError(c.native, c.contentType, c.prefix))
+	} else if c.payload.projecting || len(c.payload.raw) > 0 {
+		if status >= 400 {
+			ext := ExtractUpstreamError(c.native, c.contentType, c.prefix)
+			// The same ambiguity rule as stream error frames applies.
+			if ext.Code != "" {
+				if root, ok := c.payload.object(); ok && ambiguousErrorEnvelope(root) {
+					ext.Code = ""
+				}
+			}
+			c.recordUpstreamError(ext)
 		}
-		if !c.overLimit && len(c.prefix) > 0 {
-			c.readJSON(c.prefix)
+		data, issue := c.payload.result(false)
+		if issue != "" {
+			c.note(issue)
+		} else {
+			c.readJSON(data)
 		}
 	}
 	c.finalizeUsage(complete)
@@ -229,38 +181,13 @@ func (c *Capture) Finish(complete bool, status int) Report {
 	} else if c.report.Model == "" && c.report.Usage == nil && c.report.Terminal == "" {
 		c.report.Observation = "missing"
 	}
-	c.prefix, c.line, c.data = nil, nil, nil
+	c.prefix, c.sse, c.payload = nil, sseState{}, jsonPayload{}
 	return c.report
-}
-
-func (c *Capture) finishGzip() {
-	prefix := c.prefix
-	c.prefix = nil
-	reader, err := gzip.NewReader(bytes.NewReader(prefix))
-	if err != nil {
-		c.note("gzip_decode")
-		return
-	}
-	defer reader.Close()
-	var buf [4096]byte
-	remaining := maxEntity + 1
-	for remaining > 0 {
-		n, err := reader.Read(buf[:min(len(buf), remaining)])
-		c.observe(buf[:n])
-		remaining -= n
-		if err != nil {
-			if err != io.EOF {
-				c.note("gzip_decode")
-			}
-			return
-		}
-	}
-	c.note("gzip_decoded_limit")
 }
 
 func (c *Capture) note(issue string) {
 	switch issue {
-	case "transport_incomplete", "entity_limit", "frame_limit", "observation_limit", "truncated_frame",
+	case "transport_incomplete", "entity_limit", "frame_limit", "truncated_frame",
 		"gzip_decode", "gzip_decoded_limit", "unrecognized_frame", "unsupported_encoding",
 		"malformed_json", "malformed_response", "malformed_message", "invalid_usage", "no_valid_usage":
 		c.coverageGap = true

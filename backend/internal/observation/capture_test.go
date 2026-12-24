@@ -13,7 +13,8 @@ func observeChunks(t *testing.T, capture *Capture, raw []byte, size int, complet
 	t.Helper()
 	var delivered bytes.Buffer
 	tee := io.TeeReader(bytes.NewReader(raw), capture)
-	if _, err := io.CopyBuffer(&delivered, struct{ io.Reader }{tee}, make([]byte, size)); err != nil {
+	// Hide bytes.Buffer.ReadFrom so io.CopyBuffer honors the requested splits.
+	if _, err := io.CopyBuffer(struct{ io.Writer }{&delivered}, tee, make([]byte, size)); err != nil {
 		t.Fatal(err)
 	}
 	if !bytes.Equal(delivered.Bytes(), raw) {
@@ -92,7 +93,7 @@ func TestStreamsDistinguishReportProtocolAndObservationGaps(t *testing.T) {
 	}
 
 	responses := NewCapture("openai", "responses", "text/event-stream", "", 0)
-	raw := "data: " + strings.Repeat("x", maxFrame+10) + "\n\n" +
+	raw := "event: " + strings.Repeat("x", maxEventName+1) + "\ndata: {}\n\n" +
 		"event: response.incomplete\ndata: {\"response\":{\"model\":\"late\",\"usage\":{\"input_tokens\":7,\"output_tokens\":0,\"total_tokens\":7}}}\n\n"
 	result = observeChunks(t, responses, []byte(raw), 97, true)
 	if result.Issue != "frame_limit" || result.Observation != "partial" || result.Terminal != "incomplete" ||
@@ -178,7 +179,7 @@ func TestAuxiliaryOperationsAndBinarySkipObservation(t *testing.T) {
 	})
 
 	t.Run("binary_and_gemini_embeddings_skip_body_zero_buffer", func(t *testing.T) {
-		bigBinary := bytes.Repeat([]byte{0xff, 0xfb, 0x90, 0x00}, (maxEntity/4)+1024)
+		bigBinary := bytes.Repeat([]byte{0xff, 0xfb, 0x90, 0x00}, (maxErrorPrefix/4)+1024)
 		cases := []struct {
 			name, native, op, contentType string
 		}{

@@ -120,11 +120,7 @@ func (c *Capture) readFrame(event string, data []byte) {
 				return
 			}
 		}
-		// Unknown extension events and non-JSON SSE data may still be
-		// forwarded. They establish no observation facts.
-		if event == "" || opKey == "openai/chat_completions" || c.native == "gemini" || knownEvent(opKey, event) {
-			c.note("unrecognized_frame")
-		}
+		c.note("unrecognized_frame")
 		return
 	}
 	if event == "" {
@@ -136,7 +132,7 @@ func (c *Capture) readFrame(event string, data []byte) {
 		case "response.completed", "response.failed", "response.incomplete":
 			c.report.Terminal = strings.TrimPrefix(event, "response.")
 			if event == "response.failed" {
-				c.recordUpstreamError(ExtractUpstreamError(c.native, "application/json", data))
+				c.recordFrameError(root, data)
 			}
 			response, ok := root.object("response")
 			if !ok {
@@ -146,12 +142,12 @@ func (c *Capture) readFrame(event string, data []byte) {
 			c.readTypical(response, event+".response.", false)
 		case "error":
 			c.report.Terminal = "error"
-			c.recordUpstreamError(ExtractUpstreamError(c.native, "application/json", data))
+			c.recordFrameError(root, data)
 		}
 	case "openai/chat_completions", "gemini/stream_generate_content":
 		if event == "error" || (root["error"].state == "valid" && !bytes.Equal(root["error"].raw, []byte("null"))) {
 			c.report.Terminal = "error"
-			c.recordUpstreamError(ExtractUpstreamError(c.native, "application/json", data))
+			c.recordFrameError(root, data)
 		}
 		c.readTypical(root, "chunk.", false)
 	case "openai/images_generations":
@@ -161,7 +157,7 @@ func (c *Capture) readFrame(event string, data []byte) {
 			c.readUsage(root, "usage", "image", event+".usage", false)
 		case "error":
 			c.report.Terminal = "error"
-			c.recordUpstreamError(ExtractUpstreamError(c.native, "application/json", data))
+			c.recordFrameError(root, data)
 		}
 	case "openai/audio_speech":
 		switch event {
@@ -170,7 +166,7 @@ func (c *Capture) readFrame(event string, data []byte) {
 			c.readUsage(root, "usage", "audio", event+".usage", false)
 		case "error":
 			c.report.Terminal = "error"
-			c.recordUpstreamError(ExtractUpstreamError(c.native, "application/json", data))
+			c.recordFrameError(root, data)
 		}
 	case "anthropic/messages":
 		switch event {
@@ -188,9 +184,37 @@ func (c *Capture) readFrame(event string, data []byte) {
 			c.report.Terminal = "stopped"
 		case "error":
 			c.report.Terminal = "error"
-			c.recordUpstreamError(ExtractUpstreamError(c.native, "application/json", data))
+			c.recordFrameError(root, data)
 		}
 	}
+}
+
+func (c *Capture) recordFrameError(root object, data []byte) {
+	ext := ExtractUpstreamError(c.native, "application/json", data)
+	// The diagnostic extractor uses JSON maps, where the last duplicate
+	// wins. An ambiguous code must not trigger automatic suspension.
+	if ext.Code != "" && ambiguousErrorEnvelope(root) {
+		ext.Code = ""
+	}
+	c.recordUpstreamError(ext)
+}
+
+func ambiguousErrorEnvelope(root object) bool {
+	if root["type"].state == "duplicate" || root["response"].state == "duplicate" || root["error"].state == "duplicate" {
+		return true
+	}
+	envelope, nested := root.object("error")
+	if !nested {
+		envelope = root
+		if kind, _ := root.string("type"); kind == "response.failed" {
+			response, _ := root.object("response")
+			if response["error"].state == "duplicate" {
+				return true
+			}
+			envelope, _ = response.object("error")
+		}
+	}
+	return envelope["code"].state == "duplicate" || envelope["type"].state == "duplicate" || envelope["status"].state == "duplicate"
 }
 
 func knownEvent(opKey, event string) bool {
