@@ -7,9 +7,6 @@ import (
 	"unicode/utf8"
 )
 
-// Keep small messages intact for the ordinary decoder and error diagnostics.
-// For large ones, pass only a bounded projection to the same protocol code.
-// In particular, json.Decoder.Token would allocate an entire skipped string.
 const (
 	inlineJSON     = 8 << 10
 	maxMetadata    = 64 << 10
@@ -18,34 +15,49 @@ const (
 )
 
 type jsonPayload struct {
+	// Keep a diagnostic prefix and defer small named unrelated events.
+	// The final event field may arrive after data.
 	raw        []byte
+	rawSize    int
 	projecting bool
 	large      jsonProjection
 }
 
 func (c *Capture) appendData(b []byte) {
 	d := &c.payload
-	if !d.projecting {
-		if len(b) <= inlineJSON-len(d.raw) {
-			d.raw = append(d.raw, b...)
-			return
-		}
-		d.projecting = true
+	if d.large.fields == nil {
+		key := projectionKey{c.opKey(), c.stream, c.httpError}
+		d.large.fields = projectionSchemas[key]
 		if d.large.fields == nil {
-			d.large.fields = projectionFields(c.opKey(), c.stream)
+			d.large.fields = projectionFields(key.op, key.stream, key.httpError)
 		}
-		d.large.write(d.raw)
 	}
-	d.large.write(b)
+	if !d.projecting {
+		deferNamed := c.stream && !c.observesEvent()
+		if !deferNamed || len(b) > inlineJSON-d.rawSize {
+			d.projecting = true
+			d.large.write(d.raw)
+		}
+	}
+	if d.projecting {
+		d.large.write(b)
+	}
+	if len(d.raw) < inlineJSON {
+		d.raw = append(d.raw, b[:min(len(b), inlineJSON-len(d.raw))]...)
+	}
+	d.rawSize += min(len(b), inlineJSON+1-d.rawSize)
 }
 
-func (d *jsonPayload) result(stream bool) ([]byte, string) {
+func (d *jsonPayload) result(stream bool) (object, string) {
 	if !d.projecting {
-		return d.raw, ""
+		d.projecting = true
+		d.large.write(d.raw)
 	}
 	p := &d.large
-	if !p.invalid && !p.limited && len(p.stack) == 0 && len(p.out) != 0 {
-		return p.out, ""
+	if !p.invalid && !p.limited && p.closed && len(p.stack) == 0 {
+		if p.rootKind == '{' || stream && p.rootKind == '[' {
+			return p.root, ""
+		}
 	}
 	if stream {
 		if p.limited {
@@ -59,27 +71,88 @@ func (d *jsonPayload) result(stream bool) ([]byte, string) {
 	return nil, "malformed_json"
 }
 
-// object re-parses the bounded payload for duplicate detection; it fails for
-// anything structurally incomplete or too large.
-func (d *jsonPayload) object() (object, bool) {
-	data, _ := d.result(false)
-	return parseObject(data)
+func (d *jsonPayload) errorObject() (object, bool) {
+	root, issue := d.result(true)
+	return root, issue == "" && root != nil
+}
+
+// Ordinary frames never rebuild JSON. Error diagnostics use the original
+// small frame or serialize only the bounded metadata on demand.
+func (d *jsonPayload) diagnosticData() []byte {
+	if d.rawSize <= inlineJSON {
+		return d.raw
+	}
+	p := &d.large
+	if p.rootKind == '[' {
+		if p.first.state == "" {
+			return []byte("[]")
+		}
+		data := metadataValueJSON(p.first)
+		return append(append([]byte{'['}, data...), ']')
+	}
+	return metadataObjectJSON(p.root)
+}
+
+func metadataValueJSON(value member) []byte {
+	if value.obj != nil {
+		return metadataObjectJSON(value.obj)
+	}
+	if len(value.raw) > 0 {
+		return value.raw
+	}
+	return []byte("null")
+}
+
+func metadataObjectJSON(root object) []byte {
+	values := make(map[string]json.RawMessage, len(root))
+	for key, value := range root {
+		values[key] = metadataValueJSON(value)
+	}
+	data, _ := json.Marshal(values) // Every retained value is valid JSON.
+	return data
 }
 
 func (d *jsonPayload) reset() {
-	if d.projecting {
-		p := &d.large
-		*p = jsonProjection{fields: p.fields, out: p.out[:0], stack: p.stack[:0], token: p.token[:0]}
-		d.projecting = false
+	p := &d.large
+	for _, members := range p.objects[:p.usedObjects] {
+		clear(members)
 	}
-	d.raw = d.raw[:0]
+	*p = jsonProjection{fields: p.fields, out: p.out[:0], stack: p.stack[:0], token: p.token[:0], objects: p.objects}
+	d.projecting = false
+	d.raw, d.rawSize = d.raw[:0], 0
 }
 
 type jsonFields map[string]jsonFields
 
-// Select the protocol's actual report locations. In particular, neither an
-// output item nor a tool argument may contribute a model or usage counter.
-func projectionFields(op string, stream bool) jsonFields {
+type projectionKey struct {
+	op                string
+	stream, httpError bool
+}
+
+// Schemas are immutable and shared; result objects belong to one capture.
+var projectionSchemas = func() map[projectionKey]jsonFields {
+	operations := map[string]bool{
+		"openai/moderations":          true,
+		"gemini/embed_content":        true,
+		"gemini/batch_embed_contents": true,
+	}
+	for op := range operationFields {
+		operations[op] = true
+	}
+	schemas := make(map[projectionKey]jsonFields)
+	for op := range operations {
+		for _, stream := range []bool{false, true} {
+			for _, httpError := range []bool{false, true} {
+				schemas[projectionKey{op, stream, httpError}] = projectionFields(op, stream, httpError)
+			}
+		}
+	}
+	return schemas
+}()
+
+// Select only the protocol's actual report locations. An output item or tool
+// argument cannot contribute a model or usage counter.
+func projectionFields(op string, stream, httpError bool) jsonFields {
 	usage := jsonFields{}
 	for _, field := range operationFields[op] {
 		key, sub, nested := strings.Cut(field.path, ".")
@@ -94,19 +167,15 @@ func projectionFields(op string, stream bool) jsonFields {
 	}
 
 	root := jsonFields{}
-	if stream {
-		root["type"] = nil
-		root["error"] = jsonFields{"type": nil, "code": nil, "status": nil, "message": nil}
-		root["code"], root["message"] = nil, nil
-	}
+	errorFields := jsonFields{"type": nil, "code": nil, "status": nil, "message": nil}
 	switch op {
 	case "openai/responses_input_tokens", "anthropic/count_tokens", "gemini/count_tokens":
-		return usage
+		root = usage
 	case "gemini/generate", "gemini/stream_generate_content":
 		root["modelVersion"], root["usageMetadata"] = nil, usage
 	case "openai/responses":
 		if stream {
-			root["response"] = jsonFields{"model": nil, "usage": usage, "error": root["error"]}
+			root["response"] = jsonFields{"model": nil, "usage": usage, "error": errorFields}
 		} else {
 			root["model"], root["usage"], root["status"] = nil, usage, nil
 		}
@@ -124,6 +193,17 @@ func projectionFields(op string, stream bool) jsonFields {
 	case "openai/moderations":
 		root["model"] = nil
 	}
+	if stream || httpError {
+		for _, key := range []string{"type", "code", "status", "message"} {
+			if _, exists := root[key]; !exists {
+				root[key] = nil
+			}
+		}
+		root["error"] = errorFields
+		if httpError && op == "openai/responses" && !stream {
+			root["response"] = jsonFields{"error": errorFields}
+		}
+	}
 	return root
 }
 
@@ -140,27 +220,39 @@ const (
 
 type jsonLevel struct {
 	fields         jsonFields
+	members        object
+	field          string
 	phase          jsonPhase
 	end            byte
 	keep, wroteKey bool
 }
 
-// jsonProjection validates the structure of skipped values too. It emits only
-// selected members, in order and including duplicates. Nothing is reported
-// until the original root closes without trailing data.
+// jsonProjection validates discarded values too, and directly builds bounded
+// metadata objects. Nothing is adopted before the original JSON root closes.
+// metadataSize counts the equivalent projection, including duplicate fields;
+// out is only an arena for retained scalar values, never a reconstructed body.
 type jsonProjection struct {
-	fields                 jsonFields
-	stringStart            int
-	out                    []byte
-	stack                  []jsonLevel
-	next                   jsonFields
-	keep                   bool
-	token                  []byte
-	inString, key, escaped bool
-	hexLeft                int
-	runeBuf                [utf8.UTFMax]byte
-	runeLen                int
-	invalid, limited       bool
+	fields                     jsonFields
+	root                       object
+	first                      member
+	objects                    []object
+	usedObjects                int
+	metadataSize               int
+	rootKind                   byte
+	closed                     bool
+	out                        []byte
+	stack                      []jsonLevel
+	next                       jsonFields
+	keep, collect              bool
+	token                      []byte
+	inString, key, escaped     bool
+	stringStart, stringSize    int
+	stringMetadataStart        int
+	stringSelected, stringLong bool
+	hexLeft                    int
+	runeBuf                    [utf8.UTFMax]byte
+	runeLen                    int
+	invalid, limited           bool
 }
 
 func (p *jsonProjection) write(data []byte) {
@@ -173,7 +265,7 @@ func (p *jsonProjection) write(data []byte) {
 		} else {
 			p.step(b)
 		}
-		if len(p.out) > maxMetadata {
+		if p.metadataSize > maxMetadata {
 			p.limited = true
 		}
 	}
@@ -182,8 +274,6 @@ func (p *jsonProjection) write(data []byte) {
 func (p *jsonProjection) step(b byte) {
 	space := b == ' ' || b == '\r' || b == '\n' || b == '\t'
 	if len(p.token) > 0 {
-		// A number or a literal. Check the entire token even inside a
-		// discarded array, so an invalid prefix cannot yield valid usage.
 		if !space && b != ',' && b != '}' && b != ']' {
 			if len(p.token) >= maxMetadata {
 				p.limited = true
@@ -197,7 +287,14 @@ func (p *jsonProjection) step(b byte) {
 			return
 		}
 		if p.keep {
-			p.out = append(p.out, p.token...)
+			p.metadataSize += len(p.token)
+			var raw []byte
+			if p.collect {
+				start := len(p.out)
+				p.out = append(p.out, p.token...)
+				raw = p.out[start:]
+			}
+			p.store(member{state: "valid", raw: raw})
 		}
 		p.token = p.token[:0]
 	}
@@ -205,10 +302,11 @@ func (p *jsonProjection) step(b byte) {
 		return
 	}
 	if len(p.stack) == 0 {
-		if len(p.out) != 0 || (b != '{' && b != '[') {
+		if p.rootKind != 0 || (b != '{' && b != '[') {
 			p.invalid = true
 			return
 		}
+		p.rootKind = b
 		p.next, p.keep = p.fields, true
 		p.open(b)
 		return
@@ -216,9 +314,10 @@ func (p *jsonProjection) step(b byte) {
 	top := &p.stack[len(p.stack)-1]
 	if b == top.end && (top.phase == separator || top.phase == firstKey || top.phase == firstElement) {
 		if top.keep {
-			p.out = append(p.out, b)
+			p.metadataSize++
 		}
 		p.stack = p.stack[:len(p.stack)-1]
+		p.closed = len(p.stack) == 0
 		return
 	}
 	switch top.phase {
@@ -236,19 +335,27 @@ func (p *jsonProjection) step(b byte) {
 		top.phase = value
 	case firstElement, value:
 		if top.end == ']' {
-			// Gemini error arrays use only the first object.
+			// Gemini error arrays use only the first value, while the
+			// structure of the rest of the array is still validated.
 			p.keep = len(p.stack) == 1 && top.phase == firstElement
 			p.next = top.fields
 		}
 		top.phase = separator
+		p.collect = p.keep && p.canStore()
 		switch b {
 		case '{', '[':
 			p.open(b)
 		case '"':
 			p.inString = true
-			p.stringStart = len(p.out)
+			p.stringSelected, p.stringLong = p.keep, false
+			p.stringStart, p.stringSize = len(p.out), 0
+			p.stringMetadataStart = p.metadataSize
 			if p.keep {
-				p.out = append(p.out, b)
+				p.metadataSize++
+				p.stringSize++
+				if p.collect {
+					p.out = append(p.out, b)
+				}
 			}
 		case 'n', 't', 'f', '-', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9':
 			p.token = append(p.token, b)
@@ -268,6 +375,39 @@ func (p *jsonProjection) step(b byte) {
 	}
 }
 
+func (p *jsonProjection) newObject() object {
+	if p.usedObjects == len(p.objects) {
+		p.objects = append(p.objects, make(object))
+	}
+	members := p.objects[p.usedObjects]
+	p.usedObjects++
+	return members
+}
+
+func (p *jsonProjection) canStore() bool {
+	if len(p.stack) == 1 && p.stack[0].end == ']' {
+		return true // The first element of a root error array.
+	}
+	top := &p.stack[len(p.stack)-1]
+	return top.members != nil && top.members[top.field].state == ""
+}
+
+func (p *jsonProjection) store(v member) {
+	if len(p.stack) == 1 && p.stack[0].end == ']' {
+		p.first = v
+		p.root = v.obj
+		return
+	}
+	top := &p.stack[len(p.stack)-1]
+	if top.members == nil {
+		return
+	}
+	if top.members[top.field].state != "" {
+		v = member{state: "duplicate"}
+	}
+	top.members[top.field] = v
+}
+
 func (p *jsonProjection) open(b byte) {
 	if len(p.stack) >= maxJSONDepth {
 		p.limited = true
@@ -278,8 +418,21 @@ func (p *jsonProjection) open(b byte) {
 		level.phase, level.end = firstElement, ']'
 	}
 	if p.keep {
+		p.metadataSize++
 		level.fields = p.next
-		p.out = append(p.out, b)
+		v := member{state: "valid", raw: []byte("[]")}
+		if b == '{' {
+			v.raw = []byte("{}")
+			if len(p.stack) == 0 || p.canStore() {
+				level.members = p.newObject()
+				v.obj = level.members
+			}
+		}
+		if len(p.stack) == 0 {
+			p.root = level.members
+		} else {
+			p.store(v)
+		}
 	}
 	p.stack = append(p.stack, level)
 }
@@ -290,13 +443,20 @@ func (p *jsonProjection) stringByte(b byte) {
 			p.token = append(p.token, b)
 		}
 	} else if p.keep {
-		if len(p.out)-p.stringStart >= inlineJSON {
-			// No protocol accepts an empty model, event type or numeric string.
-			// Keep the invalid type visible without losing valid siblings.
-			p.out = append(p.out[:p.stringStart], '"', '"')
-			p.keep = false
+		if p.stringSize >= inlineJSON {
+			// Retain the invalid empty value without losing valid
+			// siblings, as with the previous bounded projection.
+			p.metadataSize = p.stringMetadataStart + 2
+			if p.collect {
+				p.out = p.out[:p.stringStart]
+			}
+			p.keep, p.stringLong = false, true
 		} else {
-			p.out = append(p.out, b)
+			p.metadataSize++
+			p.stringSize++
+			if p.collect {
+				p.out = append(p.out, b)
+			}
 		}
 	}
 	switch {
@@ -336,6 +496,16 @@ func (p *jsonProjection) stringByte(b byte) {
 			p.selectField()
 			p.key = false
 			p.token = p.token[:0]
+		} else if p.stringSelected {
+			var raw []byte
+			if p.collect {
+				if p.stringLong {
+					raw = []byte("\"\"")
+				} else {
+					raw = p.out[p.stringStart:]
+				}
+			}
+			p.store(member{state: "valid", raw: raw})
 		}
 	}
 }
@@ -346,7 +516,7 @@ func (p *jsonProjection) selectField() {
 	if top.fields == nil || len(p.token) > maxMetadataKey {
 		return
 	}
-	raw := p.token[:len(p.token)-1] // exclude closing quote
+	raw := p.token[:len(p.token)-1] // Exclude the closing quote.
 	if bytes.IndexByte(raw, '\\') >= 0 {
 		var key string
 		if json.Unmarshal(append([]byte{'"'}, p.token...), &key) != nil {
@@ -354,16 +524,20 @@ func (p *jsonProjection) selectField() {
 			return
 		}
 		p.next, p.keep = top.fields[key]
+		if p.keep {
+			top.field = key
+		}
 	} else {
 		p.next, p.keep = top.fields[string(raw)]
+		if p.keep {
+			top.field = string(raw)
+		}
 	}
 	if p.keep {
 		if top.wroteKey {
-			p.out = append(p.out, ',')
+			p.metadataSize++
 		}
 		top.wroteKey = true
-		p.out = append(p.out, '"')
-		p.out = append(p.out, p.token...)
-		p.out = append(p.out, ':')
+		p.metadataSize += len(p.token) + 2 // Opening quote and colon.
 	}
 }

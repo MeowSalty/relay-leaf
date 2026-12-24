@@ -159,17 +159,17 @@ func (c *Capture) Finish(complete bool, status int) Report {
 			ext := ExtractUpstreamError(c.native, c.contentType, c.prefix)
 			// The same ambiguity rule as stream error frames applies.
 			if ext.Code != "" {
-				if root, ok := c.payload.object(); ok && ambiguousErrorEnvelope(root) {
+				if root, ok := c.payload.errorObject(); !ok || ambiguousErrorEnvelope(root) {
 					ext.Code = ""
 				}
 			}
 			c.recordUpstreamError(ext)
 		}
-		data, issue := c.payload.result(false)
+		root, issue := c.payload.result(false)
 		if issue != "" {
 			c.note(issue)
 		} else {
-			c.readJSON(data)
+			c.readJSONObject(root)
 		}
 	}
 	c.finalizeUsage(complete)

@@ -3,7 +3,6 @@ package observation
 import (
 	"bytes"
 	"encoding/json"
-	"io"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -66,12 +65,7 @@ func (c *Capture) opKey() string {
 	return c.native + "/" + c.operation
 }
 
-func (c *Capture) readJSON(data []byte) {
-	root, ok := parseObject(data)
-	if !ok {
-		c.note("malformed_json")
-		return
-	}
+func (c *Capture) readJSONObject(root object) {
 	switch c.opKey() {
 	case "openai/responses":
 		c.readTypical(root, "", false)
@@ -102,27 +96,8 @@ func (c *Capture) readJSON(data []byte) {
 	}
 }
 
-func (c *Capture) readFrame(event string, data []byte) {
-	if len(data) == 0 {
-		return
-	}
+func (c *Capture) readFrameObject(event string, root object) {
 	opKey := c.opKey()
-	if opKey == "openai/chat_completions" && bytes.Equal(data, []byte("[DONE]")) {
-		c.report.Terminal = "done"
-		return
-	}
-	root, ok := parseObject(data)
-	if !ok {
-		if c.native == "gemini" && bytes.HasPrefix(bytes.TrimSpace(data), []byte("[")) {
-			if ext := ExtractUpstreamError(c.native, "application/json", data); ext.Code != "" || ext.Text != "" {
-				c.report.Terminal = "error"
-				c.recordUpstreamError(ext)
-				return
-			}
-		}
-		c.note("unrecognized_frame")
-		return
-	}
 	if event == "" {
 		event, _ = root.string("type")
 	}
@@ -132,7 +107,7 @@ func (c *Capture) readFrame(event string, data []byte) {
 		case "response.completed", "response.failed", "response.incomplete":
 			c.report.Terminal = strings.TrimPrefix(event, "response.")
 			if event == "response.failed" {
-				c.recordFrameError(root, data)
+				c.recordFrameError(root)
 			}
 			response, ok := root.object("response")
 			if !ok {
@@ -142,12 +117,12 @@ func (c *Capture) readFrame(event string, data []byte) {
 			c.readTypical(response, event+".response.", false)
 		case "error":
 			c.report.Terminal = "error"
-			c.recordFrameError(root, data)
+			c.recordFrameError(root)
 		}
 	case "openai/chat_completions", "gemini/stream_generate_content":
 		if event == "error" || (root["error"].state == "valid" && !bytes.Equal(root["error"].raw, []byte("null"))) {
 			c.report.Terminal = "error"
-			c.recordFrameError(root, data)
+			c.recordFrameError(root)
 		}
 		c.readTypical(root, "chunk.", false)
 	case "openai/images_generations":
@@ -157,7 +132,7 @@ func (c *Capture) readFrame(event string, data []byte) {
 			c.readUsage(root, "usage", "image", event+".usage", false)
 		case "error":
 			c.report.Terminal = "error"
-			c.recordFrameError(root, data)
+			c.recordFrameError(root)
 		}
 	case "openai/audio_speech":
 		switch event {
@@ -166,7 +141,7 @@ func (c *Capture) readFrame(event string, data []byte) {
 			c.readUsage(root, "usage", "audio", event+".usage", false)
 		case "error":
 			c.report.Terminal = "error"
-			c.recordFrameError(root, data)
+			c.recordFrameError(root)
 		}
 	case "anthropic/messages":
 		switch event {
@@ -184,12 +159,13 @@ func (c *Capture) readFrame(event string, data []byte) {
 			c.report.Terminal = "stopped"
 		case "error":
 			c.report.Terminal = "error"
-			c.recordFrameError(root, data)
+			c.recordFrameError(root)
 		}
 	}
 }
 
-func (c *Capture) recordFrameError(root object, data []byte) {
+func (c *Capture) recordFrameError(root object) {
+	data := c.payload.diagnosticData()
 	ext := ExtractUpstreamError(c.native, "application/json", data)
 	// The diagnostic extractor uses JSON maps, where the last duplicate
 	// wins. An ambiguous code must not trigger automatic suspension.
@@ -411,49 +387,20 @@ func (c *Capture) finalizeUsage(complete bool) {
 type member struct {
 	raw   json.RawMessage
 	state string
+	obj   object
 }
 
 type object map[string]member
-
-func parseObject(raw []byte) (object, bool) {
-	if !utf8.Valid(raw) {
-		return nil, false
-	}
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	token, err := dec.Token()
-	if err != nil || token != json.Delim('{') {
-		return nil, false
-	}
-	result := make(object)
-	for dec.More() {
-		token, err := dec.Token()
-		if err != nil {
-			return nil, false
-		}
-		key := token.(string)
-		var value json.RawMessage
-		if err := dec.Decode(&value); err != nil {
-			return nil, false
-		}
-		if result[key].state != "" {
-			result[key] = member{state: "duplicate"}
-		} else {
-			result[key] = member{raw: value, state: "valid"}
-		}
-	}
-	if _, err := dec.Token(); err != nil {
-		return nil, false
-	}
-	_, err = dec.Token()
-	return result, err == io.EOF
-}
 
 func (o object) object(key string) (object, bool) {
 	value := o[key]
 	if value.state != "valid" {
 		return nil, false
 	}
-	return parseObject(value.raw)
+	if value.obj != nil {
+		return value.obj, true
+	}
+	return nil, false
 }
 
 func (o object) string(key string) (string, bool) {

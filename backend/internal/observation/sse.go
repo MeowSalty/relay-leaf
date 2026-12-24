@@ -26,6 +26,7 @@ type sseState struct {
 	trimSpace, afterCR    bool
 	event                 []byte
 	hasData, eventTooLong bool
+	classified, relevant  bool
 }
 
 func (s *sseState) pending() bool {
@@ -87,6 +88,7 @@ func (c *Capture) linePart(p []byte) {
 	}
 	switch s.field {
 	case eventField:
+		s.classified = false
 		if len(p) > maxEventName-len(s.event) {
 			s.eventTooLong = true
 			s.field = ignoredField
@@ -106,6 +108,7 @@ func (c *Capture) beginValue() {
 		s.field = eventField
 		s.event = s.event[:0]
 		s.eventTooLong = false
+		s.classified = false
 	case "data":
 		s.field = dataField
 		if s.hasData {
@@ -117,6 +120,16 @@ func (c *Capture) beginValue() {
 	}
 }
 
+func (c *Capture) observesEvent() bool {
+	s := &c.sse
+	if !s.classified {
+		s.relevant = len(s.event) == 0 || c.operation == "chat_completions" ||
+			c.native == "gemini" || knownEvent(c.opKey(), string(s.event))
+		s.classified = true
+	}
+	return s.relevant
+}
+
 func (c *Capture) dispatchEvent() {
 	s := &c.sse
 	if !s.hasData && len(s.event) == 0 && !s.eventTooLong {
@@ -126,20 +139,43 @@ func (c *Capture) dispatchEvent() {
 	if c.encoding != "gzip" && c.firstEventAt.IsZero() {
 		c.firstEventAt = time.Now().UTC()
 	}
-	event := string(s.event)
 	// A named text delta need not be decoded. Chat and Gemini may report
 	// usage on ordinary chunks, and unnamed events may use a JSON type.
 	switch {
 	case s.eventTooLong:
 		c.note("frame_limit")
-	case event == "" || c.operation == "chat_completions" || c.native == "gemini" || knownEvent(c.opKey(), event):
-		if data, issue := c.payload.result(true); issue != "" {
+	case c.observesEvent():
+		if c.payload.rawSize == 0 {
+			break
+		}
+		if c.opKey() == "openai/chat_completions" && c.payload.rawSize <= inlineJSON &&
+			bytes.Equal(c.payload.raw, []byte("[DONE]")) {
+			c.report.Terminal = "done"
+			break
+		}
+		if root, issue := c.payload.result(true); issue != "" {
 			c.note(issue)
+		} else if c.payload.large.rootKind == '[' {
+			if c.native == "gemini" {
+				ext := ExtractUpstreamError(c.native, "application/json", c.payload.diagnosticData())
+				if ext.Code != "" && ambiguousErrorEnvelope(root) {
+					ext.Code = ""
+				}
+				if ext.Code != "" || ext.Text != "" {
+					c.report.Terminal = "error"
+					c.recordUpstreamError(ext)
+				} else {
+					c.note("unrecognized_frame")
+				}
+			} else {
+				c.note("unrecognized_frame")
+			}
 		} else {
-			c.readFrame(event, data)
+			c.readFrameObject(string(s.event), root)
 		}
 	}
 	c.payload.reset()
 	s.event = s.event[:0]
 	s.hasData, s.eventTooLong = false, false
+	s.classified, s.relevant = false, false
 }

@@ -36,12 +36,14 @@ func TestResponsesLargeUsageThroughGateway(t *testing.T) {
 		return "event: response.completed\ndata: " + `{"type":"response.completed","response":` + response(size) + "}\n\n"
 	}
 	const delta = "event: response.output_text.delta\ndata: " + `{"type":"response.output_text.delta","delta":"x"}` + "\n\n"
+	const unnamedDelta = "data: " + `{"type":"response.output_text.delta","delta":"x"}` + "\n\n"
 	for _, tc := range []struct {
 		name, body         string
 		stream, compressed bool
 		splitAt            int
 	}{
 		{name: "long_sse", stream: true, body: strings.Repeat(delta, 4097) + completed(1)},
+		{name: "long_unnamed_sse", stream: true, body: strings.Repeat(unnamedDelta, 4097) + completed(1)},
 		{name: "large_completed", stream: true, body: completed(80 << 10), splitAt: 16 << 10},
 		{name: "large_json", body: response(300 << 10)},
 		{name: "gzip_sse", stream: true, compressed: true, body: strings.Repeat(delta, 3200) + completed(1)},
