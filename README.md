@@ -52,6 +52,8 @@ flowchart LR
 
 ## 快速开始
 
+安装脚本和容器镜像需要对应的发布产物。首次正式发布前，请先[从源码构建](#从源码构建)。升级已有部署前请备份数据库并核对[数据库兼容性](docs/guide/deployment.md#数据库结构基线与兼容性)。
+
 ### 一键二进制安装（Linux / macOS）
 
 支持主流 Linux（自动配置 `systemd`）、Alpine（自动配置 `OpenRC`）以及 macOS / 无服务管理器环境（自动降级为仅安装二进制）：
@@ -60,11 +62,11 @@ flowchart LR
 curl -fsSL https://raw.githubusercontent.com/MeowSalty/relay-leaf/main/scripts/install.sh | sudo sh
 ```
 
-支持通过 `--version`、`--mirror`、`--binary-only`、`--uninstall` 等参数自定义安装、升级与卸载，完整说明与手动服务模板（`deploy/systemd/`、`deploy/openrc/`）见 [部署与运维](docs/guide/deployment.md#二进制一键安装与服务管理)。
+脚本支持 `--version`、`--mirror`、`--binary-only` 和 `--uninstall` 等参数。若无法核实数据库状态，请先用原部署配置运行 `admin status`，切勿重新建号。完整参数与服务模板见[部署与运维](docs/guide/deployment.md#二进制一键安装与服务管理)。
 
 ### Docker 部署
 
-官方多架构镜像（`linux/amd64`、`linux/arm64`）发布于 GHCR：`ghcr.io/meowsalty/relay-leaf`，默认工作目录与数据卷为 `/app/data`：
+正式发布后可从 GHCR 拉取多架构镜像（`linux/amd64`、`linux/arm64`），默认工作目录与数据卷为 `/app/data`。
 
 ```bash
 # 1. 首次初始化数据库与首个管理员（终端交互输入密码，不回显）

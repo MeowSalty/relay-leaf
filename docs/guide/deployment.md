@@ -103,13 +103,13 @@ relay-leaf policy test ./my_policy.star --window prepare_request --memory-enable
 relay-leaf version
 ```
 
-- 同时支持 `relay-leaf --version` 与 `relay-leaf -v`；
-- 向 `stdout` 输出 `relay-leaf <version> (<commit> <build_date>)`（例如 `relay-leaf v0.1.0 (abc1234 2026-04-01T12:00:00Z)`），退出码为 `0`；
+- 同时支持 `relay-leaf --version` 与 `relay-leaf -v`。
+- 向 `stdout` 输出 `relay-leaf <version> (<commit> <build_date>)`，退出码为 `0`。发布构建使用 Git 标签作为程序版本，默认源码构建显示 `relay-leaf dev (none unknown)`。
 - 传入多余参数时返回用法错误（退出码 `2`）。
 
 ## Docker 部署
 
-官方多架构容器镜像（`linux/amd64`、`linux/arm64`）发布于 GitHub Container Registry：`ghcr.io/meowsalty/relay-leaf`（提供 `latest` 与语义化版本标签，如 `0.1.0`、`0.1`）。
+版本发布后，官方多架构容器镜像（`linux/amd64`、`linux/arm64`）可从 GitHub Container Registry 的 `ghcr.io/meowsalty/relay-leaf` 拉取。`latest` 指向正式版，固定版本请使用已发布的镜像标签。
 
 镜像内默认配置：
 - 以非 root 用户（`appuser`）运行，默认工作目录与数据卷均为 `/app/data`；
@@ -164,14 +164,14 @@ docker run -d --name relay-leaf --restart unless-stopped \
 
 - **自动识别系统与架构**：支持 `linux` / `darwin` 的 `amd64` 与 `arm64`，自动校验 GitHub Releases 的 `checksums.txt`（SHA-256）；
 - **自动适配服务管理器**：检测到 `systemd` 时配置 `systemd` 服务，检测到 `OpenRC`（Alpine）时配置 `/etc/init.d/relay-leaf`，其余环境（如 macOS、容器内）自动退化为仅安装/更新二进制；
-- **平滑升级与数据保护**：升级前自动比对 `relay-leaf version` 避免同版本重复下载，升级时**不覆盖**既有环境文件与数据库，服务原本在运行时自动重启。
+- **升级**时脚本比对 `relay-leaf version`，默认跳过同版本下载。脚本保留既有环境文件，原本运行的服务会自动重启。请在运行脚本前[核对兼容性并备份数据库](#数据库结构基线与兼容性)。
 
 ```sh
 # 安装或升级到最新正式版
 curl -fsSL https://raw.githubusercontent.com/MeowSalty/relay-leaf/main/scripts/install.sh | sudo sh
 
-# 指定版本或使用自定义镜像前缀
-curl -fsSL https://raw.githubusercontent.com/MeowSalty/relay-leaf/main/scripts/install.sh | sudo sh -s -- --version v0.1.0 --mirror https://gh-proxy.com/
+# 指定已发布的 Git 标签并使用自定义镜像前缀
+curl -fsSL https://raw.githubusercontent.com/MeowSalty/relay-leaf/main/scripts/install.sh | sudo sh -s -- --version '<release-tag>' --mirror https://gh-proxy.com/
 
 # 仅安装/更新二进制（不注册系统服务）
 curl -fsSL https://raw.githubusercontent.com/MeowSalty/relay-leaf/main/scripts/install.sh | sh -s -- --binary-only --bin-dir "$HOME/.local/bin"
@@ -184,7 +184,7 @@ curl -fsSL https://raw.githubusercontent.com/MeowSalty/relay-leaf/main/scripts/i
 
 | 参数 | 默认值 | 说明 |
 | --- | --- | --- |
-| `--version <tag>` | 最新正式版 | 指定要安装的 Release 版本号（如 `v0.1.0`） |
+| `--version <tag>` | 最新正式版 | 指定已有 Release 的 Git 标签，数字开头时自动补 `v` |
 | `--mirror <url-prefix>` | 空 | 自定义 GitHub 下载镜像/代理前缀（仅代理压缩包与 `checksums.txt` 下载，不代理 GitHub API 最新版本查询；若无法直连 GitHub API，请搭配 `--version` 使用） |
 | `--bin-dir <dir>` | `/usr/local/bin` | 二进制安装目录 |
 | `--data-dir <dir>` | `/var/lib/relay-leaf` | SQLite 数据库与模型目录缓存所在目录 |
@@ -194,8 +194,10 @@ curl -fsSL https://raw.githubusercontent.com/MeowSalty/relay-leaf/main/scripts/i
 | `--force` | 关闭 | 即使与当前版本一致也强制重新下载安装 |
 | `--uninstall` / `--purge` | 关闭 | 仅命令行参数（无对应 `RELAY_LEAF_*` 环境变量）；卸载服务与二进制，附加 `--purge` 同时删除配置与数据目录 |
 
-::: tip 首次安装后的初始化
-脚本不会自动设置管理员密码。首次安装完成后，请按脚本末尾提示加载 `/etc/relay-leaf/relay-leaf.env` 执行 `relay-leaf admin init --username admin`，再启动服务（`systemctl enable --now relay-leaf` 或 `rc-update add relay-leaf default && rc-service relay-leaf start`）。
+脚本不会自动设置管理员密码。仅在确认是全新部署或已核实的空库时，按提示加载服务环境文件（默认 `/etc/relay-leaf/relay-leaf.env`），执行 `relay-leaf admin init --username admin` 并设置数据目录属主，再启动服务。仅安装二进制时，脚本不检查数据库，请自行使用部署配置核实。
+
+::: warning 已有部署无法核实状态
+安装完成只表示安装步骤结束。若服务模式下出现 `Could not verify database status`，先用脚本给出的 `admin status` 命令复查原部署的数据库路径、连接和版本。缺少 SQLite 文件也会导致检查失败，请先核对挂载和数据目录，切勿用重新建号来探测旧库。
 :::
 
 若希望手动配置服务而非执行安装脚本，可直接参考仓库中的模板文件：
@@ -255,7 +257,11 @@ export RELAY_LEAF_POSTGRES_DSN="postgres://relay_user:replace-me@127.0.0.1:5432/
 
 ### 数据库结构基线与兼容性
 
-`v0.1.0` 确立正式数据库结构**基线 1**（初始化标记 `relay_initialization.schema_version = 1`）。启动 `serve` 或执行 `admin` 命令时，程序会核验表结构与 `schema_version`：若遇到与当前二进制不兼容的数据库结构，程序会**保留原库不做破坏性修改**并报错退出（不会静默重建或覆盖已有数据）。建议在未来版本升级前先备份 SQLite 文件或 PostgreSQL 数据库。
+程序版本和数据库版本独立。当前新建库写入 `relay_initialization.schema_version = 1`。首发前的开发库可能使用相同的版本号却有不同的结构，不能仅凭数字判断兼容性。
+
+`serve` 和 `admin` 会核验已知业务表的列名及初始化标记。发现不兼容的表列或版本时，程序报错退出并保留原库。旧开发库请用匹配的程序核实，另建环境时应使用独立空库。
+
+**升级前请先自行做好一致备份。** 当前程序没有跨版本迁移、自动备份或自动降级功能。替换二进制或容器镜像前，请查阅目标版本的发布说明，确认数据库支持范围与恢复步骤。
 
 ### 后台自动维护与 SQLite 空间整理
 

@@ -3,7 +3,7 @@
 本指南带你从源码构建 RelayLeaf，初始化首个管理员账号、启动服务，并在管理台完成第一个上游接入与 API 调用测试。
 
 ::: tip 使用 Docker 或预编译二进制直接部署
-如果你不需要从源码编译，可以直接使用官方 Docker 镜像（`ghcr.io/meowsalty/relay-leaf`，见 [部署与运维 — Docker 部署](./deployment.md#docker-部署)），或在 Linux / macOS 上使用一键安装脚本部署（自动适配 `systemd` / `OpenRC`，见 [二进制一键安装与服务管理](./deployment.md#二进制一键安装与服务管理)）。
+首次发布前请按下文从源码构建。目标版本发布后，也可以使用[官方 Docker 镜像](./deployment.md#docker-部署)，或在 Linux / macOS 上使用[一键安装脚本](./deployment.md#二进制一键安装与服务管理)。
 :::
 
 ## 环境要求
