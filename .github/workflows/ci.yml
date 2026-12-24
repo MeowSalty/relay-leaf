@@ -24,6 +24,9 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
+      - name: Check installer database status messages
+        run: sh ../scripts/install_test.sh
+
       - name: Setup Go
         uses: actions/setup-go@v7
         with:

@@ -61,6 +61,7 @@ task docs:deps
 | `task docs:dev` | 启动 VitePress 文档站热重载本地预览 |
 | `task docs:build` | 构建文档站静态产物到 `docs/.vitepress/dist` 并执行死链检查 |
 | `task docs:preview` | 本地预览 `docs/.vitepress/dist` 生产产物 |
+| `sh scripts/install_test.sh` | 在 Linux 上验证安装脚本的状态提示，无需下载二进制或安装服务 |
 
 ### 定向运行 PostgreSQL 测试
 

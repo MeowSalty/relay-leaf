@@ -21,6 +21,7 @@ PURGE=0
 
 TMP_DIR=""
 STAGED_BIN=""
+CREATED_DEFAULT_ENV=0
 
 log_info() {
     printf '[info] %s\n' "$*"
@@ -393,6 +394,7 @@ RELAY_LEAF_CATALOG_CACHE_DIR=${DATA_DIR}/catalog
 EOF
         chown root:root "${env_file}"
         chmod 0600 "${env_file}"
+        CREATED_DEFAULT_ENV=1
     else
         log_info "Preserving existing environment file at ${env_file}."
     fi
@@ -493,20 +495,22 @@ EOF
     chmod 0755 "${init_file}"
 }
 
-check_admin_initialized() {
-    bin_path="${BIN_DIR}/${APP_NAME}"
-    env_file="${CONFIG_DIR}/${APP_NAME}.env"
-    if [ ! -x "${bin_path}" ] || [ ! -f "${env_file}" ]; then
-        return 1
-    fi
-    status_out="$(
-        set -a
-        # shellcheck disable=SC1090
-        . "${env_file}"
-        set +a
-        "${bin_path}" admin status 2>/dev/null || true
-    )"
-    [ "${status_out}" = "initialized" ]
+# Use the service's database settings and working directory, including when
+# the installer is run from a shell configured for another RelayLeaf instance.
+admin_env='unset RELAY_LEAF_DB_ENGINE RELAY_LEAF_SQLITE_PATH RELAY_LEAF_POSTGRES_DSN; set -a; . "$1"; set +a; cd "$2"; shift 2; exec "$@"'
+
+read_admin_status() {
+    [ -f "${env_file}" ] && [ -x "${bin_path}" ] || return 1
+    sh -ec "$admin_env" sh "${env_file}" "${DATA_DIR}" "${bin_path}" admin status
+}
+
+print_admin_command() {
+    printf '  sudo sh -ec '\''%s'\'' sh "%s" "%s" "%s" admin %s\n' "$admin_env" "${env_file}" "${DATA_DIR}" "${bin_path}" "$1"
+}
+
+print_first_admin_steps() {
+    print_admin_command 'init --username admin'
+    printf '  sudo chown -R %s:%s %s\n\n' "${SERVICE_USER}" "${SERVICE_USER}" "${DATA_DIR}"
 }
 
 print_next_steps() {
@@ -514,13 +518,20 @@ print_next_steps() {
     was_running="$2"
     bin_path="${BIN_DIR}/${APP_NAME}"
     env_file="${CONFIG_DIR}/${APP_NAME}.env"
+    case "${bin_path}" in
+        /*) ;;
+        *) bin_path="${PWD}/${bin_path}" ;;
+    esac
 
     printf '\n'
     log_info "Installation complete."
     if [ "${mgr}" = "binary-only" ]; then
         printf '  Binary: %s\n' "${bin_path}"
-        printf '  Next steps:\n'
+        printf '  Check the database with your deployment settings:\n'
+        printf '    %s admin status\n' "${bin_path}"
+        printf '  Only for a new deployment, create the first admin:\n'
         printf '    %s admin init --username admin\n' "${bin_path}"
+        printf '  Start the gateway:\n'
         printf '    %s serve\n' "${bin_path}"
         return
     fi
@@ -531,12 +542,28 @@ print_next_steps() {
     printf '  Service mgr: %s\n' "${mgr}"
     printf '\n'
 
-    if check_admin_initialized; then
-        log_info "Database status: initialized."
+    # A fresh SQLite file does not exist yet. Read-only status cannot create it.
+    if [ "${CREATED_DEFAULT_ENV}" -eq 1 ] && [ "${was_running}" -eq 0 ] &&
+        [ -x "${bin_path}" ] && [ -f "${env_file}" ] &&
+        [ ! -e "${DATA_DIR}/relay-leaf.db" ] && [ ! -L "${DATA_DIR}/relay-leaf.db" ]; then
+        log_info "The new configuration points to a missing SQLite file. Only for a new deployment, create the first admin:"
+        print_first_admin_steps
     else
-        log_warn "Database is not initialized yet. Run the following to create the first admin:"
-        printf '  sudo sh -c '\''set -a; . %s; set +a; %s admin init --username admin'\''\n' "${env_file}" "${bin_path}"
-        printf '  sudo chown -R %s:%s %s\n\n' "${SERVICE_USER}" "${SERVICE_USER}" "${DATA_DIR}"
+        status_out="$(read_admin_status 2>/dev/null)" || status_out=""
+        case "${status_out}" in
+            initialized)
+                log_info "Database status: initialized."
+                ;;
+            uninitialized)
+                log_warn "Database is not initialized yet. Run the following to create the first admin:"
+                print_first_admin_steps
+                ;;
+            *)
+                log_warn "Could not verify database status. Check the configuration, connection and database version before proceeding:"
+                print_admin_command status
+                return
+                ;;
+        esac
     fi
 
     if [ "${was_running}" -eq 1 ]; then
