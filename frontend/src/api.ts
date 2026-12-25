@@ -990,16 +990,14 @@ export function credentialCatalogModelsQuery(id: string, nativeInterface: Protoc
   });
 }
 
-export function previewCredentialRefreshModels(
-  id: string,
-  nativeInterface: Protocol,
-  signal?: AbortSignal,
-): Promise<RefreshCredentialModelsResult> {
-  return requestPath("post", "/credentials/{id}/refresh-models", {
-    params: { id },
-    body: { native_interface: nativeInterface, adopt_catalog: false },
-    readOnly: true,
-    signal,
+export function credentialCatalogStatusQuery(id: string, nativeInterface: Protocol) {
+  return queryOptions({
+    queryKey: ["resources", `/credentials/${encodeURIComponent(id)}/catalog-status`, nativeInterface] as const,
+    queryFn: ({ signal }) => requestPath("get", "/credentials/{id}/catalog-status", {
+      params: { id },
+      query: { native_interface: nativeInterface },
+      signal,
+    }),
   });
 }
 

@@ -989,7 +989,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Fetch available models from an unsaved upstream configuration */
+        /** Preview models using draft parameters and optionally the saved credential material */
         post: operations["previewUpstreamModels"];
         delete?: never;
         options?: never;
@@ -1422,6 +1422,8 @@ export interface components {
             upstream_refresh_interval_sec?: number;
         };
         CatalogStatus: {
+            /** @enum {string} */
+            activity?: "queued" | "refreshing";
             /** Format: date-time */
             last_attempt_at?: string;
             /** Format: date-time */
@@ -1547,6 +1549,9 @@ export interface components {
                     value?: components["schemas"]["UpstreamAuth"] | null;
                 };
             };
+            catalog_previews?: {
+                [key: string]: string;
+            };
             concurrency_limit?: {
                 baseline: string;
                 /** Format: int64 */
@@ -1612,6 +1617,9 @@ export interface components {
         CredentialInput: {
             authentication?: {
                 [key: string]: components["schemas"]["UpstreamAuth"];
+            };
+            catalog_previews?: {
+                [key: string]: string;
             };
             /** Format: int64 */
             concurrency_limit?: number;
@@ -3116,6 +3124,7 @@ export interface components {
             catalog_headers?: components["schemas"]["CatalogParameter"][];
             catalog_path?: string;
             catalog_query?: components["schemas"]["CatalogParameter"][];
+            credential_id?: string;
             material?: string;
             /** @enum {string} */
             native_interface?: "openai" | "anthropic" | "gemini";
@@ -3235,6 +3244,7 @@ export interface components {
             models?: string[];
             /** @enum {string} */
             native_interface: "openai" | "anthropic" | "gemini";
+            preview_token?: string;
             snapshot_id?: string;
         };
         UpstreamHealth: {
@@ -3278,6 +3288,7 @@ export interface components {
         };
         UpstreamModelsPreviewBody: {
             models: string[];
+            preview_token: string;
         };
         UpstreamRuntime: {
             /** Format: int64 */

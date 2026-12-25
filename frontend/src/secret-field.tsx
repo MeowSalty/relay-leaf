@@ -93,6 +93,8 @@ export interface InlineSecretFieldProps {
   /** 可编辑更换模式（不传 onChangeDraft 时为纯只读模式） */
   draftValue?: string;
   onChangeDraft?: (next: string | undefined) => void;
+  /** 区分更换中留空与取消更换，避免预览回退到已保存的密钥。 */
+  requireReplacement?: boolean;
   replacePlaceholder?: string;
   dataField?: string;
   inputId?: string;
@@ -115,6 +117,7 @@ export function InlineSecretField({
   disabled = false,
   draftValue,
   onChangeDraft,
+  requireReplacement = false,
   replacePlaceholder,
   dataField,
   inputId,
@@ -137,7 +140,7 @@ export function InlineSecretField({
   const shouldFocusReplaceRef = useRef(false);
 
   const canReplace = !!onChangeDraft;
-  const isReplacing = canReplace && !markedForClear && (replacing || Boolean(draftValue));
+  const isReplacing = canReplace && !markedForClear && (replacing || (requireReplacement ? draftValue !== undefined : !!draftValue));
   const trimmedHint = hint?.trim() || "";
   const fakeNoise = useMemo(() => makeFakeSecretNoise(subjectKey), [subjectKey]);
 
@@ -243,6 +246,7 @@ export function InlineSecretField({
     clearMemorySecret();
     if (markedForClear) onChangeMarkedForClear?.(false);
     shouldFocusReplaceRef.current = true;
+    if (requireReplacement) onChangeDraft?.("");
     setReplacing(true);
   }
 
@@ -312,8 +316,9 @@ export function InlineSecretField({
             disabled={disabled}
             aria-invalid={invalid || undefined}
             placeholder={replacePlaceholder ?? `输入新的${subjectLabel}`}
+            required={requireReplacement}
             value={draftValue ?? ""}
-            onChange={(event) => onChangeDraft?.(event.target.value || undefined)}
+            onChange={(event) => onChangeDraft?.(requireReplacement ? event.target.value : event.target.value || undefined)}
           />
           <Button
             variant="outline"

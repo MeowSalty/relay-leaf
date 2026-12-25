@@ -1,12 +1,12 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { useEffect, useId, useMemo, useRef, useState, type ClipboardEvent } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent } from "react";
 import { Check, Plus, RefreshCw, Search, SlidersHorizontal, X } from "lucide-react";
 import {
-  APIError, adoptCredentialRefreshModels, credentialCatalogModelsQuery, previewCredentialRefreshModels,
+  APIError, adoptCredentialRefreshModels, credentialCatalogModelsQuery, credentialCatalogStatusQuery,
   previewUpstreamFilter, previewUpstreamModels,
   type CatalogFilter, type CatalogSnapshot, type FilterPreview, type ModelAccess, type ProblemDetails,
-  type Protocol, type RefreshCredentialModelsResult, type UpstreamCatalogPreview,
+  type Protocol, type UpstreamAuthMode, type UpstreamCatalogPreview,
   type UpstreamFilterPreviewRequest, type UpstreamModelsPreviewResult,
 } from "./api";
 import {
@@ -18,6 +18,7 @@ import { Badge, Button, catalogParameterErrors, DateTime, Empty, ErrorNotice, Fi
 
 const empty: string[] = [];
 const pageSize = 25;
+const refreshWatchMs = 90_000;
 
 function withChoices(values: string[], ids: string[], checked: boolean) {
   if (checked) return [...new Set([...values, ...ids])];
@@ -85,7 +86,9 @@ function catalogError(error: Error, fallback: string, filter = false) {
         return (reason ? catalogInputMessages.get(reason) : undefined)
           ?? (filter ? "请检查模型范围、正则语法和排除项。" : fallback);
       }
-      case "conflict": return "已保存目录已更新，请重新读取后再预览。";
+      case "conflict": return details?.reason === "catalog_changed"
+        ? "目录来源或预览已变化，请核实当前配置并刷新预览。"
+        : "已保存目录已更新，请重新读取后再预览。";
       case "not_found": return "找不到所属凭据。";
       case "network": return "无法连接管理服务。";
     }
@@ -101,11 +104,19 @@ function showCatalogErrorDetails(error: Error) {
 }
 
 // Invalidate data as soon as its input changes, including changes before the abort effect runs.
-function useReadPreview<Result>(fetcher: (signal: AbortSignal) => Promise<Result>, source: object) {
+function useReadPreview<Result>(fetcher: (signal: AbortSignal) => Promise<Result>, source: object, active: boolean) {
   const client = useQueryClient();
   const controller = useRef<AbortController | null>(null);
   const [response, setResponse] = useState<{ source: object; data?: Result; error?: Error; pending?: boolean; canceled?: boolean }>();
-  useEffect(() => () => controller.current?.abort(), [source]);
+  // The editor stays mounted across saves. Release stale inputs, including draft credentials.
+  if (response && response.source !== source) setResponse(undefined);
+  useLayoutEffect(() => () => controller.current?.abort(), [source]);
+  useLayoutEffect(() => {
+    if (!active && response?.pending) {
+      controller.current?.abort();
+      setResponse(undefined);
+    }
+  }, [active, response]);
   async function load() {
     controller.current?.abort();
     const active = new AbortController();
@@ -195,14 +206,58 @@ function CatalogRequestPairs({ field, label, example, pairs = [], onChange, erro
   </fieldset>;
 }
 
-export function CredentialCatalogFields({ id, family, access, savedAccess, onChange, authentication, authIssue, material, baseURL, proxyId, problem }: {
+function catalogParameters(access?: ModelAccess) {
+  return JSON.stringify([access?.catalog_path ?? "", access?.catalog_headers ?? [], access?.catalog_query ?? []]);
+}
+
+function useCatalogSnapshot(id: string, family: Protocol, active: boolean, automatic: boolean) {
+  const enabled = !!id && active;
+  const snapshot = useQuery({ ...credentialCatalogModelsQuery(id, family), enabled });
+  const refresh = snapshot.data?.refresh;
+  const watching = enabled && !!refresh && !snapshot.isFetching && !snapshot.error && (automatic || !!refresh.activity);
+  const status = useQuery({
+    ...credentialCatalogStatusQuery(id, family),
+    enabled: watching,
+    refetchInterval: (query) => {
+      const elapsed = Date.now() - snapshot.dataUpdatedAt;
+      const busy = query.state.data?.activity || refresh?.activity;
+      // An unknown result can precede the first automatic job. Once a
+      // completed result is visible, only keep polling for actual work.
+      if (!busy && refresh?.state !== "unknown") return false;
+      if (elapsed >= (busy ? refreshWatchMs : 8_000)) return false;
+      return elapsed < 2_000 ? 500 : elapsed < 8_000 ? 2_000 : 5_000;
+    },
+  });
+  const current = watching && status.dataUpdatedAt > snapshot.dataUpdatedAt ? status.data : undefined;
+  const { refetch } = snapshot;
+  const sawActivity = useRef(false);
+  useEffect(() => {
+    if (!current || !refresh) return;
+    const finished = (refresh.activity || sawActivity.current) && !current.activity;
+    sawActivity.current = !!current.activity;
+    if (finished || current.last_attempt_at !== refresh.last_attempt_at || current.state !== refresh.state) {
+      void refetch();
+    }
+  }, [current, refresh, refetch]);
+  const activity = current ? current.activity : refresh?.activity;
+  const watchExpired = !!activity && status.dataUpdatedAt - snapshot.dataUpdatedAt >= refreshWatchMs;
+  return { snapshot, activity, watchExpired, statusError: watching && status.error };
+}
+
+export function CredentialCatalogFields({
+  id, family, access, savedAccess, onChange, authentication, authIssue, material, baseURL, proxyId, problem,
+  active, dirty, busy, binding, savedSource, inputVersion, pendingToken, onPendingToken,
+}: {
   id: string; family: Protocol; access: ModelAccess; savedAccess?: ModelAccess; onChange: (access: ModelAccess) => void;
   authentication?: ConcreteAuthentication; authIssue?: EffectiveAuthenticationIssue | "incomplete_header";
-  material?: string; baseURL: string; proxyId?: string | null; problem?: { field?: string };
+  material?: string; baseURL: string; proxyId?: string | null; problem?: { field?: string; details?: ProblemDetails };
+  active: boolean; dirty: boolean; busy?: boolean;
+  binding: UpstreamAuthMode; savedSource: string; inputVersion?: number;
+  pendingToken?: string; onPendingToken: (token?: string) => void;
 }) {
   const client = useQueryClient();
   const uid = useId();
-  const [refreshFailure, setRefreshFailure] = useState<{ error: Error; source: object }>();
+  const [refreshFailure, setRefreshFailure] = useState<{ error: Error; source: string; lastSuccess?: string }>();
   const [updating, setUpdating] = useState(false);
   const updatingRef = useRef(false);
   const [snapshotChecked, setSnapshotChecked] = useState(false);
@@ -231,62 +286,49 @@ export function CredentialCatalogFields({ id, family, access, savedAccess, onCha
 
   const effectiveProxyId = proxyId || null;
   const { mode, header_name, prefix } = authentication ?? {};
-  const draftRequest = useMemo<UpstreamCatalogPreview>(() => ({
+  const draftRequest: UpstreamCatalogPreview = {
+    credential_id: id || undefined,
     native_interface: family,
     base_url: baseURL,
     catalog_path: access.catalog_path,
     catalog_headers: access.catalog_headers,
     catalog_query: access.catalog_query,
     proxy_id: effectiveProxyId,
-    authentication: mode ? { mode, header_name, prefix } : undefined,
+    authentication,
     material,
-  }), [family, baseURL, access.catalog_path, access.catalog_headers, access.catalog_query, effectiveProxyId, mode, header_name, prefix, material]);
-  const storedSource = useMemo(() => ({ id, draftRequest, savedAccess }), [id, draftRequest, savedAccess]);
-  const refreshError = refreshFailure?.error;
-  const updateError = refreshError instanceof APIError && refreshError.problem.code === "invalid_input"
-    && refreshFailure?.source !== storedSource ? undefined : refreshError;
-  const draft = useReadPreview<UpstreamModelsPreviewResult>(
-    (signal) => previewUpstreamModels(draftRequest, signal),
-    draftRequest,
-  );
-  const stored = useReadPreview<RefreshCredentialModelsResult>(
-    (signal) => previewCredentialRefreshModels(id, family, signal),
-    storedSource,
-  );
-  const snapshot = useQuery({
-    ...credentialCatalogModelsQuery(id, family),
-    enabled: !!id,
-  });
-
+  };
+  const { snapshot, activity, watchExpired, statusError } = useCatalogSnapshot(id, family, active, !!savedAccess?.auto_update);
   const saved: CatalogSnapshot | undefined = snapshot.data?.state === "available" ? snapshot.data : undefined;
-  const usesDraft = !id || !!material;
-  const requestChanged = !usesDraft && (access.catalog_path !== savedAccess?.catalog_path ||
-    JSON.stringify(access.catalog_headers ?? []) !== JSON.stringify(savedAccess?.catalog_headers ?? []) ||
-    JSON.stringify(access.catalog_query ?? []) !== JSON.stringify(savedAccess?.catalog_query ?? []));
-  const candidates = usesDraft ? draft : stored;
+  const parameters = catalogParameters(access);
+  const sourceKey = JSON.stringify([id, family, baseURL, effectiveProxyId, binding, mode, header_name, prefix, parameters, savedSource]);
+  // A change of material invalidates the request without putting the secret in an identifier or cache.
+  const source = useMemo(() => ({}), [sourceKey, material, inputVersion, savedAccess]);
+  const refreshError = refreshFailure?.error;
+  const updateUnknown = refreshError instanceof APIError && refreshError.problem.code === "commit_unknown";
+  const updateError = updateUnknown || (refreshFailure?.source === sourceKey &&
+    (!saved?.refresh.last_success_at || saved.refresh.last_success_at === refreshFailure.lastSuccess))
+    ? refreshError : undefined;
+  const candidates = useReadPreview<UpstreamModelsPreviewResult>(
+    (signal) => previewUpstreamModels(draftRequest, signal),
+    source, active && !busy,
+  );
   const candidateList = candidates.data?.models;
+  const candidateToken = candidates.data?.preview_token;
 
   // Prefer a freshly fetched candidate preview over the stored catalog snapshot.
   const directory = candidateList ?? saved?.models;
-  const savedIDs = useMemo(() => new Set(saved?.models ?? empty), [saved?.models]);
-  const candidateIDs = useMemo(() => new Set(candidateList ?? empty), [candidateList]);
   const directoryIDs = useMemo(() => new Set(directory ?? empty), [directory]);
+  const canKeepManual = candidateList !== undefined || !saved || !filter;
 
-  // Combined model list across catalog directory, stored snapshot, manual entries, and selections.
+  // Keep explicit choices visible even if they are absent from the new directory.
   const rows = useMemo(
-    () => [...new Set([...(directory ?? empty), ...(saved?.models ?? empty), ...manual, ...selected])],
-    [directory, saved?.models, manual, selected],
+    () => [...new Set([...(directory ?? empty), ...manual, ...selected])],
+    [directory, manual, selected],
   );
 
-  const canUpdate = !!id && !!savedAccess?.catalog_filter;
-  const updateUnknown = updateError instanceof APIError && updateError.problem.code === "commit_unknown";
   const problemModal = useProblemModal(updateUnknown ? updateError : undefined);
-  const ready = !usesDraft || (
-    !!baseURL &&
-    !!material &&
-    !!authentication &&
-    (authentication.mode === "bearer" ? !hasBearerMaterialWhitespace(material) : !!authentication.header_name)
-  );
+  const ready = !!baseURL && (!!material || (!!id && material === undefined)) && !!authentication &&
+    (authentication.mode === "bearer" ? !hasBearerMaterialWhitespace(material) : !!authentication.header_name);
   const field = "model_access." + family;
   const range: Range = filter?.mode === "all"
     ? (editExclusions ? "exclude" : "all")
@@ -299,19 +341,35 @@ export function CredentialCatalogFields({ id, family, access, savedAccess, onCha
     native_interface: family,
     model_access: modelAccessPayload(access),
     include_models: true,
-    credential_id: !candidateList && (saved?.snapshot_id || (id && !saved)) ? id || undefined : undefined,
-    snapshot_id: !candidateList ? saved?.snapshot_id : undefined,
-    models: candidateList ?? (saved && !saved.snapshot_id ? saved.models : undefined),
-  }), [family, access, id, saved, candidateList]);
+    ...(candidateToken ? { preview_token: candidateToken }
+      : saved && !saved.snapshot_id ? { models: saved.models }
+      : { credential_id: id || undefined, snapshot_id: saved?.snapshot_id }),
+  }), [family, access, id, saved, candidateToken]);
   const preview = useReadPreview<FilterPreview>(
     (signal) => previewUpstreamFilter(previewInput, signal),
-    previewInput,
+    previewInput, active && !busy,
   );
+  const token = filter ? candidateToken : undefined;
+  useLayoutEffect(() => {
+    if (pendingToken !== token) onPendingToken(token);
+  }, [pendingToken, token, onPendingToken]);
+  const tokenField = "catalog_previews." + family;
+  const invalidToken = preview.error instanceof APIError && preview.error.problem.details?.reason === "catalog_changed"
+    ? preview.error : problem?.details?.reason === "catalog_changed" && problem.field === tokenField ? problem : undefined;
+  const [expiredSource, setExpiredSource] = useState<object>();
+  useLayoutEffect(() => {
+    if (invalidToken) {
+      candidates.clear();
+      setExpiredSource(source);
+    }
+  }, [invalidToken]);
+  const expired = expiredSource === source;
+  const canUpdate = !!id && !dirty && !!savedAccess?.catalog_filter && !candidateList && !candidates.pending && !expired;
   const matchedIDs = useMemo(() => preview.data?.matched_models ? new Set(preview.data.matched_models) : undefined,
     [preview.data?.matched_models]);
 
   const advanced = useRef<HTMLDivElement>(null);
-  const sourceError = usesDraft ? draft.error : requestChanged ? undefined : stored.error ?? updateError;
+  const sourceError = candidates.error ?? updateError;
   const previewError = [sourceError, preview.error].find((e) =>
     e instanceof APIError && /(?:^|\.)catalog_(headers|query|path)(?:\.|$)/.test(e.problem.field ?? ""));
   const previewField = previewError instanceof APIError
@@ -378,25 +436,29 @@ export function CredentialCatalogFields({ id, family, access, savedAccess, onCha
     setExcludeID("");
   }
   async function verify() {
+    await client.cancelQueries({ queryKey: credentialCatalogModelsQuery(id, family).queryKey });
     const current = await snapshot.refetch();
     await client.invalidateQueries({ queryKey: ["publication"] });
     if (current.isSuccess) setSnapshotChecked(true);
   }
   async function updateSaved() {
-    if (updatingRef.current) return;
+    if (!canUpdate || updatingRef.current || (updateUnknown && !snapshotChecked)) return;
     updatingRef.current = true;
     setUpdating(true);
-    setRefreshFailure(undefined);
-    setSnapshotChecked(false);
     try {
+      setRefreshFailure(undefined);
+      setSnapshotChecked(false);
       const result = await adoptCredentialRefreshModels(id, family);
       notifyMutation(result, { title: "已刷新上游模型目录", dedupeKey: `catalog-refresh-${id}-${family}` });
-      stored.clear();
       await client.invalidateQueries({ queryKey: ["publication"] });
     } catch (error) {
-      setRefreshFailure({ error: error instanceof Error ? error : new Error(String(error)), source: storedSource });
+      setRefreshFailure({
+        error: error instanceof Error ? error : new Error(String(error)), source: sourceKey,
+        lastSuccess: saved?.refresh.last_success_at,
+      });
       if (error instanceof APIError && error.status === 401) void client.invalidateQueries({ queryKey: ["session"] });
     } finally {
+      await client.cancelQueries({ queryKey: credentialCatalogModelsQuery(id, family).queryKey });
       await snapshot.refetch();
       updatingRef.current = false;
       setUpdating(false);
@@ -404,14 +466,8 @@ export function CredentialCatalogFields({ id, family, access, savedAccess, onCha
   }
 
   function modelSourceLabel(model: string) {
-    const inSaved = savedIDs.has(model);
-    const inCandidate = candidateIDs.has(model);
     const hand = manualIDs.has(model);
-    if ((inSaved || inCandidate) && hand) {
-      return inSaved ? "已保存目录 + 手动" : "在线预览 + 手动";
-    }
-    if (inSaved) return candidateList && !inCandidate ? "已保存目录（新预览未见）" : "已保存目录";
-    if (inCandidate) return "在线预览";
+    if (directoryIDs.has(model)) return (candidateList ? "目录预览" : "已保存目录") + (hand ? " + 手动" : "");
     if (hand) return "手动添加";
     return directory ? "已勾选（当前目录暂缺）" : "已勾选（待核实目录）";
   }
@@ -441,18 +497,19 @@ export function CredentialCatalogFields({ id, family, access, savedAccess, onCha
       if (hand) return { tone: "good", text: "已纳入（手动）" };
       return { tone: "danger", text: "已排除", dot: false };
     }
-    if (filter.mode === "selected") {
-      if (chosen) return { tone: "good", text: "已纳入" };
+    if (filter.mode === "selected" && !chosen) {
       return hand ? { tone: "good", text: "已纳入（手动）" } : { tone: "neutral", text: "未勾选", dot: false };
     }
     if (filter.mode === "regex") {
       if (!matchedIDs) {
         return hand ? { tone: "good", text: "已纳入（手动）" } : { tone: "warn", text: "待预览" };
       }
-      if (matchedIDs.has(model)) {
-        return { tone: "good", text: "已纳入" };
+      if (!matchedIDs.has(model)) {
+        return hand ? { tone: "good", text: "已纳入（手动）" } : { tone: "neutral", text: "未命中", dot: false };
       }
-      return hand ? { tone: "good", text: "已纳入（手动）" } : { tone: "neutral", text: "未命中", dot: false };
+    }
+    if (candidateList) {
+      return hand ? { tone: "good", text: "已纳入（手动）" } : { tone: "warn", text: "预览命中 · 待保存" };
     }
     return { tone: "good", text: "已纳入" };
   }
@@ -473,6 +530,8 @@ export function CredentialCatalogFields({ id, family, access, savedAccess, onCha
   const currentPage = Math.min(page, totalPages - 1);
   const start = currentPage * pageSize;
   const visibleRows = filteredRows.slice(start, start + pageSize);
+  const refreshUnknownTitle = "无法确认目录是否刷新成功";
+  const waitingForDirectory = !directory && (snapshot.isLoading || !!activity || updating || candidates.pending);
 
   return <section className="credential-catalog" aria-label="模型目录">
     <div className="credential-catalog-heading">
@@ -483,25 +542,30 @@ export function CredentialCatalogFields({ id, family, access, savedAccess, onCha
     </div>
 
     {/* 1. Unified Source Status & Online Fetch/Refresh Bar */}
-    <div className="catalog-source">
+    <div className="catalog-source" data-field={tokenField} tabIndex={-1}>
       <div className="min-w-0 space-y-0.5">
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2" role="status">
           <strong className="text-[13px]">
-            {saved
-              ? `已保存目录 · ${saved.models.length} 项`
-              : candidateList
-                ? `在线预览 · ${candidateList.length} 项`
+            {candidateList
+              ? `目录预览 · ${candidateList.length} 项`
+              : saved
+                ? saved.models.length ? `已保存目录 · ${saved.models.length} 项` : "已保存空目录 · 0 项"
                 : snapshot.isLoading
                   ? "正在读取已保存目录…"
-                  : "尚未保存目录"}
+                  : snapshot.error ? "已保存目录读取失败" : "尚未保存目录"}
           </strong>
-          {candidateList && saved && <Badge tone="warn" dot={false}>当前展示在线预览 {candidateList.length} 项</Badge>}
+          {candidateList && <Badge tone={filter ? "warn" : "neutral"} dot={false}>
+            {filter ? "待随凭据保存" : "仅预览"}
+          </Badge>}
+          {activity && <Badge tone="warn">{watchExpired ? "已停止跟踪，请重新读取目录"
+            : activity === "queued" ? "目录刷新排队中" : "正在刷新目录…"}</Badge>}
           {snapshot.data?.refresh.state === "refresh_failed" && <Badge tone="warn">上次刷新失败{saved && "（继续使用已保存目录）"}</Badge>}
         </div>
         <p role="status" className="text-xs text-muted-foreground">
           手动添加 <strong className="mono-num text-foreground">{manual.length}</strong> 项
+          {candidateList && saved && <> · 已保存目录 {saved.models.length} 项</>}
           {filter && <> · 已排除 <strong className="mono-num text-foreground">{excluded.length}</strong> 项</>}
-          {snapshot.data?.refresh.last_success_at && <> · 上次刷新 <DateTime value={snapshot.data.refresh.last_success_at} /></>}
+          {snapshot.data?.refresh.last_success_at && <> · 上次成功 <DateTime value={snapshot.data.refresh.last_success_at} /></>}
         </p>
       </div>
 
@@ -512,23 +576,27 @@ export function CredentialCatalogFields({ id, family, access, savedAccess, onCha
           自动更新
         </label>
 
-        {canUpdate && !usesDraft && (
-          <Button variant="outline" disabled={updating || (updateUnknown && !snapshotChecked)} onClick={() => void updateSaved()}>
+        {canUpdate ? (
+          <Button variant="outline" disabled={updating || !!activity || (updateUnknown && !snapshotChecked)}
+            onClick={() => void updateSaved()}>
             <RefreshCw size={13} className={updating ? "animate-spin" : ""} />
             {updating ? "正在刷新目录…" : "刷新目录"}
           </Button>
-        )}
-
-        {(!canUpdate || usesDraft || candidateList !== undefined) && (
-          <Button ref={fetchButton} variant="outline" disabled={!ready || updating || candidates.pending} onClick={() => void candidates.load()}>
+        ) : (
+          <Button ref={fetchButton} variant="outline" disabled={!ready || updating || candidates.pending || busy}
+            onClick={() => { setExpiredSource(undefined); void candidates.load(); }}>
             <RefreshCw size={13} className={candidates.pending ? "animate-spin" : ""} />
-            {candidates.pending ? "正在获取预览…" : candidateList ? "重新获取预览" : "获取目录预览"}
+            {candidates.pending ? "正在获取预览…" : "刷新预览"}
           </Button>
         )}
 
-        {canUpdate && !usesDraft && candidateList === undefined && (
-          <Button ref={fetchButton} variant="quiet" disabled={updating || candidates.pending} onClick={() => void candidates.load()}>
-            预览最新目录
+        {activity && !updating && <Button variant="quiet" disabled={snapshot.isFetching} onClick={() => void snapshot.refetch()}>
+          重新读取目录
+        </Button>}
+
+        {candidateList && (
+          <Button variant="quiet" onClick={() => { candidates.clear(); fetchButton.current?.focus(); }}>
+            放弃预览
           </Button>
         )}
 
@@ -540,22 +608,21 @@ export function CredentialCatalogFields({ id, family, access, savedAccess, onCha
       </div>
     </div>
 
-    {(!ready && usesDraft) || (!usesDraft && authIssue) ? (
+    {expired && <p role="alert" className="text-xs text-warn">目录预览已失效。可重新预览，或直接保存配置。手动添加的模型和筛选设置已保留。</p>}
+    {!ready && !canUpdate ? (
       <p className="text-xs text-muted-foreground">
         {authIssue
           ? "请先处理上方认证配置问题，再获取或刷新在线目录。"
+          : id && material === "" ? "请填写新密钥或取消更换后再刷新预览。"
           : "填写接口地址与 API 密钥后，可获取目录预览。"}
       </p>
-    ) : null}
-    {requestChanged && (
-      <p className="text-xs text-muted-foreground">在线预览和刷新使用已保存的配置。请先保存凭据，再获取目录以验证新的路径、请求头或查询参数。</p>
-    )}
-    {id && !canUpdate && filter && (
-      <p className="text-xs text-muted-foreground">保存模型范围后，即可刷新并保存完整目录。</p>
-    )}
-    {!id && filter && (
+    ) : !canUpdate && !expired && (
       <p className="text-xs text-muted-foreground">
-        模型范围（{ranges.find(([k]) => k === range)?.[1]}）将随新凭据一并保存{access.auto_update ? "，并自动拉取目录" : "，保存后可刷新完整目录"}。
+        {candidateList
+          ? filter
+            ? "保存凭据时将采用完整目录，按当前范围筛选。预览最长保留 30 分钟。"
+            : "可手动保留模型，或选择目录范围后随凭据保存完整目录。"
+          : "按当前配置获取目录预览，不会保存凭据或更新已保存目录。"}
       </p>
     )}
 
@@ -563,7 +630,7 @@ export function CredentialCatalogFields({ id, family, access, savedAccess, onCha
       error={updateUnknown ? updateError : undefined}
       open={problemModal.open}
       onDismiss={problemModal.dismiss}
-      titleOverride="无法确认目录是否刷新成功"
+      titleOverride={refreshUnknownTitle}
       descriptionOverride={snapshotChecked
         ? "已重新读取当前目录，但仍无法确认刚才那次刷新是否生效。"
         : "与服务端连接中断，请先刷新核实当前已保存的目录内容。"}
@@ -584,7 +651,7 @@ export function CredentialCatalogFields({ id, family, access, savedAccess, onCha
 
     {updateError && (updateUnknown ? (!problemModal.open && <div role="alert" className="notice notice-warn">
       <div className="grid min-w-0 gap-2">
-        <strong>无法确认目录是否刷新成功</strong>
+        <strong>{refreshUnknownTitle}</strong>
         <p>{snapshotChecked ? "已重新读取当前目录，但仍无法确认刚才那次刷新是否生效。" : "与服务端连接中断，请先刷新核实当前已保存的目录内容。"}</p>
         <div className="form-actions">
           <Button variant="outline" disabled={snapshot.isFetching} onClick={() => void verify()}>重新读取目录</Button>
@@ -597,6 +664,7 @@ export function CredentialCatalogFields({ id, family, access, savedAccess, onCha
 
     {snapshot.error && <ErrorNotice error={snapshot.error} message={catalogError(snapshot.error, "暂时无法读取已保存目录。")}
       reload={() => void snapshot.refetch()} />}
+    {statusError && <ErrorNotice error={statusError} message="暂时无法核实目录刷新进度。" reload={() => void snapshot.refetch()} />}
 
     {candidates.canceled && <p role="status" className="text-xs text-muted-foreground">已取消本次在线获取，可随时重新发起。</p>}
     {candidates.error && <ErrorNotice error={candidates.error} message={catalogError(candidates.error, "未能获取完整模型列表。")}
@@ -718,7 +786,7 @@ export function CredentialCatalogFields({ id, family, access, savedAccess, onCha
           </Button>
           {preview.data?.state === "available" && (
             <span className="text-muted-foreground">
-              目录匹配 <strong className="mono-num text-foreground">{preview.data.matched_total}</strong> 项 · 合并手动后生效 <strong className="mono-num text-foreground">{preview.data.effective_total}</strong> 项
+              目录匹配 <strong className="mono-num text-foreground">{preview.data.matched_total}</strong> 项 · 合并手动后预计纳入 <strong className="mono-num text-foreground">{preview.data.effective_total}</strong> 项
             </span>
           )}
         </div>
@@ -756,7 +824,7 @@ export function CredentialCatalogFields({ id, family, access, savedAccess, onCha
           )}
         </div>
         <span role="status" className="mono-num text-xs text-muted-foreground">
-          {rows.length === 0 ? "0 项"
+          {rows.length === 0 ? waitingForDirectory ? "等待读取目录" : !directory && id ? "目录总数未知" : "0 项"
             : `${(needle || activeSubsetSet) ? `筛选 ${filteredRows.length} / 总计 ${rows.length} 项` : `共 ${rows.length} 项`}${visibleRows.length > 0 ? ` · 显示 ${start + 1}–${start + visibleRows.length}` : ""}`}
         </span>
       </div>
@@ -817,7 +885,7 @@ export function CredentialCatalogFields({ id, family, access, savedAccess, onCha
                         >
                           移除手动项
                         </Button>
-                      ) : (!saved || !filter) && (
+                      ) : canKeepManual && (
                         <Button
                           variant="outline"
                           size="xs"
@@ -838,7 +906,11 @@ export function CredentialCatalogFields({ id, family, access, savedAccess, onCha
         <Empty>
           {needle || activeSubsetSet
             ? "没有匹配当前搜索或筛选条件的模型 ID。"
-            : "当前暂无模型条目；可点击上方「获取目录预览」拉取模型目录，或点击「手动添加模型」直接添加。"}
+            : watchExpired ? "暂时无法确认刷新结果，请重新读取目录。"
+            : waitingForDirectory ? "正在获取目录，完成后会自动更新此列表。"
+            : candidateList ? "本次预览返回空目录，可手动添加模型。"
+            : directory ? "当前目录为空，可手动添加模型。"
+            : "尚无可用目录，可获取完整目录或手动添加模型。"}
         </Empty>
       )}
 
@@ -858,7 +930,7 @@ export function CredentialCatalogFields({ id, family, access, savedAccess, onCha
                 勾选本页目录项
               </Button>
             )}
-            {(!filter || !saved) && visibleRows.some((m) => !manualIDs.has(m)) && (
+            {canKeepManual && visibleRows.some((m) => !manualIDs.has(m)) && (
               <Button variant="outline" size="sm"
                 onClick={() => adoptManual(visibleRows)}>
                 本页手动保留
@@ -877,7 +949,7 @@ export function CredentialCatalogFields({ id, family, access, savedAccess, onCha
         </Button>
         {filter && preview.data?.state === "available" && (
           <span role="status" className="text-muted-foreground">
-            {saved || previewInput.credential_id ? "生效预览" : "候选预览"}：目录匹配 <strong className="mono-num text-foreground">{preview.data.matched_total}</strong> 项 · 合并生效 <strong className="mono-num text-foreground">{preview.data.effective_total}</strong> 项
+            {candidateList ? "候选预览" : "生效预览"}：目录匹配 <strong className="mono-num text-foreground">{preview.data.matched_total}</strong> 项 · 合并后预计纳入 <strong className="mono-num text-foreground">{preview.data.effective_total}</strong> 项
           </span>
         )}
         {filter && preview.data?.state === "absent" && (

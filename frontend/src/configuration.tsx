@@ -91,7 +91,24 @@ export type Upstream = Omit<ApiUpstream, "connections" | "proxy_id"> & {
 };
 export type Credential = ApiCredential & {
   material?: string;
+  catalog_previews?: Record<string, string>;
 };
+
+// Keep just the pending tokens in the form. Full model lists belong to the interface editor.
+export function withCatalogPreview<T extends Item & Pick<Credential, "catalog_previews">>(
+  value: T, family: Protocol, token?: string,
+): T {
+  if (value.catalog_previews?.[family] === token) return value;
+  const catalog_previews = withKey(value.catalog_previews, family, token);
+  return Object.keys(catalog_previews).length ? { ...value, catalog_previews } : clearCatalogPreviews(value);
+}
+
+export function clearCatalogPreviews<T extends Item & Pick<Credential, "catalog_previews">>(value: T): T {
+  if (!value.catalog_previews) return value;
+  const next = { ...value };
+  delete next.catalog_previews;
+  return next;
+}
 
 const standardDefaultAuthentication: Record<Protocol, ConcreteAuthentication> = {
   openai: { mode: "bearer" },
@@ -671,6 +688,7 @@ export function credentialPayload(value: Credential, includeUpstream = true): Cr
     priority: value.priority,
     authentication,
     model_access: accessPayload(value.model_access),
+    catalog_previews: value.catalog_previews,
     material: value.material ?? "",
   };
 }
@@ -707,6 +725,7 @@ export function patchCredential(original: Credential, edited: Credential, marks:
 
   const modelAccess = change(accessPayload(original.model_access), accessPayload(edited.model_access), marks.model_access);
   if (modelAccess) patch.model_access = modelAccess;
+  if (edited.catalog_previews) patch.catalog_previews = edited.catalog_previews;
 
   if (edited.material) {
     const material = change<string>("", edited.material, marks.material);
@@ -1850,10 +1869,19 @@ export function hasNonEmptyModelConfig(access?: ModelAccess, savedAccess?: Model
   return configured(access) || configured(savedAccess);
 }
 
-export function CredentialFields({ value, saved, onChange, hideUpstream = false, upstream, fixedUpstream, problem, focusInterface, active = true }: EditorProps<Credential> & {
+const emptyModelAccess: ModelAccess = { models: [] };
+
+export function CredentialFields({
+  value, saved, onChange, hideUpstream = false, upstream, fixedUpstream, problem, focusInterface,
+  active = true, inputVersion, onCatalogPreview, dirty = true, busy,
+}: EditorProps<Credential> & {
   hideUpstream?: boolean; upstream?: Upstream; fixedUpstream?: string; saved?: Credential; problem?: FieldProblem;
   focusInterface?: { family: Protocol; seq: number };
   active?: boolean;
+  inputVersion?: number;
+  onCatalogPreview: (family: Protocol, token?: string) => void;
+  dirty?: boolean;
+  busy?: boolean;
 }) {
   const hash = useLocation({ select: (location) => location.hash });
   const upstreamQuery = useQuery({
@@ -1876,7 +1904,7 @@ export function CredentialFields({ value, saved, onChange, hideUpstream = false,
   }, [focusInterface?.seq]);
 
   const field = problem?.field;
-  const requested = available.find((family) => field?.match(/^(authentication|model_access)\./) && field.split(".")[1] === family);
+  const requested = available.find((family) => field?.match(/^(authentication|model_access|catalog_previews)\./) && field.split(".")[1] === family);
   const linked = available.find((family) => "interface-" + family === hash.replace(/^#/, ""));
   const activeRequested = problem !== dismissedProblem ? requested : undefined;
   const panelFamilies = available.filter((family) =>
@@ -1959,7 +1987,7 @@ export function CredentialFields({ value, saved, onChange, hideUpstream = false,
       if (chosen === family) setChosen(undefined);
     }
     onChange({
-      ...value,
+      ...withCatalogPreview(value, family, undefined),
       authentication: withKey(value.authentication, family, undefined),
       model_access: keepModelAccess ? value.model_access : withKey(value.model_access, family, undefined),
     });
@@ -1990,7 +2018,7 @@ export function CredentialFields({ value, saved, onChange, hideUpstream = false,
 
   return <div ref={editor} className="credential-fields">
     {!hideUpstream && !value.id && !fixedUpstream && <ResourcePicker category="upstreams" label="所属上游接入"
-      value={value.upstream_id} onChange={(upstream_id) => onChange({ ...value, upstream_id })} />}
+      value={value.upstream_id} onChange={(upstream_id) => onChange({ ...clearCatalogPreviews(value), upstream_id })} />}
     <div className="form-grid">
       <Field label="显示名称">
         <input data-field="display_name" placeholder="例如 openai-主密钥" value={value.display_name ?? ""} onChange={(event) => onChange({ ...value, display_name: event.target.value })} />
@@ -2002,6 +2030,7 @@ export function CredentialFields({ value, saved, onChange, hideUpstream = false,
             {value.material ? <Badge tone="warn" dot={false}>待保存更换</Badge> : null}
           </div>
           <InlineSecretField
+            key={inputVersion}
             subjectKey={`credential:${value.id}:${saved?.material_fingerprint ?? ""}:${saved?.material_hint ?? ""}`}
             active={active}
             hint={saved?.material_hint ?? value.material_hint}
@@ -2009,9 +2038,10 @@ export function CredentialFields({ value, saved, onChange, hideUpstream = false,
             subjectLabel="API 密钥"
             fetchSecret={() => getCredentialSecret(value.id).then((data) => data.material)}
             draftValue={value.material}
+            requireReplacement
             onChangeDraft={(material) => {
               if (problem) setDismissedProblem(problem);
-              if (material) {
+              if (material !== undefined) {
                 onChange({ ...value, material });
               } else {
                 const { material: _removed, ...rest } = value;
@@ -2148,12 +2178,14 @@ export function CredentialFields({ value, saved, onChange, hideUpstream = false,
             onClick={() => selectInterface(family)} onKeyDown={(event) => handleTabKey(event, index)}>
             <strong>{protocols[family]}</strong>
             <CredentialAuthenticationStatus resolved={resolved} dormant={dormant} />
+            {value.catalog_previews?.[family] && <span className="text-xs text-warn">目录待保存</span>}
           </button>;
         })}
       </div>}
 
       {panelFamilies.map((family) => {
         const auth = value.authentication?.[family];
+        const savedAuth = saved?.authentication?.[family];
         const access = value.model_access?.[family];
         const connected = !!connectionSource?.connections?.[family];
         const resolved = effectiveAuthentication(connectionSource, value, family);
@@ -2226,12 +2258,23 @@ export function CredentialFields({ value, saved, onChange, hideUpstream = false,
             />
           )}
 
-          {auth && access && (
+          {auth && (
             <CredentialCatalogFields
               key={value.upstream_id}
               id={value.id}
               family={family}
-              access={access}
+              access={access ?? emptyModelAccess}
+              active={active && family === selected}
+              busy={busy}
+              dirty={dirty}
+              inputVersion={inputVersion}
+              binding={auth.mode}
+              pendingToken={value.catalog_previews?.[family]}
+              onPendingToken={(token) => onCatalogPreview(family, token)}
+              savedSource={JSON.stringify([
+                saved?.enabled, saved?.material_fingerprint, savedAuth, connectionSource?.enabled,
+                savedAuth?.mode === "inherit" ? connectionSource?.connections?.[family]?.default_authentication : undefined,
+              ])}
               onChange={updateAccess}
               savedAccess={saved?.model_access?.[family]}
               problem={problem !== dismissedProblem ? problem : undefined}

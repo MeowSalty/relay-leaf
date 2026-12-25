@@ -12,10 +12,10 @@ import {
 } from "./api";
 import {
   CredentialCoverageMatrix, CredentialFields, GatewayKeyFields, ProfileFields, UpstreamFields, concreteAuthFullLabel,
-  credentialBindingSummary, credentialPayload, effectiveAuthentication, hasNonEmptyModelConfig, keyPayload, nameOf, newCredential, newKey,
+  clearCatalogPreviews, credentialBindingSummary, credentialPayload, effectiveAuthentication, hasNonEmptyModelConfig, keyPayload, nameOf, newCredential, newKey,
   newProfile, newUpstream, patchCredential, patchKey, patchProfile, patchUpstream, profilePayload,
   protocols, upstreamPayload,
-  type Credential, type Item, type Upstream,
+  withCatalogPreview, type Credential, type Item, type Upstream,
 } from "./configuration";
 import {
   FloatingSaveBar, ProblemModal, classifyBlockingProblem, notifyError, notifyMutation, toast,
@@ -55,6 +55,10 @@ type Editor<T> = (props: {
   fixedUpstream?: string;
   problem?: Problem;
   focusInterface?: { family: Protocol; seq: number };
+  inputVersion?: number;
+  onCatalogPreview: (family: Protocol, token?: string) => void;
+  dirty: boolean;
+  busy: boolean;
   onOpenCredentials?: () => void;
   active?: boolean;
 }) => ReactNode;
@@ -772,8 +776,17 @@ function ResourceDetail<C extends ResourceCategory, T extends Item, R = Resource
   const detail = toDetail<T, R>(query.data);
   async function reload(): Promise<Detail<T, R> | undefined> {
     const current = await query.refetch();
-    if (current.isSuccess) return current.data ? toDetail<T, R>(current.data) : undefined;
-    throw current.error;
+    if (!current.isSuccess) throw current.error;
+    if (resource.category === "credentials") {
+      const catalogs = { queryKey: ["resources", detailPath + "/catalog-models"] };
+      const owner = (current.data?.item as Credential | undefined)?.upstream_id;
+      await client.cancelQueries(catalogs);
+      await Promise.all([
+        client.invalidateQueries(catalogs),
+        owner && client.invalidateQueries({ queryKey: upstreamDetailQuery(owner).queryKey }),
+      ]);
+    }
+    return current.data ? toDetail<T, R>(current.data) : undefined;
   }
   return <>
     {!deleted && query.error && <div className="mb-4"><ErrorNotice error={query.error} reload={() => void query.refetch()} /></div>}
@@ -803,6 +816,7 @@ function ResourceForm<C extends ResourceCategory, T extends Item, R = ResourceRe
   const [baseline, setBaseline] = useState({ item: original, marks, references });
   const [draft, setDraft] = useState(original);
   const [inputVersion, setInputVersion] = useState(0);
+  const [discardVersion, setDiscardVersion] = useState(0);
   const [deleted, setDeleted] = useState(false);
   const [section, setSection] = useState<"settings" | "credentials">("settings");
   const [observed, setObserved] = useState<Detail<T, R>>();
@@ -845,11 +859,12 @@ function ResourceForm<C extends ResourceCategory, T extends Item, R = ResourceRe
     }
   }, [operation.error, isFieldError]);
 
-  function installCurrent(current: Detail<T, R>) {
+  function installCurrent(current: Detail<T, R>, discardDraft: boolean) {
     setBaseline({ item: current.item, marks: current.marks, references: current.references });
     setDraft(current.item);
     setObserved(undefined);
-    setInputVersion((version) => version + 1);
+    if (discardDraft) setDiscardVersion((version) => version + 1);
+    if (!credential || discardDraft) setInputVersion((version) => version + 1);
     operation.clearError();
   }
 
@@ -869,7 +884,7 @@ function ResourceForm<C extends ResourceCategory, T extends Item, R = ResourceRe
       const current = await reload();
       if (!current) return;
       if (discardDraft || !dirty || JSON.stringify(draft) === JSON.stringify(current.item)) {
-        installCurrent(current);
+        installCurrent(current, discardDraft);
       } else {
         setObserved(current);
       }
@@ -897,8 +912,8 @@ function ResourceForm<C extends ResourceCategory, T extends Item, R = ResourceRe
     });
   }
 
-  function save() {
-    if (id && !dirty) return;
+  async function save() {
+    if (!maySubmit || reading || (id && !dirty)) return;
     let patchBody: ResourcePatchBodyMap[C] | undefined;
     if (id) {
       try {
@@ -916,7 +931,7 @@ function ResourceForm<C extends ResourceCategory, T extends Item, R = ResourceRe
         return;
       }
     }
-    void operation.run(
+    await operation.run(
       async () => {
         if (!id) return createResource(category, resource.create(draft));
         return patchResource(category, id, patchBody!);
@@ -927,15 +942,38 @@ function ResourceForm<C extends ResourceCategory, T extends Item, R = ResourceRe
             title: credential ? "已保存凭据" : "已保存" + names.noun,
             dedupeKey: `save-${category}-${id}`,
           });
+          if (credential) {
+            // The write is confirmed even if reading the new baseline fails.
+            setDraft(clearCatalogPreviews);
+            setInputVersion((version) => version + 1);
+            // An initial GET without cached data can otherwise be reused by invalidateQueries.
+            await client.cancelQueries({ queryKey: ["resources", detailPath + "/catalog-models"] });
+            try {
+              await updateBaseline(false);
+            } finally {
+              await refreshResources(client, detailPath);
+            }
+            return;
+          }
           await updateBaseline(false);
         }
         await refreshResources(client);
       },
-      (err, meta) => handleOperationError(err, meta, id ? "保存失败" : "创建" + names.noun + "失败"),
+      (err, meta) => {
+        if (credential && err instanceof APIError && err.problem.code === "commit_unknown") {
+          setDraft(clearCatalogPreviews);
+          setInputVersion((version) => version + 1);
+        }
+        handleOperationError(err, meta, id ? "保存失败" : "创建" + names.noun + "失败");
+      },
     );
   }
 
   async function updateBaseline(keepDraft: boolean) {
+    if (credential) {
+      // Don't reuse a detail request started before this write.
+      await client.cancelQueries({ queryKey: ["resources", detailPath], exact: true });
+    }
     const current = toDetail<T, R>(await client.fetchQuery(resourceDetailQuery(category, id)));
     if (keepDraft && dirty) {
       const enabledMark = current.marks.enabled;
@@ -969,7 +1007,7 @@ function ResourceForm<C extends ResourceCategory, T extends Item, R = ResourceRe
     setBaseline({ item: current.item, marks: current.marks, references: current.references });
     if (!keepDraft || !dirty) {
       setDraft(current.item);
-      setInputVersion((version) => version + 1);
+      if (!credential || keepDraft) setInputVersion((version) => version + 1);
       setObserved(undefined);
     }
   }
@@ -1000,6 +1038,7 @@ function ResourceForm<C extends ResourceCategory, T extends Item, R = ResourceRe
     onClick={() => void refreshConfiguration()} /> : undefined;
   const formID = credential ? "save-credential-" + (id || "new") : "save-resource-" + category + "-" + (id || "new");
   const saveResult = operation.data?.result;
+  const pendingCatalogs = credential ? Object.keys((draft as Item & Pick<Credential, "catalog_previews">).catalog_previews ?? {}) : [];
   const saveAppLabel = saveResult ? applicationLabels[saveResult.application] : "";
   const saveStatus = operation.busy ? "正在提交…"
     : problem?.code === "commit_unknown" ? "无法确认是否保存成功，请刷新核实"
@@ -1049,7 +1088,10 @@ function ResourceForm<C extends ResourceCategory, T extends Item, R = ResourceRe
       {credential && !deleted && !createdId && <div className="credential-savebar">
         <div>
           <strong>{id ? "当前凭据保存状态" : "新建凭据"}</strong>
-          <p role="status" className="text-xs text-muted-foreground">{saveStatus}</p>
+          <p role="status" className="text-xs text-muted-foreground">
+            {saveStatus}
+            {pendingCatalogs.length > 0 && !operation.busy && !operation.blocked && ` · 将采用 ${pendingCatalogs.length} 份目录预览`}
+          </p>
         </div>
         <Button type="submit" form={formID} disabled={!maySubmit || reading || (!!id && !dirty)}>
           <Save size={14} />{id ? "保存当前凭据" : "创建凭据"}
@@ -1077,7 +1119,7 @@ function ResourceForm<C extends ResourceCategory, T extends Item, R = ResourceRe
           <p>如需采用服务端最新内容，请确认放弃本地未保存修改。</p>
           <div className="mt-2.5">
             <Confirm label="放弃修改并载入最新配置" title="放弃当前未保存修改" confirmLabel="放弃并载入"
-              description="当前表单中的未保存修改将被丢弃，并替换为服务端最新保存的配置。" dangerous={false} onConfirm={() => installCurrent(observed)} />
+              description="当前表单中的未保存修改将被丢弃，并替换为服务端最新保存的配置。" dangerous={false} onConfirm={() => installCurrent(observed, true)} />
           </div>
         </div>
       </div>}
@@ -1129,12 +1171,20 @@ function ResourceForm<C extends ResourceCategory, T extends Item, R = ResourceRe
             event.preventDefault();
             if (document.activeElement instanceof HTMLElement && document.activeElement.dataset.tagInput === "true") return;
             if (validateHidden && revealInvalid(event.currentTarget)) return;
-            if (maySubmit && !reading && (!id || dirty)) save();
+            void save();
           }}>
           <fieldset disabled={operation.busy || reading} className="resource-fields">
-            <resource.Editor key={inputVersion} value={draft} saved={baseline.item} onChange={setDraft}
+            <resource.Editor key={credential && id ? id + "-" + discardVersion : inputVersion}
+              value={draft} saved={credential && id ? original : baseline.item} onChange={setDraft}
               error={operation.error} fixedUpstream={fixedUpstream} problem={problem}
               focusInterface={focusInterface}
+              inputVersion={inputVersion}
+              busy={operation.busy || reading}
+              dirty={dirty}
+              onCatalogPreview={(family, token) => {
+                setDraft((current) => withCatalogPreview(current, family, token));
+                if (token && problem?.field === "catalog_previews." + family) operation.clearError();
+              }}
               active={active && (!splitUpstream || section === "settings")}
               onOpenCredentials={splitUpstream ? () => setSection("credentials") : undefined} />
           </fieldset>

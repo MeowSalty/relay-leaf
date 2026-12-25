@@ -413,6 +413,9 @@ export function translateProblem(error: Error, problem?: Problem, overrideMessag
   }
 
   const details = problem.details;
+  if (problem.code === "conflict" && details?.reason === "catalog_changed") {
+    return { title: "目录预览已失效，本次修改均未保存。" };
+  }
   if (problem.code === "catalog_fetch_failed" && details?.kind && catalogFailureLabels[details.kind]) {
     return { title: catalogFailureLabels[details.kind](details.upstream_status) };
   }

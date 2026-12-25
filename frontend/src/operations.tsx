@@ -12,7 +12,7 @@ import {
 import {
   CredentialCoverageMatrix, CredentialFields, UpstreamFields, concreteAuthError, credentialBindingSummary,
   credentialPayload, dimensions, endpointPaths, hasBearerMaterialWhitespace, nameOf, newCredential, newUpstream,
-  profileConditions, protocols, upstreamPayload,
+  profileConditions, protocols, upstreamPayload, withCatalogPreview,
 } from "./configuration";
 import { ProblemModal, classifyBlockingProblem, notifyError, notifyMutation, useProblemModal } from "./feedback";
 import { refreshResources, useOperation } from "./resources";
@@ -191,6 +191,7 @@ export function UpstreamAccessPage() {
   const form = useRef<HTMLFormElement>(null);
 
   const setupDirty = !result && (JSON.stringify(upstream) !== JSON.stringify(newUpstream) || credentials.length > 0);
+  const previewCount = credentials.reduce((n, { value }) => n + Object.keys(value.catalog_previews ?? {}).length, 0);
   const problemModal = useProblemModal(operation.error);
   const isInvalidInput = operation.error instanceof APIError && (
     operation.error.problem.code === "invalid_input" || !!operation.error.problem.field || !!operation.error.problem.line
@@ -318,6 +319,7 @@ export function UpstreamAccessPage() {
             <strong>新建草稿</strong>
             <span className="text-xs text-muted-foreground">
               {credentials.length > 0 ? `将一并保存上游连接与 ${credentials.length} 份凭据` : "仅保存上游连接（可随时补充凭据）"}
+              {previewCount > 0 && ` · 将采用 ${previewCount} 份目录预览`}
             </span>
             {setupDirty && <Badge tone="warn">未保存</Badge>}
           </div>
@@ -427,6 +429,15 @@ export function UpstreamAccessPage() {
                   )}
                   <CredentialFields value={value} onChange={(updated) => setCredentials((items) =>
                     items.map((item) => item.key === key ? { ...item, value: updated } : item))}
+                    active={tab === "credentials" && editor === key} busy={operation.busy}
+                    onCatalogPreview={(family, token) => {
+                      setCredentials((items) => items.map((item) => item.key === key
+                        ? { ...item, value: withCatalogPreview(item.value, family, token) } : item));
+                      if (token && problem?.credential === index && problem.field === "catalog_previews." + family) {
+                        setProblem(undefined);
+                        operation.clearError();
+                      }
+                    }}
                     hideUpstream upstream={upstream} problem={editor === key ? problem : undefined}
                     focusInterface={focusInterface?.key === key ? { family: focusInterface.family, seq: focusInterface.seq } : undefined} />
                 </div>
@@ -613,14 +624,15 @@ export function ReplaceCredentialPage({ id }: { id: string }) {
     }
   }
   function submit() {
-    if (!references || !selected.length || operation.busy || operation.blocked) return;
+    const upstreamId = old.data?.item.upstream_id;
+    if (!upstreamId || !references || !selected.length || operation.busy || operation.blocked) return;
     void operation.run(async () => {
       const chosen = references.filter((entry) => selected.includes(entry.key));
       if (chosen.length !== selected.length) throw new Error("所选引用已变化，请刷新后重新选择。");
       const details = await Promise.all([...new Set(chosen.map((reference) => reference.profile.id))]
         .map((profileId) => client.fetchQuery(requestProfileDetailQuery(profileId))));
       return replaceCredential(id, {
-        credential: credentialPayload(credential, false),
+        credential: credentialPayload({ ...credential, upstream_id: upstreamId }),
         references: chosen.map(({ profile, condition }) => {
           const current = details.find((detail) => detail.item.id === profile.id);
           const currentCondition = current && profileConditions(current.item).find(({ dimension, input }) =>
@@ -629,7 +641,7 @@ export function ReplaceCredentialPage({ id }: { id: string }) {
           return { request_profile_id: profile.id, condition_id: condition, objects_baseline: objectMark(current.marks, condition) };
         }),
       });
-    }, async () => { await refreshResources(client); }, (err) => {
+    }, async () => { setCredential(newCredential); await refreshResources(client); }, (err) => {
       if (classifyBlockingProblem(err)) return;
       if (err instanceof APIError && (err.problem.field || err.problem.line || err.problem.code === "invalid_input")) return;
       notifyError(err, { action: { label: "刷新列表", onClick: () => void refresh() } });
@@ -670,9 +682,14 @@ export function ReplaceCredentialPage({ id }: { id: string }) {
         submit();
       }}>
         <Panel title="新凭据配置" description={<span className="inline-flex items-center gap-1.5">所属上游：<ResourceReference category="upstreams" id={old.data.item.upstream_id} /></span>}>
-          <div className="form">
-            <CredentialFields value={{ ...credential, upstream_id: old.data.item.upstream_id }} onChange={setCredential} hideUpstream problem={credentialProblem} />
-          </div>
+          <fieldset className="form" disabled={operation.busy}>
+            <CredentialFields value={{ ...credential, upstream_id: old.data.item.upstream_id }} onChange={setCredential}
+              busy={operation.busy} hideUpstream problem={credentialProblem}
+              onCatalogPreview={(family, token) => {
+                setCredential((current) => withCatalogPreview(current, family, token));
+                if (token && credentialProblem?.field === "catalog_previews." + family) operation.clearError();
+              }} />
+          </fieldset>
         </Panel>
         <Panel
           title="选择要同步切换的请求配置"
