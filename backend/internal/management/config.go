@@ -2,7 +2,9 @@ package management
 
 import (
 	"context"
+	"maps"
 	"net/http"
+	"slices"
 	"strconv"
 
 	"github.com/danielgtaylor/huma/v2"
@@ -21,6 +23,10 @@ type CredentialInput struct {
 func (input CredentialInput) declaration() database.NewUpstreamCredential {
 	input.NewUpstreamCredential.Material = input.Material
 	return input.NewUpstreamCredential
+}
+
+func credentialTarget(kind string, id int64, previews map[database.NativeInterface]string) gateway.PublicationTarget {
+	return gateway.PublicationTarget{Kind: kind, ID: id, AdoptedCatalogs: slices.Collect(maps.Keys(previews))}
 }
 
 // CredentialEditInput is the request payload for patching an upstream credential
@@ -581,11 +587,13 @@ func (s *Server) listCredentials(ctx context.Context, _ *struct{}) (*Credentials
 
 func (s *Server) createCredential(ctx context.Context, input *CreateCredentialInput) (*CreatedIDResponse, error) {
 	var id int64
-	result, err := s.applyChange(ctx, func() error {
+	result, err := s.applyChangeTargets(ctx, func() error {
 		var err error
 		id, err = s.store.CreateUpstreamCredential(ctx, input.Body.declaration())
 		return err
-	}, gateway.PublicationTarget{Kind: string(database.RestrictCredential)})
+	}, func() []gateway.PublicationTarget {
+		return []gateway.PublicationTarget{credentialTarget(string(database.RestrictCredential), id, input.Body.CatalogPreviews)}
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -619,7 +627,7 @@ func (s *Server) updateCredential(ctx context.Context, input *UpdateCredentialIn
 	edit.Material = input.Body.Material
 	result, err := s.applyChange(ctx, func() error {
 		return s.store.UpdateUpstreamCredential(ctx, id, edit)
-	}, gateway.PublicationTarget{Kind: string(database.RestrictCredential), ID: id})
+	}, credentialTarget(string(database.RestrictCredential), id, edit.CatalogPreviews))
 	if err != nil {
 		return nil, err
 	}
@@ -686,17 +694,19 @@ func (s *Server) replaceCredential(ctx context.Context, input *ReplaceCredential
 			Objects:     ref.Baseline,
 		}
 	}
-	targets := make([]gateway.PublicationTarget, 0, len(refs)+1)
-	targets = append(targets, gateway.PublicationTarget{Kind: "credential"})
-	for _, ref := range refs {
-		targets = append(targets, gateway.PublicationTarget{Kind: "profile", ID: ref.ProfileID})
-	}
 	var newID int64
-	result, err := s.applyChange(ctx, func() error {
+	result, err := s.applyChangeTargets(ctx, func() error {
 		var err error
 		newID, err = s.store.CreateUpstreamCredentialAndReplace(ctx, id, input.Body.Credential.declaration(), refs)
 		return err
-	}, targets...)
+	}, func() []gateway.PublicationTarget {
+		targets := make([]gateway.PublicationTarget, 0, len(refs)+1)
+		targets = append(targets, credentialTarget("credential", newID, input.Body.Credential.CatalogPreviews))
+		for _, ref := range refs {
+			targets = append(targets, gateway.PublicationTarget{Kind: "profile", ID: ref.ProfileID})
+		}
+		return targets
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -809,7 +819,7 @@ func (s *Server) getGatewayKeySecret(ctx context.Context, input *IDPathInput) (*
 func (s *Server) createMinimalAccess(ctx context.Context, input *MinimalAccessInput) (*MinimalAccessCreatedResponse, error) {
 	var ids database.MinimalAccessIDs
 	var material string
-	result, err := s.applyChange(ctx, func() error {
+	result, err := s.applyChangeTargets(ctx, func() error {
 		var err error
 		ids, material, err = s.store.CreateMinimalAccess(ctx, database.NewMinimalAccess{
 			Upstream: input.Body.Upstream,
@@ -819,6 +829,7 @@ func (s *Server) createMinimalAccess(ctx context.Context, input *MinimalAccessIn
 				Authentication:   input.Body.Credential.Authentication,
 				Material:         input.Body.Credential.Material,
 				ModelAccess:      input.Body.Credential.ModelAccess,
+				CatalogPreviews:  input.Body.Credential.CatalogPreviews,
 				PolicyBindings:   input.Body.Credential.PolicyBindings,
 				ConcurrencyLimit: input.Body.Credential.ConcurrencyLimit,
 				Weight:           input.Body.Credential.Weight,
@@ -829,7 +840,9 @@ func (s *Server) createMinimalAccess(ctx context.Context, input *MinimalAccessIn
 			NativePassthroughMode:     input.Body.NativePassthroughMode,
 		})
 		return err
-	}, gateway.PublicationTarget{Kind: "minimal_access"})
+	}, func() []gateway.PublicationTarget {
+		return []gateway.PublicationTarget{credentialTarget("minimal_access", ids.UpstreamCredentialID, input.Body.Credential.CatalogPreviews)}
+	})
 	if err != nil {
 		return nil, err
 	}

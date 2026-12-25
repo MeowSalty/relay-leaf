@@ -151,8 +151,8 @@ func (s *Server) createUpstreamAccess(ctx context.Context, input *UpstreamAccess
 		return err
 	}, func() []gateway.PublicationTarget {
 		targets := make([]gateway.PublicationTarget, 0, len(group.CredentialIDs))
-		for _, id := range group.CredentialIDs {
-			targets = append(targets, gateway.PublicationTarget{Kind: "upstream_access", ID: id})
+		for i, id := range group.CredentialIDs {
+			targets = append(targets, credentialTarget("upstream_access", id, credentials[i].CatalogPreviews))
 		}
 		return targets
 	})

@@ -1153,6 +1153,13 @@
       "CatalogStatus": {
         "additionalProperties": false,
         "properties": {
+          "activity": {
+            "enum": [
+              "queued",
+              "refreshing"
+            ],
+            "type": "string"
+          },
           "last_attempt_at": {
             "format": "date-time",
             "type": "string"
@@ -1593,6 +1600,12 @@
             },
             "type": "object"
           },
+          "catalog_previews": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
           "concurrency_limit": {
             "additionalProperties": false,
             "properties": {
@@ -1817,6 +1830,12 @@
           "authentication": {
             "additionalProperties": {
               "$ref": "#/components/schemas/UpstreamAuth"
+            },
+            "type": "object"
+          },
+          "catalog_previews": {
+            "additionalProperties": {
+              "type": "string"
             },
             "type": "object"
           },
@@ -7084,6 +7103,9 @@
             },
             "type": "array"
           },
+          "credential_id": {
+            "type": "string"
+          },
           "material": {
             "type": "string"
           },
@@ -7533,6 +7555,9 @@
             ],
             "type": "string"
           },
+          "preview_token": {
+            "type": "string"
+          },
           "snapshot_id": {
             "type": "string"
           }
@@ -7691,10 +7716,14 @@
               "type": "string"
             },
             "type": "array"
+          },
+          "preview_token": {
+            "type": "string"
           }
         },
         "required": [
-          "models"
+          "models",
+          "preview_token"
         ],
         "type": "object"
       },
@@ -12445,7 +12474,7 @@
             ]
           }
         ],
-        "summary": "Fetch available models from an unsaved upstream configuration",
+        "summary": "Preview models using draft parameters and optionally the saved credential material",
         "tags": [
           "Catalog"
         ]

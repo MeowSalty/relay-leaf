@@ -71,6 +71,9 @@ func TestUpstreamCatalogInFlight(t *testing.T) {
 	if err := store.SaveUpstreamCatalog(ctx, source, []string{"prior"}); err != nil {
 		t.Fatal(err)
 	}
+	if err := runtime.Refresh(ctx); err != nil {
+		t.Fatal(err)
+	}
 	awaitOutbound := func() chan struct{} {
 		t.Helper()
 		select {
@@ -93,11 +96,22 @@ func TestUpstreamCatalogInFlight(t *testing.T) {
 	}
 
 	path := "/credentials/" + strconv.FormatInt(credentialID, 10)
+	checkActivity := func(refreshing bool) {
+		t.Helper()
+		for _, endpoint := range []string{"/catalog-status", "/catalog-models"} {
+			reply := adminCall(admin, http.MethodGet, path+endpoint+"?native_interface=openai", "", cookie)
+			if reply.Code != http.StatusOK || strings.Contains(reply.Body.String(), `"activity":"refreshing"`) != refreshing ||
+				(!refreshing && strings.Contains(reply.Body.String(), `"activity"`)) {
+				t.Fatalf("%s: refreshing=%v, got %d %s", endpoint, refreshing, reply.Code, reply.Body)
+			}
+		}
+	}
 	refreshed := make(chan *httptest.ResponseRecorder, 1)
 	go func() {
 		refreshed <- adminCall(admin, http.MethodPost, path+"/refresh-models", `{"native_interface":"openai","adopt_catalog":true}`, cookie)
 	}()
 	releaseRefresh := awaitOutbound()
+	checkActivity(true)
 	_, marks, err := store.GetUpstreamForEdit(ctx, ids.UpstreamID)
 	if err != nil {
 		t.Fatal(err)
@@ -112,6 +126,7 @@ func TestUpstreamCatalogInFlight(t *testing.T) {
 	if result := awaitResponse(refreshed); result.Code != http.StatusConflict || strings.Contains(result.Body.String(), `"late"`) {
 		t.Fatalf("incompatible result was accepted: %d %s", result.Code, result.Body)
 	}
+	checkActivity(false)
 	// Changing only the headers or only the query invalidates a read-only
 	// listing too, even when the endpoint, credentials and saved snapshot match.
 	for _, mutate := range []func(*database.ModelAccess){
@@ -126,6 +141,7 @@ func TestUpstreamCatalogInFlight(t *testing.T) {
 			refreshed <- adminCall(admin, http.MethodPost, path+"/refresh-models", `{"native_interface":"openai"}`, cookie)
 		}()
 		release := awaitOutbound()
+		checkActivity(false)
 		current, marks, err := store.GetUpstreamCredentialForEdit(ctx, credentialID)
 		if err != nil {
 			t.Fatal(err)

@@ -1222,6 +1222,10 @@ var structFieldEnums = map[structFieldKey][]any{
 		"current",
 		"refresh_failed",
 	},
+	{reflect.TypeFor[gateway.CatalogStatus](), "activity"}: {
+		"queued",
+		"refreshing",
+	},
 	{reflect.TypeFor[database.UpstreamCatalogModels](), "state"}: {
 		"absent",
 		"available",
@@ -2049,7 +2053,13 @@ func (s *Server) toProblem(ctx context.Context, err error) *Problem {
 		status, code, message = http.StatusConflict, CodeEditBaseline, err.Error()
 	case errors.Is(err, database.ErrCommitOutcomeUnknown):
 		status, code, message = http.StatusConflict, CodeCommitUnknown, "database commit outcome is unknown"
-	case errors.Is(err, database.ErrCatalogChanged), errors.Is(err, database.ErrCompactInProgress):
+	case errors.Is(err, database.ErrCatalogChanged):
+		status, code, message = http.StatusConflict, CodeConflict, err.Error()
+		if field = inputErrorField(err); field != "" {
+			details = &ProblemDetails{Reason: "catalog_changed"}
+			message = "catalog preview expired or the source changed; refresh the preview"
+		}
+	case errors.Is(err, database.ErrCompactInProgress):
 		status, code, message = http.StatusConflict, CodeConflict, err.Error()
 	case errors.As(err, &envLocked):
 		status, code, message = http.StatusBadRequest, CodeInvalidInput, envLocked.Error()

@@ -122,13 +122,19 @@
 ### 模型目录、快照留存与失败错误分类
 
 - **Models.dev 目录（`/catalog`、`/catalog/refresh`）**：首次拉取前返回空列表。数据库已记录版本但缺少可用索引且对应文件无法读取或核验时返回空列表与 `unavailable: true`（省略 `fetched_at`），已采纳跟随范围保留；调用 `POST /catalog/refresh`（可选空正文）成功刷新可恢复索引。按 `base_id` 查询时，`matches` 按各凭据当前有效名单精确对照（无匹配不禁止手工采纳，也不代表全部运行资格或实时可调用）；基准暂缺时 `base_found: false`，已保存关联与规则保持，采纳仍需人工提交精确规则（`mode: "exact", ignore_case: false`）。
-- **凭据 `model_access` 筛选与自动更新**：目录筛选支持省略（无目录贡献）、`{mode: "all"}`（完整快照全部 ID）、`{mode: "selected", selected: [...]}`（与完整快照交集，暂缺 ID 保留在声明中）与 `{mode: "regex", include?, exclude?}`（先留 `include` 再删 `exclude`，Go 正则默认区分大小写局部搜索，`(?i)` 可忽略大小写，无效表达式返回 `400 invalid_input`）。最终已采纳名单先从筛选结果扣除 `catalog_exclude`，再与手工 `models` 取并集（手工填写的 ID 始终保留）。开启 `auto_update` 须保存明确 `catalog_filter`，关闭时保留最近完整快照及其贡献；有效凭据启用自动更新后后台安排首轮与周期刷新，周期可通过系统设置 `catalog.upstream_refresh_interval_sec`（`GET`/`PATCH /system/settings` 的 `catalog` 分组）配置（默认 `3600` 秒 / 1 小时，范围 `300–604800` 秒；服务启动时也安排已启用凭据的首轮获取），保存回复独立于后台获取结果。
+- **凭据 `model_access` 筛选与自动更新** 目录筛选支持省略（无目录贡献）、`{mode: "all"}`（完整快照全部 ID）、`{mode: "selected", selected: [...]}`（与完整快照交集，暂缺 ID 保留在声明中）与 `{mode: "regex", include?, exclude?}`（先留 `include` 再删 `exclude`，Go 正则默认区分大小写局部搜索，`(?i)` 可忽略大小写，无效表达式返回 `400 invalid_input`）。最终已采纳名单先从筛选结果扣除 `catalog_exclude`，再与手工 `models` 取并集（手工填写的 ID 始终保留）。
+  - 开启 `auto_update` 须保存明确的 `catalog_filter`。同次保存采用的完整预览算作首轮结果，否则后台安排首轮获取。关闭自动更新会保留最近完整快照及其贡献。服务启动时也为已开启自动更新的有效接口安排首轮获取。
+  - 周期由系统设置 `catalog.upstream_refresh_interval_sec`（`GET`/`PATCH /system/settings` 的 `catalog` 分组）控制，默认 `3600` 秒，范围 `300–604800` 秒。保存回复独立于后台获取结果。
 - **显式刷新、预览与快照一致性**：
   - `POST /credentials/{id}/refresh-models` 默认只读返回完整候选供手工勾选；传 `adopt_catalog: true` 要求已有保存的 `catalog_filter`，完整成功后替换快照并重发布，失败或结果不完整时保留最近完整快照。
-  - `POST /upstream-models/preview` 为只读预览；`proxy_id` 省略或 `null` 表示直连且忽略进程代理环境变量，传入已保存 `proxy_id` 时服务端直接使用已保存代理及其认证材料，不向客户端回显代理密码。
+  - `POST /upstream-models/preview` 使用当前草稿获取完整目录，成功返回 `models`（可为空数组）及 `preview_token`，不写入配置或持久快照。新建时提供 `material`。编辑已有凭据时传 `credential_id`，省略 `material` 时服务端复用原材料，轮换时传新值。两种情况均提供具体有效的 `authentication`、`native_interface` 和 `base_url`。
+  - `proxy_id` 省略或 `null` 表示直连并忽略进程代理环境变量，指定代理时使用其已保存的认证材料。传 `credential_id` 时，凭据和所属上游须已启用，地址和代理编号须匹配该上游当前接口的有效地址与出口。响应不回显凭据材料或代理密码。
+  - `POST /credentials` 和 `PATCH /credentials/{id}` 的请求体可带 `"catalog_previews":{"openai":"<preview_token>"}`。组合接入、最小接入及新建并替换时放在对应凭据对象内。每个指定接口须绑定认证并设置 `catalog_filter`。在同一事务内核对预览和保存后的实际列举来源，按接口替换完整快照并应用最终筛选。未指定的接口保留原快照。随保存采用的预览可直接满足首次自动更新，无需二次请求。
+  - 预览标识限定在原管理身份、目标凭据和接口，最多有效 30 分钟。新建时仅适用于来源一致的新凭据。对已有凭据，同一管理身份在同一接口开始新一轮列举后，旧预览立即失效，即使新一轮失败或取消也不会恢复。服务重启、缓存淘汰、已保存目录变化或来源不符也可使标识失效。提交失效标识会返回 `409 conflict`、`details.reason: "catalog_changed"` 和对应的 `field`，整次提交回滚。客户端可重新预览或移除失效标识后提交。
   - `GET /credentials/{id}/catalog-models` 完整空名单返回 `state: "available"`、`total: 0` 与 `snapshot_id`；`absent` 时省略 `total` 和 `snapshot_id`；`refresh` 状态独立于已存快照。
-  - `POST /upstream-models/filter-preview` 的 `models` 与 `credential_id` 互斥（`models: []` 表示完整空名单，草稿沿用 `2 MiB` 上限）；附带 `snapshot_id` 可固定快照，内容已变返回 `409 conflict`；来源尚无完整快照时仅返回 `{"state": "absent"}`。
-  - `GET /credentials/{id}/catalog-status` 刷新失败保留已有完整名单及最近成功证据；重启后无运行期证据返回 `unknown`，不把未知当作成功或清空模型范围。
+  - `POST /upstream-models/filter-preview` 的 `models`、`credential_id`、`preview_token` 三者互斥。使用预览标识可核算完整预览，无需回传名单。自报 `models` 仅供计算，受 `2 MiB` 请求上限约束，`[]` 表示完整空名单。仅 `credential_id` 可附带 `snapshot_id` 固定已存快照，内容已变返回 `409 conflict`。来源尚无完整快照时仅返回 `{"state": "absent"}`。
+  - `GET /credentials/{id}/catalog-status` 与 `catalog-models` 中的 `refresh` 按凭据和原生接口返回相同结构。`state` 表示本进程对当前来源的最近一次已知结果（`unknown`、`current` 或 `refresh_failed`）。可选的 `activity` 表示自动更新排队中（`queued`）或正在刷新并采纳目录（`refreshing`），空闲时省略。只读预览不计入刷新。刷新期间保留上次结果，失败保留已有完整名单和最近成功时间。重启后无运行期证据时返回 `unknown`。
+  - 编辑凭据时仍按整个 `model_access` 校验保存基线。刷新结果按接口核验，单独修改其他接口的模型声明不会使当前接口的在途结果过期。修改本接口的声明或获取来源后，过时的刷新结果不能覆盖已保存目录。
 - **`catalog_fetch_failed` 错误分类**：`/catalog/refresh`、`/credentials/{id}/refresh-models` 与 `/upstream-models/preview` 的出站目录获取失败返回 `code: "catalog_fetch_failed"`（仅携带可公开失败类别与状态码；采纳回复丢失时通过已保存目录和发布状态核实）：
 
 | `details.kind` | HTTP | 含义 |

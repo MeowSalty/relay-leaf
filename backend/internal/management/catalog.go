@@ -42,7 +42,8 @@ type UpstreamModelsPreviewInput struct {
 
 // UpstreamModelsPreviewBody is the response body for POST /upstream-models/preview.
 type UpstreamModelsPreviewBody struct {
-	Models []string `json:"models"`
+	Models       []string `json:"models"`
+	PreviewToken string   `json:"preview_token"`
 }
 
 // UpstreamModelsPreviewResponse is the Huma response for POST /upstream-models/preview.
@@ -56,6 +57,7 @@ type UpstreamFilterPreviewRequest struct {
 	Access        database.ModelAccess     `json:"model_access"`
 	CredentialID  string                   `json:"credential_id,omitempty"`
 	SnapshotID    string                   `json:"snapshot_id,omitempty"`
+	PreviewToken  string                   `json:"preview_token,omitempty"`
 	Models        []string                 `json:"models,omitempty"`
 	IncludeModels bool                     `json:"include_models,omitempty"`
 }
@@ -137,7 +139,7 @@ func (s *Server) registerCatalogRoutes() {
 		OperationID: "previewUpstreamModels",
 		Method:      http.MethodPost,
 		Path:        "/upstream-models/preview",
-		Summary:     "Fetch available models from an unsaved upstream configuration",
+		Summary:     "Preview models using draft parameters and optionally the saved credential material",
 		Tags:        []string{"Catalog"},
 	}, routeOption{access: accessTokenConfigWrite, protected: true}, s.previewUpstreamModels)
 
@@ -242,22 +244,27 @@ func (s *Server) previewUpstreamModels(ctx context.Context, input *UpstreamModel
 	if err := s.store.DeliverAdmin(ctx, auth, func(database.AdminAccount) error { return nil }); err != nil {
 		return nil, err
 	}
-	models, err := s.runtime.PreviewUpstreamModels(ctx, input.Body)
+	models, token, err := s.runtime.PreviewUpstreamCatalog(ctx, input.Body)
 	if err != nil {
 		return nil, err
 	}
-	if models == nil {
-		models = []string{}
-	}
-	return &UpstreamModelsPreviewResponse{Body: UpstreamModelsPreviewBody{Models: models}}, nil
+	return &UpstreamModelsPreviewResponse{Body: UpstreamModelsPreviewBody{Models: models, PreviewToken: token}}, nil
 }
 
 func (s *Server) previewUpstreamFilter(ctx context.Context, input *UpstreamFilterPreviewInput) (*UpstreamFilterPreviewResponse, error) {
 	body := input.Body
-	if (body.CredentialID == "" && body.SnapshotID != "") || (body.CredentialID != "" && body.Models != nil) {
+	if (body.CredentialID == "" && body.SnapshotID != "") || (body.CredentialID != "" && body.Models != nil) ||
+		(body.PreviewToken != "" && (body.CredentialID != "" || body.Models != nil)) {
 		return nil, errInvalidInput
 	}
 	snapshot := body.Models
+	if body.PreviewToken != "" {
+		var err error
+		snapshot, err = s.store.CatalogPreviewModels(ctx, body.Native, body.PreviewToken)
+		if err != nil {
+			return nil, err
+		}
+	}
 	if body.CredentialID != "" {
 		id, err := parseID(body.CredentialID)
 		if err != nil {
@@ -287,6 +294,9 @@ func (s *Server) getCredentialCatalogModels(ctx context.Context, input *Credenti
 		return nil, err
 	}
 	native := database.NativeInterface(input.NativeInterface)
+	// Read progress first. A concurrent completion may then return a newer
+	// snapshot, but never a stale snapshot tagged with the completed refresh.
+	refresh := s.runtime.CredentialCatalogStatus(id, native)
 	models, err := s.store.ReadUpstreamCatalogModels(ctx, id, native)
 	if err != nil {
 		return nil, err
@@ -296,7 +306,7 @@ func (s *Server) getCredentialCatalogModels(ctx context.Context, input *Credenti
 	}
 	return &CredentialCatalogModelsResponse{Body: CredentialCatalogModelsBody{
 		UpstreamCatalogModels: models,
-		Refresh:               s.runtime.CredentialCatalogStatus(id, native),
+		Refresh:               refresh,
 	}}, nil
 }
 
