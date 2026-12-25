@@ -132,6 +132,9 @@ func createUpstreamCredential(ctx context.Context, tx transaction, input NewUpst
 	if err != nil {
 		return 0, err
 	}
+	if err := checkCredentialCatalogAuth(ctx, tx, input); err != nil {
+		return 0, err
+	}
 	if access != nil {
 		builder.SetModelAccess(access)
 	}

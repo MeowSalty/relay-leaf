@@ -169,6 +169,20 @@ func resolveInterfaceAuthentication(upstream UpstreamConfig, material string, na
 }
 
 func validAuthHeaderName(name string) bool {
+	if !validUpstreamHeaderName(name) {
+		return false
+	}
+	switch strings.ToLower(name) {
+	case "openai-organization", "openai-project", "openai-version", "openai-beta", "anthropic-version", "anthropic-beta",
+		"x-goog-user-project":
+		return false
+	default:
+		return true
+	}
+}
+
+// Connection and message framing are owned by the HTTP transport.
+func validUpstreamHeaderName(name string) bool {
 	if name == "" {
 		return false
 	}
@@ -183,9 +197,7 @@ func validAuthHeaderName(name string) bool {
 	switch strings.ToLower(name) {
 	case "host", "connection", "keep-alive", "proxy-connection", "proxy-authenticate", "proxy-authorization",
 		"transfer-encoding", "content-length", "trailer", "te", "upgrade", "expect", "http2-settings",
-		"content-type", "content-encoding", "accept-encoding",
-		"openai-organization", "openai-project", "openai-version", "openai-beta", "anthropic-version", "anthropic-beta",
-		"x-goog-user-project":
+		"content-type", "content-encoding", "accept-encoding":
 		return false
 	default:
 		return true

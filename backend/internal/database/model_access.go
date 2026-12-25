@@ -11,13 +11,21 @@ import (
 )
 
 type ModelAccess struct {
-	ResponseScope   string         `json:"response_scope,omitempty"`
-	Models          []string       `json:"models"`
-	CatalogPath     string         `json:"catalog_path,omitempty"`
-	CatalogFilter   *CatalogFilter `json:"catalog_filter,omitempty"`
-	CatalogExclude  []string       `json:"catalog_exclude,omitempty"`
-	AutoUpdate      bool           `json:"auto_update,omitempty"`
+	ResponseScope   string             `json:"response_scope,omitempty"`
+	Models          []string           `json:"models"`
+	CatalogPath     string             `json:"catalog_path,omitempty"`
+	CatalogHeaders  []CatalogParameter `json:"catalog_headers,omitempty"`
+	CatalogQuery    []CatalogParameter `json:"catalog_query,omitempty"`
+	CatalogFilter   *CatalogFilter     `json:"catalog_filter,omitempty"`
+	CatalogExclude  []string           `json:"catalog_exclude,omitempty"`
+	AutoUpdate      bool               `json:"auto_update,omitempty"`
 	catalogRevision string
+}
+
+// CatalogParameter is a non-secret, literal value used only when listing upstream models.
+type CatalogParameter struct {
+	Name  string `json:"name"`
+	Value string `json:"value"`
 }
 
 type storedModelAccess struct {
@@ -62,6 +70,11 @@ func normalizeModelDeclaration(native NativeInterface, declaration ModelAccess) 
 	if !supportsNativeInterface(native) {
 		return ModelAccess{}, fmt.Errorf("%w: invalid model access declaration", ErrInvalidUpstreamCredential)
 	}
+	if err := validateCatalogParameters("model_access."+string(native)+".", declaration.CatalogHeaders, declaration.CatalogQuery); err != nil {
+		return ModelAccess{}, err
+	}
+	declaration.CatalogHeaders = slices.Clone(declaration.CatalogHeaders)
+	declaration.CatalogQuery = slices.Clone(declaration.CatalogQuery)
 	if (!declaration.AdoptsCatalog() && (declaration.AutoUpdate || len(declaration.CatalogExclude) != 0)) ||
 		(declaration.CatalogPath != "" && !validUpstreamEndpointPath(declaration.CatalogPath, false)) {
 		return ModelAccess{}, fmt.Errorf("%w: invalid model source policy", ErrInvalidUpstreamCredential)

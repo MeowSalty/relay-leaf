@@ -119,6 +119,11 @@ func (s *Store) UpdateUpstreamCredential(ctx context.Context, id int64, edit Ups
 		if err != nil {
 			return err
 		}
+		if edit.ModelAccess != nil || len(edit.Authentication) > 0 {
+			if err := checkCredentialCatalogAuth(ctx, tx, after); err != nil {
+				return err
+			}
+		}
 		if err := checkEdit(edit.PolicyBindings, "credential", id, "policy_bindings", current.PolicyBindings); err != nil {
 			return err
 		}

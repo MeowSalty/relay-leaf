@@ -166,12 +166,29 @@ type UpstreamCatalogSource struct {
 }
 
 type UpstreamCatalogPreview struct {
-	Native         NativeInterface `json:"native_interface"`
-	BaseURL        string          `json:"base_url"`
-	CatalogPath    string          `json:"catalog_path"`
-	ProxyID        *string         `json:"proxy_id"`
-	Authentication UpstreamAuth    `json:"authentication"`
-	Material       string          `json:"material"`
+	Native         NativeInterface    `json:"native_interface"`
+	BaseURL        string             `json:"base_url"`
+	CatalogPath    string             `json:"catalog_path"`
+	CatalogHeaders []CatalogParameter `json:"catalog_headers,omitempty"`
+	CatalogQuery   []CatalogParameter `json:"catalog_query,omitempty"`
+	ProxyID        *string            `json:"proxy_id"`
+	Authentication UpstreamAuth       `json:"authentication"`
+	Material       string             `json:"material"`
+}
+
+// ListingRequest checks the current authentication before sending. Keeping
+// the resolved source lets the runtime attribute a conflict to this refresh.
+func (source UpstreamCatalogSource) ListingRequest() (UpstreamCatalogPreview, error) {
+	access := source.Declaration
+	prefix := "model_access." + string(source.Native) + "."
+	if err := checkCatalogAuthHeader(prefix, access.CatalogHeaders, source.Authentication); err != nil {
+		return UpstreamCatalogPreview{}, err
+	}
+	return UpstreamCatalogPreview{
+		Native: source.Native, BaseURL: source.BaseURL, CatalogPath: access.CatalogPath,
+		CatalogHeaders: access.CatalogHeaders, CatalogQuery: access.CatalogQuery,
+		Authentication: source.Authentication, Material: source.Material,
+	}, nil
 }
 
 type CatalogInputError struct {
@@ -208,6 +225,9 @@ func (input UpstreamCatalogPreview) Validate() error {
 	if err := validateCatalogAddress(input.BaseURL, input.CatalogPath, "base_url", "catalog_path"); err != nil {
 		return err
 	}
+	if err := validateCatalogParameters("", input.CatalogHeaders, input.CatalogQuery); err != nil {
+		return err
+	}
 	if input.ProxyID != nil {
 		if _, _, err := ParseOptionalProxyID(input.ProxyID); err != nil {
 			return &CatalogInputError{"proxy_id", "invalid_proxy_id", "invalid outbound proxy ID"}
@@ -215,6 +235,9 @@ func (input UpstreamCatalogPreview) Validate() error {
 	}
 	if !validConcreteUpstreamAuth(input.Authentication) {
 		return &CatalogInputError{"authentication", "invalid_authentication", "invalid model list authentication"}
+	}
+	if err := checkCatalogAuthHeader("", input.CatalogHeaders, input.Authentication); err != nil {
+		return err
 	}
 	if !validUpstreamMaterial(input.Material) || (input.Authentication.Mode == UpstreamAuthBearer && strings.ContainsAny(input.Material, " \t")) {
 		return &CatalogInputError{"material", "invalid_material", "invalid material for model list authentication"}
@@ -419,6 +442,9 @@ func PreviewCatalogFilter(native NativeInterface, access ModelAccess, snapshot [
 }
 
 func (s *Store) SaveUpstreamCatalog(ctx context.Context, source UpstreamCatalogSource, models []string) error {
+	if _, err := source.ListingRequest(); err != nil {
+		return err
+	}
 	models, err := normalizeModels(models)
 	if err != nil {
 		return err
