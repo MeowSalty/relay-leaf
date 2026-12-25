@@ -92,7 +92,13 @@ RelayLeaf 的所有控制面能力均通过同源 REST JSON 接口 **`/api/admin
 
 ### 上游目录请求
 
-`POST /upstream-models/preview` 在请求体顶层接受可选的 `catalog_headers` 和 `catalog_query`。保存凭据时将同名数组放在 `model_access.<接口族>` 下。每项包含字符串 `name` 和 `value`。`POST /credentials/{id}/refresh-models` 直接使用已保存的设置。使用示例与参数范围见[上游模型列表请求参数](/guide/concepts#上游模型列表请求参数)。
+`POST /upstream-models/preview` 使用草稿中的有效地址、认证方式、列表路径和可选的 `catalog_headers`、`catalog_query`。编辑已有凭据时传 `credential_id`，省略 `material` 即可复用已保存的密钥。地址和代理须与该上游一致。预览不会写入配置或更新已保存目录。
+
+成功后，将返回的 `preview_token` 传给 `POST /upstream-models/filter-preview` 可检查筛选结果。保存凭据时，把标识放在凭据请求的 `catalog_previews.<接口族>`，在 `model_access.<接口族>` 中配置相同请求参数和目录范围。预览失效时返回 `409 conflict` 和 `details.reason: "catalog_changed"`，需重新预览或移除对应标识再提交。
+
+`POST /credentials/{id}/refresh-models` 直接使用已保存的设置。参数示例见[上游模型列表请求参数](/guide/concepts#上游模型列表请求参数)。
+
+用 `GET /credentials/{id}/catalog-status?native_interface=openai` 查看该接口的刷新进度。`activity` 为 `queued` 时表示已排队，`refreshing` 表示正在刷新，空闲时省略。`state` 单独记录最近一次已知结果。刷新结束后，用相同的接口参数读取 `GET /credentials/{id}/catalog-models`，即可区分尚无目录（`absent`）和已保存的空目录（`available` 且 `total` 为 `0`）。
 
 名称或值不合法时，检查 `400 invalid_input` 的 `field` 和 `details.reason`。例如 `catalog_headers.0.name` 指向第一行请求头名称，原因码为 `invalid_catalog_header`。查询参数的原因码为 `invalid_catalog_query`。
 
