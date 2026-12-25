@@ -112,6 +112,37 @@ func TestUpstreamCatalogInFlight(t *testing.T) {
 	if result := awaitResponse(refreshed); result.Code != http.StatusConflict || strings.Contains(result.Body.String(), `"late"`) {
 		t.Fatalf("incompatible result was accepted: %d %s", result.Code, result.Body)
 	}
+	// Changing only the headers or only the query invalidates a read-only
+	// listing too, even when the endpoint, credentials and saved snapshot match.
+	for _, mutate := range []func(*database.ModelAccess){
+		func(access *database.ModelAccess) {
+			access.CatalogHeaders = []database.CatalogParameter{{Name: "OpenAI-Project", Value: "workspace-b"}}
+		},
+		func(access *database.ModelAccess) {
+			access.CatalogQuery = []database.CatalogParameter{{Name: "channel", Value: "new"}}
+		},
+	} {
+		go func() {
+			refreshed <- adminCall(admin, http.MethodPost, path+"/refresh-models", `{"native_interface":"openai"}`, cookie)
+		}()
+		release := awaitOutbound()
+		current, marks, err := store.GetUpstreamCredentialForEdit(ctx, credentialID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		access := current.ModelAccess[database.NativeOpenAI]
+		mutate(&access)
+		current.ModelAccess[database.NativeOpenAI] = access
+		if err := store.UpdateUpstreamCredential(ctx, credentialID, database.UpstreamCredentialEdit{
+			ModelAccess: &database.FieldEdit[map[database.NativeInterface]database.ModelAccess]{Baseline: marks.ModelAccess, Value: current.ModelAccess},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		close(release)
+		if result := awaitResponse(refreshed); result.Code != http.StatusConflict || strings.Contains(result.Body.String(), `"late"`) {
+			t.Fatalf("listing with outdated parameters was delivered: %d %s", result.Code, result.Body)
+		}
+	}
 	catalog := adminCall(admin, http.MethodGet, path+"/catalog-models?native_interface=openai", "", cookie)
 	if catalog.Code != http.StatusOK || !strings.Contains(catalog.Body.String(), `"models":["prior"]`) {
 		t.Fatalf("prior snapshot was lost: %d %s", catalog.Code, catalog.Body)

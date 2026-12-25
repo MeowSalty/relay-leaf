@@ -1095,6 +1095,22 @@
         ],
         "type": "object"
       },
+      "CatalogParameter": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "value": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "value"
+        ],
+        "type": "object"
+      },
       "CatalogSettings": {
         "additionalProperties": false,
         "properties": {
@@ -3366,8 +3382,20 @@
           "catalog_filter": {
             "$ref": "#/components/schemas/CatalogFilter"
           },
+          "catalog_headers": {
+            "items": {
+              "$ref": "#/components/schemas/CatalogParameter"
+            },
+            "type": "array"
+          },
           "catalog_path": {
             "type": "string"
+          },
+          "catalog_query": {
+            "items": {
+              "$ref": "#/components/schemas/CatalogParameter"
+            },
+            "type": "array"
           },
           "models": {
             "items": {
@@ -3399,8 +3427,20 @@
           "catalog_filter": {
             "$ref": "#/components/schemas/CatalogFilter"
           },
+          "catalog_headers": {
+            "items": {
+              "$ref": "#/components/schemas/CatalogParameter"
+            },
+            "type": "array"
+          },
           "catalog_path": {
             "type": "string"
+          },
+          "catalog_query": {
+            "items": {
+              "$ref": "#/components/schemas/CatalogParameter"
+            },
+            "type": "array"
           },
           "models": {
             "items": {
@@ -7029,8 +7069,20 @@
           "base_url": {
             "type": "string"
           },
+          "catalog_headers": {
+            "items": {
+              "$ref": "#/components/schemas/CatalogParameter"
+            },
+            "type": "array"
+          },
           "catalog_path": {
             "type": "string"
+          },
+          "catalog_query": {
+            "items": {
+              "$ref": "#/components/schemas/CatalogParameter"
+            },
+            "type": "array"
           },
           "material": {
             "type": "string"

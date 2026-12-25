@@ -147,11 +147,37 @@
 | `invalid_native_interface` | `native_interface` |
 | `invalid_base_url` | `base_url`、`default_base_url` 或 `connections.<interface>.base_url` |
 | `invalid_catalog_path` | `catalog_path` 或 `model_access.<interface>.catalog_path` |
+| `invalid_catalog_header`、`invalid_catalog_query` | `catalog_headers`、`catalog_query` 或具体的 `.<从 0 开始的下标>.name` / `.value`。凭据配置带 `model_access.<interface>.` 前缀，组合新建再带 `credentials.<下标>.` 前缀 |
 | `invalid_proxy_id`、`proxy_not_found` | `proxy_id` |
 | `invalid_authentication`、`invalid_material` | `authentication`、`material` |
 | `missing_connection`、`missing_authentication` | `connections.<interface>`、`authentication.<interface>` 或 `connections.<interface>.default_authentication` |
 | `upstream_disabled`、`credential_disabled` | `upstream.enabled`、`enabled` |
 | `missing_catalog_filter` | `model_access.<interface>.catalog_filter` |
+
+### 获取上游模型列表时的静态参数
+
+凭据的 `model_access.<interface>` 和 `POST /upstream-models/preview` 请求体在 `catalog_path` 同级接受两组可选参数。例如某个上游使用租户头和版本参数时，模型配置可写为
+
+```json
+{
+  "model_access": {
+    "openai": {
+      "catalog_headers": [{ "name": "X-Tenant-ID", "value": "tenant-example" }],
+      "catalog_query": [{ "name": "api-version", "value": "2024-10-21" }],
+      "catalog_filter": { "mode": "all" }
+    }
+  }
+}
+```
+
+每组最多 32 项。名称为 1–128 字节，值为 1–4096 个 UTF-8 字节，禁止控制字符和全空白值。参数均按普通配置保存和回读，具有 `read` 权限的管理 API 令牌也能读取。密钥只填入凭据材料。参数不执行模板或脚本。
+
+| 字段 | 名称和值 | 保护范围 |
+| --- | --- | --- |
+| `catalog_headers` | HTTP 请求头名称，忽略大小写判重。值不能带首尾空白 | 禁止有效认证头、常用密钥头、Cookie、Host、传输控制、转发来源、范围与缓存条件头，以及固定的 `Accept` 和 `Anthropic-Version` 等 |
+| `catalog_query` | 名称支持 ASCII 字母、数字、点、下划线、波浪号、连字符和成对的方括号后缀。区分大小写判重。值由服务端编码 | 忽略大小写拒绝认证和分页参数，包括 `key`、`api_key`、`access_token`、`after_id`、`before_id`、`pageToken`、`pageSize`、`limit` 等，另保留 `alt` |
+
+手动获取和自动更新只使用已保存的参数，每页保持一致。修改参数后，旧来源的在途结果不能覆盖当前名单，最近完整快照保留至下一次成功采纳。若后续修改上游默认认证造成同名冲突，获取在发出请求前失败。附加参数不传给正常模型调用、本地模型发现或 Models.dev。
 
 ### 诊断文本通道、动态分层、会话来源与 Responses 共享范围
 

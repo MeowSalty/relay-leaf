@@ -220,6 +220,17 @@ func TestUpstreamCatalogProblems(t *testing.T) {
 		before := calls.Load()
 		check(t, preview(upstream.URL, "/%0Amodels"), 400, "invalid_input", "catalog_path", details{Reason: "invalid_catalog_path"})
 		check(t, preview(upstream.URL+"/%0D", ""), 400, "invalid_input", "base_url", details{Reason: "invalid_base_url"})
+		for _, tc := range []struct{ params, field, reason string }{
+			{`"catalog_headers":[{"name":"Host","value":"example.test"}]`, "catalog_headers.0.name", "invalid_catalog_header"},
+			{`"catalog_headers":[{"name":"x-tenant","value":"one\r\ntwo"}]`, "catalog_headers.0.value", "invalid_catalog_header"},
+			{`"catalog_headers":[{"name":"X-Auth","value":"other"}]`, "catalog_headers.0.name", "invalid_catalog_header"},
+			{`"catalog_query":[{"name":"PageToken","value":"first"}]`, "catalog_query.0.name", "invalid_catalog_query"},
+			{`"catalog_query":[{"name":"key","value":"other"}]`, "catalog_query.0.name", "invalid_catalog_query"},
+		} {
+			body := fmt.Sprintf(`{"native_interface":"openai","base_url":%q,"authentication":{"mode":"header","header_name":"x-auth"},"material":%q,%s}`,
+				upstream.URL, material, tc.params)
+			check(t, adminCall(admin, http.MethodPost, previewPath, body, cookie), 400, "invalid_input", tc.field, details{Reason: tc.reason})
+		}
 		if calls.Load() != before {
 			t.Fatal("an invalid draft reached the upstream")
 		}

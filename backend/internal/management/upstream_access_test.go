@@ -53,11 +53,16 @@ func testDailyUpstreamAccess(t *testing.T, config database.Config) {
 	var listState atomic.Int32
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		if req.URL.Path == "/tenant/messages" && req.Method == http.MethodPost && req.Header.Get("Authorization") == "Bearer fixture-token" {
+			if req.Header.Get("Anthropic-Workspace-Id") != "" || req.URL.Query().Has("channel") {
+				t.Error("catalog parameters leaked into a model call")
+			}
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = io.Copy(w, req.Body)
 			return
 		}
-		if req.URL.Path != "/tenant/catalog" || req.Header.Get("Authorization") != "Bearer fixture-token" {
+		if req.URL.Path != "/tenant/catalog" || req.Header.Get("Authorization") != "Bearer fixture-token" ||
+			req.Header.Get("Anthropic-Workspace-Id") != "workspace-a" || req.Header.Get("Anthropic-Version") != "2023-06-01" ||
+			req.URL.Query().Get("channel") != "A+B & 东/西#1" || len(req.URL.Query()["channel"]) != 1 {
 			t.Errorf("catalog request: %s %s", req.Method, req.URL.Path)
 			w.WriteHeader(http.StatusBadRequest)
 			return
@@ -77,13 +82,17 @@ func testDailyUpstreamAccess(t *testing.T, config database.Config) {
 	}))
 	t.Cleanup(upstream.Close)
 
-	preview := `{"native_interface":"anthropic","base_url":"` + upstream.URL + `/tenant","catalog_path":"catalog","authentication":{"mode":"bearer"},"material":"fixture-token"}`
+	const params = `"catalog_headers":[{"name":"anthropic-workspace-id","value":"workspace-a"}],"catalog_query":[{"name":"channel","value":"A+B & 东/西#1"}]`
+	preview := `{"native_interface":"anthropic","base_url":"` + upstream.URL + `/tenant","catalog_path":"catalog",` + params + `,"authentication":{"mode":"bearer"},"material":"fixture-token"}`
 	requireText(call(http.MethodPost, "/upstream-models/preview", preview, http.StatusOK), `"models":["first","second"]`)
 	requireText(call(http.MethodGet, "/upstreams", "", http.StatusOK), `"items":[]`)
 	requireText(call(http.MethodGet, "/publication", "", http.StatusOK), `"items":[]`)
 
 	upstreamInput := `"upstream":{"default_base_url":"` + upstream.URL + `/tenant","connections":{"anthropic":{"endpoints":{"v1/messages":"/messages","v1/count_tokens":""}},"gemini":{"base_url":"https://gemini.test","endpoints":{"v1beta/generate":"v1beta/models/{model}:generateContent"}}}}`
-	primary := `{"material":"fixture-token","authentication":{"anthropic":{"mode":"bearer"}},"model_access":{"anthropic":{"catalog_path":"catalog"}}}`
+	primary := `{"material":"fixture-token","authentication":{"anthropic":{"mode":"bearer"}},"model_access":{"anthropic":{"catalog_path":"catalog",` + params + `}}}`
+	invalid := strings.Replace(primary, "anthropic-workspace-id", "Authorization", 1)
+	requireText(call(http.MethodPost, "/upstream-access", `{`+upstreamInput+`,"credentials":[`+primary+`,`+invalid+`]}`, http.StatusBadRequest),
+		`"field":"credentials.1.model_access.anthropic.catalog_headers.0.name"`, `"reason":"invalid_catalog_header"`)
 	bad := `{` + upstreamInput + `,"credentials":[` + primary + `,{"material":"bad material","authentication":{"anthropic":{"mode":"bearer"}}}]}`
 	requireText(call(http.MethodPost, "/upstream-access", bad, http.StatusBadRequest), `"field":"credentials.1"`)
 	requireText(call(http.MethodGet, "/upstreams", "", http.StatusOK), `"items":[]`)
@@ -105,6 +114,7 @@ func testDailyUpstreamAccess(t *testing.T, config database.Config) {
 	credentialPath := "/credentials/" + ids.CredentialIDs[0]
 	requireText(call(http.MethodGet, upstreamPath, "", http.StatusOK), upstream.URL+"/tenant/messages", "https://gemini.test/v1beta/models/{model}:generateContent")
 	scope := call(http.MethodGet, upstreamPath+"/credentials", "", http.StatusOK)
+	requireText(scope, `"catalog_headers":[{"name":"anthropic-workspace-id","value":"workspace-a"}]`, `"catalog_query":[{"name":"channel"`)
 	requireText(scope, `"material_set":true`, `"id":"`+ids.CredentialIDs[1]+`"`, `"display_name":"Secondary"`)
 	if strings.Contains(scope, "fixture-token") {
 		t.Fatal("ordinary credential list returned material")
@@ -137,7 +147,11 @@ func testDailyUpstreamAccess(t *testing.T, config database.Config) {
 		call(http.MethodPatch, credentialPath, string(edit), status)
 		return detail.Marks.ModelAccess
 	}
-	access := database.ModelAccess{CatalogPath: "catalog"}
+	access := database.ModelAccess{
+		CatalogPath:    "catalog",
+		CatalogHeaders: []database.CatalogParameter{{Name: "anthropic-workspace-id", Value: "workspace-a"}},
+		CatalogQuery:   []database.CatalogParameter{{Name: "channel", Value: "A+B & 东/西#1"}},
+	}
 	editAccess(access, http.StatusOK)
 	if result := call(http.MethodPost, refreshPath, fetch, http.StatusOK); strings.Contains(result, `"result"`) {
 		t.Fatalf("read-only listing returned a save result: %s", result)

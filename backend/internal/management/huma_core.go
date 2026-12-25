@@ -1285,12 +1285,13 @@ var sharedInputSchemas = map[reflect.Type][]string{
 // sharedIdenticalSchemas lists structs reused verbatim across responses and
 // requests (identical required fields and no nested sharedInputSchemas).
 var sharedIdenticalSchemas = map[reflect.Type]bool{
-	reflect.TypeFor[database.Routing]():         true,
-	reflect.TypeFor[database.RetryRule]():       true,
-	reflect.TypeFor[sessionkey.Source]():        true,
-	reflect.TypeFor[database.CatalogFilter]():   true,
-	reflect.TypeFor[database.UpstreamAuth]():    true,
-	reflect.TypeFor[database.UpstreamRuntime](): true,
+	reflect.TypeFor[database.Routing]():          true,
+	reflect.TypeFor[database.RetryRule]():        true,
+	reflect.TypeFor[sessionkey.Source]():         true,
+	reflect.TypeFor[database.CatalogFilter]():    true,
+	reflect.TypeFor[database.CatalogParameter](): true,
+	reflect.TypeFor[database.UpstreamAuth]():     true,
+	reflect.TypeFor[database.UpstreamRuntime]():  true,
 }
 
 // adaptRequestSchema rewrites references to shared response/request structs into
