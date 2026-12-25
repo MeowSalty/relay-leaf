@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -138,7 +139,7 @@ func TestAnthropicFetchRequiresEveryPageAndKeepsExactIDs(t *testing.T) {
 func TestGeminiPaginationTreatsTokenOnlyAsQueryValue(t *testing.T) {
 	const cursor = "https://unrelated.example/list?x=1&y=2"
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
-		if request.URL.EscapedPath() != "/proxy%2Ftenant/v1beta/models" {
+		if request.URL.EscapedPath() != "/proxy%2Ftenant/v1beta/models" || request.URL.Query().Get("tenant") != "one&two+3" {
 			t.Error("wrong listing route")
 		}
 		switch request.URL.Query().Get("pageToken") {
@@ -151,7 +152,11 @@ func TestGeminiPaginationTreatsTokenOnlyAsQueryValue(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	values, err := FetchUpstream(context.Background(), nil, Request{BaseURL: server.URL + "/proxy%2Ftenant", Format: Gemini})
+	query := url.Values{"tenant": {"one&two+3"}}
+	values, err := FetchUpstream(context.Background(), nil, Request{BaseURL: server.URL + "/proxy%2Ftenant", Format: Gemini, Query: query})
+	if query.Has("pageToken") {
+		t.Error("pagination modified the caller's static parameters")
+	}
 	if err != nil || !reflect.DeepEqual(values, []string{"Exact/Model", "other"}) {
 		t.Fatalf("catalog values %v, error %v", values, err)
 	}

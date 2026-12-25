@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/url"
@@ -39,6 +40,7 @@ type Request struct {
 	Version string
 	Format  Format
 	Header  http.Header
+	Query   url.Values
 }
 
 type UpstreamFailureKind string
@@ -94,11 +96,12 @@ func FetchUpstream(ctx context.Context, client *http.Client, request Request) ([
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	headers := request.Header.Clone()
+	query := make(url.Values, len(request.Query)+1)
+	maps.Copy(query, request.Query)
 	var cursor string
 	seen := make(map[string]bool)
 	var ids []string
 	for range maxPages {
-		query := make(url.Values)
 		if cursor != "" {
 			switch request.Format {
 			case Anthropic:
