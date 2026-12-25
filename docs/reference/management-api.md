@@ -90,6 +90,12 @@ RelayLeaf 的所有控制面能力均通过同源 REST JSON 接口 **`/api/admin
 | **系统设置与数据维护** | `GET /system/settings` · `PATCH /system/settings`<br>`GET /system/overview`<br>`POST /system/maintenance/cleanup` | 读取与分段乐观编辑 5 组系统设置（观测留存、自动清理、目录刷新、动态健康与隔离、会话与缓存时限；`PATCH` 仅密码会话，拒绝修改环境变量锁定字段）；查询运行概览、表记录规模、缓存与数据库占用（不暴露本地路径、DSN 或密钥）；按动作触发观测回收、过期绑定清理、失效令牌清理、孤立缓存清扫或 SQLite `VACUUM` 空间整理（仅密码会话） |
 | **历史观测与统计** | `GET /observations` · `GET /observations/stats`<br>`GET /observations/attempts` · `GET /observations/attempts/stats`<br>`GET /observations/analytics`<br>`GET /observations/{id}/diagnostics`<br>`POST /observations/clear` | 游标分页查询请求与尝试历史（`coverage` 统一返回结构化对象 `{"state":"unverified","scope":"global","known_gaps":[...]}`）；请求级与多维分组统计；基于两级 UTC 预聚合的趋势、多维排行与错误诊断分析；查看结构化与可选脱敏诊断文本；按时间点清理主记录、诊断文本或按桶边界清理预聚合（支持 `include_rollups` 与 `scope: "rollup"`，清理仅密码会话） |
 
+### 上游目录请求
+
+`POST /upstream-models/preview` 在请求体顶层接受可选的 `catalog_headers` 和 `catalog_query`。保存凭据时将同名数组放在 `model_access.<接口族>` 下。每项包含字符串 `name` 和 `value`。`POST /credentials/{id}/refresh-models` 直接使用已保存的设置。使用示例与参数范围见[上游模型列表请求参数](/guide/concepts#上游模型列表请求参数)。
+
+名称或值不合法时，检查 `400 invalid_input` 的 `field` 和 `details.reason`。例如 `catalog_headers.0.name` 指向第一行请求头名称，原因码为 `invalid_catalog_header`。查询参数的原因码为 `invalid_catalog_query`。
+
 ::: tip 查看 OpenAPI 规范与行为契约
 - 机器可读的完整端点、DTO 与错误 Schema：查阅代码仓库中的 `api/openapi.json`（OpenAPI 3.1.0，由 `task api:gen` 导出，可用于生成多语言客户端类型）。
 - 并发、安全边界、运行态与 Starlark 回调行为契约：查阅代码仓库中的 `api/management.md`。
