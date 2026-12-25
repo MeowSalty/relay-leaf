@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/url"
 	"reflect"
 	"strings"
 	"time"
@@ -53,10 +54,11 @@ func (r *Runtime) fetchUpstreamCatalog(ctx context.Context, id int64, native dat
 			Message: "save a directory filter before adopting the upstream model list",
 		}
 	}
-	models, err := r.fetchUpstreamModelsWithProxy(ctx, database.UpstreamCatalogPreview{
-		Native: source.Native, BaseURL: source.BaseURL, CatalogPath: source.Declaration.CatalogPath,
-		Authentication: source.Authentication, Material: source.Material,
-	}, source.Proxy)
+	var models []string
+	input, err := source.ListingRequest()
+	if err == nil {
+		models, err = r.fetchUpstreamModelsWithProxy(ctx, input, source.Proxy)
+	}
 	if err != nil {
 		if adopt {
 			current, readErr := r.store.UpstreamCatalogSource(ctx, id, native)
@@ -127,7 +129,13 @@ func scrubCatalogFailure(err error, secrets ...string) {
 }
 
 func fetchUpstreamModelsWithClient(ctx context.Context, client *http.Client, input database.UpstreamCatalogPreview) ([]string, error) {
-	request := catalog.Request{BaseURL: input.BaseURL, Path: input.CatalogPath, Header: make(http.Header)}
+	request := catalog.Request{BaseURL: input.BaseURL, Path: input.CatalogPath, Header: make(http.Header), Query: make(url.Values)}
+	for _, header := range input.CatalogHeaders {
+		request.Header.Set(header.Name, header.Value)
+	}
+	for _, param := range input.CatalogQuery {
+		request.Query.Set(param.Name, param.Value)
+	}
 	switch input.Native {
 	case database.NativeOpenAI:
 		request.Format = catalog.OpenAI
@@ -305,7 +313,8 @@ type catalogRefresh struct {
 
 func catalogIdentity(baseURL, material string, auth database.UpstreamAuth, declaration database.ModelAccess, proxy *database.ExecutionOutboundProxy) [sha256.Size]byte {
 	proxySig := proxySignature(proxy)
-	data, _ := json.Marshal([]any{baseURL, material, auth, declaration.CatalogPath, proxySig[:]})
+	data, _ := json.Marshal([]any{baseURL, material, auth, declaration.CatalogPath,
+		declaration.CatalogHeaders, declaration.CatalogQuery, proxySig[:]})
 	return sha256.Sum256(data)
 }
 

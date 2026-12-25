@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -28,6 +29,9 @@ func TestAutomaticCatalogStartsOnStartupAndEnable(t *testing.T) {
 	requests := make(chan int32, 4)
 	unblock := make(chan struct{})
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if req.Header.Get("OpenAI-Project") != "project-a" || req.URL.Query().Get("api-version") != "v2" {
+			t.Error("automatic fetch omitted saved model list parameters")
+		}
 		ordinal := calls.Add(1)
 		requests <- ordinal
 		if ordinal == 2 {
@@ -42,11 +46,17 @@ func TestAutomaticCatalogStartsOnStartupAndEnable(t *testing.T) {
 	t.Cleanup(upstream.Close)
 
 	const native = database.NativeOpenAI
-	access := database.ModelAccess{AutoUpdate: true, CatalogFilter: &database.CatalogFilter{Mode: "all"}}
+	access := database.ModelAccess{
+		AutoUpdate: true, CatalogFilter: &database.CatalogFilter{Mode: "all"},
+		CatalogHeaders: []database.CatalogParameter{{Name: "OpenAI-Project", Value: "project-a"}, {Name: "X-Team", Value: "team-1"}},
+		CatalogQuery:   []database.CatalogParameter{{Name: "api-version", Value: "v2"}},
+	}
 	created, err := store.CreateUpstreamAccessGroup(ctx, database.UpstreamConfig{
-		DefaultBaseURL: &upstream.URL, Connections: map[database.NativeInterface]database.UpstreamConnection{native: {}},
+		DefaultBaseURL: &upstream.URL, Connections: map[database.NativeInterface]database.UpstreamConnection{native: {
+			DefaultAuthentication: &database.UpstreamAuth{Mode: database.UpstreamAuthBearer},
+		}},
 	}, []database.NewUpstreamCredential{{
-		Material: "fixture-token", Authentication: map[database.NativeInterface]database.UpstreamAuth{native: {Mode: database.UpstreamAuthBearer}},
+		Material: "fixture-token", Authentication: map[database.NativeInterface]database.UpstreamAuth{native: {Mode: database.UpstreamAuthInherit}},
 		ModelAccess: map[database.NativeInterface]database.ModelAccess{native: access},
 	}})
 	if err != nil {
@@ -125,5 +135,33 @@ func TestAutomaticCatalogStartsOnStartupAndEnable(t *testing.T) {
 		t.Fatal("refresh with an unchanged active declaration queued another fetch")
 	}
 	close(unblock)
+	awaitSnapshot("model-2")
+
+	// An independent upstream edit can make a previously valid header conflict.
+	_, marks, err := store.GetUpstreamForEdit(ctx, created.UpstreamID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = runtime.Change(ctx, func() error {
+		return store.UpdateUpstream(ctx, created.UpstreamID, database.UpstreamEdit{
+			Connections: map[database.NativeInterface]database.UpstreamConnectionEdit{native: {
+				DefaultAuthentication: &database.FieldEdit[*database.UpstreamAuth]{
+					Baseline: marks.Connections[native].DefaultAuthentication,
+					Value:    &database.UpstreamAuth{Mode: database.UpstreamAuthHeader, HeaderName: "x-team"},
+				},
+			}},
+		})
+	}, func() []PublicationTarget { return []PublicationTarget{{Kind: "upstream", ID: created.UpstreamID}} })
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _, err = runtime.fetchUpstreamCatalog(ctx, id, native, true, true)
+	var input *database.CatalogInputError
+	if !errors.As(err, &input) || input.Reason != "invalid_catalog_header" || calls.Load() != 2 {
+		t.Fatalf("expected local authentication conflict, got %v, calls=%d", err, calls.Load())
+	}
+	if status := runtime.CredentialCatalogStatus(id, native); status.State != "refresh_failed" || status.LastSuccessAt != nil {
+		t.Fatalf("status after authentication conflict = %+v", status)
+	}
 	awaitSnapshot("model-2")
 }
