@@ -38,6 +38,8 @@ HTTP 200 和正常结束都不能保证上游提供了用量。可在管理 API 
   - **总耗时**：`finished_at - started_at`。
 - **结果五分类**：`success_2xx`、`rate_limited_429`、`client_4xx`、`server_or_transport`、`canceled`。
 
+上游返回 HTTP `200` 后仍可能通过 SSE 报告生成失败，错误事件也可能完整交付（`committed`）。请求列表与详情按实际交付的那次尝试显示状态。`report.terminal` 为 `failed` 或 `error` 时显示「上游流式错误」，为 `incomplete` 时显示「上游响应未完成」。结果筛选和统计仍按 HTTP 状态与传输结果分类。
+
 ### 双视图用量与分组统计
 管理台「明细观测」页面（`/admin/observations`）及管理 API 提供两类精确明细统计视角：
 - **请求级统计（`GET /api/admin/v1/observations/stats?view=delivery|all`）**：

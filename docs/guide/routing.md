@@ -114,12 +114,13 @@ RelayLeaf 的所有调度策略都在 **Request Profile** 的 `routing` 字段�
 | `allow_retries` | `false` | 重试与故障转移总开关（含内置规则和 Starlark `continue`） |
 | `max_attempts` | `3` | 单请求总尝试次数（含首次），范围 `1`–`32` |
 | `allow_possible_duplicate` | `false` | 是否允许 Starlark 策略在请求可能已送达上游时主动申请重发 |
-| `retry_rules` | 空 | 最多 `16` 条按序优先匹配的精细规则，可针对不同状态码或传输错误单独指定 `mode`（`failover_only` / `failover_first` / `same_target_first` / `same_target_only`）、同目标次数上限与固定间隔 |
+| `retry_rules` | 空 | 最多 `16` 条，按顺序采用首条命中的规则。每条规则至少填写 `statuses`、`transport_errors`、`stream_errors` 中的一项，任一条件匹配即按该规则的 `mode`、次数上限和间隔调度 |
 | `retry_mode` | `failover_only` | 未命中 `retry_rules` 时的默认调度模式：`failover_only`（仅换源）、`failover_first`（优先换源，无候选再同渠道重试）、`same_target_first`（优先同渠道重试至上限再换源）或 `same_target_only`（仅同渠道重试） |
 | `same_target_max_attempts` | 等于 `max_attempts` | 默认策略允许同渠道重试时的单目标最大尝试次数（含首次），范围 `1`–`32` |
 | `same_target_retry_delay_ms` | `0` | 同渠道重试固定等待间隔，`0`–`30000` ms（切换其他候选始终 `0` ms） |
 | `failover_statuses` | 空 | 默认策略触发重试/故障转移的 HTTP 状态码列表（`400`–`599`，命中即允许重发） |
 | `failover_transport_errors` | 空 | 默认策略触发重试/故障转移的传输错误类别：`connect`、`timeout`、`write`、`response`、`other` |
+| `failover_stream_errors` | 空 | 默认策略下触发重试的 OpenAI Responses 流错误码，可选 `rate_limit_exceeded`、`server_error` |
 | `failover_duplicate_transport_errors` | 空 | 全局约束（含默认策略与 `retry_rules`）：允许在请求“已发送或发送结果未知”时仍继续重试的传输错误类别；`connect` 确认未发送无需勾选，`write`/`response`/`other` 与发包后的 `timeout` 须勾选才会重试 |
 
 ::: warning 安全硬边界
@@ -127,6 +128,24 @@ RelayLeaf 的所有调度策略都在 **Request Profile** 的 `routing` 字段�
 2. **提交后不重放**：一旦向上游客户端提交了响应头和业务字节（预提交 SSE 保活尚未发业务事件除外），绝不会静默发起二次尝试。
 3. **冷却前检**：执行同目标等待前，若该目标已被隔离挂起或剩余冷却时间大于本次固定等待间隔，网关会立即跳过等待（允许切换时直接故障转移）。
 :::
+
+### OpenAI Responses 早期流错误重试
+
+流错误重试默认关闭。在请求配置中开启失败重试后，可在「默认兜底策略」（`failover_stream_errors`）或「按错误分流规则」（`retry_rules[].stream_errors`）中选择 Responses 流错误。**勾选错误码即允许重发请求，可能产生额外费用。**
+
+```json
+{
+  "allow_retries": true,
+  "max_attempts": 3,
+  "retry_mode": "same_target_first",
+  "same_target_retry_delay_ms": 1000,
+  "failover_stream_errors": ["rate_limit_exceeded", "server_error"]
+}
+```
+
+网关在提交业务响应前预读 HTTP `2xx` 的未压缩 SSE，匹配 `response.failed` 的 `response.error.code` 或 `error` 的顶层 `code`。预读最多 `256 KiB`，最长等待 `5` 秒，遇到输出或未知事件会提前结束。后续流错误不再触发内置重试。
+
+分流规则未填写 `same_target_retry_delay_ms` 时继承默认间隔。流错误仅在实际间隔大于 `0` 时触发同上游重试。间隔为 `0` 时仍可按调度模式换源。
 
 ## 5. 被动冷却、自动隔离与动态健康分层
 

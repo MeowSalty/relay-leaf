@@ -77,6 +77,7 @@ RelayLeaf 直接承接 OpenAI、Anthropic 与 Gemini 三大原生协议族的无
 
 - **需要检查的请求体上限**：**`16 MiB`**（超限返回 `413 request_too_large`），读取等待上限 **`30 秒`**（超时返回 `408 request_timeout`）。支持检查 `Content-Encoding: gzip` 请求体（解压检查同样受 `16 MiB` 限制），未修改时按原压缩字节透传。
 - **二进制响应透传**：当上游返回非 `text/event-stream` 且 `Content-Type` 属于 `audio/*`、`image/*`、`video/*` 或 `application/octet-stream` 时，网关直接流式透传原始字节，跳过 `response_body` 策略窗口和正文观测缓存（`prepare_request`、`response_headers`、`attempt_result` 仍正常运行）。
+- **OpenAI Responses** 支持在提交业务响应前对未压缩 SSE 中的指定错误[自动重试](/guide/routing#openai-responses-早期流错误重试)，默认关闭。
 - **不支持的协议形态**：不支持 `multipart/form-data` 文件上传类接口、批处理查询/删除接口，以及 WebSocket 升级（上游返回 `101` 将被拒绝并返回 `502 upstream_upgrade`）。
 
 ## 5. 并发准入与常见网关拒绝错误码
