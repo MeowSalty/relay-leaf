@@ -43,6 +43,7 @@ type Store struct {
 	sqlitePath string
 	compactMu  sync.Mutex
 	directory  modelDirectory
+	previews   catalogPreviewCache
 	obsCountMu sync.Mutex
 	obsCount   int
 	obsKnown   bool

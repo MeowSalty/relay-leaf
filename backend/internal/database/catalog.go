@@ -166,6 +166,7 @@ type UpstreamCatalogSource struct {
 }
 
 type UpstreamCatalogPreview struct {
+	CredentialID   string             `json:"credential_id,omitempty"`
 	Native         NativeInterface    `json:"native_interface"`
 	BaseURL        string             `json:"base_url"`
 	CatalogPath    string             `json:"catalog_path"`
@@ -245,6 +246,20 @@ func (input UpstreamCatalogPreview) Validate() error {
 	return nil
 }
 
+func catalogConnection(upstream Upstream, credential UpstreamCredential, native NativeInterface) (UpstreamConnection, error) {
+	if !upstream.Enabled {
+		return UpstreamConnection{}, &CatalogInputError{"upstream.enabled", "upstream_disabled", "upstream is disabled"}
+	}
+	if !credential.Enabled {
+		return UpstreamConnection{}, &CatalogInputError{"enabled", "credential_disabled", "credential is disabled"}
+	}
+	connection, connected := upstream.EffectiveConnection(native)
+	if !connected {
+		return UpstreamConnection{}, &CatalogInputError{"connections." + string(native), "missing_connection", "saved connection is missing for this native interface"}
+	}
+	return connection, nil
+}
+
 func readUpstreamCatalogSource(ctx context.Context, tx transaction, id int64, native NativeInterface) (UpstreamCatalogSource, error) {
 	var material string
 	credential, err := readUpstreamCredential(ctx, tx, id, &material)
@@ -255,17 +270,11 @@ func readUpstreamCatalogSource(ctx context.Context, tx transaction, id int64, na
 	if err != nil {
 		return UpstreamCatalogSource{}, err
 	}
-	if !upstream.Enabled {
-		return UpstreamCatalogSource{}, &CatalogInputError{"upstream.enabled", "upstream_disabled", "upstream is disabled"}
-	}
-	if !credential.Enabled {
-		return UpstreamCatalogSource{}, &CatalogInputError{"enabled", "credential_disabled", "credential is disabled"}
+	connection, err := catalogConnection(upstream, credential, native)
+	if err != nil {
+		return UpstreamCatalogSource{}, err
 	}
 	connectionField := "connections." + string(native)
-	connection, connected := upstream.EffectiveConnection(native)
-	if !connected {
-		return UpstreamCatalogSource{}, &CatalogInputError{connectionField, "missing_connection", "saved connection is missing for this native interface"}
-	}
 	declaredAuth, authenticated := credential.Authentication[native]
 	if !authenticated {
 		return UpstreamCatalogSource{}, &CatalogInputError{"authentication." + string(native), "missing_authentication", "saved authentication is missing for this native interface"}
@@ -327,19 +336,27 @@ func (s *Store) ResolvePreviewProxy(ctx context.Context, proxyID *string) (*Exec
 	if proxyID == nil {
 		return nil, nil
 	}
+	var proxy *ExecutionOutboundProxy
+	err := s.readConfig(ctx, func(tx transaction) error {
+		var err error
+		proxy, err = readPreviewProxy(ctx, tx, proxyID)
+		return err
+	})
+	return proxy, err
+}
+
+func readPreviewProxy(ctx context.Context, tx transaction, proxyID *string) (*ExecutionOutboundProxy, error) {
+	if proxyID == nil {
+		return nil, nil
+	}
 	id, _, err := ParseOptionalProxyID(proxyID)
 	if err != nil {
 		return nil, &CatalogInputError{Field: "proxy_id", Reason: "invalid_proxy_id", Message: "invalid outbound proxy ID"}
 	}
-	var resolved ExecutionOutboundProxy
-	err = s.readConfig(ctx, func(tx transaction) error {
-		var err error
-		resolved, err = readExecutionOutboundProxy(ctx, tx, id)
-		if errors.Is(err, ErrOutboundProxyNotFound) {
-			return &CatalogInputError{Field: "proxy_id", Reason: "proxy_not_found", Message: "outbound proxy does not exist"}
-		}
-		return err
-	})
+	resolved, err := readExecutionOutboundProxy(ctx, tx, id)
+	if errors.Is(err, ErrOutboundProxyNotFound) {
+		return nil, &CatalogInputError{Field: "proxy_id", Reason: "proxy_not_found", Message: "outbound proxy does not exist"}
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -369,20 +386,41 @@ type UpstreamCatalogModels struct {
 	SnapshotID string   `json:"snapshot_id,omitempty"`
 }
 
+func readCatalogSnapshots(ctx context.Context, tx transaction, id int64) (map[string][]string, error) {
+	row, err := tx.UpstreamCredential.Query().Where(upstreamcredential.IDEQ(id)).Select(upstreamcredential.FieldModelSnapshot).Only(ctx)
+	if ent.IsNotFound(err) {
+		return nil, ErrUpstreamCredentialNotFound
+	}
+	if err != nil {
+		return nil, dbError("read upstream model catalog", err)
+	}
+	return row.ModelSnapshot, nil
+}
+
+func catalogSnapshotID(models []string) string {
+	if models == nil {
+		return ""
+	}
+	// Sorted IDs have no NUL bytes, so the separator preserves ID boundaries.
+	hash := sha256.New()
+	for _, model := range models {
+		hash.Write([]byte(model))
+		hash.Write([]byte{0})
+	}
+	return fmt.Sprintf("%x", hash.Sum(nil))
+}
+
 func (s *Store) ReadUpstreamCatalogModels(ctx context.Context, id int64, native NativeInterface) (UpstreamCatalogModels, error) {
 	result := UpstreamCatalogModels{State: "absent", Models: []string{}}
 	if err := validateCatalogNative(native); err != nil {
 		return result, err
 	}
 	err := s.readConfig(ctx, func(tx transaction) error {
-		row, err := tx.UpstreamCredential.Query().Where(upstreamcredential.IDEQ(id)).Select(upstreamcredential.FieldModelSnapshot).Only(ctx)
-		if ent.IsNotFound(err) {
-			return ErrUpstreamCredentialNotFound
-		}
+		snapshots, err := readCatalogSnapshots(ctx, tx, id)
 		if err != nil {
-			return dbError("read upstream model catalog", err)
+			return err
 		}
-		models, exists := row.ModelSnapshot[string(native)]
+		models, exists := snapshots[string(native)]
 		if !exists {
 			return nil
 		}
@@ -396,13 +434,7 @@ func (s *Store) ReadUpstreamCatalogModels(ctx context.Context, id int64, native 
 		result.State, result.Models = "available", models
 		total := len(models)
 		result.Total = &total
-		// Sorted IDs have no NUL bytes, so the separator preserves ID boundaries.
-		hash := sha256.New()
-		for _, model := range models {
-			hash.Write([]byte(model))
-			hash.Write([]byte{0})
-		}
-		result.SnapshotID = fmt.Sprintf("%x", hash.Sum(nil))
+		result.SnapshotID = catalogSnapshotID(models)
 		return nil
 	})
 	return result, err

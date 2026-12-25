@@ -37,6 +37,7 @@ type UpstreamCredential struct {
 }
 
 type NewUpstreamCredential struct {
+	CatalogPreviews  map[NativeInterface]string       `json:"catalog_previews,omitempty"`
 	ConcurrencyLimit int                              `json:"concurrency_limit"`
 	Weight           int                              `json:"weight"`
 	Priority         int                              `json:"priority"`
@@ -95,7 +96,7 @@ func (s *Store) CreateUpstreamCredential(ctx context.Context, input NewUpstreamC
 			return ErrDatabaseUninitialized
 		}
 
-		id, err = createUpstreamCredential(ctx, tx, input)
+		id, err = s.createUpstreamCredential(ctx, tx, input)
 		return err
 	})
 	if err != nil {
@@ -105,7 +106,7 @@ func (s *Store) CreateUpstreamCredential(ctx context.Context, input NewUpstreamC
 }
 
 // createUpstreamCredential requires an initialized schema in the caller's transaction.
-func createUpstreamCredential(ctx context.Context, tx transaction, input NewUpstreamCredential) (int64, error) {
+func (s *Store) createUpstreamCredential(ctx context.Context, tx transaction, input NewUpstreamCredential) (int64, error) {
 	if err := validateUpstreamCredential(input); err != nil {
 		return 0, err
 	}
@@ -128,11 +129,22 @@ func createUpstreamCredential(ctx context.Context, tx transaction, input NewUpst
 		SetNillableDisplayName(input.DisplayName).SetMaterial(input.Material).
 		SetConcurrencyLimit(input.ConcurrencyLimit).
 		SetWeight(input.Weight).SetPriority(input.Priority)
-	access, err := encodeModelAccess(input.ModelAccess)
+	input.ModelAccess, err = normalizeModelAccess(input.ModelAccess)
 	if err != nil {
 		return 0, err
 	}
 	if err := checkCredentialCatalogAuth(ctx, tx, input); err != nil {
+		return 0, err
+	}
+	if len(input.CatalogPreviews) != 0 {
+		snapshots, err := s.adoptCatalogPreviews(ctx, tx, UpstreamCredential{}, "", &input)
+		if err != nil {
+			return 0, err
+		}
+		builder.SetModelSnapshot(snapshots)
+	}
+	access, err := encodeNormalizedModelAccess(input.ModelAccess)
+	if err != nil {
 		return 0, err
 	}
 	if access != nil {

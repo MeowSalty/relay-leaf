@@ -7,6 +7,64 @@ import (
 	"testing"
 )
 
+func TestCatalogRefreshIsolatedByInterface(t *testing.T) {
+	testMaintenanceDatabases(t, func(t *testing.T, config Config) {
+		ctx, store := maintenanceStore(t, config)
+		base := "https://fixture.test"
+		up, err := store.CreateUpstream(ctx, UpstreamConfig{DefaultBaseURL: &base,
+			Connections: map[NativeInterface]UpstreamConnection{NativeOpenAI: {}, NativeGemini: {}}})
+		requireMaintenanceError(t, err, nil)
+		access := map[NativeInterface]ModelAccess{
+			NativeOpenAI: {AutoUpdate: true, CatalogFilter: &CatalogFilter{Mode: "selected", Selected: []string{"a", "b"}}},
+			NativeGemini: {Models: []string{"old"}, CatalogFilter: &CatalogFilter{Mode: "all"}},
+		}
+		id, err := store.CreateUpstreamCredential(ctx, NewUpstreamCredential{UpstreamID: up, Material: "fixture",
+			Authentication: map[NativeInterface]UpstreamAuth{NativeOpenAI: {Mode: UpstreamAuthBearer}, NativeGemini: {Mode: UpstreamAuthBearer}},
+			ModelAccess:    access})
+		requireMaintenanceError(t, err, nil)
+		saveDeclarations := func() {
+			t.Helper()
+			_, marks, err := store.GetUpstreamCredentialForEdit(ctx, id)
+			requireMaintenanceError(t, err, nil)
+			requireMaintenanceError(t, store.UpdateUpstreamCredential(ctx, id, UpstreamCredentialEdit{
+				ModelAccess: patchField(marks.ModelAccess, access),
+			}), nil)
+		}
+
+		// First give OpenAI a saved revision. Management edits supply only public fields.
+		geminiSource, err := store.UpstreamCatalogSource(ctx, id, NativeGemini)
+		requireMaintenanceError(t, err, nil)
+		openAI := access[NativeOpenAI]
+		openAI.Models = []string{"x", "y"}
+		access[NativeOpenAI] = openAI
+		saveDeclarations()
+		openAISource, err := store.UpstreamCatalogSource(ctx, id, NativeOpenAI)
+		requireMaintenanceError(t, err, nil)
+		requireMaintenanceError(t, store.SaveUpstreamCatalog(ctx, geminiSource, []string{"prior"}), nil)
+
+		// Equivalent spellings of the OpenAI declaration must survive a Gemini edit.
+		openAI.Models = []string{"y", "x", "y"}
+		openAI.CatalogFilter = &CatalogFilter{Mode: "selected", Selected: []string{"b", "a"}}
+		openAI.CatalogExclude = []string{}
+		openAI.CatalogHeaders = []CatalogParameter{}
+		openAI.CatalogQuery = []CatalogParameter{}
+		access[NativeOpenAI] = openAI
+		gemini := access[NativeGemini]
+		gemini.Models = []string{"new"}
+		access[NativeGemini] = gemini
+		saveDeclarations()
+		requireMaintenanceError(t, store.SaveUpstreamCatalog(ctx, openAISource, []string{"a"}), nil)
+		requireMaintenanceError(t, store.SaveUpstreamCatalog(ctx, geminiSource, []string{"late"}), ErrCatalogChanged)
+		for native, want := range map[NativeInterface]string{NativeOpenAI: "a", NativeGemini: "prior"} {
+			snapshot, err := store.ReadUpstreamCatalogModels(ctx, id, native)
+			requireMaintenanceError(t, err, nil)
+			if !slices.Equal(snapshot.Models, []string{want}) {
+				t.Fatalf("%s catalog = %v, want [%s]", native, snapshot.Models, want)
+			}
+		}
+	})
+}
+
 func TestPausedCatalogRejectsEarlierResult(t *testing.T) {
 	testMaintenanceDatabases(t, func(t *testing.T, config Config) {
 		ctx, store := maintenanceStore(t, config)

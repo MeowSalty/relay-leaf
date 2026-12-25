@@ -17,6 +17,7 @@ type NewMinimalAccess struct {
 }
 
 type NewMinimalAccessCredential struct {
+	CatalogPreviews  map[NativeInterface]string
 	PolicyBindings   []PolicyBinding
 	ConcurrencyLimit int
 	Weight           int
@@ -60,7 +61,7 @@ func (s *Store) CreateMinimalAccess(ctx context.Context, input NewMinimalAccess)
 		if err != nil {
 			return prefixFieldError("upstream", err)
 		}
-		ids.UpstreamCredentialID, err = createUpstreamCredential(ctx, tx, NewUpstreamCredential{
+		ids.UpstreamCredentialID, err = s.createUpstreamCredential(ctx, tx, NewUpstreamCredential{
 			UpstreamID:       ids.UpstreamID,
 			DisplayName:      input.Credential.DisplayName,
 			Labels:           input.Credential.Labels,
@@ -71,6 +72,7 @@ func (s *Store) CreateMinimalAccess(ctx context.Context, input NewMinimalAccess)
 			Weight:           input.Credential.Weight,
 			Priority:         input.Credential.Priority,
 			Material:         input.Credential.Material,
+			CatalogPreviews:  input.Credential.CatalogPreviews,
 		})
 		if err != nil {
 			return prefixFieldError("credential", err)

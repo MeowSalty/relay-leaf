@@ -47,7 +47,7 @@ func (s *Store) CreateUpstreamCredentialAndReplace(ctx context.Context, oldID in
 		if err := checkCredentialReferences(ctx, tx, oldID, selected); err != nil {
 			return err
 		}
-		newID, err = createUpstreamCredential(ctx, tx, input)
+		newID, err = s.createUpstreamCredential(ctx, tx, input)
 		if err != nil {
 			return prefixFieldError("credential", err)
 		}

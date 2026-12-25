@@ -48,6 +48,11 @@ func (access ModelAccess) UpdatesCatalogAutomatically() bool {
 	return access.AutoUpdate && access.AdoptsCatalog()
 }
 
+// SameCatalogIntent also distinguishes successive adoptions of the same source.
+func (access ModelAccess) SameCatalogIntent(other ModelAccess) bool {
+	return access.catalogRevision == other.catalogRevision
+}
+
 func normalizeModelAccess(access map[NativeInterface]ModelAccess) (map[NativeInterface]ModelAccess, error) {
 	if len(access) == 0 {
 		return nil, nil
@@ -73,8 +78,9 @@ func normalizeModelDeclaration(native NativeInterface, declaration ModelAccess) 
 	if err := validateCatalogParameters("model_access."+string(native)+".", declaration.CatalogHeaders, declaration.CatalogQuery); err != nil {
 		return ModelAccess{}, err
 	}
-	declaration.CatalogHeaders = slices.Clone(declaration.CatalogHeaders)
-	declaration.CatalogQuery = slices.Clone(declaration.CatalogQuery)
+	// Empty optional lists are omitted in storage and read back as nil.
+	declaration.CatalogHeaders = append([]CatalogParameter(nil), declaration.CatalogHeaders...)
+	declaration.CatalogQuery = append([]CatalogParameter(nil), declaration.CatalogQuery...)
 	if (!declaration.AdoptsCatalog() && (declaration.AutoUpdate || len(declaration.CatalogExclude) != 0)) ||
 		(declaration.CatalogPath != "" && !validUpstreamEndpointPath(declaration.CatalogPath, false)) {
 		return ModelAccess{}, fmt.Errorf("%w: invalid model source policy", ErrInvalidUpstreamCredential)
@@ -88,6 +94,9 @@ func normalizeModelDeclaration(native NativeInterface, declaration ModelAccess) 
 	}
 	if len(declaration.Models) == 0 {
 		declaration.Models = []string{}
+	}
+	if len(declaration.CatalogExclude) == 0 {
+		declaration.CatalogExclude = nil
 	}
 	if declaration.CatalogFilter != nil {
 		filter := *declaration.CatalogFilter
@@ -208,10 +217,9 @@ func (access ModelAccess) effectiveModels(matched []string) []string {
 	return slices.Compact(models)
 }
 
-func encodeModelAccess(access map[NativeInterface]ModelAccess) (map[string]json.RawMessage, error) {
-	normalized, err := normalizeModelAccess(access)
-	if err != nil || len(normalized) == 0 {
-		return nil, err
+func encodeNormalizedModelAccess(normalized map[NativeInterface]ModelAccess) (map[string]json.RawMessage, error) {
+	if len(normalized) == 0 {
+		return nil, nil
 	}
 	result := make(map[string]json.RawMessage, len(normalized))
 	for native, declaration := range normalized {

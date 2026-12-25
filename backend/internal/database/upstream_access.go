@@ -33,7 +33,7 @@ func (s *Store) CreateUpstreamAccessGroup(ctx context.Context, upstream Upstream
 			return err
 		}
 		var err error
-		group, err = createUpstreamAccessGroup(ctx, tx, upstream, credentials)
+		group, err = s.createUpstreamAccessGroup(ctx, tx, upstream, credentials)
 		return err
 	})
 	if err != nil {
@@ -50,7 +50,7 @@ func wrapUpstreamAccessError(prefix string, err error) error {
 	return &UpstreamAccessInputError{Field: prefix, Err: err}
 }
 
-func createUpstreamAccessGroup(ctx context.Context, tx transaction, upstream UpstreamConfig, credentials []NewUpstreamCredential) (UpstreamAccessGroup, error) {
+func (s *Store) createUpstreamAccessGroup(ctx context.Context, tx transaction, upstream UpstreamConfig, credentials []NewUpstreamCredential) (UpstreamAccessGroup, error) {
 	upstreamID, err := createUpstream(ctx, tx, upstream)
 	if err != nil {
 		return UpstreamAccessGroup{}, wrapUpstreamAccessError("upstream", err)
@@ -62,7 +62,7 @@ func createUpstreamAccessGroup(ctx context.Context, tx transaction, upstream Ups
 			return UpstreamAccessGroup{}, &UpstreamAccessInputError{Field: fmt.Sprintf("credentials.%d", index), Err: err}
 		}
 		credential.UpstreamID = upstreamID
-		credentialID, err := createUpstreamCredential(ctx, tx, credential)
+		credentialID, err := s.createUpstreamCredential(ctx, tx, credential)
 		if err != nil {
 			return UpstreamAccessGroup{}, wrapUpstreamAccessError(fmt.Sprintf("credentials.%d", index), err)
 		}

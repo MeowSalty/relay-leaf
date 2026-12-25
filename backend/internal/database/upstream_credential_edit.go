@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"fmt"
 	"maps"
+	"reflect"
 
 	"relay-leaf/backend/internal/database/ent/policysource"
 	"relay-leaf/backend/internal/database/ent/upstream"
@@ -29,6 +30,7 @@ type UpstreamCredentialEditMarks struct {
 
 // A nil authentication Value removes the configuration for that interface.
 type UpstreamCredentialEdit struct {
+	CatalogPreviews  map[NativeInterface]string                   `json:"catalog_previews,omitempty"`
 	ConcurrencyLimit *FieldEdit[int]                              `json:"concurrency_limit"`
 	Weight           *FieldEdit[int]                              `json:"weight"`
 	Priority         *FieldEdit[int]                              `json:"priority"`
@@ -148,7 +150,7 @@ func (s *Store) UpdateUpstreamCredential(ctx context.Context, id int64, edit Ups
 				return err
 			}
 		}
-		if edit.DisplayName != nil || edit.Labels != nil || edit.Material != nil || edit.ModelAccess != nil || edit.ConcurrencyLimit != nil || edit.Weight != nil || edit.Priority != nil {
+		if edit.DisplayName != nil || edit.Labels != nil || edit.Material != nil || edit.ModelAccess != nil || edit.ConcurrencyLimit != nil || edit.Weight != nil || edit.Priority != nil || len(edit.CatalogPreviews) != 0 {
 			update := tx.UpstreamCredential.UpdateOneID(id)
 			if edit.ConcurrencyLimit != nil {
 				if !validConcurrencyLimit(edit.ConcurrencyLimit.Value) {
@@ -181,14 +183,15 @@ func (s *Store) UpdateUpstreamCredential(ctx context.Context, id int64, edit Ups
 			if edit.Material != nil {
 				update.SetMaterial(after.Material)
 			}
-			if edit.ModelAccess != nil {
-				for native, declaration := range after.ModelAccess {
-					// Bind an in-flight refresh to the saved declaration, even
-					// if automation is paused and re-enabled before it returns.
-					declaration.catalogRevision = rand.Text()
-					after.ModelAccess[native] = declaration
+			if len(edit.CatalogPreviews) != 0 {
+				snapshots, err := s.adoptCatalogPreviews(ctx, tx, current, material, &after)
+				if err != nil {
+					return err
 				}
-				access, err := encodeModelAccess(after.ModelAccess)
+				update.SetModelSnapshot(snapshots)
+			}
+			if edit.ModelAccess != nil || len(edit.CatalogPreviews) != 0 {
+				access, err := encodeNormalizedModelAccess(after.ModelAccess)
 				if err != nil {
 					return err
 				}
@@ -227,8 +230,9 @@ func applyCredentialEdit(current UpstreamCredential, material string, edit Upstr
 	}
 	after := NewUpstreamCredential{
 		UpstreamID: current.UpstreamID, DisplayName: current.DisplayName, Labels: current.Labels, Material: material,
-		Authentication: make(map[NativeInterface]UpstreamAuth, len(current.Authentication)),
-		ModelAccess:    current.ModelAccess,
+		Authentication:  make(map[NativeInterface]UpstreamAuth, len(current.Authentication)),
+		ModelAccess:     current.ModelAccess,
+		CatalogPreviews: edit.CatalogPreviews,
 	}
 	maps.Copy(after.Authentication, current.Authentication)
 	if edit.DisplayName != nil {
@@ -245,7 +249,21 @@ func applyCredentialEdit(current UpstreamCredential, material string, edit Upstr
 		after.Material = edit.Material.Value
 	}
 	if edit.ModelAccess != nil {
-		after.ModelAccess = maps.Clone(edit.ModelAccess.Value)
+		access, err := normalizeModelAccess(edit.ModelAccess.Value)
+		if err != nil {
+			return NewUpstreamCredential{}, err
+		}
+		// Edits carry the entire map without internal revisions. Only invalidate
+		// a refresh on the affected interface, even across a pause and restart.
+		for native, declaration := range access {
+			previous, exists := current.ModelAccess[native]
+			declaration.catalogRevision = previous.catalogRevision
+			if !exists || !reflect.DeepEqual(previous, declaration) {
+				declaration.catalogRevision = rand.Text()
+			}
+			access[native] = declaration
+		}
+		after.ModelAccess = access
 	}
 	for native, field := range edit.Authentication {
 		if !supportsNativeInterface(native) {
