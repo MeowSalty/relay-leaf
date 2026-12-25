@@ -5531,6 +5531,16 @@
             },
             "type": "array"
           },
+          "stream_errors": {
+            "items": {
+              "enum": [
+                "rate_limit_exceeded",
+                "server_error"
+              ],
+              "type": "string"
+            },
+            "type": "array"
+          },
           "transport_errors": {
             "items": {
               "enum": [
@@ -5612,6 +5622,16 @@
             "items": {
               "format": "int64",
               "type": "integer"
+            },
+            "type": "array"
+          },
+          "failover_stream_errors": {
+            "items": {
+              "enum": [
+                "rate_limit_exceeded",
+                "server_error"
+              ],
+              "type": "string"
             },
             "type": "array"
           },

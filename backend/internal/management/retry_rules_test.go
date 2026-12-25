@@ -54,6 +54,14 @@ func TestProfileRetryRulesRoundTripAndValidation(t *testing.T) {
 			name:    "invalid mode",
 			routing: `{"allow_retries":true,"retry_rules":[{"statuses":[429],"mode":"bogus"}]}`,
 		},
+		{
+			name:    "unknown default stream error",
+			routing: `{"allow_retries":true,"failover_stream_errors":["custom_error"]}`,
+		},
+		{
+			name:    "unknown rule stream error",
+			routing: `{"allow_retries":true,"retry_rules":[{"stream_errors":["invalid_prompt"],"mode":"failover_only"}]}`,
+		},
 	} {
 		t.Run("post_invalid_"+tc.name, func(t *testing.T) {
 			body := `{
@@ -83,6 +91,7 @@ func TestProfileRetryRulesRoundTripAndValidation(t *testing.T) {
 			"allow_retries": true,
 			"max_attempts": 5,
 			"retry_mode": "failover_only",
+			"failover_stream_errors": ["server_error", "rate_limit_exceeded", "server_error"],
 			"retry_rules": [
 				{
 					"statuses": [503, 429, 503],
@@ -92,6 +101,10 @@ func TestProfileRetryRulesRoundTripAndValidation(t *testing.T) {
 				},
 				{
 					"transport_errors": ["timeout", "connect", "timeout"],
+					"mode": "failover_only"
+				},
+				{
+					"stream_errors": ["server_error", "server_error"],
 					"mode": "failover_only"
 				}
 			]
@@ -123,8 +136,12 @@ func TestProfileRetryRulesRoundTripAndValidation(t *testing.T) {
 		t.Fatal(err)
 	}
 	rules := detailOut.Item.Routing.RetryRules
-	if len(rules) != 2 {
-		t.Fatalf("expected 2 retry_rules, got %+v", rules)
+	if len(rules) != 3 {
+		t.Fatalf("expected 3 retry_rules, got %+v", rules)
+	}
+	if len(detailOut.Item.Routing.FailoverStreamErrors) != 2 || detailOut.Item.Routing.FailoverStreamErrors[0] != database.StreamErrorRateLimitExceeded ||
+		len(rules[2].StreamErrors) != 1 || rules[2].StreamErrors[0] != database.StreamErrorServerError {
+		t.Fatalf("unexpected stream error configuration: %+v", detailOut.Item.Routing)
 	}
 	if len(rules[0].Statuses) != 2 || rules[0].Statuses[0] != 429 || rules[0].Statuses[1] != 503 ||
 		rules[0].Mode != database.RetryModeSameTargetFirst || rules[0].SameTargetMaxAttempts != 2 ||
@@ -144,7 +161,7 @@ func TestProfileRetryRulesRoundTripAndValidation(t *testing.T) {
 				"allow_retries": true,
 				"retry_rules": []map[string]any{
 					{
-						"statuses":                   []int{429},
+						"stream_errors":              []string{database.StreamErrorRateLimitExceeded},
 						"mode":                       "same_target_only",
 						"same_target_max_attempts":   3,
 						"same_target_retry_delay_ms": 2500,
@@ -172,6 +189,7 @@ func TestProfileRetryRulesRoundTripAndValidation(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(detailOut2.Item.Routing.RetryRules) != 1 ||
+		len(detailOut2.Item.Routing.RetryRules[0].StreamErrors) != 1 || detailOut2.Item.Routing.RetryRules[0].StreamErrors[0] != database.StreamErrorRateLimitExceeded ||
 		detailOut2.Item.Routing.RetryRules[0].Mode != database.RetryModeSameTargetOnly ||
 		detailOut2.Item.Routing.RetryRules[0].SameTargetRetryDelayMs == nil ||
 		*detailOut2.Item.Routing.RetryRules[0].SameTargetRetryDelayMs != 2500 {

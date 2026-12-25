@@ -1154,6 +1154,10 @@ var structFieldEnums = map[structFieldKey][]any{
 		"response",
 		"other",
 	},
+	{reflect.TypeFor[database.Routing](), "failover_stream_errors"}: {
+		database.StreamErrorRateLimitExceeded,
+		database.StreamErrorServerError,
+	},
 	{reflect.TypeFor[database.Routing](), "failover_duplicate_transport_errors"}: {
 		"connect",
 		"write",
@@ -1173,6 +1177,10 @@ var structFieldEnums = map[structFieldKey][]any{
 		"timeout",
 		"response",
 		"other",
+	},
+	{reflect.TypeFor[database.RetryRule](), "stream_errors"}: {
+		database.StreamErrorRateLimitExceeded,
+		database.StreamErrorServerError,
 	},
 	{reflect.TypeFor[sessionkey.Source](), "kind"}: {
 		sessionkey.Header,

@@ -2692,6 +2692,7 @@ export interface components {
             /** Format: int64 */
             same_target_retry_delay_ms?: number;
             statuses?: number[];
+            stream_errors?: ("rate_limit_exceeded" | "server_error")[];
             transport_errors?: ("connect" | "write" | "timeout" | "response" | "other")[];
         };
         Routing: {
@@ -2713,6 +2714,7 @@ export interface components {
             dynamic_tiering?: boolean;
             failover_duplicate_transport_errors?: ("connect" | "write" | "timeout" | "response" | "other")[];
             failover_statuses?: number[];
+            failover_stream_errors?: ("rate_limit_exceeded" | "server_error")[];
             failover_transport_errors?: ("connect" | "write" | "timeout" | "response" | "other")[];
             /** Format: int64 */
             max_attempts?: number;
