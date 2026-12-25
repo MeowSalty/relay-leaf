@@ -40,9 +40,13 @@ func (r *Runtime) fetchUpstreamCatalog(ctx context.Context, id int64, native dat
 	gate := &r.catalogGate[uint64(id)%uint64(len(r.catalogGate))]
 	gate.Lock()
 	defer gate.Unlock()
-	source, err := r.store.UpstreamCatalogSource(ctx, id, native)
+	key := catalogSource{id, native}
+	source, err := r.prepareCatalogFetch(ctx, key, adopt, automatic)
 	if err != nil {
 		return nil, "", err
+	}
+	if adopt {
+		defer r.endCatalogRefresh(key)
 	}
 	if automatic && !source.Declaration.UpdatesCatalogAutomatically() {
 		return nil, "", database.ErrCatalogChanged
@@ -87,15 +91,8 @@ func (r *Runtime) fetchUpstreamCatalog(ctx context.Context, id int64, native dat
 	return models, state, err
 }
 
-func (r *Runtime) PreviewUpstreamModels(ctx context.Context, input database.UpstreamCatalogPreview) ([]string, error) {
-	if err := input.Validate(); err != nil {
-		return nil, err
-	}
-	proxy, err := r.store.ResolvePreviewProxy(ctx, input.ProxyID)
-	if err != nil {
-		return nil, err
-	}
-	return r.fetchUpstreamModelsWithProxy(ctx, input, proxy)
+func (r *Runtime) PreviewUpstreamCatalog(ctx context.Context, input database.UpstreamCatalogPreview) ([]string, string, error) {
+	return r.store.PreviewUpstreamCatalog(ctx, input, r.fetchUpstreamModelsWithProxy)
 }
 
 func (r *Runtime) fetchUpstreamModelsWithProxy(ctx context.Context, input database.UpstreamCatalogPreview, proxy *database.ExecutionOutboundProxy) ([]string, error) {
@@ -250,6 +247,9 @@ func (r *Runtime) refreshUpstreamCatalogs(ctx context.Context, sources []catalog
 		limited, cancel := context.WithTimeout(ctx, 35*time.Second)
 		models, state, err := r.fetchUpstreamCatalog(limited, source.id, source.native, true, true)
 		cancel()
+		if errors.Is(err, errCatalogRefreshSuperseded) {
+			continue
+		}
 		if err != nil {
 			if ctx.Err() != nil {
 				return
@@ -302,6 +302,7 @@ type catalogSource struct {
 
 type CatalogStatus struct {
 	State         string     `json:"state"`
+	Activity      string     `json:"activity,omitempty"`
 	LastAttemptAt *time.Time `json:"last_attempt_at,omitempty"`
 	LastSuccessAt *time.Time `json:"last_success_at,omitempty"`
 }
@@ -332,12 +333,57 @@ func (r *Runtime) currentCatalogIdentity(key catalogSource) ([sha256.Size]byte, 
 	return catalogIdentity(connection.BaseURL, current.credential.Material, auth, declaration, current.proxy), true
 }
 
+var errCatalogRefreshSuperseded = errors.New("queued catalog refresh superseded")
+
+func (r *Runtime) prepareCatalogFetch(ctx context.Context, key catalogSource, adopt, automatic bool) (database.UpstreamCatalogSource, error) {
+	if automatic {
+		// Read and claim together so a source read before a pause cannot
+		// consume the job queued when automatic updates resume.
+		r.update.Lock()
+		defer r.update.Unlock()
+	}
+	source, err := r.store.UpstreamCatalogSource(ctx, key.id, key.native)
+	if !adopt {
+		return source, err
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if automatic {
+		_, queued := r.catalogPending[key]
+		delete(r.catalogPending, key)
+		if !queued || !catalogSourceAutomatic(r.currentTargets[key.id], key.native) {
+			return database.UpstreamCatalogSource{}, errCatalogRefreshSuperseded
+		}
+	}
+	identity, ok := r.currentCatalogIdentity(key)
+	if err != nil || !ok {
+		return source, err
+	}
+	entry, exists := r.catalogStatuses[key]
+	if !exists || entry.identity != identity {
+		entry = catalogRefresh{identity: identity, status: CatalogStatus{State: "unknown"}}
+	}
+	entry.status.Activity = "refreshing"
+	r.catalogStatuses[key] = entry
+	return source, nil
+}
+
+func (r *Runtime) endCatalogRefresh(key catalogSource) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if entry, exists := r.catalogStatuses[key]; exists {
+		entry.status.Activity = ""
+		r.catalogStatuses[key] = entry
+	}
+}
+
 func (r *Runtime) noteCatalogRefresh(source database.UpstreamCatalogSource, succeeded bool) {
 	key := catalogSource{source.ID, source.Native}
 	identity := catalogIdentity(source.BaseURL, source.Material, source.Authentication, source.Declaration, source.Proxy)
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if current, ok := r.currentCatalogIdentity(key); !ok || current != identity {
+	if current, ok := r.currentCatalogIdentity(key); !ok || current != identity ||
+		!source.Declaration.SameCatalogIntent(r.currentTargets[key.id].credential.ModelAccess[key.native]) {
 		return
 	}
 	prior := r.catalogStatuses[key]
@@ -358,11 +404,15 @@ func (r *Runtime) CredentialCatalogStatus(id int64, native database.NativeInterf
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	key := catalogSource{id, native}
+	status := CatalogStatus{State: "unknown"}
 	entry, exists := r.catalogStatuses[key]
 	if identity, ok := r.currentCatalogIdentity(key); exists && ok && identity == entry.identity {
-		return entry.status
+		status = entry.status
 	}
-	return CatalogStatus{State: "unknown"}
+	if _, queued := r.catalogPending[key]; queued && status.Activity == "" && catalogSourceAutomatic(r.currentTargets[id], native) {
+		status.Activity = "queued"
+	}
+	return status
 }
 
 func catalogSourceAutomatic(target target, native database.NativeInterface) bool {
@@ -372,18 +422,32 @@ func catalogSourceAutomatic(target target, native database.NativeInterface) bool
 		target.credential.ModelAccess[native].UpdatesCatalogAutomatically()
 }
 
-// Called with r.mu held before replacing the current targets.
-func (r *Runtime) queueNewCatalogSources(next map[int64]target) {
-	queued := false
+// A complete preview adopted with a credential satisfies the first automatic
+// refresh. Install the status and retire any queued work before releasing mu.
+func (r *Runtime) updateCatalogSources(next map[int64]target, affected []PublicationTarget) {
+	previous := r.currentTargets
+	r.currentTargets = next
 	for id, current := range next {
 		for native := range current.credential.ModelAccess {
-			if catalogSourceAutomatic(current, native) && !catalogSourceAutomatic(r.currentTargets[id], native) {
+			if catalogSourceAutomatic(current, native) && !catalogSourceAutomatic(previous[id], native) {
 				r.catalogPending[catalogSource{id, native}] = struct{}{}
-				queued = true
 			}
 		}
 	}
-	if queued {
+	for _, change := range affected {
+		for _, native := range change.AdoptedCatalogs {
+			key := catalogSource{change.ID, native}
+			delete(r.catalogPending, key)
+			if identity, ok := r.currentCatalogIdentity(key); ok {
+				now := time.Now().UTC()
+				r.catalogStatuses[key] = catalogRefresh{
+					identity: identity,
+					status:   CatalogStatus{State: "current", LastAttemptAt: &now, LastSuccessAt: &now},
+				}
+			}
+		}
+	}
+	if len(r.catalogPending) != 0 {
 		select {
 		case r.catalogWake <- struct{}{}:
 		default:
@@ -394,22 +458,24 @@ func (r *Runtime) queueNewCatalogSources(next map[int64]target) {
 func (r *Runtime) takeCatalogSources(periodic bool) []catalogSource {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	var result []catalogSource
 	if periodic {
 		for id, current := range r.currentTargets {
 			for native := range current.credential.ModelAccess {
 				if catalogSourceAutomatic(current, native) {
-					result = append(result, catalogSource{id, native})
+					r.catalogPending[catalogSource{id, native}] = struct{}{}
 				}
 			}
 		}
-	} else {
-		for source := range r.catalogPending {
-			if catalogSourceAutomatic(r.currentTargets[source.id], source.native) {
-				result = append(result, source)
-			}
+	}
+	// The single worker processes a batch sequentially. Leave later entries
+	// queued until they acquire the gate, even if an earlier request is slow.
+	result := make([]catalogSource, 0, len(r.catalogPending))
+	for source := range r.catalogPending {
+		if catalogSourceAutomatic(r.currentTargets[source.id], source.native) {
+			result = append(result, source)
+		} else {
+			delete(r.catalogPending, source)
 		}
 	}
-	clear(r.catalogPending)
 	return result
 }

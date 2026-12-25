@@ -244,7 +244,7 @@ func (r *Runtime) requestLogger(ctx context.Context, record *observation.Request
 func (r *Runtime) Refresh(ctx context.Context) error {
 	r.update.Lock()
 	defer r.update.Unlock()
-	return r.refresh(ctx)
+	return r.refresh(ctx, nil)
 }
 
 func (r *Runtime) Watch(ctx context.Context) {
@@ -302,8 +302,9 @@ func (r *Runtime) watchRefreshOnce(ctx context.Context) {
 
 // PublicationTarget identifies the execution input written by an edit.
 type PublicationTarget struct {
-	Kind string
-	ID   int64
+	Kind            string
+	ID              int64
+	AdoptedCatalogs []database.NativeInterface // Complete previews committed with credential ID.
 }
 
 func (r *Runtime) Change(ctx context.Context, save func() error, affected func() []PublicationTarget) (ApplyState, error) {
@@ -319,7 +320,7 @@ func (r *Runtime) apply(ctx context.Context, affected []PublicationTarget) Apply
 	applyCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 4*time.Second)
 	defer cancel()
 	oldVersions := r.dependencyVersions
-	if err := r.refresh(applyCtx); err != nil {
+	if err := r.refresh(applyCtx, affected); err != nil {
 		r.runtimeLogger().Warn("runtime.change.not_applied",
 			"apply_state", string(Pending),
 			"reason", "refresh_failed",
@@ -413,7 +414,7 @@ func (r *Runtime) apply(ctx context.Context, affected []PublicationTarget) Apply
 	return state
 }
 
-func (r *Runtime) refresh(ctx context.Context) error {
+func (r *Runtime) refresh(ctx context.Context, affected []PublicationTarget) error {
 	gen := r.refreshGen.Add(1)
 	r.maybeApplyPendingEnvObservationRetention(ctx)
 	config, err := r.store.ReadExecutionConfig(database.WithoutAdminAuthorization(ctx))
@@ -778,8 +779,7 @@ func (r *Runtime) refresh(ctx context.Context) error {
 	}
 	retiredTransports := r.syncProxyTransportsLocked(profiles, oldProfiles, currentTargets)
 	r.limits = limits
-	r.queueNewCatalogSources(currentTargets)
-	r.currentTargets = currentTargets
+	r.updateCatalogSources(currentTargets, affected)
 	for key, entry := range r.catalogStatuses {
 		if identity, ok := r.currentCatalogIdentity(key); !ok || identity != entry.identity {
 			delete(r.catalogStatuses, key)

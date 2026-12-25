@@ -492,7 +492,7 @@ func TestAsyncObservationCatalogAndResponsesFallbackLogging(t *testing.T) {
 
 	buf.Reset()
 	catalogFailMode.Store(0)
-	runtime.refreshUpstreamCatalogs(ctx, sources)
+	runtime.refreshUpstreamCatalogs(ctx, runtime.takeCatalogSources(true))
 	syncOK := findLogsByMsg(buf.entries(t), "catalog.sync_succeeded")
 	if len(syncOK) != 1 || syncOK[0]["model_count"] != float64(1) {
 		t.Fatalf("unexpected catalog.sync_succeeded log: %#v", syncOK)

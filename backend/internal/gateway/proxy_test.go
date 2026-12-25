@@ -1200,7 +1200,7 @@ func TestCatalogFetchAndPreviewUseBoundProxyAndRedactPassword(t *testing.T) {
 	}
 
 	// 1. Direct preview (ProxyID == nil) ignores HTTP_PROXY trap.
-	directModels, err := runtime.PreviewUpstreamModels(ctx, database.UpstreamCatalogPreview{
+	directModels, _, err := runtime.PreviewUpstreamCatalog(ctx, database.UpstreamCatalogPreview{
 		Native:         database.NativeOpenAI,
 		BaseURL:        upstream.URL,
 		Authentication: database.UpstreamAuth{Mode: database.UpstreamAuthBearer},
@@ -1212,7 +1212,7 @@ func TestCatalogFetchAndPreviewUseBoundProxyAndRedactPassword(t *testing.T) {
 
 	// 2. Proxied preview routes through saved authenticated proxy.
 	proxy.hits.Store(0)
-	proxiedModels, err := runtime.PreviewUpstreamModels(ctx, database.UpstreamCatalogPreview{
+	proxiedModels, _, err := runtime.PreviewUpstreamCatalog(ctx, database.UpstreamCatalogPreview{
 		Native:         database.NativeOpenAI,
 		BaseURL:        upstream.URL,
 		ProxyID:        &pidStr,
@@ -1241,7 +1241,7 @@ func TestCatalogFetchAndPreviewUseBoundProxyAndRedactPassword(t *testing.T) {
 		t.Fatal(err)
 	}
 	badPID := strconv.FormatInt(badProxyID, 10)
-	_, previewErr := runtime.PreviewUpstreamModels(ctx, database.UpstreamCatalogPreview{
+	_, _, previewErr := runtime.PreviewUpstreamCatalog(ctx, database.UpstreamCatalogPreview{
 		Native:         database.NativeOpenAI,
 		BaseURL:        upstream.URL,
 		ProxyID:        &badPID,
