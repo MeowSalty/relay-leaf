@@ -14,7 +14,7 @@ import {
   type ConcreteAuthentication, type EffectiveAuthenticationIssue,
 } from "./configuration";
 import { ProblemModal, notifyMutation, useProblemModal } from "./feedback";
-import { Badge, Button, DateTime, Empty, ErrorNotice, Field } from "./ui";
+import { Badge, Button, catalogParameterErrors, DateTime, Empty, ErrorNotice, Field } from "./ui";
 
 const empty: string[] = [];
 const pageSize = 25;
@@ -41,6 +41,7 @@ function pasteMultilineIDs(event: ClipboardEvent<HTMLInputElement>, current: str
 }
 
 const catalogInputMessages = new Map([
+  ...Object.entries(catalogParameterErrors),
   ["invalid_native_interface", "请选择支持模型列举的原生接口。"],
   ["invalid_base_url", "请填写有效的接口 Base URL。"],
   ["invalid_catalog_path", "请检查模型列举路径，或留空使用默认路径。"],
@@ -144,6 +145,56 @@ type Range = typeof ranges[number][0];
 
 type WorkbenchSubset = "all" | "manual" | "selected" | "excluded";
 
+type CatalogPairs = NonNullable<ModelAccess["catalog_headers"]>;
+
+function CatalogRequestPairs({ field, label, example, pairs = [], onChange, errorField, errorMessage }: {
+  field: string; label: string; example: string; pairs?: CatalogPairs; onChange: (pairs?: CatalogPairs) => void;
+  errorField?: string; errorMessage: string;
+}) {
+  const group = useRef<HTMLFieldSetElement>(null);
+  const focusRow = useRef<number | null>(null);
+  const errorID = useId();
+  const invalid = errorField === field || errorField?.startsWith(field + ".");
+  useEffect(() => {
+    const row = focusRow.current;
+    if (row === null) return;
+    focusRow.current = null;
+    (group.current?.querySelectorAll<HTMLInputElement>("input[data-field$='.name']")[row] ?? group.current?.querySelector("button"))?.focus();
+  }, [pairs]);
+
+  return <fieldset ref={group} className="@container min-w-0 border-t border-border pt-3" aria-label={label}
+    tabIndex={-1} data-field={field} aria-describedby={invalid ? errorID : undefined}>
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <span className="text-[13px] font-medium">{label} <span className="mono-num text-xs text-muted-foreground">{pairs.length}/32</span></span>
+      <Button size="sm" variant="outline" disabled={pairs.length >= 32}
+        onClick={() => {
+          focusRow.current = pairs.length;
+          onChange([...pairs, { name: "", value: "" }]);
+        }}><Plus size={13} />添加{label}</Button>
+    </div>
+    {pairs.map((pair, index) => (
+      <div key={index} className="mt-2 grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-2 @sm:grid-cols-[minmax(0,2fr)_minmax(0,3fr)_auto]">
+        {(["name", "value"] as const).map((key) => {
+          const path = field + "." + index + "." + key;
+          const bad = errorField === path || (key === "name" && errorField === field + "." + index);
+          return <input key={key} data-field={path} value={pair[key]} autoComplete="off" spellCheck={false}
+            className="col-start-1 @sm:col-auto" aria-label={label + " " + (index + 1) + (key === "name" ? " 名称" : " 值")}
+            aria-invalid={bad || undefined} aria-describedby={bad ? errorID : undefined}
+            placeholder={key === "name" ? "名称，如 " + example : "值"}
+            onChange={(event) => onChange(pairs.map((p, i) => i === index ? { ...p, [key]: event.target.value } : p))} />;
+        })}
+        <Button variant="quiet-danger" size="sm" className="col-start-2 row-start-1 @sm:col-auto @sm:row-auto"
+          aria-label={"删除" + label + " " + (index + 1)} onClick={() => {
+            const next = pairs.filter((_, i) => i !== index);
+            focusRow.current = Math.max(0, Math.min(index, next.length - 1));
+            onChange(next.length ? next : undefined);
+          }}><X size={15} /></Button>
+      </div>
+    ))}
+    {invalid && <p role="alert" id={errorID} className="field-error mt-2">{errorMessage}</p>}
+  </fieldset>;
+}
+
 export function CredentialCatalogFields({ id, family, access, savedAccess, onChange, authentication, authIssue, material, baseURL, proxyId, problem }: {
   id: string; family: Protocol; access: ModelAccess; savedAccess?: ModelAccess; onChange: (access: ModelAccess) => void;
   authentication?: ConcreteAuthentication; authIssue?: EffectiveAuthenticationIssue | "incomplete_header";
@@ -151,7 +202,7 @@ export function CredentialCatalogFields({ id, family, access, savedAccess, onCha
 }) {
   const client = useQueryClient();
   const uid = useId();
-  const [updateError, setUpdateError] = useState<Error>();
+  const [refreshFailure, setRefreshFailure] = useState<{ error: Error; source: object }>();
   const [updating, setUpdating] = useState(false);
   const updatingRef = useRef(false);
   const [snapshotChecked, setSnapshotChecked] = useState(false);
@@ -160,7 +211,7 @@ export function CredentialCatalogFields({ id, family, access, savedAccess, onCha
   const [showManual, setShowManual] = useState(false);
   const [manualID, setManualID] = useState("");
   const [excludeID, setExcludeID] = useState("");
-  const [showAdvanced, setShowAdvanced] = useState(false);
+  const [advancedVisible, setShowAdvanced] = useState(false);
   const [search, setSearch] = useState("");
   const [subsetView, setSubsetView] = useState<WorkbenchSubset>("all");
   const [page, setPage] = useState(0);
@@ -179,15 +230,21 @@ export function CredentialCatalogFields({ id, family, access, savedAccess, onCha
   const manualIDs = useMemo(() => new Set(manual), [manual]);
 
   const effectiveProxyId = proxyId || null;
+  const { mode, header_name, prefix } = authentication ?? {};
   const draftRequest = useMemo<UpstreamCatalogPreview>(() => ({
     native_interface: family,
     base_url: baseURL,
     catalog_path: access.catalog_path,
+    catalog_headers: access.catalog_headers,
+    catalog_query: access.catalog_query,
     proxy_id: effectiveProxyId,
-    authentication,
+    authentication: mode ? { mode, header_name, prefix } : undefined,
     material,
-  }), [family, baseURL, access.catalog_path, effectiveProxyId, authentication, material]);
-  const storedSource = useMemo(() => ({ id, draftRequest }), [id, draftRequest]);
+  }), [family, baseURL, access.catalog_path, access.catalog_headers, access.catalog_query, effectiveProxyId, mode, header_name, prefix, material]);
+  const storedSource = useMemo(() => ({ id, draftRequest, savedAccess }), [id, draftRequest, savedAccess]);
+  const refreshError = refreshFailure?.error;
+  const updateError = refreshError instanceof APIError && refreshError.problem.code === "invalid_input"
+    && refreshFailure?.source !== storedSource ? undefined : refreshError;
   const draft = useReadPreview<UpstreamModelsPreviewResult>(
     (signal) => previewUpstreamModels(draftRequest, signal),
     draftRequest,
@@ -203,6 +260,9 @@ export function CredentialCatalogFields({ id, family, access, savedAccess, onCha
 
   const saved: CatalogSnapshot | undefined = snapshot.data?.state === "available" ? snapshot.data : undefined;
   const usesDraft = !id || !!material;
+  const requestChanged = !usesDraft && (access.catalog_path !== savedAccess?.catalog_path ||
+    JSON.stringify(access.catalog_headers ?? []) !== JSON.stringify(savedAccess?.catalog_headers ?? []) ||
+    JSON.stringify(access.catalog_query ?? []) !== JSON.stringify(savedAccess?.catalog_query ?? []));
   const candidates = usesDraft ? draft : stored;
   const candidateList = candidates.data?.models;
 
@@ -228,7 +288,6 @@ export function CredentialCatalogFields({ id, family, access, savedAccess, onCha
     (authentication.mode === "bearer" ? !hasBearerMaterialWhitespace(material) : !!authentication.header_name)
   );
   const field = "model_access." + family;
-  const advancedVisible = showAdvanced || !!problem?.field?.startsWith(field + ".catalog_path");
   const range: Range = filter?.mode === "all"
     ? (editExclusions ? "exclude" : "all")
     : filter?.mode === "selected" || filter?.mode === "regex"
@@ -250,6 +309,26 @@ export function CredentialCatalogFields({ id, family, access, savedAccess, onCha
   );
   const matchedIDs = useMemo(() => preview.data?.matched_models ? new Set(preview.data.matched_models) : undefined,
     [preview.data?.matched_models]);
+
+  const advanced = useRef<HTMLDivElement>(null);
+  const sourceError = usesDraft ? draft.error : requestChanged ? undefined : stored.error ?? updateError;
+  const previewError = [sourceError, preview.error].find((e) =>
+    e instanceof APIError && /(?:^|\.)catalog_(headers|query|path)(?:\.|$)/.test(e.problem.field ?? ""));
+  const previewField = previewError instanceof APIError
+    ? field + "." + previewError.problem.field?.replace(/^.*\.(?=catalog_)/, "") : undefined;
+  const errorField = previewField ?? problem?.field;
+  // Render the target before the enclosing credential editor focuses a save error.
+  const [lastProblem, setLastProblem] = useState<typeof problem | Error>();
+  if (lastProblem !== (previewError ?? problem)) {
+    setLastProblem(previewError ?? problem);
+    if (errorField?.startsWith(field + ".") && /\.catalog_(headers|query|path)(?:\.|$)/.test(errorField)) setShowAdvanced(true);
+  }
+  useEffect(() => {
+    if (previewField && !advanced.current?.closest("[hidden]")) {
+      Array.from(advanced.current?.querySelectorAll<HTMLElement>("[data-field]") ?? [])
+        .find((control) => control.dataset.field === previewField)?.focus();
+    }
+  }, [previewField, previewError]);
 
   function changeRange(next: Range) {
     if (next === "none" && !canStopCatalog) return;
@@ -307,7 +386,7 @@ export function CredentialCatalogFields({ id, family, access, savedAccess, onCha
     if (updatingRef.current) return;
     updatingRef.current = true;
     setUpdating(true);
-    setUpdateError(undefined);
+    setRefreshFailure(undefined);
     setSnapshotChecked(false);
     try {
       const result = await adoptCredentialRefreshModels(id, family);
@@ -315,7 +394,7 @@ export function CredentialCatalogFields({ id, family, access, savedAccess, onCha
       stored.clear();
       await client.invalidateQueries({ queryKey: ["publication"] });
     } catch (error) {
-      setUpdateError(error instanceof Error ? error : new Error(String(error)));
+      setRefreshFailure({ error: error instanceof Error ? error : new Error(String(error)), source: storedSource });
       if (error instanceof APIError && error.status === 401) void client.invalidateQueries({ queryKey: ["session"] });
     } finally {
       await snapshot.refetch();
@@ -417,7 +496,7 @@ export function CredentialCatalogFields({ id, family, access, savedAccess, onCha
                   : "尚未保存目录"}
           </strong>
           {candidateList && saved && <Badge tone="warn" dot={false}>当前展示在线预览 {candidateList.length} 项</Badge>}
-          {snapshot.data?.refresh.state === "refresh_failed" && <Badge tone="warn">上次刷新失败（继续使用已保存目录）</Badge>}
+          {snapshot.data?.refresh.state === "refresh_failed" && <Badge tone="warn">上次刷新失败{saved && "（继续使用已保存目录）"}</Badge>}
         </div>
         <p role="status" className="text-xs text-muted-foreground">
           手动添加 <strong className="mono-num text-foreground">{manual.length}</strong> 项
@@ -468,6 +547,9 @@ export function CredentialCatalogFields({ id, family, access, savedAccess, onCha
           : "填写接口地址与 API 密钥后，可获取目录预览。"}
       </p>
     ) : null}
+    {requestChanged && (
+      <p className="text-xs text-muted-foreground">在线预览和刷新使用已保存的配置。请先保存凭据，再获取目录以验证新的路径、请求头或查询参数。</p>
+    )}
     {id && !canUpdate && filter && (
       <p className="text-xs text-muted-foreground">保存模型范围后，即可刷新并保存完整目录。</p>
     )}
@@ -790,7 +872,7 @@ export function CredentialCatalogFields({ id, family, access, savedAccess, onCha
     {/* 4. Compact Server Preview & Advanced Directory Settings */}
     <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs">
       <div className="flex flex-wrap items-center gap-2">
-        <Button variant="quiet" size="sm" aria-expanded={advancedVisible} onClick={() => setShowAdvanced(!showAdvanced)}>
+        <Button variant="quiet" size="sm" aria-expanded={advancedVisible} onClick={() => setShowAdvanced(!advancedVisible)}>
           <SlidersHorizontal size={13} />{advancedVisible ? "收起高级设置" : "高级设置"}
         </Button>
         {filter && preview.data?.state === "available" && (
@@ -805,7 +887,7 @@ export function CredentialCatalogFields({ id, family, access, savedAccess, onCha
     </div>
 
     {advancedVisible && (
-      <div className="grid min-w-0 gap-3 rounded-[var(--radius-md)] border border-border bg-subtle p-3.5">
+      <div ref={advanced} className="grid min-w-0 gap-3 rounded-[var(--radius-md)] border border-border bg-subtle p-3.5">
         <div className="form-grid">
           <Field label="自定义模型列表路径" hint="留空自动使用协议默认路径（如 /v1/models）。">
             <input data-field={field + ".catalog_path"} placeholder="留空使用默认路径" value={access.catalog_path ?? ""}
@@ -829,6 +911,16 @@ export function CredentialCatalogFields({ id, family, access, savedAccess, onCha
             <small>支持逗号、空格或换行批量输入，可在拉取目录前提前排除指定模型。</small>
           </div>
         </div>
+        <p className="text-xs leading-5 text-muted-foreground">
+          额外请求头和查询参数仅用于此凭据在当前接口获取上游模型列表，不随模型调用发送。项目或工作区请与调用侧保持一致。
+          <strong className="text-foreground">这些配置以明文保存，请勿填写密钥。</strong>
+        </p>
+        <CatalogRequestPairs field={field + ".catalog_headers"} label="额外请求头" example="OpenAI-Project"
+          pairs={access.catalog_headers} onChange={(catalog_headers) => onChange({ ...access, catalog_headers })}
+          errorField={errorField} errorMessage={catalogParameterErrors.invalid_catalog_header} />
+        <CatalogRequestPairs field={field + ".catalog_query"} label="查询参数" example="workspace"
+          pairs={access.catalog_query} onChange={(catalog_query) => onChange({ ...access, catalog_query })}
+          errorField={errorField} errorMessage={catalogParameterErrors.invalid_catalog_query} />
         {filter && (
           <div className="flex flex-wrap items-center gap-2">
             <Button variant="outline" size="sm" disabled={preview.pending} onClick={() => void preview.load()}>

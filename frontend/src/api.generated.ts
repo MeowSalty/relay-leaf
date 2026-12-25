@@ -1403,6 +1403,10 @@ export interface components {
             native_interface: "openai" | "anthropic" | "gemini";
             upstream_id: string;
         };
+        CatalogParameter: {
+            name: string;
+            value: string;
+        };
         CatalogSettings: {
             models_dev_auto_update: boolean;
             /** Format: int64 */
@@ -2120,7 +2124,9 @@ export interface components {
             auto_update?: boolean;
             catalog_exclude?: string[];
             catalog_filter?: components["schemas"]["CatalogFilter"];
+            catalog_headers?: components["schemas"]["CatalogParameter"][];
             catalog_path?: string;
+            catalog_query?: components["schemas"]["CatalogParameter"][];
             models: string[];
             response_scope?: string;
         };
@@ -2128,7 +2134,9 @@ export interface components {
             auto_update?: boolean;
             catalog_exclude?: string[];
             catalog_filter?: components["schemas"]["CatalogFilter"];
+            catalog_headers?: components["schemas"]["CatalogParameter"][];
             catalog_path?: string;
+            catalog_query?: components["schemas"]["CatalogParameter"][];
             models?: string[];
             response_scope?: string;
         };
@@ -3105,7 +3113,9 @@ export interface components {
         UpstreamCatalogPreview: {
             authentication?: components["schemas"]["UpstreamAuth"];
             base_url?: string;
+            catalog_headers?: components["schemas"]["CatalogParameter"][];
             catalog_path?: string;
+            catalog_query?: components["schemas"]["CatalogParameter"][];
             material?: string;
             /** @enum {string} */
             native_interface?: "openai" | "anthropic" | "gemini";

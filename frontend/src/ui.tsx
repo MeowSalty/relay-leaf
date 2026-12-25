@@ -266,7 +266,13 @@ export function hasConflictRefs(details?: ProblemDetails): boolean {
   );
 }
 
+export const catalogParameterErrors = {
+  invalid_catalog_header: "模型列表请求头无效。请检查名称和值，名称不能重复（忽略大小写），也不能使用认证或传输等保留请求头。",
+  invalid_catalog_query: "模型列表查询参数无效。请检查名称和值，名称不能重复（区分大小写），也不能使用认证或分页参数。",
+};
+
 const inputReasonLabels: Record<string, string> = {
+  ...catalogParameterErrors,
   invalid_native_interface: "所选接口类型无效",
   invalid_base_url: "Base URL 格式无效，请填写 http:// 或 https:// 开头、不含参数和账号密码的地址",
   invalid_catalog_path: "模型目录路径格式无效",

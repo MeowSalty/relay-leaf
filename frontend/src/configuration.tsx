@@ -715,9 +715,11 @@ export function patchCredential(original: Credential, edited: Credential, marks:
   return patch;
 }
 
-export function modelAccessPayload({ models, catalog_path, catalog_filter, catalog_exclude, auto_update, response_scope }: ModelAccess): ModelAccessInput {
+export function modelAccessPayload({
+  models, catalog_path, catalog_headers, catalog_query, catalog_filter, catalog_exclude, auto_update, response_scope,
+}: ModelAccess): ModelAccessInput {
   return {
-    models: models ?? [], catalog_path, catalog_filter, response_scope,
+    models: models ?? [], catalog_path, catalog_headers, catalog_query, catalog_filter, response_scope,
     ...(catalog_filter ? { catalog_exclude, auto_update } : {}),
   };
 }
@@ -1840,6 +1842,8 @@ export function hasNonEmptyModelConfig(access?: ModelAccess, savedAccess?: Model
       (item.catalog_exclude && item.catalog_exclude.length > 0) ||
       item.auto_update ||
       item.catalog_path ||
+      item.catalog_headers?.length ||
+      item.catalog_query?.length ||
       item.response_scope
     )
   );
@@ -2164,6 +2168,10 @@ export function CredentialFields({ value, saved, onChange, hideUpstream = false,
           });
         }
         function updateAccess(modelAccess: ModelAccess | undefined) {
+          if (activeRequested === family && problem?.field?.startsWith("model_access." + family + ".catalog_")) {
+            setChosen(family);
+            setDismissedProblem(problem);
+          }
           onChange({ ...value, model_access: withKey(value.model_access, family, modelAccess) });
         }
 
@@ -2226,7 +2234,7 @@ export function CredentialFields({ value, saved, onChange, hideUpstream = false,
               access={access}
               onChange={updateAccess}
               savedAccess={saved?.model_access?.[family]}
-              problem={problem}
+              problem={problem !== dismissedProblem ? problem : undefined}
               authentication={previewAuth}
               authIssue={resolved.issue}
               material={value.material}
