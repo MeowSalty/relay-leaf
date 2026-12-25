@@ -588,23 +588,26 @@ func TestRoutingRetryRulesValidationAndNormalization(t *testing.T) {
 	t.Run("valid rules normalize idempotently without mutating input", func(t *testing.T) {
 		origStatuses := []int{503, 429, 503, 500}
 		origTransport := []string{"timeout", "connect", "timeout", "response"}
+		origStream := []string{StreamErrorServerError, StreamErrorRateLimitExceeded, StreamErrorServerError}
 		routing := Routing{
 			AllowRetries:           true,
 			MaxAttempts:            6,
 			RetryMode:              RetryModeFailoverFirst,
 			SameTargetMaxAttempts:  2,
 			SameTargetRetryDelayMs: 500,
+			FailoverStreamErrors:   origStream,
 			RetryRules: []RetryRule{
 				{
 					Statuses:               origStatuses,
 					TransportErrors:        origTransport,
+					StreamErrors:           origStream,
 					Mode:                   RetryModeSameTargetFirst,
 					SameTargetMaxAttempts:  4,
 					SameTargetRetryDelayMs: intPtr(0),
 				},
 				{
-					Statuses:        []int{502},
-					Mode:            RetryModeFailoverOnly,
+					Statuses: []int{502},
+					Mode:     RetryModeFailoverOnly,
 				},
 				{
 					TransportErrors:        []string{"write", "other"},
@@ -629,6 +632,9 @@ func TestRoutingRetryRulesValidationAndNormalization(t *testing.T) {
 		if len(origTransport) != 4 || origTransport[2] != "timeout" {
 			t.Fatalf("input TransportErrors mutated: %v", origTransport)
 		}
+		if len(origStream) != 3 || origStream[0] != StreamErrorServerError {
+			t.Fatalf("input StreamErrors mutated: %v", origStream)
+		}
 
 		// Explicit delay_ms: 0 must be present in JSON; omitted nil must not.
 		if !strings.Contains(string(raw1), `"same_target_retry_delay_ms":0`) {
@@ -651,6 +657,10 @@ func TestRoutingRetryRulesValidationAndNormalization(t *testing.T) {
 			t.Fatalf("decoded rules len = %d, want 4", len(decoded.RetryRules))
 		}
 		r0 := decoded.RetryRules[0]
+		if len(r0.StreamErrors) != 2 || r0.StreamErrors[0] != StreamErrorRateLimitExceeded || r0.StreamErrors[1] != StreamErrorServerError ||
+			len(decoded.FailoverStreamErrors) != 2 || !decoded.StreamRetriesEnabled() {
+			t.Fatalf("stream error configuration did not round-trip: %+v", decoded)
+		}
 		if len(r0.Statuses) != 3 || r0.Statuses[0] != 429 || r0.Statuses[1] != 500 || r0.Statuses[2] != 503 {
 			t.Fatalf("rule 0 statuses = %v, want [429 500 503]", r0.Statuses)
 		}

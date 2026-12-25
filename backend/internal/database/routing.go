@@ -23,12 +23,15 @@ const (
 	MaxCapacityWaitQueue                = 1000
 	maxUpstreamTimeoutSec               = 3600
 	maxRetryRules                       = 16
+	StreamErrorRateLimitExceeded        = "rate_limit_exceeded"
+	StreamErrorServerError              = "server_error"
 )
 
 // RetryRule defines a per-error-class retry dispatch rule evaluated in order.
 type RetryRule struct {
 	Statuses               []int    `json:"statuses,omitempty"`
 	TransportErrors        []string `json:"transport_errors,omitempty"`
+	StreamErrors           []string `json:"stream_errors,omitempty"`
 	Mode                   string   `json:"mode"`
 	SameTargetMaxAttempts  int      `json:"same_target_max_attempts,omitempty"`
 	SameTargetRetryDelayMs *int     `json:"same_target_retry_delay_ms,omitempty"`
@@ -53,6 +56,7 @@ type Routing struct {
 	AllowPossibleDuplicate           bool                `json:"allow_possible_duplicate,omitempty"`
 	FailoverStatuses                 []int               `json:"failover_statuses,omitempty"`
 	FailoverTransportErrors          []string            `json:"failover_transport_errors,omitempty"`
+	FailoverStreamErrors             []string            `json:"failover_stream_errors,omitempty"`
 	FailoverDuplicateTransportErrors []string            `json:"failover_duplicate_transport_errors,omitempty"`
 	RetryMode                        string              `json:"retry_mode,omitempty"`
 	SameTargetMaxAttempts            int                 `json:"same_target_max_attempts,omitempty"`
@@ -154,6 +158,21 @@ func (routing Routing) EffectiveRetryMode() string {
 	return routing.RetryMode
 }
 
+func (routing Routing) StreamRetriesEnabled() bool {
+	if !routing.AllowRetries {
+		return false
+	}
+	if len(routing.FailoverStreamErrors) > 0 {
+		return true
+	}
+	for _, rule := range routing.RetryRules {
+		if len(rule.StreamErrors) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
 func (routing Routing) EffectiveSameTargetMaxAttempts(rule RetryRule) int {
 	if rule.SameTargetMaxAttempts > 0 {
 		return min(rule.SameTargetMaxAttempts, routing.AttemptLimit())
@@ -204,8 +223,12 @@ func normalizeRetryRules(rules []RetryRule) ([]RetryRule, error) {
 	}
 	out := make([]RetryRule, len(rules))
 	for i, rule := range rules {
-		if len(rule.Statuses) == 0 && len(rule.TransportErrors) == 0 {
-			return nil, fmt.Errorf("%w: retry rule must match at least one status or transport error", ErrInvalidRequestProfile)
+		if len(rule.Statuses) == 0 && len(rule.TransportErrors) == 0 && len(rule.StreamErrors) == 0 {
+			return nil, fmt.Errorf("%w: retry rule must match at least one status, transport error or stream error", ErrInvalidRequestProfile)
+		}
+		streamErrors, err := normalizeStreamErrors(rule.StreamErrors)
+		if err != nil {
+			return nil, err
 		}
 		var statuses []int
 		if len(rule.Statuses) > 0 {
@@ -254,12 +277,29 @@ func normalizeRetryRules(rules []RetryRule) ([]RetryRule, error) {
 		out[i] = RetryRule{
 			Statuses:               statuses,
 			TransportErrors:        transportErrors,
+			StreamErrors:           streamErrors,
 			Mode:                   rule.Mode,
 			SameTargetMaxAttempts:  rule.SameTargetMaxAttempts,
 			SameTargetRetryDelayMs: delayPtr,
 		}
 	}
 	return out, nil
+}
+
+func normalizeStreamErrors(codes []string) ([]string, error) {
+	if len(codes) == 0 {
+		return nil, nil
+	}
+	normalized := slices.Clone(codes)
+	for _, code := range normalized {
+		switch code {
+		case StreamErrorRateLimitExceeded, StreamErrorServerError:
+		default:
+			return nil, fmt.Errorf("%w: invalid stream error code", ErrInvalidRequestProfile)
+		}
+	}
+	slices.Sort(normalized)
+	return slices.Compact(normalized), nil
 }
 
 func normalizeRouting(routing Routing) (Routing, error) {
@@ -279,6 +319,11 @@ func normalizeRouting(routing Routing) (Routing, error) {
 		return Routing{}, err
 	}
 	routing.FailoverTransportErrors = normalizedTransportErrors
+	normalizedStreamErrors, err := normalizeStreamErrors(routing.FailoverStreamErrors)
+	if err != nil {
+		return Routing{}, err
+	}
+	routing.FailoverStreamErrors = normalizedStreamErrors
 	normalizedDuplicateTransportErrors, err := normalizeTransportErrorCategories(routing.FailoverDuplicateTransportErrors)
 	if err != nil {
 		return Routing{}, err
