@@ -490,6 +490,7 @@ function isCapacityWaitMode(value: string | undefined): value is CapacityWaitMod
   return value === "reject" || value === "wait_when_exhausted" || value === "wait_highest_priority";
 }
 const MAX_RETRY_RULES = 16;
+const streamRetryDelayHint = "间隔为 0 时，流错误不会触发同上游重试。";
 const retryModeOptions: { value: RetryRuleMode; label: string }[] = [
   { value: "failover_only", label: "仅切换其他候选" },
   { value: "failover_first", label: "优先切换其他候选，无候选时再同上游重试" },
@@ -730,6 +731,12 @@ function accessPayload(value: Record<string, ModelAccess> = {}): Record<string, 
   return result;
 }
 
+type StreamFailure = "rate_limit_exceeded" | "server_error";
+const allStreamFailures: StreamFailure[] = ["rate_limit_exceeded", "server_error"];
+function isStreamFailure(value: string): value is StreamFailure {
+  return allStreamFailures.includes(value as StreamFailure);
+}
+
 function normalizeRetryRule(rule: RetryRule): RetryRule {
   const statuses = rule.statuses
     ? Array.from(new Set(rule.statuses.filter((code) => typeof code === "number" && !Number.isNaN(code))))
@@ -737,9 +744,11 @@ function normalizeRetryRule(rule: RetryRule): RetryRule {
   const transportErrors = rule.transport_errors
     ? Array.from(new Set(rule.transport_errors.map((item) => item.trim()).filter(isTransportFailure)))
     : undefined;
+  const streamErrors = allStreamFailures.filter((code) => rule.stream_errors?.includes(code));
   const normalized: RetryRule = {
     ...(statuses && statuses.length > 0 ? { statuses } : {}),
     ...(transportErrors && transportErrors.length > 0 ? { transport_errors: transportErrors } : {}),
+    ...(streamErrors.length > 0 ? { stream_errors: streamErrors } : {}),
     mode: rule.mode,
   };
   if (rule.mode !== "failover_only") {
@@ -792,7 +801,7 @@ function routingPayload(routing?: Routing): Routing {
     let normalizedRules = next.retry_rules.map(normalizeRetryRule);
     if (!next.allow_retries) {
       normalizedRules = normalizedRules.filter(
-        (rule) => (rule.statuses?.length ?? 0) > 0 || (rule.transport_errors?.length ?? 0) > 0,
+        (rule) => (rule.statuses?.length ?? 0) > 0 || (rule.transport_errors?.length ?? 0) > 0 || (rule.stream_errors?.length ?? 0) > 0,
       );
     }
     if (normalizedRules.length > 0) {
@@ -3639,7 +3648,7 @@ function RoutingFields({
                       <HelpTip text="同上游重试使用固定等待间隔，单请求累计等待上限 60 秒；若目标正处于自动隔离或冷却且剩余时长大于此间隔，将跳过同上游重试。切换其他候选始终无等待。" />
                     </span>
                   }
-                  hint="范围 0–30,000，默认 0 毫秒。"
+                  hint={<>范围 0–30,000，默认 0 毫秒。{value.failover_stream_errors?.length ? streamRetryDelayHint : null}</>}
                 >
                   <input
                     data-field="routing.same_target_retry_delay_ms"
@@ -3664,6 +3673,15 @@ function RoutingFields({
               hint="收到这些 400–599 状态码且响应尚未输出时触发。"
               value={value.failover_statuses}
               onChange={(failover_statuses) => onChange({ ...value, failover_statuses })}
+            />
+
+            <StreamFailureFields
+              label="触发重试的 Responses 流错误"
+              value={(value.failover_stream_errors ?? []).filter(isStreamFailure)}
+              onChange={(failover_stream_errors) => {
+                const { failover_stream_errors: _streamErrors, ...rest } = value;
+                onChange(failover_stream_errors.length > 0 ? { ...rest, failover_stream_errors } : rest);
+              }}
             />
 
             <div className="space-y-2">
@@ -3971,7 +3989,7 @@ function RetryRulesEditor({
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
             <strong className="text-[13px] font-semibold">按错误分流规则（可选）</strong>
-            <HelpTip text="规则内的状态码命中后自动触发并允许重发；传输失败仍受上方「连接中断后允许重发」约束。所有规则与默认兜底共享总尝试次数上限，以及单请求累计 60 秒的纯等待上限。" />
+            <HelpTip text="命中 HTTP 状态码或流错误即允许重发。传输失败按「连接中断后允许重发」设置处理。分流规则与默认策略共用总尝试次数和 60 秒等待上限。" />
             <span className="mono-num text-xs text-muted-foreground">
               {value.length} / {MAX_RETRY_RULES}
             </span>
@@ -3995,7 +4013,7 @@ function RetryRulesEditor({
         <div className="grid gap-3">
           {value.map((rule, index) => {
             const ruleKey = keysRef.current[index] ?? index;
-            const hasNoMatcher = !(rule.statuses?.length) && !(rule.transport_errors?.length);
+            const hasNoMatcher = !(rule.statuses?.length) && !(rule.transport_errors?.length) && !(rule.stream_errors?.length);
             const ruleTransportErrors: TransportFailure[] = (rule.transport_errors ?? []).filter(isTransportFailure);
             return (
               <div
@@ -4079,13 +4097,22 @@ function RetryRulesEditor({
                   }
                 />
 
+                <StreamFailureFields
+                  label="匹配 Responses 流错误"
+                  value={(rule.stream_errors ?? []).filter(isStreamFailure)}
+                  onChange={(stream_errors) => updateRule(index, {
+                    ...rule,
+                    stream_errors: stream_errors.length > 0 ? stream_errors : undefined,
+                  })}
+                />
+
                 {hasNoMatcher && (
                   <p
                     role="alert"
                     className="flex items-start gap-1.5 text-xs font-medium text-warn"
                   >
                     <CircleAlert size={14} className="mt-0.5 shrink-0" />
-                    <span>至少选择一项 HTTP 状态码或传输失败类别。</span>
+                    <span>请至少选择一种重试条件。</span>
                   </p>
                 )}
 
@@ -4125,11 +4152,12 @@ function RetryRulesEditor({
                     </Field>
                     <Field
                       label="同上游重试间隔（毫秒）"
-                      hint={
-                        defaultUsesSameTarget
-                          ? `范围 0–30,000；留空继承默认（${effectiveDefaultDelay} 毫秒），填 0 表示立即重试。`
-                          : "范围 0–30,000；留空按 0 毫秒立即重试。"
-                      }
+                      hint={<>
+                        {defaultUsesSameTarget
+                          ? `范围 0–30,000，留空继承默认值（${effectiveDefaultDelay} 毫秒）。`
+                          : "范围 0–30,000，留空按 0 毫秒处理。"}
+                        {rule.stream_errors?.length ? streamRetryDelayHint : "间隔为 0 时立即重试。"}
+                      </>}
                     >
                       <input
                         type="number"
@@ -4230,6 +4258,26 @@ function TransportDuplicatePermissionHint({
       </Button>
     </div>
   );
+}
+
+function StreamFailureFields({ label, value, onChange }: EditorProps<StreamFailure[]> & { label: string }) {
+  return <div role="group" aria-label={label} className="form-fieldset">
+    <span className="inline-flex items-center gap-1 text-xs font-semibold text-muted-foreground">
+      {label}
+      <HelpTip text="仅适用于 OpenAI Responses 的未压缩 SSE。网关在提交业务响应前最多预读 256 KiB，最长等待 5 秒。" />
+    </span>
+    <div className="flex flex-wrap gap-x-5 gap-y-1.5">
+      {allStreamFailures.map((code) => <Checkbox
+        key={code}
+        label={code === "rate_limit_exceeded" ? "限流（rate_limit_exceeded）" : "服务错误（server_error）"}
+        checked={value.includes(code)}
+        onChange={(checked) => onChange(allStreamFailures.filter((item) => item === code ? checked : value.includes(item)))}
+      />)}
+    </div>
+    {value.length > 0 && (
+      <p className="text-xs leading-relaxed text-muted-foreground">命中所选错误码时允许重发，可能产生额外费用。</p>
+    )}
+  </div>;
 }
 
 function TransportFailureFields({

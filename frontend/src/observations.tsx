@@ -330,10 +330,7 @@ function resolveGatewayErrorInfo(item: Observation): {
 function resolveRequestStage(item: Observation): { label: string; tone: "good" | "warn" | "danger" | "neutral" } {
   if (item.stage === "delivery") {
     const deliveryState = item.delivery?.state ?? item.usage_views?.delivery_state;
-    const deliveredOrdinal = item.delivery?.attempt;
-    const deliveredAttempt = deliveredOrdinal && item.attempts?.length && deliveredOrdinal > 0 && deliveredOrdinal <= item.attempts.length
-      ? item.attempts[deliveredOrdinal - 1]
-      : undefined;
+    const deliveredAttempt = resolvePrimaryAttempt(item);
     const status = deliveredAttempt?.status;
     if (deliveryState === "partial") return { label: "部分交付", tone: "warn" };
     if (deliveryState === "unknown") return { label: "交付待核实", tone: "warn" };
@@ -343,6 +340,11 @@ function resolveRequestStage(item: Observation): { label: string; tone: "good" |
       const errTone = item.error_status != null && item.error_status >= 400 && item.error_status < 500 ? "warn" : "danger";
       return { label: item.error_status ? `交付错误（${item.error_status}）` : "交付错误", tone: errTone };
     }
+    const terminal = deliveredAttempt?.report?.terminal;
+    if (terminal === "failed" || terminal === "error") {
+      return { label: "上游流式错误", tone: "danger" };
+    }
+    if (terminal === "incomplete") return { label: "上游响应未完成", tone: "warn" };
     return { label: "成功", tone: "good" };
   }
   if (item.stage === "canceled") {
