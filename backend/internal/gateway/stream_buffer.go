@@ -182,11 +182,12 @@ func (p *responsePolicy) prepareStream(ctx context.Context, cancel context.Cance
 			if err := p.attemptResult(ctx, response, nil, decision); err != nil {
 				return nil, err
 			}
-			return acceptedContinuation(routing, *decision, attemptFailure{status: response.StatusCode}, contCtx), nil
+			return acceptedContinuation(routing, *decision, p.streamRetry.failure(response.StatusCode), contCtx), nil
 		}
 		if err != nil {
 			return nil, err
 		}
+		p.streamRetry.observe(frame)
 		result, err := p.run(ctx, policy.ResponseFrame, response, frame, decision)
 		if err != nil {
 			return nil, err
@@ -215,13 +216,13 @@ func (p *responsePolicy) prepareStream(ctx context.Context, cancel context.Cance
 			state.output.Write(frame)
 			state.frames++
 		}
-		if decision.Continue != nil && !hasInitialDecision {
+		if !hasInitialDecision && (decision.Continue != nil || (p.streamRetry != nil && p.streamRetry.code != "")) {
 			original.deadline = nil
 			state.replay(response, reader, p)
 			if err := p.attemptResult(ctx, response, nil, decision); err != nil {
 				return nil, err
 			}
-			return acceptedContinuation(routing, *decision, attemptFailure{status: response.StatusCode}, contCtx), nil
+			return acceptedContinuation(routing, *decision, p.streamRetry.failure(response.StatusCode), contCtx), nil
 		}
 	}
 }

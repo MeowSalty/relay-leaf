@@ -54,10 +54,11 @@ func mergeDecision(decision *policy.Result, next policy.Result) error {
 }
 
 type attemptFailure struct {
-	status   int
-	category string
-	detail   string
-	notSent  bool
+	status      int
+	streamError string
+	category    string
+	detail      string
+	notSent     bool
 }
 
 func classifyTransportFailure(err error, connected, writeFailed, usesProxy bool) attemptFailure {
@@ -191,7 +192,12 @@ func acceptedContinuation(routing database.Routing, decision policy.Result, fail
 	var matchedRule *database.RetryRule
 	for i := range routing.RetryRules {
 		rule := &routing.RetryRules[i]
-		if failure.status != 0 {
+		if failure.streamError != "" {
+			if slices.Contains(rule.StreamErrors, failure.streamError) {
+				matchedRule = rule
+				break
+			}
+		} else if failure.status != 0 {
 			if slices.Contains(rule.Statuses, failure.status) {
 				matchedRule = rule
 				break
@@ -212,7 +218,11 @@ func acceptedContinuation(routing database.Routing, decision policy.Result, fail
 		perTargetLimit = routing.EffectiveSameTargetMaxAttempts(*matchedRule)
 		delay = time.Duration(routing.EffectiveSameTargetRetryDelayMs(*matchedRule)) * time.Millisecond
 	} else {
-		if failure.status != 0 {
+		if failure.streamError != "" {
+			if !slices.Contains(routing.FailoverStreamErrors, failure.streamError) {
+				return nil
+			}
+		} else if failure.status != 0 {
 			if !slices.Contains(routing.FailoverStatuses, failure.status) {
 				return nil
 			}
@@ -255,6 +265,9 @@ func acceptedContinuation(routing database.Routing, decision policy.Result, fail
 		remaining, suspended = ctx.currentBlock()
 	}
 	canRetrySame := attempts < perTargetLimit && !suspended && remaining <= delay
+	if failure.streamError != "" && delay <= 0 {
+		canRetrySame = false
+	}
 
 	switch mode {
 	case database.RetryModeFailoverOnly:

@@ -35,23 +35,24 @@ type responsePolicy struct {
 	sameTargetAttempts  func() int
 	remainingCandidates func() int
 	upstreamID          int64
-	credentialID       int64
-	streamingRequest   bool
-	nonStreamTimer     *attemptTimer
-	responseCandidates []candidateModel
-	previous           *failureFacts
-	skipFrames         int
-	programs           []*policy.Program
-	op                 operation
-	model              string
-	reasoningEffort    string
-	selectedModel      string
-	originalModel      modelFact
-	attemptFacts       map[string]any
-	replay             []byte
-	memory             *policyMemory
-	record             *observation.Request
-	diagnostics        diagnosticPolicy
+	credentialID        int64
+	streamingRequest    bool
+	nonStreamTimer      *attemptTimer
+	responseCandidates  []candidateModel
+	previous            *failureFacts
+	skipFrames          int
+	streamRetry         *streamRetryWindow
+	programs            []*policy.Program
+	op                  operation
+	model               string
+	reasoningEffort     string
+	selectedModel       string
+	originalModel       modelFact
+	attemptFacts        map[string]any
+	replay              []byte
+	memory              *policyMemory
+	record              *observation.Request
+	diagnostics         diagnosticPolicy
 }
 
 func (p responsePolicy) effectiveAttempt() int {

@@ -1123,6 +1123,14 @@ func (r *Runtime) send(w http.ResponseWriter, request *http.Request, key databas
 		return nil
 	}
 	decision := headersResult
+	if stream && decision.Continue == nil {
+		policies.streamRetry = newStreamRetryWindow(policies.op, routing, response, attemptNum)
+		if policies.streamRetry != nil && headersResult.Buffer == nil {
+			if err := peekStreamRetry(response, policies.streamRetry, streamDecisionTimeout); err != nil {
+				return handlePrecommitTransportFailure(err, false, "", true)
+			}
+		}
+	}
 	if stream && headersResult.Buffer != nil {
 		pending, err := policies.prepareStream(parentCtx, cancelTransport, response, &decision, routing, strict, streamDecisionTimeout, contCtx)
 		if err != nil {
@@ -1192,7 +1200,7 @@ func (r *Runtime) send(w http.ResponseWriter, request *http.Request, key databas
 		}
 	}
 	if parentCtx.Err() == nil {
-		if next := acceptedContinuation(routing, decision, attemptFailure{status: response.StatusCode}, contCtx); next != nil && accept(next) {
+		if next := acceptedContinuation(routing, decision, policies.streamRetry.failure(response.StatusCode), contCtx); next != nil && accept(next) {
 			failoverTriggered = true
 			nonStreamTimer.Disarm()
 			if record != nil && response.StatusCode >= 400 {
